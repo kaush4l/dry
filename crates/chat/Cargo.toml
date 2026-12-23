@@ -1,0 +1,28 @@
+# A chat with an engine, drawn by no one: the settings (model, reasoning, context length), a new
+# chat, everything the model is sent (shown before it is sent), and one request. The app's chat
+# page (crates/app) and the lane's pages (lanes/chat) draw what this gives them.
+[package]
+name = "chat"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+engine = { path = "../engine" }
+# A tool that asks the app waits for its answer, on another thread or in the page. Already in
+# Cargo.lock through GPUI, at this version.
+futures-channel = "0.3.34"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+# The page's storage, where a browser keeps what the chat writes.
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-sys = { version = "=0.3.107", features = ["Window", "Storage"] }
+
+[dev-dependencies]
+pollster = "0.4"
+
+# Tests that run in a real browser: cargo test -p chat --test browser --target wasm32-unknown-unknown
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+wasm-bindgen-test = "=0.3.80"

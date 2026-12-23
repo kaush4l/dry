@@ -1,0 +1,202 @@
+//! What goes to a model's server, and what is made of its answers: against a server of our own on
+//! this computer, that writes down every request. The key is a made-up one.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
+use engine::inference::key::Key;
+use engine::inference::local::{Api, listed};
+use engine::inference::trouble::Trouble;
+use engine::inference::Makes;
+use engine::{Error, Inference, Local};
+use serde_json::{Value, json};
+
+const KEY: &str = "dummy-key-1";
+
+/// A request as it arrived: its first line, its headers in small letters, and its body.
+#[derive(Clone, Debug)]
+struct Came {
+    line: String,
+    headers: String,
+    body: Value,
+}
+
+struct Server {
+    base: String,
+    came: Arc<Mutex<Vec<Came>>>,
+}
+
+impl Server {
+    /// A server that answers each request with a status, more headers and a body.
+    fn answering(answer: impl Fn(&Came) -> (u16, String, String) + Send + 'static) -> Server {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let came: Arc<Mutex<Vec<Came>>> = Arc::default();
+        let kept = came.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                let mut reader = BufReader::new(stream);
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") && reader.read_line(&mut head).unwrap_or(0) > 0 {}
+                let (line, headers) = head.split_once("\r\n").unwrap_or_default();
+                let headers = headers.to_lowercase();
+                let length = headers.lines().find_map(|line| line.strip_prefix("content-length: ")).map_or(0, |length| length.trim().parse().unwrap());
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let one = Came { line: line.to_string(), headers, body: serde_json::from_slice(&body).unwrap_or_default() };
+                let (status, more, body) = answer(&one);
+                kept.lock().unwrap().push(one);
+                let whole = format!("HTTP/1.1 {status} Said\r\n{more}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                reader.get_mut().write_all(whole.as_bytes()).unwrap();
+            }
+        });
+        Server { base, came }
+    }
+
+    fn came(&self) -> Vec<Came> {
+        self.came.lock().unwrap().clone()
+    }
+
+    fn model(&self) -> Local {
+        Local { base: self.base.clone(), model: "small".into(), key: Key::of(KEY).unwrap(), ..Local::default() }
+    }
+}
+
+fn ok(body: Value) -> (u16, String, String) {
+    (200, String::new(), body.to_string())
+}
+
+fn hello() -> (u16, String, String) {
+    ok(json!({"choices": [{"message": {"content": "hello"}}]}))
+}
+
+fn ask(model: &Local) -> Result<String, Error> {
+    pollster::block_on(model.ask("hi", None))
+}
+
+#[test]
+fn the_models_are_the_servers_own_and_it_is_shown_the_key() {
+    let server = Server::answering(|came| match came.headers.contains("authorization: bearer dummy-key-1") {
+        true => ok(json!({"data": [{"id": "small"}, {"id": "large"}]})),
+        false => (401, String::new(), json!({"error": {"message": "no key"}}).to_string()),
+    });
+    assert_eq!(pollster::block_on(listed(Api::Chat, &server.base, &Key::of(KEY).unwrap())).unwrap().iter().map(|model| model.name.as_str()).collect::<Vec<_>>(), ["large", "small"]);
+    assert_eq!(server.came()[0].line, "GET /v1/models HTTP/1.1");
+    let refused = pollster::block_on(listed(Api::Chat, &server.base, &Key::default())).unwrap_err();
+    assert_eq!(refused, Trouble::KeyRefused { address: server.base.clone(), status: 401, words: "no key".into() });
+}
+
+#[test]
+fn the_same_server_asked_as_another_model_is_shown_the_same_key() {
+    let server = Server::answering(|_| hello());
+    let first = Local { model: "large".into(), ..server.model() };
+    assert_eq!(pollster::block_on(first.asked_as("small", Some("high")).unwrap().ask("hi", None)).unwrap(), "hello");
+    let came = &server.came()[0];
+    assert!(came.headers.contains("authorization: bearer dummy-key-1"));
+    assert_eq!(came.body["model"], "small");
+    assert!(came.body.to_string().contains("high"), "{}", came.body);
+}
+
+#[test]
+fn what_a_model_makes_is_what_its_servers_list_says_and_is_never_guessed() {
+    let entries = json!([
+        {"id": "a-vision-image", "object": "model"},
+        {"id": "b", "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]}},
+        {"id": "c", "architecture": {"input_modalities": ["text"], "output_modalities": ["image", "text"]}},
+        {"id": "d", "capabilities": {"image_input": {"supported": true}}},
+    ]);
+    let server = Server::answering(move |_| ok(json!({ "data": entries })));
+    let models = pollster::block_on(listed(Api::Messages, &server.base, &Key::default())).unwrap();
+    assert_eq!(models.iter().map(|model| (model.makes.sees_pictures, model.makes.pictures)).collect::<Vec<_>>(), [(false, false), (true, false), (false, true), (true, false)]);
+    assert_eq!(server.came()[0].line, "GET /v1/models?limit=1000 HTTP/1.1");
+    assert_eq!(server.model().makes(), Makes::default());
+    assert_eq!(Local { makes: models[1].makes, ..server.model() }.makes(), Makes { sees_pictures: true, pictures: false });
+}
+
+#[test]
+fn only_what_the_person_set_is_sent() {
+    // As some hosted servers do: a request with either of these is refused.
+    let server = Server::answering(|came| match ["temperature", "chat_template_kwargs"].iter().find(|name| came.body.get(name).is_some()) {
+        Some(name) => (400, String::new(), json!({"error": {"message": format!("Unsupported parameter: {name}")}}).to_string()),
+        None => hello(),
+    });
+    assert_eq!(ask(&server.model()).unwrap(), "hello");
+    let body = server.came()[0].body.clone();
+    assert_eq!(body, json!({"model": "small", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4096}));
+
+    let set = Local { temperature: Some(0.2), reasoning: "high".into(), ..server.model() };
+    assert!(ask(&set).unwrap_err().to_string().ends_with("answered 400. It said: Unsupported parameter: temperature"));
+    let body = server.came()[1].body.clone();
+    assert_eq!((&body["temperature"], &body["chat_template_kwargs"]), (&json!(0.2), &json!({"reasoning_effort": "high"})));
+}
+
+#[test]
+fn a_server_that_wants_the_newer_name_of_the_limit_gets_it() {
+    let server = Server::answering(|came| match came.body.get("max_tokens") {
+        Some(_) => (400, String::new(), json!({"error": {"message": "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead."}}).to_string()),
+        None => hello(),
+    });
+    let model = server.model();
+    assert_eq!((ask(&model).unwrap(), ask(&model).unwrap()), ("hello".into(), "hello".into()));
+    let named: Vec<bool> = server.came().iter().map(|came| came.body["max_completion_tokens"] == 4096).collect();
+    assert_eq!(named, [false, true, true], "it is told once, and remembered");
+}
+
+#[test]
+fn the_messages_api_is_asked_in_its_own_way() {
+    let server = Server::answering(|_| ok(json!({"content": [{"type": "text", "text": "hel"}, {"type": "text", "text": "lo"}]})));
+    let model = Local { api: Api::Messages, reasoning: "low".into(), ..server.model() };
+    assert_eq!(ask(&model).unwrap(), "hello");
+    let came = server.came()[0].clone();
+    assert_eq!(came.line, "POST /v1/messages HTTP/1.1");
+    assert!(came.headers.contains("x-api-key: dummy-key-1") && came.headers.contains("anthropic-version: 2023-06-01") && !came.headers.contains("authorization"));
+    assert!(came.body.get("chat_template_kwargs").is_none());
+}
+
+#[test]
+fn a_redirect_is_not_followed_so_the_key_reaches_no_other_server() {
+    let other = Server::answering(|_| hello());
+    let elsewhere = other.base.clone();
+    let server = Server::answering(move |_| (307, format!("Location: {elsewhere}/chat/completions\r\n"), String::new()));
+    assert!(ask(&server.model()).unwrap_err().to_string().contains("answered with a redirect, which is not followed"));
+    assert!(pollster::block_on(listed(Api::Chat, &server.base, &Key::of(KEY).unwrap())).is_err());
+    assert!(other.came().is_empty(), "{:?}", other.came());
+}
+
+#[test]
+fn a_key_is_not_sent_over_plain_http_to_another_computer() {
+    let model = Local { base: "http://models.example/v1".into(), model: "small".into(), key: Key::of(KEY).unwrap(), ..Local::default() };
+    let refused = ask(&model).unwrap_err().to_string();
+    assert!(refused.starts_with("Nothing was sent: http://models.example/v1 is plain http to another computer"), "{refused}");
+}
+
+#[test]
+fn a_server_that_repeats_the_key_does_not_get_it_shown_or_kept() {
+    let refusing = Server::answering(|_| (401, String::new(), format!("bad key {KEY}")));
+    let refused = ask(&refusing.model()).unwrap_err();
+    assert_eq!(refused.to_string(), format!("{} refused the key (401). It said: bad key [the key]", refusing.base));
+    assert!(!format!("{refused:?}").contains(KEY));
+
+    let repeating = Server::answering(|_| ok(json!({"choices": [{"message": {"content": format!("your key is {KEY}")}}]})));
+    assert_eq!(ask(&repeating.model()).unwrap(), "your key is [the key]");
+    assert!(!format!("{:?}", repeating.model().about()).contains(KEY));
+}
+
+#[test]
+fn what_is_typed_is_counted_only_by_a_server_on_this_computer() {
+    let server = Server::answering(|_| ok(json!({"count": 3, "max_model_len": 100})));
+    let here = server.model();
+    assert_eq!(pollster::block_on(here.count("a b c")), Some(3));
+    let hosted = Local { base: "https://models.invalid/v1".into(), ..server.model() };
+    assert_eq!(pollster::block_on(hosted.count("a b c")), None);
+}
+
+#[test]
+fn a_server_that_is_not_there_is_a_sentence() {
+    let model = Local { base: "http://127.0.0.1:1/v1".into(), ..Local::default() };
+    let problem = ask(&model).unwrap_err().to_string();
+    assert!(problem.starts_with("Nothing answers at http://127.0.0.1:1/v1: "), "{problem}");
+    let nowhere = ask(&Local::default()).unwrap_err().to_string();
+    assert_eq!(nowhere, r#""" is not the address of a server: one begins with https:// or http://."#);
+}

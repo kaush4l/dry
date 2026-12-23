@@ -1,0 +1,11 @@
+<!doctype html>
+<title>Sample form</title>
+<style>body { font: 14px system-ui; margin: 1rem } input { display: block; margin-bottom: .75rem }</style>
+<label for="name">Name</label><input id="name">
+<label for="secret">Password</label><input id="secret" type="password">
+<button id="cancel">Cancel</button> <button id="save">Save</button>
+<p id="told"></p>
+<script>
+  save.onclick = () => { told.textContent = `saved ${document.getElementById("name").value}`; };
+  cancel.onclick = () => { told.textContent = "cancelled"; };
+</script>

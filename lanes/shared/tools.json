@@ -1,0 +1,68 @@
+[
+  {
+    "name": "read",
+    "about": "Reads a text file in the folder. Each line comes back with its number in front; the number is not part of the file. Give a folder's path (or leave path empty) to list what is in it. For a long file, read a part with from and lines.",
+    "takes": [
+      { "name": "path", "about": "The file or folder, relative to the folder: notes.txt, src/main.rs", "required": false },
+      { "name": "from", "about": "The first line to read, counted from 1", "required": false },
+      { "name": "lines", "about": "How many lines to read", "required": false }
+    ],
+    "by_mode": {},
+    "asks_in": []
+  },
+  {
+    "name": "write",
+    "about": "Makes a file in the folder with the text given, replacing the file if it is there. End the text with a line break. To change part of a file, use edit.",
+    "takes": [
+      { "name": "path", "about": "The file, relative to the folder", "required": true },
+      { "name": "text", "about": "The file's whole text", "required": true }
+    ],
+    "by_mode": {},
+    "asks_in": []
+  },
+  {
+    "name": "edit",
+    "about": "Changes one place in a file: the text `old`, which must be in the file exactly once, becomes `new`. Read the file first, and copy `old` from it exactly.",
+    "takes": [
+      { "name": "path", "about": "The file, relative to the folder", "required": true },
+      { "name": "old", "about": "The text to replace, exactly as it is in the file", "required": true },
+      { "name": "new", "about": "The text to put in its place", "required": true }
+    ],
+    "by_mode": {},
+    "asks_in": []
+  },
+  {
+    "name": "list-files",
+    "about": "Lists the names in a folder, one a line; a folder's name ends in /.",
+    "takes": [
+      { "name": "path", "about": "The folder, from your work folder: src. Left out: your work folder.", "required": false }
+    ],
+    "by_mode": {
+      "native": "The folder is on the person's own machine, inside your work folder.",
+      "embedded": "The folder is on a Linux machine of your own; a path from its top (/etc) is listed too."
+    },
+    "asks_in": []
+  },
+  {
+    "name": "run-command",
+    "about": "Runs one shell command in your work folder and gives back its output and errors, then its exit code. A long output keeps its end, where errors are.",
+    "takes": [
+      { "name": "command", "about": "The command, as typed in a terminal: wc -l notes.txt", "required": true }
+    ],
+    "by_mode": {
+      "native": "It runs on the person's own machine, as the person, so the person is asked before each command.",
+      "embedded": "It runs on a Linux machine of your own (Alpine, no network) that reaches nothing outside itself, so nobody is asked."
+    },
+    "asks_in": ["native"]
+  },
+  {
+    "name": "artifact",
+    "about": "Makes or replaces an artifact: a named text of yours, kept as artifacts/<name>.md in your folder. Every artifact is shown to you at every step, as it is then, so use one for what you must keep in sight: a plan, a list of what is done. An empty text removes it. A text of only the line `kind: clock` shows the date and time instead; `kind: file`, then a line `path: <file>` for each file, shows those files as they are now.",
+    "takes": [
+      { "name": "name", "about": "The artifact's name, in lower-case letters, digits and dashes: plan", "required": true },
+      { "name": "text", "about": "The artifact's whole text. Empty: remove the artifact.", "required": true }
+    ],
+    "by_mode": {},
+    "asks_in": []
+  }
+]

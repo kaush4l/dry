@@ -1,0 +1,19 @@
+# The test server `calc` (crates/agent/tests/fixtures/mcp_calc.py), as it answered
+# dry's client on 2026-12-17. `> ` is a line the client wrote, `< ` one the server
+# wrote. Recorded by giving the server the `>` lines on its input.
+
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"dry","version":"0.1.0"}}}
+< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"calc","version":"1"}}}
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+> {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"add","description":"Adds two numbers and gives back their sum.","inputSchema":{"type":"object","properties":{"a":{"type":"number","description":"The first number"},"b":{"type":"number","description":"The second number"}},"required":["a","b"]}},{"name":"echo","description":"Gives back the text it was given.","inputSchema":{"type":"object","properties":{"text":{"type":"string","description":"The text to give back"}},"required":["text"]}},{"name":"fail","description":"Always fails.","inputSchema":{"type":"object","properties":{}}},{"name":"die","description":"Ends the server in the middle of the call.","inputSchema":{"type":"object","properties":{}}},{"name":"env","description":"Gives back the value of one environment variable of the server.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"The variable's name"}},"required":["name"]}}]}}
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add","arguments":{"a":1234,"b":4321}}}
+< {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"5555"}],"isError":false}}
+> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"}}}
+< {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"hi"}],"isError":false}}
+> {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"fail","arguments":{}}}
+< {"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"fail: this tool always fails."}],"isError":true}}
+> {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"fly","arguments":{}}}
+< {"jsonrpc":"2.0","id":6,"error":{"code":-32602,"message":"Unknown tool: fly"}}
+> {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"die","arguments":{}}}
+# Here the server exited, with code 3, and wrote nothing more.

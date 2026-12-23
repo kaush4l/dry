@@ -1,0 +1,16 @@
+#!/bin/sh
+# Script-only Maven wrapper: finds (or downloads once) the Maven named in
+# .mvn/wrapper/maven-wrapper.properties and runs it with your arguments.
+set -e
+here="$(cd "$(dirname "$0")" && pwd)"
+url="$(sed -n 's/^distributionUrl=//p' "$here/.mvn/wrapper/maven-wrapper.properties")"
+name="$(basename "$url" -bin.zip)"
+base="${MAVEN_USER_HOME:-$HOME/.m2}/wrapper/dists/$name"
+mvn_bin="$(ls "$base"/*/bin/mvn 2>/dev/null | head -n 1 || true)"
+if [ -z "$mvn_bin" ]; then
+  mkdir -p "$base/dry" && tmp="$base/dry/download.zip"
+  echo "Downloading $url" >&2
+  curl -fsSL "$url" -o "$tmp" && unzip -q "$tmp" -d "$base/dry" && rm "$tmp"
+  mvn_bin="$base/dry/$name/bin/mvn"
+fi
+exec "$mvn_bin" "$@"

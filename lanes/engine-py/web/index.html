@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dry · chat</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --soft: #6b6a66; --line: #e3e1db;
+    --accent: #2f5d50; --accent-soft: #e4eeea; --warn: #8a4b12; --warn-soft: #f7ecdf;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+  header .grow { flex: 1; }
+  .pill { font: 12px var(--mono); padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  input, select, textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: #fff; width: 100%; }
+  textarea { resize: vertical; }
+  label { display: block; font-size: 12px; color: var(--soft); margin: 12px 0 4px; }
+  .hidden { display: none !important; }
+  .error { color: var(--warn); background: var(--warn-soft); padding: 8px 12px; border-radius: 8px; margin: 10px 0; white-space: pre-wrap; }
+
+  /* settings */
+  #settings { max-width: 640px; margin: 28px auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 14px; margin: 0 0 4px; }
+  .card p { margin: 0; color: var(--soft); font-size: 13px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .engines { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+  /* chat */
+  #chat { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(420px, 1.15fr); height: calc(100vh - 49px); }
+  .talk { display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; }
+  .messages { flex: 1; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 85%; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; }
+  .msg.person { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.model { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .msg .think { display: block; font-size: 12px; color: var(--soft); font-style: italic; margin-bottom: 4px; }
+  .msg.step { align-self: flex-start; font: 12px var(--mono); color: var(--soft); background: none; padding: 0 4px; max-width: 100%; }
+  .msg.engine { align-self: center; font-size: 12px; color: var(--warn); background: var(--warn-soft); }
+  .msg.pending { color: var(--soft); font-style: italic; }
+  details.run { align-self: stretch; font-size: 12px; color: var(--soft); }
+  details.run pre { font: 11.5px/1.45 var(--mono); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; max-height: 320px; overflow: auto; }
+  .compose { padding: 12px 18px 16px; border-top: 1px solid var(--line); background: var(--panel); }
+  .compose textarea { min-height: 64px; }
+  .compose .bar { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; color: var(--soft); font-size: 12px; }
+
+  .inspect { display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+  .tabs { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); }
+  .tabs button { border: none; border-radius: 8px 8px 0 0; background: none; color: var(--soft); padding: 7px 12px; }
+  .tabs button.on { background: var(--bg); color: var(--ink); font-weight: 600; }
+  .pane { flex: 1; overflow: auto; padding: 14px 18px; background: var(--bg); }
+  .pane pre { margin: 0; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; }
+  .pane .note { font-size: 12px; color: var(--soft); margin: 10px 0; }
+  .sec { color: var(--accent); font-weight: 700; }
+  .hint { color: var(--soft); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--soft); font-weight: 500; font-size: 12px; }
+  td code { font-family: var(--mono); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>dry</h1>
+  <span id="where" class="pill hidden"></span>
+  <span class="grow"></span>
+  <span id="model" class="pill"></span>
+  <button id="toSettings">Settings</button>
+</header>
+
+<main id="settings" class="hidden">
+  <div id="settingsError" class="error hidden"></div>
+  <div class="card">
+    <h2>Model</h2>
+    <p>Kept in <code>app/settings.md</code>. Glimmer on the local oMLX server is the default.</p>
+    <label for="base">Server</label>
+    <input id="base">
+    <label for="modelName">Model</label>
+    <select id="modelName"></select>
+    <div class="row">
+      <div><label for="reasoning">Reasoning</label>
+        <select id="reasoning"><option>low</option><option>medium</option><option>high</option><option>xhigh</option></select></div>
+      <div><label for="maxTokens">Most tokens in an answer</label><input id="maxTokens" type="number" min="64"></div>
+    </div>
+    <p id="reach" style="margin-top:10px"></p>
+  </div>
+  <div class="card">
+    <h2>Start a chat</h2>
+    <p>A new engine file, <code>app/engines/{name}.md</code>: no tools but reply, the React response (think, act). An engine already there is opened as it is.</p>
+    <label for="chatName">Name</label>
+    <input id="chatName" value="chat">
+    <label for="chatInstructions">Instructions</label>
+    <textarea id="chatInstructions" rows="3"></textarea>
+    <div style="margin-top:14px"><button id="start" class="primary">Start chat</button></div>
+  </div>
+  <div class="card">
+    <h2>Engines</h2>
+    <p>Every file in <code>app/engines/</code>. Its history is <code>app/history/{name}.jsonl</code>.</p>
+    <div id="engines" class="engines"></div>
+  </div>
+</main>
+
+<main id="chat" class="hidden">
+  <section class="talk">
+    <div id="messages" class="messages"></div>
+    <div class="compose">
+      <div id="chatError" class="error hidden"></div>
+      <textarea id="said" placeholder="Say something. The prompt on the right is what the model will be sent. ⌘↵ sends."></textarea>
+      <div class="bar"><span id="tokens"></span><button id="send" class="primary">Send</button></div>
+    </div>
+  </section>
+  <section class="inspect">
+    <nav class="tabs" id="tabs">
+      <button data-tab="rendered" class="on">Prompt</button>
+      <button data-tab="template">Template</button>
+      <button data-tab="system">System prompt</button>
+      <button data-tab="inference">Inference</button>
+      <button data-tab="tools">Tools</button>
+    </nav>
+    <div class="pane" id="pane"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let current = null, tab = "rendered", waiting = null;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+function show(id, text) { $(id).textContent = text || ""; $(id).classList.toggle("hidden", !text); }
+
+// ── settings ─────────────────────────────────────────────
+async function openSettings() {
+  $("settings").classList.remove("hidden"); $("chat").classList.add("hidden"); $("where").classList.add("hidden");
+  const d = await api("/api/settings");
+  const s = d.settings;
+  $("base").value = s.base; $("reasoning").value = s.reasoning; $("maxTokens").value = s.max_tokens;
+  $("model").textContent = s.model;
+  if (!$("chatInstructions").value) $("chatInstructions").value = d.chat;
+  const names = d.models.includes(s.model) ? d.models : [s.model, ...d.models];
+  $("modelName").replaceChildren(...names.map((m) => { const o = el("option", null, m); o.selected = m === s.model; return o; }));
+  $("reach").textContent = d.models.length ? `Reached ${s.base}: ${d.models.length} models.` : `Could not reach ${s.base}. Is oMLX running?`;
+  $("engines").replaceChildren(...d.engines.map((n) => { const b = el("button", null, n); b.onclick = () => location.hash = `chat/${n}`; return b; }));
+}
+$("start").onclick = async () => {
+  show("settingsError", "");
+  const settings = { base: $("base").value.trim(), model: $("modelName").value, reasoning: $("reasoning").value, max_tokens: Number($("maxTokens").value) };
+  const chat = $("chatName").value.trim();
+  try { await api("/api/settings", { settings, chat, instructions: $("chatInstructions").value }); location.hash = `chat/${chat}`; }
+  catch (e) { show("settingsError", e.message); }
+};
+$("toSettings").onclick = () => location.hash = "settings";
+
+// ── chat ─────────────────────────────────────────────────
+async function openChat(name) {
+  $("chat").classList.remove("hidden"); $("settings").classList.add("hidden");
+  $("where").textContent = name; $("where").classList.remove("hidden");
+  show("chatError", "");
+  try { current = await api(`/api/preview/${name}`, { said: $("said").value }); }
+  catch (e) { current = null; show("chatError", e.message); return; }
+  $("model").textContent = current.inference.model || current.inference.kind;
+  drawMessages(); drawPane();
+}
+
+function drawMessages(lastRun) {
+  const box = $("messages");
+  box.replaceChildren();
+  if (!current.history.length) box.append(el("div", "msg step", `Nothing said yet. The history starts in app/history/${current.name}.jsonl.`));
+  for (const m of current.history) {
+    if (m.role === "person") box.append(el("div", "msg person", m.words));
+    else if (m.role === "model") {
+      const div = el("div", "msg model");
+      if (m.reply != null) { if (m.think) div.append(el("span", "think", m.think)); div.append(document.createTextNode(m.reply)); }
+      else { div.className = "msg step"; div.textContent = m.words; }
+      box.append(div);
+    } else if (m.role === "tool") box.append(el("div", "msg step", "⚙ " + m.words));
+    else box.append(el("div", "msg engine", m.words));
+  }
+  if (lastRun) box.append(lastRun);
+  box.scrollTop = box.scrollHeight;
+}
+
+function runDetails(result) {
+  const d = el("details", "run");
+  const prompts = result.steps.filter((s) => s.what === "prompt").length;
+  d.append(el("summary", null, `last request: ${prompts} prompt(s) sent` + (result.stopped ? ` · stopped: ${result.stopped}` : "")));
+  for (const s of result.steps) { d.append(el("div", null, s.what)); d.append(el("pre", null, s.text)); }
+  return d;
+}
+
+function drawPane() {
+  for (const b of $("tabs").children) b.classList.toggle("on", b.dataset.tab === tab);
+  const pane = $("pane"), c = current;
+  pane.replaceChildren();
+  $("tokens").textContent = `Prompt length: ${c.length}`;
+  if (tab === "rendered" || tab === "template") {
+    pane.append(el("div", "note", tab === "rendered"
+      ? `What the model is sent if you press Send now (${c.length}). It follows what you type.`
+      : "The prompt's shape: every section, and what goes in it."));
+    const pre = el("pre");
+    for (const line of (tab === "rendered" ? c.rendered : c.template).split("\n")) {
+      pre.append(el("span", line.startsWith("# ") ? "sec" : line.startsWith("<!--") ? "hint" : null, line), "\n");
+    }
+    pane.append(pre);
+  } else if (tab === "system") {
+    pane.append(el("div", "note", `app/engines/${c.name}.md, after its metadata. Sent as # Instructions.`), el("pre", null, c.instructions));
+    pane.append(el("div", "note", `Response: responses/${c.response.name}.md, written as ${c.response.format}. Sent as # Response Format.`));
+    pane.append(table(["key", "what it holds"], Object.entries(c.response.keys)));
+  } else if (tab === "inference") {
+    pane.append(el("div", "note", "Who answers, from app/settings.md. The prompt's length is counted by the model's own tokenizer."));
+    pane.append(table(["", ""], [...Object.entries(c.inference).map(([k, v]) => [k, v == null ? "unknown" : String(v)]), ["prompt length", c.length]]));
+  } else {
+    pane.append(el("div", "note", "Sent as # Tools. Every engine has reply."), el("pre", null, c.tools_section));
+    pane.append(el("div", "note", " "), table(["call", "description"], c.tools.map((t) => [`${t.name}(${t.args.join(", ")})`, t.description])));
+    pane.append(el("div", "note", "Skills, sent as # Skills. The model opens and closes them with skills.open and skills.close."));
+    pane.append(c.skills.length ? table(["skill", "description", "open"], c.skills.map((s) => [s.name, s.description, s.open ? "open" : ""])) : el("div", "note", "No skills in this engine."));
+  }
+}
+function table(head, rows) {
+  const t = el("table"), h = el("tr");
+  head.forEach((x) => h.append(el("th", null, x))); t.append(h);
+  for (const r of rows) {
+    const tr = el("tr");
+    r.forEach((x, i) => { const td = el("td"); if (i === 0) td.append(el("code", null, x)); else td.textContent = x; tr.append(td); });
+    t.append(tr);
+  }
+  return t;
+}
+$("tabs").onclick = (e) => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; drawPane(); } };
+
+$("said").oninput = () => {
+  clearTimeout(waiting);
+  waiting = setTimeout(async () => {
+    try { const fresh = await api(`/api/preview/${current.name}`, { said: $("said").value }); current = { ...fresh, history: current.history }; drawPane(); } catch (e) {}
+  }, 450);
+};
+$("said").onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("send").click(); };
+
+$("send").onclick = async () => {
+  const said = $("said").value.trim();
+  if (!said || !current) return;
+  $("send").disabled = true; show("chatError", "");
+  $("messages").append(el("div", "msg person", said), el("div", "msg model pending", "thinking…"));
+  $("messages").scrollTop = $("messages").scrollHeight;
+  try {
+    const result = await api(`/api/send/${current.name}`, { said });
+    $("said").value = "";
+    current = await api(`/api/preview/${current.name}`, { said: "" });
+    drawMessages(runDetails(result)); drawPane();
+    if (result.stopped) show("chatError", "The engine stopped: " + result.stopped);
+  } catch (e) { show("chatError", e.message); await openChat(current.name); }
+  $("send").disabled = false;
+};
+
+function route() {
+  const h = location.hash.slice(1);
+  if (h.startsWith("chat/")) openChat(h.slice(5)); else openSettings();
+}
+window.onhashchange = route;
+route();
+</script>
+</body>
+</html>

@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>dry: one engine step, object by object</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0d1014; --tile: rgba(255,255,255,.045); --tile2: rgba(255,255,255,.08); --line: rgba(255,255,255,.14);
+    --text: #e8ebef; --dim: #98a1ad; --faint: #5d6672;
+    --process: #7cb7ff; --task: #c79bff; --step: #ffcf7a; --file: #5fd39a; --wire: #98a1ad; --warn: #ffb454;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(1200px 700px at 20% -10%, #1a2230, var(--bg)); color: var(--text);
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; min-height: 100vh; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; padding: 14px 22px; border-bottom: 1px solid var(--line);
+           position: sticky; top: 0; background: rgba(13,16,20,.85); backdrop-filter: blur(14px); z-index: 5; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  h1 a { color: var(--dim); font-weight: 400; text-decoration: none; margin-right: 10px; }
+  h1 a:hover { color: var(--text); }
+  .seg { display: flex; gap: 4px; background: var(--tile); border-radius: 10px; padding: 3px; flex-wrap: wrap; }
+  .seg button { all: unset; cursor: pointer; padding: 6px 12px; border-radius: 8px; color: var(--dim); font-size: 13px; }
+  .seg button[aria-pressed=true] { background: var(--tile2); color: var(--text); }
+  .seg button:focus-visible, .nav button:focus-visible, .rail button:focus-visible { outline: 2px solid var(--process); }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--dim); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 22px; padding: 18px 22px 40px; max-width: 1400px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+
+  .rail { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 16px; }
+  .rail button { all: unset; cursor: pointer; font-size: 12px; padding: 5px 9px; border-radius: 999px; color: var(--faint); border: 1px solid var(--line); }
+  .rail button.seen { color: var(--dim); }
+  .rail button[aria-current=true] { color: var(--bg); background: var(--text); border-color: var(--text); }
+
+  .frame h2 { margin: 0 0 4px; font-size: 22px; font-weight: 600; letter-spacing: -.2px; }
+  .frame .lead { color: var(--dim); margin: 0 0 18px; max-width: 760px; }
+  .stage { display: flex; gap: 14px; align-items: stretch; flex-wrap: wrap; }
+  .arrow { align-self: center; color: var(--dim); font-size: 22px; padding: 0 2px; }
+  .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+  .obj { background: var(--tile); border-radius: 14px; padding: 12px 14px; border-left: 4px solid var(--c, var(--line)); min-width: 220px; max-width: 100%; }
+  .obj.process { --c: var(--process); } .obj.task { --c: var(--task); } .obj.step { --c: var(--step); } .obj.file { --c: var(--file); } .obj.wire { --c: var(--wire); }
+  .obj.ghost { opacity: .35; }
+  .obj .hd { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .obj .ty { font: 600 15px var(--mono); }
+  .obj .life { font-size: 11px; color: var(--c); text-transform: uppercase; letter-spacing: .5px; }
+  .obj .new { font-size: 11px; background: var(--step); color: var(--bg); border-radius: 999px; padding: 1px 7px; font-weight: 600; }
+  .f { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; font: 12.5px/1.5 var(--mono); }
+  .f .k { color: var(--dim); }
+  .f .v { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .hl { background: rgba(255,207,122,.18); border-radius: 4px; }
+  .hl2 { background: rgba(95,211,154,.18); border-radius: 4px; }
+  .muted { color: var(--faint); }
+  pre.box { margin: 0; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+            font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 380px; overflow: auto; }
+
+  table.map { border-collapse: collapse; font: 12.5px/1.45 var(--mono); width: 100%; }
+  table.map td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  table.map td.to { color: var(--dim); text-align: center; width: 28px; }
+  table.map tr.skip td { color: var(--faint); }
+  table.map tr.add td { background: rgba(255,207,122,.08); }
+  .role { display: inline-block; min-width: 72px; font-weight: 600; }
+  .role.system { color: var(--task); } .role.user { color: var(--process); } .role.assistant { color: var(--file); }
+
+  .check { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; border-radius: 999px; font-size: 12.5px; margin-top: 10px; }
+  .check.ok { background: rgba(95,211,154,.14); color: var(--file); }
+  .check.bad { background: rgba(255,107,107,.14); color: #ff6b6b; }
+
+  .diamond { border: 2px solid var(--step); border-radius: 12px; padding: 12px 16px; font: 13px var(--mono); text-align: center; }
+  .branch { border-radius: 12px; padding: 10px 14px; border: 1px dashed var(--line); color: var(--faint); font-size: 13px; }
+  .branch.taken { border: 2px solid var(--file); color: var(--text); background: rgba(95,211,154,.07); }
+  .note { border-left: 3px solid var(--line); padding: 4px 12px; color: var(--dim); font-size: 13px; margin-top: 16px; max-width: 760px; }
+  .code { margin-top: 18px; font-size: 12.5px; color: var(--dim); }
+  .code code { font-family: var(--mono); color: var(--text); background: var(--tile); padding: 1px 6px; border-radius: 5px; margin-right: 6px; }
+  .nav { display: flex; gap: 10px; margin-top: 22px; }
+  .nav button { all: unset; cursor: pointer; padding: 8px 16px; border-radius: 10px; background: var(--tile2); }
+  .nav button:disabled { opacity: .3; cursor: default; }
+  .nav .hint { color: var(--faint); font-size: 12px; align-self: center; }
+
+  aside h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+  aside .sub { color: var(--faint); font-size: 12px; margin: 0 0 10px; }
+  .tape { display: flex; flex-direction: column; gap: 4px; max-height: calc(100vh - 170px); overflow: auto; position: sticky; top: 90px; }
+  .ent { font: 12px/1.4 var(--mono); padding: 5px 8px; border-radius: 7px; background: var(--tile); display: grid; grid-template-columns: 22px 54px 1fr; gap: 6px; }
+  .ent .s { color: var(--faint); } .ent .kd { color: var(--dim); } .ent .tx { overflow-wrap: anywhere; }
+  .ent.future { opacity: .18; }
+  .ent.fresh { background: rgba(95,211,154,.16); outline: 1px solid var(--file); }
+  .ent.this { outline: 1px dashed var(--step); }
+  .page { margin-top: 10px; background: #fff; color: #111; border-radius: 12px; padding: 10px 12px; font-size: 13px; width: 260px; }
+  .page .b { background: #eef1f5; border-radius: 10px; padding: 6px 10px; margin-top: 6px; display: inline-block; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="index.html">← dry backend</a>One engine step, object by object</h1>
+  <div class="seg" id="steps" role="group" aria-label="Which step of the real run"></div>
+  <div class="legend">
+    <span><i style="background:var(--process)"></i>process: lives as long as the kernel</span>
+    <span><i style="background:var(--task)"></i>task: lives while the engine is in use</span>
+    <span><i style="background:var(--step)"></i>step: made new, dropped after</span>
+    <span><i style="background:var(--file)"></i>file: the truth, on disk</span>
+  </div>
+</header>
+<main>
+  <section>
+    <nav class="rail" id="rail" aria-label="Stages of one step"></nav>
+    <article class="frame" id="frame" aria-live="polite"></article>
+    <div class="nav">
+      <button id="prev">← back</button><button id="next">next →</button>
+      <span class="hint">or ← → keys</span>
+    </div>
+  </section>
+  <aside>
+    <h3>history/counter.md</h3>
+    <p class="sub">The real file from a run of the Topcoat lane. Faded = not written yet at this moment. Green = written in this stage.</p>
+    <div class="tape" id="tape"></div>
+  </aside>
+</main>
+
+<script>
+// ---- Real data, copied verbatim from dry/lanes/topcoat ----------------------------------
+// engines/counter.md
+const COUNTER_MD = `Counts, one number per step, until it reaches the end. Shows a long task the person can steer.
+
+## instructions
+You count, one number in each answer. Start at 1 and stop after 8. Put the
+number in "say". After each number, "done" is "no", until the last one.
+If the person tells you to count differently, do what they say from the next
+number on.
+`;
+// history/counter.md (a real run: "Count to eight", steered to "count by tens" while it answered 6)
+const HISTORY_MD = `## user
+Count to eight.
+
+## asking
+the model, with 1 messages
+
+## model
+{"say": "1", "done": "no"}
+
+## asking
+the model, with 3 messages
+
+## model
+{"say": "2", "done": "no"}
+
+## asking
+the model, with 4 messages
+
+## model
+{"say": "3", "done": "no"}
+
+## asking
+the model, with 5 messages
+
+## model
+{"say": "4", "done": "no"}
+
+## asking
+the model, with 6 messages
+
+## model
+{"say": "5", "done": "no"}
+
+## asking
+the model, with 7 messages
+
+## steer
+From now on count by tens.
+
+## model
+{"say": "6", "done": "no"}
+
+## asking
+the model, with 9 messages
+
+## model
+{"say": "10", "done": "no"}
+
+## asking
+the model, with 10 messages
+
+## model
+{"say": "20", "done": "yes"}
+
+## done
+20
+`;
+// engine.rs:36 Response::instructions() for say_and_done()
+const RESPONSE_FORMAT = `## Response format
+Answer with one JSON object and nothing else, with these fields:
+- "say": what you tell the person now
+- "done": "yes" when the task is finished, "no" when you will go on with another step`;
+// inference.rs:25 defaults (DRY_MODEL_ADDRESS / DRY_MODEL can change them)
+const ADDRESS = "http://127.0.0.1:8873/v1";
+const MODEL = "Qwen4-35B-A3B-Deckard-CP2-q4q8-mtp";
+
+// ---- The same rules as the Rust, so every value on the page is computed, not typed in ----
+// history.rs parse: "## kind" starts an entry, the lines under it are its text.
+function parseHistory(text) {
+  const out = [];
+  for (const line of text.split("\n")) {
+    const m = line.match(/^## (\w+)$/);
+    if (m) out.push({ seq: out.length + 1, kind: m[1], lines: [] });
+    else if (out.length) out[out.length - 1].lines.push(line);
+  }
+  return out.map(e => ({ seq: e.seq, kind: e.kind, text: e.lines.join("\n").trim() }));
+}
+// template.rs:29 MarkdownReader::read
+function readTemplate(name, text) {
+  return {
+    name,
+    description: text.split("\n## ")[0].trim(),
+    instructions: text.split("## instructions")[1].trim(),
+  };
+}
+// engine.rs:69 Engine::prompt. Returns messages plus, per entry, what became of it.
+function buildPrompt(template, history) {
+  const system = template.instructions + "\n\n" + RESPONSE_FORMAT;
+  const messages = [{ role: "system", content: system, from: "template + response format" }];
+  const rows = [];
+  for (const e of history) {
+    let m = null;
+    if (e.kind === "user") m = { role: "user", content: e.text };
+    else if (e.kind === "steer") m = { role: "user", content: "(while you work) " + e.text };
+    else if (e.kind === "model") m = { role: "assistant", content: e.text };
+    rows.push({ e, m });
+    if (m) messages.push(m);
+  }
+  let added = null;
+  if (messages[messages.length - 1].role === "assistant") {
+    added = { role: "user", content: "Go on with the next step." };
+    messages.push(added);
+  }
+  return { system, messages, rows, added };
+}
+// engine.rs:41 Response::parse
+function parseAnswer(words) {
+  const a = words.indexOf("{"), b = words.lastIndexOf("}");
+  const obj = JSON.parse(words.slice(a, b + 1));
+  const field = n => typeof obj[n] === "string" ? obj[n] : JSON.stringify(obj[n]);
+  return { start: a, end: b, obj, say: field("say"), doneWord: field("done"), done: ["yes", "true"].includes(field("done").trim()) };
+}
+
+const ENTRIES = parseHistory(HISTORY_MD);
+const TEMPLATE = readTemplate("counter", COUNTER_MD);
+const ASKINGS = ENTRIES.map((e, i) => e.kind === "asking" ? i : -1).filter(i => i >= 0);
+
+// Everything one step did, read from the file.
+function stepFacts(k) {
+  const a = ASKINGS[k - 1];
+  const before = ENTRIES.slice(0, a);
+  const prevModel = (() => { for (let i = a - 1; i >= 0; i--) if (ENTRIES[i].kind === "model") return i; return -1; })();
+  const arrivedBefore = ENTRIES.slice(prevModel + 1, a); // user/steer written before this step asked
+  let m = a + 1; while (ENTRIES[m].kind !== "model") m++;
+  const duringCall = ENTRIES.slice(a + 1, m);             // steers written while the model answered
+  const model = ENTRIES[m];
+  const after = ENTRIES[m + 1];
+  const prompt = buildPrompt(TEMPLATE, before);
+  const recorded = Number(ENTRIES[a].text.match(/(\d+)/)[1]);
+  const answer = parseAnswer(model.text);
+  const steered = duringCall.some(e => e.kind === "steer");
+  return { k, a, m, before, arrivedBefore, duringCall, model, after, prompt, recorded, answer, steered,
+           ends: answer.done && !steered };
+}
+
+// ---- Rendering -----------------------------------------------------------------------------
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const obj = (type, life, fields, extra = "") =>
+  `<div class="obj ${life} ${extra}"><div class="hd"><span class="ty">${type}</span><span class="life">${life}</span>${extra.includes("isnew") ? '<span class="new">new</span>' : ""}</div>
+   <div class="f">${fields.map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join("")}</div></div>`;
+const code = refs => `<div class="code">in the code: ${refs.map(r => `<code>${r}</code>`).join("")}</div>`;
+const clip = (s, n = 70) => s.length > n ? s.slice(0, n) + "…" : s;
+
+const CHOICES = [
+  { k: 1, label: "Step 1 · it starts" },
+  { k: 6, label: "Step 6 · you steer while it answers" },
+  { k: 7, label: "Step 7 · it hears the steer" },
+  { k: 8, label: "Step 8 · done, it ends" },
+];
+
+// Each stage: title, and a function giving its body and how far the file is written.
+const STAGES = [
+  { short: "kernel", title: "The kernel is already there",
+    body: s => ({
+      tapeTo: s.a, fresh: [],
+      html: `<p class="lead">Nothing in this step builds these. <code>main</code> made the kernel once when the program started, and the runner for <code>counter</code> started the first time the page asked for it. Same idea as Spring singletons: the expensive, shared parts.</p>
+      <div class="stage">
+        ${obj("Kernel", "process", [
+          ["reader", "MarkdownReader { folder: engines/ }"],
+          ["store", "MarkdownHistory { folder: history/ }"],
+          ["inference", `Arc&lt;ChatInference&gt; {\n  address: ${ADDRESS}\n  model: ${MODEL}\n  max_tokens: 4096 }`],
+          ["runners", `{ "counter" → Runner }`],
+        ])}
+        <span class="arrow">→</span>
+        ${obj("Actor (the runner's task)", "task", [
+          ["name", `"counter"`],
+          ["inbox", "mpsc receiver: say / stop"],
+          ["events", "broadcast sender → open pages"],
+        ])}
+      </div>
+      <p class="note">The actor holds no engine state. What the engine knows is in <code>history/counter.md</code> (right). If the process dies, a restart reads that file and carries on.</p>
+      ${code(["kernel.rs:14", "runner.rs:39", "runner.rs:61"])}` }) },
+
+  { short: "inbox", title: "Words reach the runner",
+    body: s => {
+      const first = s.k === 1;
+      const arrived = s.arrivedBefore.filter(e => e.kind === "user" || e.kind === "steer");
+      return { tapeTo: s.a, fresh: first ? [0] : [],
+        html: first
+        ? `<p class="lead">You typed into the page. The form post calls <code>Runner::say</code>, which drops a message into the actor's inbox. The idle actor wakes, writes your words as <code>user</code>, and starts a task.</p>
+          <div class="stage">
+            ${obj("Command::Say", "step", [["words", `"${esc(arrived[0].text)}"`]], "isnew")}
+            <span class="arrow">→</span>
+            ${obj("inbox", "task", [["holds", "Say(\"Count to eight.\")"]])}
+            <span class="arrow">→</span>
+            ${obj("record(User)", "file", [["appends", "## user\nCount to eight."]])}
+          </div>
+          ${code(["runner.rs:47 say", "runner.rs:70 run", "runner.rs:94 work"])}`
+        : `<p class="lead">Every step first empties the inbox with <code>try_recv</code>. Words that wait here become <code>steer</code>, and a <code>stop</code> ends the task before the model is asked.</p>
+          <div class="stage">${obj("inbox", "task", [["holds", arrived.length ? arrived.map(e => esc(e.text)).join("\n") : "<span class='muted'>nothing: no words came between steps</span>"]])}</div>
+          ${s.k === 7 ? `<p class="note">Your steer is already in the file. It arrived <em>during</em> step 6's call, so step 6 wrote it at once. Pick “Step 6” above to watch that happen.</p>` : ""}
+          ${code(["runner.rs:112"])}` };
+    } },
+
+  { short: "template", title: "Read the template",
+    body: s => ({ tapeTo: s.a, fresh: [],
+      html: `<p class="lead">The template is read again at every step, so editing <code>engines/counter.md</code> changes the very next step. The text above the first <code>## </code> is the description, and everything under <code>## instructions</code> is the instructions.</p>
+      <div class="stage">
+        <div class="col" style="flex:1 1 300px"><div class="obj file"><div class="hd"><span class="ty">engines/counter.md</span><span class="life">file</span></div>
+          <pre class="box"><span class="hl2">${esc(TEMPLATE.description)}</span>\n\n## instructions\n<span class="hl">${esc(TEMPLATE.instructions)}</span></pre></div></div>
+        <span class="arrow">→</span>
+        <div class="col" style="flex:1 1 300px">${obj("PromptTemplate", "step", [
+          ["name", `"counter"`],
+          ["description", `<span class="hl2">${esc(TEMPLATE.description)}</span>`],
+          ["instructions", `<span class="hl">${esc(TEMPLATE.instructions)}</span>`],
+        ], "isnew")}</div>
+      </div>
+      <p class="note">The reader is a trait (<code>PromptReader</code>). <code>--db</code> swaps in <code>SqliteReader</code>, which gives the same <code>PromptTemplate</code> from a table.</p>
+      ${code(["runner.rs:123", "template.rs:29"])}` }) },
+
+  { short: "engine", title: "Assemble the engine",
+    body: s => ({ tapeTo: s.a, fresh: [],
+      html: `<p class="lead">A new <code>Engine</code> is put together for this step only. <code>Engine::new</code> takes all three parts, so leaving one out won't compile. Only the template and the response contract are new; the model client is the kernel's own, shared through <code>Arc</code>.</p>
+      <div class="stage">
+        ${obj("Engine", "step", [
+          ["template", "PromptTemplate (from the last stage)"],
+          ["response", `Response::say_and_done()\n  fields: say, done`],
+          ["inference", `Arc::clone → <span style="color:var(--process)">the kernel's ChatInference</span>\n(same object; only a count goes up)`],
+        ], "isnew")}
+        <span class="arrow">⇠</span>
+        ${obj("ChatInference", "process", [["address", ADDRESS], ["model", MODEL]])}
+      </div>
+      ${code(["runner.rs:124", "engine.rs:56", "engine.rs:27"])}` }) },
+
+  { short: "history", title: "Read the history",
+    body: s => ({ tapeTo: s.a, fresh: [],
+      html: `<p class="lead">The whole file is read into a list of entries. This list is all the engine knows about the task so far. Nothing from earlier steps is held in memory.</p>
+      <div class="stage">${obj(`Vec&lt;Entry&gt; · ${s.before.length} entries`, "step",
+        s.before.map(e => [`${e.seq} ${e.kind}`, esc(clip(e.text))]), "isnew")}</div>
+      ${code(["runner.rs:125 store.read", "history.rs:101"])}` }) },
+
+  { short: "prompt", title: "Build the prompt",
+    body: s => {
+      const p = s.prompt;
+      const rows = p.rows.map(({ e, m }) => m
+        ? `<tr><td>${e.seq} ${e.kind}</td><td class="to">→</td><td><span class="role ${m.role}">${m.role}</span>${esc(clip(m.content, 60))}</td></tr>`
+        : `<tr class="skip"><td>${e.seq} ${e.kind}</td><td class="to">✕</td><td>not sent: kept for the person to read</td></tr>`).join("");
+      const ok = p.messages.length - 1 === s.recorded;
+      return { tapeTo: s.a, fresh: [],
+        html: `<p class="lead">The engine turns entries into chat messages. The system message is the instructions with the response format placed <em>last</em>. Your words become <code>user</code>, a steer becomes <code>user</code> with "(while you work)" in front, and the model's own words become <code>assistant</code>. When the model spoke last, one more <code>user</code> line asks it to go on.</p>
+        <div class="stage">
+          <div class="col" style="flex:1 1 320px"><div class="obj step"><div class="hd"><span class="ty">message 0 · system</span><span class="life">step</span></div>
+            <pre class="box"><span class="hl">${esc(TEMPLATE.instructions)}</span>\n\n<span class="hl2">${esc(RESPONSE_FORMAT)}</span></pre></div></div>
+          <div class="col" style="flex:1 1 420px"><div class="obj step"><div class="hd"><span class="ty">entries → messages</span><span class="life">step</span></div>
+            <table class="map">${rows}${p.added ? `<tr class="add"><td><em>added</em></td><td class="to">+</td><td><span class="role user">user</span>${esc(p.added.content)}</td></tr>` : ""}</table></div></div>
+        </div>
+        <span class="check ${ok ? "ok" : "bad"}">${ok ? "✓" : "≠"} ${p.messages.length} messages = 1 system + ${p.messages.length - 1}; the file recorded “with ${s.recorded} messages”</span>
+        ${code(["engine.rs:69", "engine.rs:70", "engine.rs:82"])}` };
+    } },
+
+  { short: "asking", title: "Write that it is asking",
+    body: s => ({ tapeTo: s.a + 1, fresh: [s.a],
+      html: `<p class="lead">Before the call, the runner writes an <code>asking</code> entry. Every write follows one rule: append to the file and sync it to disk, <em>then</em> broadcast to open pages. Never the other way round.</p>
+      <div class="stage">
+        ${obj("record(Asking)", "file", [["appends", `## asking\n${esc(ENTRIES[s.a].text)}`]])}
+        <span class="arrow">→</span>
+        ${obj("broadcast", "task", [["to", "every open page (server-sent events)"]])}
+      </div>
+      ${code(["runner.rs:126", "runner.rs:88", "history.rs:121 sync_data"])}` }) },
+
+  { short: "call", title: "Call the model",
+    body: s => {
+      const body = { model: MODEL, max_tokens: 4096, messages: s.prompt.messages.map(m => ({ role: m.role, content: m.content })) };
+      const during = s.duringCall;
+      return { tapeTo: s.m, fresh: during.map(e => e.seq - 1),
+        html: `<p class="lead"><code>engine.ask(prompt)</code> takes the engine itself, so the engine is moved into the call and can't be used again. The HTTP call runs on a blocking thread so the server stays free. Meanwhile the runner keeps listening to its inbox (<code>tokio::select!</code>).</p>
+        <div class="stage">
+          <div class="col" style="flex:1 1 420px"><div class="obj wire"><div class="hd"><span class="ty">POST ${ADDRESS}/chat/completions</span><span class="life">over the network</span></div>
+            <pre class="box">${esc(JSON.stringify(body, null, 2))}</pre></div></div>
+          <div class="col" style="flex:0 1 300px">
+            ${obj("Engine", "step", [["state", "moved into ask(): gone after this call"]], "ghost")}
+            ${obj("while it answers", "task", [["inbox", during.length
+              ? `<span class="hl">Say("${esc(during[0].text)}")</span>\n→ written as steer\n→ steered = true`
+              : "<span class='muted'>nothing came in</span>"]])}
+          </div>
+        </div>
+        ${during.length ? `<p class="note">Your steer is written to the file at once (green, right), but the model is already answering the old prompt, so it doesn't hear it in this step. The next step's prompt includes it.</p>` : ""}
+        ${code(["runner.rs:129", "runner.rs:133", "engine.rs:91", "inference.rs:39"])}` };
+    } },
+
+  { short: "reply", title: "The reply comes back",
+    body: s => ({ tapeTo: s.m, fresh: [],
+      html: `<p class="lead">The server answers with a chat-completion object. Only one field is read, the message's <code>content</code>. That string is the model's words, and nothing else from the reply is kept.</p>
+      <div class="stage">
+        <div class="obj wire"><div class="hd"><span class="ty">HTTP reply</span><span class="life">over the network</span></div>
+          <pre class="box">{
+  "choices": [{
+    "message": {
+      "role": "assistant",
+      "content": <span class="hl">${esc(JSON.stringify(s.model.text))}</span>
+    }
+  }],
+  …
+}</pre></div>
+        <span class="arrow">→</span>
+        ${obj("words: String", "step", [["", `<span class="hl">${esc(s.model.text)}</span>`]], "isnew")}
+      </div>
+      <p class="note">The reply's outer shape is the standard OpenAI-style one; only <code>content</code> comes from this run. Fields shown as … aren't read.</p>
+      ${code(["inference.rs:47"])}` }) },
+
+  { short: "parse", title: "Parse it into an Answer",
+    body: s => {
+      const w = s.model.text, a = s.answer;
+      const marked = esc(w.slice(0, a.start)) + `<span class="hl">${esc(w.slice(a.start, a.end + 1))}</span>` + esc(w.slice(a.end + 1));
+      return { tapeTo: s.m, fresh: [],
+        html: `<p class="lead">The response contract finds the JSON between the first <code>{</code> and the last <code>}</code>, reads <code>say</code> and <code>done</code>, and turns <code>"${esc(a.doneWord)}"</code> into a boolean. If the model breaks the format, the step fails and the reason is written to the history.</p>
+        <div class="stage">
+          ${obj("words", "step", [["", marked]])}
+          <span class="arrow">→</span>
+          ${obj("Answer", "step", [["say", `"${esc(a.say)}"`], ["done", `${a.done}  <span class="muted">(from "${esc(a.doneWord)}")</span>`]], "isnew")}
+        </div>
+        ${code(["engine.rs:94", "engine.rs:41"])}` };
+    } },
+
+  { short: "record", title: "Write the words, then tell the pages",
+    body: s => ({ tapeTo: s.m + 1, fresh: [s.m],
+      html: `<p class="lead">The model's words go into the file exactly as it gave them, not the parsed <code>Answer</code>, so the next prompt replays what the model really said. Then the broadcast reaches every open page over server-sent events.</p>
+      <div class="stage">
+        ${obj("record(Model)", "file", [["appends", `## model\n${esc(s.model.text)}`]])}
+        <span class="arrow">→</span>
+        <div class="col">${obj("broadcast → SSE", "task", [["event", `id: ${s.model.seq}`]])}
+          <div class="page">counter<br><span class="b">${esc(s.answer.say)}</span></div></div>
+      </div>
+      <p class="note">A page that reconnects sends <code>Last-Event-ID</code>. The server reads the file and replays every entry after that id, so nothing is lost.</p>
+      ${code(["runner.rs:147", "pages.rs:162"])}` }) },
+
+  { short: "act", title: "Act on the answer",
+    body: s => {
+      const end = s.ends;
+      return { tapeTo: end ? s.m + 2 : s.m + 1, fresh: end ? [s.m + 1] : [],
+        html: `<p class="lead">One rule decides what happens next. The task ends only if the model says it is done <em>and</em> no words came in while it answered, because the model hasn't heard those words yet.</p>
+        <div class="stage" style="align-items:center">
+          <div class="diamond">answer.done &amp;&amp; !steered<br><span class="muted">${s.answer.done} &amp;&amp; !${s.steered}</span> = <b>${end}</b></div>
+          <span class="arrow">→</span>
+          <div class="col">
+            <div class="branch ${end ? "taken" : ""}">true: write <code>## done</code> “${esc(s.answer.say)}”. The task is over and the actor waits for your next words.</div>
+            <div class="branch ${end ? "" : "taken"}">false: <code>Ok(true)</code>, so the loop runs step ${s.k + 1}, which builds a <em>new</em> engine from the file${s.steered ? " and will hear your steer" : ""}.</div>
+          </div>
+        </div>
+        <div class="stage" style="margin-top:18px">
+          ${obj("dropped now", "step", [["", "Engine · PromptTemplate · Vec&lt;Entry&gt; · prompt · words · Answer"]], "ghost")}
+          ${obj("still here", "process", [["", "Kernel · ChatInference (shared)"]])}
+          ${obj("still here", "task", [["", "Actor · inbox · broadcast"]])}
+          ${obj("the truth", "file", [["", `history/counter.md · ${end ? s.m + 2 : s.m + 1} entries`]])}
+        </div>
+        ${code(["runner.rs:150", "runner.rs:154", "runner.rs:94 work loop (at most 50 steps)"])}` };
+    } },
+];
+
+// ---- State and wiring ---------------------------------------------------------------------
+let step = 6, stage = 0;
+const seen = new Set();
+const $ = id => document.getElementById(id);
+
+function render() {
+  const s = stepFacts(step);
+  const st = STAGES[stage].body(s);
+  seen.add(stage);
+  $("steps").innerHTML = CHOICES.map(c => `<button aria-pressed="${c.k === step}" data-k="${c.k}">${c.label}</button>`).join("");
+  $("rail").innerHTML = STAGES.map((x, i) => `<button class="${seen.has(i) ? "seen" : ""}" aria-current="${i === stage}" data-i="${i}">${i + 1} ${x.short}</button>`).join("");
+  $("frame").innerHTML = `<h2>${stage + 1}. ${STAGES[stage].title}</h2>${st.html}`;
+  $("tape").innerHTML = ENTRIES.map((e, i) =>
+    `<div class="ent ${i >= st.tapeTo ? "future" : ""} ${st.fresh.includes(i) ? "fresh" : ""} ${i === s.a ? "this" : ""}">
+       <span class="s">${e.seq}</span><span class="kd">${e.kind}</span><span class="tx">${esc(clip(e.text, 48))}</span></div>`).join("");
+  const fresh = $("tape").querySelector(".fresh, .this");
+  if (fresh) fresh.scrollIntoView({ block: "nearest" });
+  $("prev").disabled = stage === 0;
+  $("next").disabled = stage === STAGES.length - 1;
+}
+
+$("steps").addEventListener("click", e => { const k = e.target.dataset.k; if (k) { step = Number(k); render(); } });
+$("rail").addEventListener("click", e => { const i = e.target.dataset.i; if (i) { stage = Number(i); render(); } });
+$("prev").onclick = () => { if (stage > 0) { stage--; render(); } };
+$("next").onclick = () => { if (stage < STAGES.length - 1) { stage++; render(); } };
+addEventListener("keydown", e => {
+  if (e.key === "ArrowRight") $("next").click();
+  if (e.key === "ArrowLeft") $("prev").click();
+});
+render();
+</script>
+</body>
+</html>

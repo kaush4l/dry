@@ -1,0 +1,89 @@
+{
+  "version": "0.2.0",
+  "inputs": [
+    {
+      "id": "model",
+      "type": "pickString",
+      "description": "Which model answers",
+      "options": [
+        "local",
+        "mock"
+      ],
+      "default": "local"
+    }
+  ],
+  "configurations": [
+    {
+      "name": "Java lane (8081)",
+      "type": "java",
+      "request": "launch",
+      "mainClass": "dry.lane.Application",
+      "projectName": "lane-java",
+      "cwd": "${workspaceFolder}/java",
+      "env": {
+        "DRY_MODEL_FILE": "${workspaceFolder}/shared/models/${input:model}.md"
+      }
+    },
+    {
+      "name": "Python lane (8082)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "dry_lane",
+      "python": "${workspaceFolder}/python/.venv/bin/python",
+      "cwd": "${workspaceFolder}/python",
+      "justMyCode": true,
+      "env": {
+        "DRY_MODEL_FILE": "${workspaceFolder}/shared/models/${input:model}.md"
+      }
+    },
+    {
+      "name": "Bun lane (8083)",
+      "type": "bun",
+      "request": "launch",
+      "program": "${workspaceFolder}/bun/src/main.ts",
+      "cwd": "${workspaceFolder}/bun",
+      "env": {
+        "DRY_MODEL_FILE": "${workspaceFolder}/shared/models/${input:model}.md"
+      }
+    },
+    {
+      "name": "Next.js, server side (3000)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
+      "skipFiles": [
+        "<node_internals>/**"
+      ]
+    },
+    {
+      "name": "The page, in Chrome",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://localhost:3000",
+      "webRoot": "${workspaceFolder}/web"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Java lane and the page",
+      "configurations": [
+        "Java lane (8081)",
+        "Next.js, server side (3000)"
+      ],
+      "stopAll": true
+    },
+    {
+      "name": "Python lane and the page",
+      "configurations": [
+        "Python lane (8082)",
+        "Next.js, server side (3000)"
+      ],
+      "stopAll": true
+    }
+  ]
+}

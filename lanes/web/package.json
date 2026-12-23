@@ -1,0 +1,26 @@
+{
+  "name": "@dry/web",
+  "private": true,
+  "dependencies": {
+    "@dry/ui": "workspace:*",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.303.0",
+    "@opentelemetry/resources": "^3.2.0",
+    "@opentelemetry/sdk-trace-base": "^2.12.2",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "typescript": "^7.1.2"
+  },
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p ${PORT:-3000}",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p ${PORT:-3000}",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  }
+}

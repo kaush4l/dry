@@ -1,0 +1,24 @@
+# The client: reaches a dry server on another machine, checks it is the
+# machine that was paired with, and keeps a mirror of its instances.
+# It runs nothing itself; it shows and steers.
+[package]
+name = "dry-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dry-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Sends requests and reads the stream of changes: blocking, one thread each.
+ureq.workspace = true
+# TLS, with our own check of who the server is (its key's pin).
+rustls.workspace = true
+rustls-webpki.workspace = true
+# SHA-256 of the server's public key, to compare with the pin.
+ring.workspace = true
+
+[dev-dependencies]
+# A real server in the test process, for the tests that connect.
+dry-server.workspace = true

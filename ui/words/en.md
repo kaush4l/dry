@@ -1,0 +1,228 @@
+English
+
+## chat
+- title: Chat
+- here: on this computer
+- in-browser: in this browser
+- model-and-server: Model and server
+- clear: Clear
+- say: Say something. Enter sends.
+- send: Send
+- thinking: thinking…
+- reading: Reading {name}…
+- prompt-length: Prompt length: {length}
+- prompts-sent: Prompts sent for the last request: {count}
+- engine-stopped: It stopped: {problem}
+- you-stopped: You stopped it.
+- allow: Allow
+- refuse: Refuse
+- asks: The model wants to use {tool}. Nothing is done before you say so.
+- pin: Keep in view
+- unpin: Put back
+- pinned: {name} is kept in view above.
+- tab-prompt: Prompt
+- tab-template: Template
+- tab-system: System prompt
+- tab-inference: Inference
+- tab-tools: Tools
+- about-prompt: What the model is sent if you press Send now ({length}). It follows what you type.
+- about-template: The prompt's shape: every section, and what goes in it.
+- about-system: agents/{name}/agent.md, after its metadata. Sent as # Instructions.
+- about-response: Response: responses/{name}.md, written as {format}. Sent as # Response Format.
+- about-inference: Who answers, from the settings. The prompt's length is counted by the model's own tokenizer.
+- about-tools: Sent as # Tools. Every agent has reply.
+- about-skills: Skills, sent as # Skills; the model opens and closes them.
+- no-skills: No skills for this agent.
+- skill-open: (open)
+- measured: prompt length
+- reasoning: Reasoning
+- most-tokens: Most tokens in an answer
+- not-a-number: Most tokens in an answer: a whole number
+- context: Context length: the prompt's length is measured against it. 64K when none is set.
+- back: Back to the chat
+- stop: Stop
+- stopping: Stopping…
+- others-turn: {name} is still working. It takes one request at a time.
+- tab-work: Work
+- tab-design: Design
+- phases: Phases
+- phase-at: {name}: {done} of {all} done
+- all-done: Every phase is done
+- folder: Its folder: {path}
+- folder-empty: Nothing in it yet.
+- in-the-prompt: open
+- about-open: A file marked open is in every prompt.
+- getting-ready: Getting its Linux machine ready…
+- tab-chat: Chat
+- tab-preview: Preview
+- tab-files: Files
+- tab-terminal: Terminal
+- tab-runs: Running
+- open-files: Open files
+- no-instance: It has no instance yet. Say something, and one is started.
+- instance-stopped: The instance does not run.
+- instance-start: Start it
+- in-another-tab: Another tab of this browser runs the instance, and only one tab can.
+- use-it-here: Use it here
+- nothing-listens: Nothing answers yet. Ask the agent to run its app, or start a server in the terminal: its page shows here.
+- no-answer-on: Nothing answers on port {port} any more.
+- port: Port {port}
+- reload: Load again
+- phone: Phone width
+- desktop: Full width
+- errors: {count} errors. The last: {error}
+- leave: The app has a link to another site. It opens in a new tab, outside the preview:
+- leave-open: Open this address
+- leave-not: Do not open
+- preview-ready: Something answers on port {port}.
+- preview-open: Open the preview
+- download: Download project
+- upload: Upload files
+- uploaded: Files put there: {count}
+- save: Save
+- not-saved: {path} has changes that are not saved.
+- close-anyway: Close without saving
+- keep-editing: Keep editing
+- changed-meanwhile: {path} was changed since you opened it.
+- save-over: Save mine over it
+- take-new: Take the new one
+- no-runs: Nothing goes on. What the agent starts and leaves running, such as a server, is listed here.
+- run-running: running
+- run-suspended: suspended
+- run-ended: ended
+- suspend: Suspend
+- resume: Resume
+- new-terminal: New terminal
+
+## canvas
+- step: Step {at} of {all}: {what}
+- steps: {all} steps. Go through them with the arrows.
+- back: The step before
+- on: The next step
+- smaller: Smaller
+- larger: Larger
+- fit: Fit
+- nowhere: {button} leads nowhere yet.
+- note: What should be different here?
+- tell: Tell the agent
+
+## connect
+- title: Connect a model
+- what-dry-is: dry is a chat with an agent that writes files, runs small programs in a Linux machine of its own, and changes this app's pages when you ask.
+- about: It needs a model to think with, and brings none: connect one you have, on a server you have a key for or on your own computer.
+- kind: Kind of API
+- chat-api: Chat completions
+- messages-api: Messages
+- about-kind: The server is asked at its address, then {path}. Nearly every server speaks chat completions; a few speak messages.
+- address: Address
+- address-hint: https://… or http://127.0.0.1:…, most end in /v1
+- key: Key, if the server asks for one
+- key-hint: Leave empty for a server that needs none
+- key-is-set: Set. Type another to replace it
+- not-a-key: That is not a key: a key has no spaces or accented letters inside it.
+- key-in-page: The key is held in this page's memory and sent to that server only. It is gone when you reload or close the page. It cannot be kept here: every page at {site} shares this browser's storage, and any of them could read it.
+- key-in-app: The key is held in memory and sent to that server only. It is gone when the app is closed, unless you keep it.
+- keep-key: Keep it in this computer's password store
+- key-not-kept: The password store did not take the key. It is held until the app is closed.
+- key-again: The key was not kept. Type it again to go on with {model}.
+- find: Find its models
+- disconnect: Disconnect
+- asking: Asking the server for its models…
+- found: Models there: {count}. Pick one to connect it.
+- pick: Pick a model
+- filter: Find by name
+- connected: Connected to {model} at {server}.
+- privacy: What you send, and what the agent reads to answer, goes to that server. Everything else stays with you.
+- before-here: Your browser may ask whether this page may reach devices on your network: allow it. The server must also accept pages from {site}: that is its CORS setting.
+- never-from-here: This browser lets no web page reach a model on your computer. Use a hosted server with a key, another browser such as Chrome or Firefox, or dry's Mac app.
+- not-an-address: That is not an address: it begins with https:// or http://, and what follows a colon is a number.
+- key-needs-https: Nothing was sent. {server} is plain http to another computer, where anyone on the way could read the key. Use its https:// address, or leave the key empty.
+- nothing-here: Nothing answers at {server}. Start the model's server on this computer, and check the number after the colon.
+- nothing-there: Nothing answers at {server}. Check the address and your connection.
+- not-allowed: Your browser has not allowed this page to reach {server}. Open the site settings beside the page's address, allow local network access, then try again.
+- plain-from-https: Your browser did not let this page reach {server}: it is plain http on another computer, and this page is https. Use an https:// address, or dry's Mac app.
+- closed-to-pages: {server} is running, but does not accept this page. In the server's settings turn on CORS for {site}, restart it, then try again.
+- redirected: {server} sends its visitors on to another address. That is not followed, so your key goes nowhere else. Type the address it leads to.
+- key-wanted: {server} asks for a key. Type it above, then try again.
+- key-refused: {server} did not accept the key. Check that it is whole, still valid, and for this server.
+- not-found: {server} answers, but has no list of models there. Most addresses end in /v1.
+- refused: {server} answered with an error ({status}).
+- not-an-answer: Something answers at {server}, but not as a model's server does. Check the address, and the kind of API.
+- no-models: {server} answers, and has no model. Load one there, then try again.
+- said: It says: {words}
+- first: Connect a model first: nothing was sent.
+- examples: Something to begin with. A press puts it in the box below.
+- example-program: Write a small Python program that prints the first 20 prime numbers, run it, and show me what it printed.
+- example-answer: Compare three ways to make coffee in a table: how long each takes, what it needs, and how it tastes.
+- example-page: Make a page in this app where I can keep a list of books to read.
+- without: With no model there is still a Linux shell to try: open the Server page and press New instance.
+- answers: How it answers
+- about-answers: What is not set is not sent: many servers refuse what they do not know.
+- not-set: not set
+- temperature: Temperature, 0 to 2. Empty when not set
+
+## agents
+- title: Agents
+- new: New agent
+- about-new: An agent of its own: what it is told, what it may use, its chat and its memory.
+- new-name: Its name: letters, digits, - and _
+- new-about: What it is for, in one line
+- make: Make it
+- cancel: Cancel
+- attention: Needs attention
+- no-server: No model server was reached
+- about-no-server: Nothing answers at {server}, so no agent can think. Start it, or name another in the chat page's Model and server.
+- try-again: Try again
+- unreadable: Its file cannot be read
+- unknown-tools: It names tools the app does not have
+- about-unknown-tools: It cannot start with them: {names}. Turn them off under Tools.
+- who: Who it is
+- name: Name
+- about-name: Its folder is named after it: agents/{name}/. A duplicate can have another name.
+- description: Description
+- about-description: What it is for, in one line.
+- instructions: Instructions
+- about-instructions: Every new chat starts from it.
+- how-it-thinks: How it thinks
+- model: Model
+- about-model: The one it asks.
+- reasoning: Reasoning
+- about-reasoning: How hard it thinks before it answers.
+- the-apps: The app's: {value}
+- memory: Memory
+- about-memory: It keeps what is worth knowing from one chat to the next.
+- note-work: What it noted
+- about-note-work: Facts, places, and what worked.
+- note-person: What it knows of you
+- about-note-person: What you like, and how you work.
+- note-empty: Nothing yet
+- clear: Clear
+- what-it-can-use: What it can use
+- skills: Skills
+- about-skills: Know-how it opens when it needs it.
+- always: Always at hand
+- about-always: Skills that are in every prompt, whole.
+- artifacts: Artifacts
+- about-artifacts: Tools, skills and words that belong together, given at once.
+- from-artifact: It has this from the artifact {name}. {about}
+- tools: Tools
+- about-tools: What it can do besides answer. Its reply is always there.
+- some-on: {on} of {all} on
+- no-such-tool: The app has no tool of this name.
+- how-it-works: How it works
+- phases: Phases
+- about-phases: The parts of a longer piece of work, in order, each with a checklist. With none, it simply answers.
+- wait-for-me: Wait for my yes
+- retries: Second tries
+- about-retries: How often it may answer again when an answer cannot be read.
+- folder: Folder
+- about-folder: Where its files and commands are, from the home folder of its Linux machine.
+- saved: Kept
+- chat: Chat with it
+- duplicate: Duplicate
+- about-duplicate: The same agent under another name, with an empty chat and an empty memory.
+- delete: Delete
+- about-delete: Delete {name}? It goes, with its chat and its memory, and so does every agent on its team. Its files stay in the Linux machine. This cannot be undone.
+- about-delete-shipped: Delete {name}? It goes, with its chat, its memory and your changes, and so does every agent on its team. Its files stay in the Linux machine. This cannot be undone. It ships with the app, so it is there again as it was shipped.
+- keep: Keep it
+- is-working: It is working now. Stop it on the chat page first.

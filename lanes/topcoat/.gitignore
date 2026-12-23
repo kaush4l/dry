@@ -1,0 +1,5 @@
+target/
+history/
+*.db
+web/target/
+state/

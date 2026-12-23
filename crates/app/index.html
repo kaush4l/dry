@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<!-- The browser's page: Trunk builds the app into dist/ from it. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dry</title>
+  <!-- The default theme's light body colour, shown while the .wasm loads. -->
+  <link rel="license" href="licences.txt">
+  <style>html, body { margin: 0; height: 100%; background: #F1F4F7; overflow: hidden; }</style>
+  <!-- What the page says when the app has stopped (the script below): plain
+       HTML over the app's canvas, since the app can draw nothing by then. -->
+  <style>
+    #stopped { position: fixed; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center; background: rgba(241, 244, 247, 0.92); font: 16px/1.5 system-ui, sans-serif; color: #1c2430; }
+    #stopped div { max-width: 34em; margin: 1em; padding: 1.25em 1.5em; background: #fff; border: 1px solid #c9d1db; border-radius: 10px; }
+    #stopped h1 { font-size: 1.15em; margin: 0 0 0.5em; }
+    #stopped p { margin: 0 0 0.9em; }
+    #stopped code { word-break: break-word; color: #5b6674; }
+    #stopped a { display: inline-block; margin-right: 1em; padding: 0.45em 0.9em; border-radius: 6px; background: #2f6fed; color: #fff; text-decoration: none; }
+    #stopped a.quiet { background: none; color: #2f6fed; padding-left: 0; }
+  </style>
+  <!-- What the page says until the app draws: the app is one large file, and
+       a browser it cannot run in is told first (the first script below). -->
+  <style>
+    #loading { position: fixed; inset: 0; z-index: 9; display: flex; align-items: center; justify-content: center; background: #F1F4F7; font: 16px/1.5 system-ui, sans-serif; color: #1c2430; }
+    #loading div { max-width: 32em; margin: 1.5em; }
+    #loading h1 { font-size: 1.3em; margin: 0 0 0.4em; }
+    #loading p { margin: 0 0 0.8em; }
+    #loading .soft { color: #5b6674; }
+    @media (prefers-color-scheme: dark) { html, body, #loading { background: #14181d; } #loading { color: #e3e8ee; } #loading .soft { color: #9aa6b4; } }
+  </style>
+  <!-- Trunk compiles the crate's `dry` binary to .wasm and adds its loader.
+       A release build then has wasm-opt make the .wasm smaller ("s": for
+       size, as the release profile in Cargo.toml; Trunk did the same
+       unasked, and "z" sent 0.1% less). -->
+  <link data-trunk rel="rust" data-bin="dry" data-wasm-opt="s">
+  <!-- The kernel an instance's commands and a session's shell run in
+       (Linux, compiled to wasm), with its tools: copied beside the app as
+       dist/unkernel/. Only the files a browser needs, which
+       scripts/kernel-web.sh gathers into unkernel-web/ before each build
+       (Trunk.toml). -->
+  <link data-trunk rel="copy-dir" href="../../unkernel-web" data-target-path="unkernel">
+</head>
+<body>
+  <div id="loading" role="status"><div>
+    <h1>dry</h1>
+    <p>A chat with an agent that writes files, runs small programs in a Linux machine of its own, and changes this app's pages when you ask. All of it runs in this browser; you connect the model it thinks with.</p>
+    <p id="loading-how">Loading the app: about 8 MB the first time.</p>
+    <p class="soft" id="loading-lacks"></p>
+    <noscript>It needs JavaScript, which is off in this browser.</noscript>
+  </div></div>
+  <!-- Shown when the app has stopped: see the script below. -->
+  <div id="stopped" role="alert"><div>
+    <h1>dry stopped on this page</h1>
+    <p>Something in the app failed, and it can draw nothing more until the page is loaded again. What you kept is kept.</p>
+    <p><code id="stopped-why"></code></p>
+    <a href="?page=home">Open Home</a><a class="quiet" href="">Try this page again</a>
+  </div></div>
+  <!-- A failure must never trap the person. The app remembers the page that
+       was open and opens it again at the next start: so a page that fails
+       would fail again at every reload, with nothing on screen (this
+       happened: a page that could not find its font left the published
+       build blank for good). Two things prevent it, both here, outside the
+       app, where they still work when the app does not:
+
+         the app fails  ──► the message above, with a way to Home
+                        └─► a mark is kept in this browser
+         the next start ──► the mark is there, and the address asks for no
+                            page: the mark is taken away and Home is opened
+
+       The app opens on the Dashboard at every start, so a page that was
+       left open is no longer what is opened again; what would fail again
+       is the Dashboard itself, and Home is the way round it.
+
+       Not a module, so it runs before the app is fetched. -->
+  <script>
+    const MARK = "dry.crashed";
+    const asked = new URLSearchParams(location.search).get("page");
+    // (Storage can be refused, in a private window: then only the message helps.)
+    const kept = { get: () => { try { return localStorage.getItem(MARK); } catch { return null; } },
+                   set: () => { try { localStorage.setItem(MARK, "1"); } catch {} },
+                   take: () => { try { localStorage.removeItem(MARK); } catch {} } };
+    const failedBefore = kept.get() !== null;
+    kept.take();
+    // The page the app starts on: the one the address asks for; else Home
+    // after a failure; else the app's own choice, the Dashboard.
+    window.dryStartPage = asked ?? (failedBefore ? "home" : undefined);
+    // What this browser lacks, told before the app has loaded. Without the
+    // first two nothing can be drawn; without the last only the machine is
+    // missing (unkernel/tools.js checks that again, in full, before it
+    // starts one).
+    const loading = (id, words) => { const line = document.getElementById(id); if (line) line.textContent = words; };
+    const draws = () => { try { return "gpu" in navigator || document.createElement("canvas").getContext("webgl2") !== null; } catch { return false; } };
+    const runs = typeof WebAssembly === "object";
+    if (!runs) loading("loading-how", "This browser cannot run the app: it has no WebAssembly. Use a recent Chrome, Edge, Firefox or Safari.");
+    else if (!draws()) loading("loading-how", "This browser cannot show the app: it has neither WebGPU nor WebGL 2, or they are turned off. Turn on graphics acceleration in its settings, or use another browser.");
+    else if (!("Suspending" in WebAssembly)) loading("loading-lacks", "This browser cannot run the Linux machine (it lacks JavaScript Promise Integration), so the agent cannot run programs here. The chat, its files and the pages work.");
+    // A file that did not come, or a browser too old for the app: said
+    // here, while there is no app yet to say it.
+    let started = false;
+    const notLoaded = (event) => {
+      if (started || !runs) return;
+      const why = event.reason ?? event.error;
+      loading("loading-how", "The app did not load" + (why ? ` (${why.message ?? why})` : "") + ". Check your connection and reload the page. If it stays so, this browser is too old for it: use a recent one.");
+    };
+    addEventListener("error", notLoaded, true); // `true`: a script that was not fetched is told to no one else
+    addEventListener("unhandledrejection", notLoaded);
+    let said = false;
+    const stopped = (why) => {
+      if (said) return;
+      said = true;
+      kept.set();
+      document.getElementById("stopped-why").textContent = why;
+      document.getElementById("stopped").style.display = "flex";
+    };
+    // A failure in the app's Rust code ends as this error: the .wasm ran
+    // into `unreachable`. (The kernel's own failures arrive as rejected
+    // promises, which the app answers itself: they are not caught here.)
+    addEventListener("error", (event) => {
+      const what = event.error;
+      const ours = typeof WebAssembly !== "undefined" && what instanceof WebAssembly.RuntimeError && String(what.message).includes("unreachable");
+      if (ours) stopped(String(event.message || what.message));
+    });
+  </script>
+  <!-- Trunk's loader says when the .wasm has loaded; then the app starts
+       and the page keeps what `dry.call` goes through. -->
+  <script type="module">
+    // The kernel's tools and terminals, as the app calls them
+    // (web/kernel.rs, web/sessions.rs, web/kernels.rs; unkernel/tools.js
+    // says what each does). Nothing of the kernel is fetched until an
+    // instance runs a command or a session is opened: then its code, about
+    // 10 MB, once; each kernel boots at its own first use.
+    let fetched; // the kernel's code, once something needed it
+    const code = () => {
+      if (!fetched) {
+        fetched = import("./unkernel/tools.js");
+        fetched.catch(() => (fetched = undefined)); // not fetched: the next call tries again
+      }
+      return fetched;
+    };
+    // What needs a kernel fetches the code. What only asks after kernels
+    // there may be does not: with nothing fetched there is none, and the
+    // answer is `none`.
+    const needs = (name) => async (...given) => (await code())[name](...given);
+    const asks = (name, none) => async (...given) => (fetched ? (await fetched)[name](...given) : none);
+    window.dryKernel = {
+      run: needs("run"),
+      act: needs("act"),
+      open: needs("open"),
+      type: asks("type"),
+      resize: asks("resize"),
+      close: asks("close"),
+      show: needs("show"),
+      lay: asks("lay"),
+      shown: asks("shown", "null"),
+      leave: asks("leave"),
+      download: needs("download"),
+      upload: needs("upload"),
+      stop: asks("stop"),
+      stats: asks("stats", "null"),
+      kernels: asks("kernels", "[]"),
+      // A session's machine keeps its changes on a disk of its own, in this
+      // browser's storage for this site (web/sessions.rs gives its name).
+      // A page has no way to carry a network, so nothing here calls the
+      // tools' `carried`: its machine reaches the package indexes only.
+      equip: needs("equip"),
+      forget: needs("forget"),
+    };
+    addEventListener("TrunkApplicationStarted", async () => {
+      window.dry = await window.wasmBindings.start(window.dryStartPage);
+      started = true;
+      document.getElementById("loading").remove();
+    });
+  </script>
+</body>
+</html>

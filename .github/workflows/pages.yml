@@ -1,0 +1,89 @@
+# Build dry for the browser and publish it on GitHub Pages:
+# https://<owner>.github.io/<repo>/
+#
+# The page is the app itself (crates/app/index.html, built by Trunk). It
+# names its own files relative to itself (--public-url ./), so the same
+# build runs under the repo's name here and at the root of a Mac that
+# fetched it to serve a phone (`dry web fetch`).
+#
+# Beside index.html the site carries web.json: the build's version, the
+# protocol it speaks, and every file's size and SHA-256
+# (scripts/web-list.sh). A Mac reads it first and keeps only what matches.
+#
+# Once: in the repo's Settings → Pages, set Source to "GitHub Actions".
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a newer push does not cancel one in progress.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  TRUNK_VERSION: v0.21.14
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - name: Rust for wasm
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+          rustc --version
+
+      - name: Cache cargo
+        uses: actions/cache@v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: wasm-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Trunk
+        run: |
+          curl -sSL "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin trunk
+          trunk --version
+
+      # The app's build script builds the sealed engine it carries; the
+      # kernel's files (unkernel/) are in git and copied beside the app.
+      - name: Build
+        run: trunk build --release --public-url ./
+
+      # The licences of what is inside ask for their texts to go with it.
+      - name: Licences
+        run: python3 scripts/licences.py dist
+
+      # Fails the build, and so publishes nothing, when the page could not
+      # be fetched by a Mac: over 40 MiB, a path the app refuses, or a page
+      # that names its files under a folder.
+      - name: List the build
+        run: bash scripts/web-list.sh dist
+
+      - uses: actions/configure-pages@v5.0.0
+
+      - uses: actions/upload-pages-artifact@v3.0.1
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4.0.5

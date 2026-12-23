@@ -1,0 +1,464 @@
+//! chat: what every chat page does, drawn by none. The settings (`settings.md`), the agents
+//! (`agents.rs`), everything a page shows about a chat, and one request
+//! sent. Every request reads what is kept, makes a new ReactEngine, and lets it go.
+//!
+//! What ships (`shipped/`: the agents, the React response, skills, artifacts and phases) is under what the chat
+//! writes (settings, agents, what they remember and what was said), which is read first: Markdown
+//! files or a SQLite database, on a computer or in a browser (`kept.rs`).
+
+pub mod agents;
+pub mod canvas;
+pub mod desk;
+pub mod folder;
+mod kept;
+pub mod live;
+mod memory;
+mod preview;
+mod state;
+mod team;
+mod theme;
+pub use agents::{Note, agents};
+pub use desk::{Answer, Desk, Request, Target, Wish, Work};
+pub use folder::{Run, close_for, open_for, settle, start};
+pub use state::RequestState;
+pub use team::{Member, team};
+pub use theme::Themes;
+#[cfg(target_family = "wasm")]
+pub use kept::prepare;
+pub use kept::{Place, keep_in, kept, over_shipped, place};
+
+use std::sync::{Arc, Mutex};
+
+use engine::inference::key::Key;
+use engine::inference::local::{Api, CONTEXT, context_tokens, listed};
+use engine::inference::trouble::Trouble;
+use engine::inference::Makes;
+pub use engine::inference::local::Listed;
+use engine::record::written;
+use engine::{Error, Inference, Kind, Local, Message, ReactEngine, Record, Role, Store, Toolbox, read};
+pub use engine::{Plan, Standing, Step, Stop, Word};
+use engine::element::Element;
+use serde::{Deserialize, Serialize};
+
+use crate::team::Shared;
+
+/// `settings.md`: which model the app asks. None until the person connects one.
+///
+/// The key is held beside the settings while the app runs, and is never written with them: the file
+/// says only that the server asks for one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    #[serde(default = "settings_name")]
+    pub name: String,
+    /// The kind of API: `chat` or `messages` (`Api`).
+    #[serde(default = "chat_api")]
+    pub api: String,
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    pub model: String,
+    /// What the server's list said of this model when it was picked (`Makes`).
+    #[serde(default, deserialize_with = "written::switch")]
+    pub sees_pictures: bool,
+    #[serde(default, deserialize_with = "written::switch")]
+    pub makes_pictures: bool,
+    /// The server is asked with a key: without it, nothing is asked.
+    #[serde(default, deserialize_with = "written::switch")]
+    pub needs_key: bool,
+    // (`skip`: serde neither writes nor reads it.)
+    #[serde(skip)]
+    pub key: Key,
+    /// Empty: not set, so not sent.
+    #[serde(default = "low", deserialize_with = "if_set")]
+    pub reasoning: String,
+    /// Empty: not set, so not sent.
+    #[serde(default = "as_before", deserialize_with = "if_set")]
+    pub temperature: String,
+    #[serde(default = "most", deserialize_with = "written::number")]
+    pub max_tokens: u32,
+    /// The context length: 32K, 64K, 128K, 256K or 1M. 64K when nothing is said.
+    #[serde(default = "context")]
+    pub context: String,
+}
+
+/// How a setting that is not set is written: a line with nothing on it is not kept.
+const NOT_SET: &str = "none";
+
+fn if_set<'de, D: serde::Deserializer<'de>>(given: D) -> Result<String, D::Error> {
+    let words = String::deserialize(given)?;
+    Ok(if words == NOT_SET { String::new() } else { words })
+}
+
+fn settings_name() -> String {
+    "settings".into()
+}
+fn chat_api() -> String {
+    Api::Chat.name().into()
+}
+fn most() -> u32 {
+    16_384
+}
+fn context() -> String {
+    CONTEXT.into()
+}
+// A file from before these two could be left unset: what was sent then is sent still.
+fn low() -> String {
+    "low".into()
+}
+fn as_before() -> String {
+    "0.2".into()
+}
+
+impl Default for Settings {
+    /// Nothing connected, and nothing set that a server might refuse.
+    fn default() -> Self {
+        Settings { name: settings_name(), api: chat_api(), base: String::new(), model: String::new(), sees_pictures: false, makes_pictures: false, needs_key: false, key: Key::default(), reasoning: String::new(), temperature: String::new(), max_tokens: most(), context: context() }
+    }
+}
+
+impl Settings {
+    /// A model can be asked: it is named, and the key is at hand when its server asks for one.
+    pub fn is_connected(&self) -> bool {
+        !self.base.is_empty() && !self.model.is_empty() && (self.key.is_set() || !self.needs_key)
+    }
+
+    pub fn api(&self) -> Api {
+        Api::named(&self.api).unwrap_or_default()
+    }
+}
+
+/// The models the settings' server says it has.
+pub async fn models(settings: &Settings) -> Result<Vec<Listed>, Trouble> {
+    listed(settings.api(), &settings.base, &settings.key).await
+}
+
+impl Record for Settings {
+    const KIND: Kind = Kind::one("settings");
+}
+
+/// What a new chat is told, when nothing else is said.
+pub const CHAT: &str = "You are a helpful assistant. Talk with the person plainly.";
+pub const REASONING: [&str; 4] = ["low", "medium", "high", "xhigh"];
+pub use engine::inference::local::CONTEXTS;
+
+/// An engine's name is a file's name: nothing that leaves its folder.
+pub fn checked(name: &str) -> Result<&str, Error> {
+    let fine = !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if fine { Ok(name) } else { Err(Error::file(format!("{name:?}"), "not a name: letters, digits, - and _ only, at most 40")) }
+}
+
+pub fn settings(files: &Arc<dyn Store>) -> Result<Settings, Error> {
+    if files.record(Settings::KIND, "settings")?.is_none() {
+        return Ok(Settings::default());
+    }
+    let settings = read::<Settings>(files.as_ref(), "settings")?;
+    checked_settings(&settings)?;
+    Ok(settings)
+}
+
+/// A context length is one of the five.
+pub fn checked_context(name: &str) -> Result<(), Error> {
+    match context_tokens(name) {
+        Some(_) => Ok(()),
+        None => Err(Error::file("settings", format!("context: {name:?} is not one of 32K, 64K, 128K, 256K, 1M"))),
+    }
+}
+
+fn checked_settings(settings: &Settings) -> Result<(), Error> {
+    if Api::named(&settings.api).is_none() {
+        return Err(Error::file("settings", format!("api: {:?} is neither chat nor messages", settings.api)));
+    }
+    let is_temperature = |words: &str| words.parse::<f64>().is_ok_and(|value| (0.0..=2.0).contains(&value));
+    if !settings.temperature.is_empty() && !is_temperature(&settings.temperature) {
+        return Err(Error::file("settings", format!("temperature: {:?} is not a number from 0 to 2", settings.temperature)));
+    }
+    checked_context(&settings.context)
+}
+
+/// Keeps the settings: every one but the key.
+pub fn save_settings(files: &Arc<dyn Store>, settings: &Settings) -> Result<(), Error> {
+    checked_settings(settings)?;
+    let max_tokens = settings.max_tokens.to_string();
+    let or_none = |value: &str| if value.is_empty() { NOT_SET.to_string() } else { value.to_string() };
+    let (reasoning, temperature) = (or_none(&settings.reasoning), or_none(&settings.temperature));
+    let on_or_off = |is_on: bool| if is_on { "on" } else { "off" };
+    let kept = [
+        ("api", settings.api.as_str()),
+        ("base", &settings.base),
+        ("model", &settings.model),
+        ("sees_pictures", on_or_off(settings.sees_pictures)),
+        ("makes_pictures", on_or_off(settings.makes_pictures)),
+        ("needs_key", on_or_off(settings.needs_key)),
+        ("reasoning", &reasoning),
+        ("temperature", &temperature),
+        ("max_tokens", &max_tokens),
+        ("context", &settings.context),
+    ];
+    files.write(Settings::KIND, "settings", &values(&kept))
+}
+
+/// An agent with these instructions and all that is built in. False if it is there already: one
+/// already there is kept as it is.
+pub fn new_chat(files: &Arc<dyn Store>, name: &str, instructions: &str) -> Result<bool, Error> {
+    if agents(files).iter().any(|known| known == checked(name).unwrap_or_default()) {
+        return Ok(false);
+    }
+    agents::make(files, name, "", instructions).map(|()| true)
+}
+
+/// A record's values, from words.
+fn values(pairs: &[(&str, &str)]) -> engine::store::Values {
+    pairs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect()
+}
+
+/// The model an agent asks: the settings', with what the agent's own file says instead.
+pub fn inference_of(files: &Arc<dyn Store>, settings: &Settings, name: &str) -> Result<Arc<dyn Inference>, Error> {
+    let agent = agents::agent(files, name)?;
+    let mut own = Settings { reasoning: agent.reasoning.unwrap_or(settings.reasoning.clone()), ..settings.clone() };
+    // Of a model the agent names itself, nobody asked what it makes.
+    if let Some(model) = agent.model.filter(|model| *model != settings.model) {
+        own = Settings { model, sees_pictures: false, makes_pictures: false, ..own };
+    }
+    Ok(inference(&own))
+}
+
+pub fn inference(settings: &Settings) -> Arc<dyn Inference> {
+    Arc::new(Local {
+        api: settings.api(),
+        base: settings.base.clone(),
+        key: settings.key.clone(),
+        model: settings.model.clone(),
+        makes: Makes { sees_pictures: settings.sees_pictures, pictures: settings.makes_pictures },
+        reasoning: settings.reasoning.clone(),
+        temperature: settings.temperature.parse().ok(),
+        max_tokens: settings.max_tokens,
+        context: settings.context.clone(),
+        ..Local::default()
+    })
+}
+
+/// The built-in tools' names, as an engine file names them: every new chat has them.
+pub const BUILT_IN: &str = "theme, app, screen, live, files, terminal";
+/// The skills every new chat may open: they say what the tools above only name.
+pub const SKILLS: &str = "reply-elements, app-change";
+/// What every new chat says it is.
+const ABOUT: &str = "A chat with the model, that can see the app, change it, and write and run programs in a Linux machine.";
+
+/// The tools built in, that an engine file may name: `theme`, over the app's themes; `app` and
+/// `screen`, which ask the app behind `desk`; `files` and `terminal`, in the agent's own folder, and
+/// `preview`, of what runs there; `live` and `canvas`, which an app that draws elements puts its own
+/// in place of. `memory` and `team` need what a request has, and join it there.
+pub fn toolbox(themes: Arc<Mutex<Themes>>, desk: &Desk) -> Toolbox {
+    let shared = Toolbox::of([theme::artifact(themes).into(), desk::app(desk).into(), desk::screen(desk).into()]);
+    let mut made = folder::made(desk);
+    made.push(live::Pieces::as_written().made());
+    made.push(canvas::Canvases::as_written().made(desk));
+    Toolbox { made, ..shared }
+}
+
+/// Forgets everything said to this engine and by it. Its file, and what its tools changed, stay.
+pub fn clear(files: &Arc<dyn Store>, name: &str) -> Result<(), Error> {
+    files.clear(checked(name)?)
+}
+
+pub fn engine(files: &Arc<dyn Store>, toolbox: &Toolbox, name: &str, inference: Arc<dyn Inference>) -> Result<ReactEngine, Error> {
+    engine_of(&Shared { files: files.clone(), toolbox: toolbox.clone(), inference, stop: Stop::default(), steps: Default::default(), waiting: Vec::new() }, name)
+}
+
+fn engine_of(shared: &Shared, name: &str) -> Result<ReactEngine, Error> {
+    let mut spec = team::as_it_works(&shared.files, name, &mut Vec::new())?;
+    let mut toolbox = shared.toolbox.clone();
+    if spec.memory {
+        toolbox.parts.push(memory::artifact(&shared.files, name).into());
+        spec.tools.push("memory".into());
+    }
+    if spec.has_tool("team") {
+        toolbox.parts.push(team::artifact(shared, &spec).into());
+    }
+    let mut engine = ReactEngine::new(spec, shared.inference.clone(), shared.files.clone(), &toolbox)?;
+    canvas::tell(&mut engine, shared.inference.makes());
+    folder::knows(&engine, &shared.files);
+    Ok(engine)
+}
+
+/// One request of an agent, to its reply. An agent that another asked has its name before each of its
+/// steps.
+async fn work(shared: Shared, name: &str, said: &str) -> Result<String, Error> {
+    let (steps, stop) = (shared.steps.clone(), shared.stop.clone());
+    let before = if shared.waiting.is_empty() { String::new() } else { format!("{name}: ") };
+    let mut engine = engine_of(&shared, name)?.watching(move |what, text| steps.lock().unwrap().push((format!("{before}{what}"), text.to_string())));
+    engine.stop = stop;
+    let reply = engine.run(said).await;
+    let ended = Message::now(Role::Ended, RequestState::of(&reply).words());
+    // Where that cannot be kept, the reply is still the person's, or the first problem.
+    match (shared.files.append(name, &[ended]), reply) {
+        (Err(problem), Ok(reply)) => {
+            eprintln!("chat: how the request ended was not kept: {problem}");
+            Ok(reply)
+        }
+        (_, reply) => reply,
+    }
+}
+
+/// One message as a page shows it. A model's message is read: its think, and its reply's words.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    pub role: Role,
+    pub words: String,
+    pub think: Option<String>,
+    pub reply: Option<String>,
+}
+
+/// Everything a page shows about a chat, with the prompt as it would be sent now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct View {
+    pub name: String,
+    pub instructions: String,
+    pub inference: Vec<(String, String)>,
+    pub length: String,
+    /// Each tool's call, `reply(words)`, and its description.
+    pub tools: Vec<(String, String)>,
+    pub tools_section: String,
+    /// Each skill's name, its description, and whether it is open.
+    pub skills: Vec<(String, String, bool)>,
+    /// Each skill whose content is in every prompt, and its description.
+    pub always: Vec<(String, String)>,
+    pub response: String,
+    pub keys: Vec<(String, String)>,
+    pub format: String,
+    pub template: String,
+    pub rendered: String,
+    pub history: Vec<Shown>,
+    /// How the last request ended; none while it works, when it was cut off, or before the first.
+    pub ended: Option<RequestState>,
+    /// How many of the first messages the last summary stands for: they are kept, and no longer in
+    /// the prompt. The summary itself is a message further down, with the role `Summary`.
+    pub summed_up: usize,
+    /// Where it is in its phases; none for an agent without phases.
+    pub plan: Option<Plan>,
+    /// Its folder in the instance, as it was last looked at; none for an agent without files.
+    pub folder: Option<Folder>,
+    /// The agents it made to work for it.
+    pub team: Vec<Member>,
+    /// The pieces of UI that stay in its chat.
+    pub live: Vec<live::Piece>,
+    /// The parts of its design canvas.
+    pub canvas: Vec<canvas::Part>,
+}
+
+/// An agent's folder in the instance: the entries listed, and which files are open in the prompt.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Folder {
+    /// From the instance's home folder: `dev/builder`.
+    pub path: String,
+    pub entries: Vec<Entry>,
+    /// The commands started there that go on by themselves, as they last were.
+    pub runs: Vec<Run>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub path: String,
+    pub is_folder: bool,
+    pub size: u64,
+    /// A file: its text is in every prompt. A folder: what is in it is listed.
+    pub is_open: bool,
+}
+
+pub async fn view(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn Inference>, name: &str, said: &str) -> Result<View, Error> {
+    let mut engine = engine(files, toolbox, name, inference.clone())?;
+    engine.quest.text = said.to_string();
+    let rendered = engine.prompt().await;
+    let mut about = inference.about();
+    about.push(("window".into(), inference.window().map_or("unknown".into(), |n| n.to_string())));
+    let opened = engine.skills.opened();
+    Ok(View {
+        plan: engine.plan(),
+        team: team(files, name)?,
+        summed_up: engine::compact::last(&engine.history.messages).map_or(0, |(_, covered)| shown_before(&engine, covered)),
+        ended: RequestState::last(&engine.history.messages),
+        folder: folder::shown(&engine),
+        live: live::shown(&engine).into_iter().map(|piece| live::Piece { shown_at: shown_before(&engine, piece.shown_at), ..piece }).collect(),
+        canvas: canvas::shown(&engine),
+        name: engine.name.clone(),
+        instructions: engine.instructions.text.clone(),
+        inference: about,
+        length: engine.context.length.as_ref().map_or("unknown".into(), ToString::to_string),
+        tools: engine.tools.every().into_iter().map(|tool| (format!("{}({})", tool.name, tool.args.join(", ")), tool.description)).collect(),
+        tools_section: engine.tools.write(),
+        skills: engine.skills.skills.iter().map(|skill| (skill.name.clone(), skill.description.clone(), opened.contains(&skill.name))).collect(),
+        always: engine.skills.always.iter().map(|skill| (skill.name.clone(), skill.description.clone())).collect(),
+        response: engine.response.spec.name.clone(),
+        keys: engine.response.spec.keys.clone(),
+        format: engine.response.format.name().to_string(),
+        template: engine.template(),
+        rendered,
+        history: said_so_far(&engine),
+    })
+}
+
+/// What was said until now, without asking the model anything: for a page to follow a request while
+/// it runs.
+pub fn history(files: &Arc<dyn Store>, toolbox: &Toolbox, name: &str) -> Result<Vec<Shown>, Error> {
+    engine(files, toolbox, name, inference(&Settings::default())).map(|engine| said_so_far(&engine))
+}
+
+/// Gets an agent's folder ready before it is first needed: starts the instance, makes the folder,
+/// and looks at it. Nothing for an agent without files, or one that has not worked there (`folder.rs`).
+pub async fn wake(files: &Arc<dyn Store>, toolbox: &Toolbox, name: &str) -> Result<(), Error> {
+    engine(files, toolbox, name, inference(&Settings::default()))?.refresh().await.map_err(Error::Machine)
+}
+
+fn said_so_far(engine: &ReactEngine) -> Vec<Shown> {
+    engine.history.messages.iter().filter(|message| is_shown(message)).map(|message| shown(engine, message.role, &message.words)).collect()
+}
+
+/// How many messages a page shows before the one at `at`: that one's place on the page.
+fn shown_before(engine: &ReactEngine, at: usize) -> usize {
+    engine.history.messages[..at].iter().filter(|message| is_shown(message)).count()
+}
+
+/// How a request ended is told by `View::ended`, not among the messages.
+fn is_shown(message: &Message) -> bool {
+    message.role != Role::Ended
+}
+
+/// A tool's message without the long texts it was given: the model's message before it has them.
+fn shown(engine: &ReactEngine, role: Role, words: &str) -> Shown {
+    let called = (role == Role::Tool).then(|| engine::Called::read(words)).flatten().map(|called| called.brief());
+    let read = (role == Role::Model).then(|| engine.response.spec.parse(engine.response.format.as_ref(), words).ok()).flatten();
+    let think = read.as_ref().map(|answer| answer.get("think").join(" ")).filter(|think| !think.is_empty());
+    let reply = read.as_ref().and_then(|answer| answer.get("act").iter().filter_map(|call| engine::tool::split_call(call)).find(|(name, _)| name == "reply").map(|(_, words)| engine::tool::reply_words(&words)));
+    Shown { role, words: called.unwrap_or_else(|| words.to_string()), think, reply }
+}
+
+/// What one request did: the reply, or why it stopped; and every step, for the page to show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sent {
+    pub reply: Result<String, Error>,
+    pub steps: Vec<(String, String)>,
+}
+
+impl Sent {
+    pub fn state(&self) -> RequestState {
+        RequestState::of(&self.reply)
+    }
+}
+
+pub async fn send(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn Inference>, name: &str, said: &str, stop: &Stop) -> Sent {
+    let shared = Shared { files: files.clone(), toolbox: toolbox.clone(), inference, stop: stop.clone(), steps: Default::default(), waiting: Vec::new() };
+    let kept = shared.steps.clone();
+    let reply = work(shared, name, said).await;
+    let steps = kept.lock().unwrap().clone();
+    Sent { reply, steps }
+}
+
+#[cfg(test)]
+mod building;
+#[cfg(test)]
+mod stand_in;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod trial;

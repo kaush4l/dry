@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>dry hands in a page</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 system-ui; }
+  body { max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  iframe { width: 100%; height: 16rem; border: 3px solid #8884; background: #fff; color-scheme: light; }
+  iframe.on { border-color: #c22; }
+  #goal { width: 24rem; }
+</style>
+<h1>The hands, in this page's own preview</h1>
+<p>A browser lets no page see or press anything outside itself. This works only in the frame below.</p>
+<p><input id="goal" value="Type hello into the Name field, then press Save."> <button id="start">Start</button></p>
+<iframe id="preview" src="sample.html"></iframe>
+<pre id="said" role="status"></pre>
+<script type="module">
+  import start from "./hands_browser.js";
+  await start();
+</script>
+</html>

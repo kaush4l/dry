@@ -1,0 +1,9 @@
+# Trunk builds the GPUI page for a browser: `trunk serve` (or `trunk build --release` into dist/).
+# The page (crates/chat/index.html) asks for the `gpui` feature, so nothing else is needed.
+
+[build]
+target = "crates/chat/index.html"
+dist = "dist"
+
+[serve]
+port = 8171

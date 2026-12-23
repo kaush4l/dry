@@ -1,0 +1,1 @@
+{ "name": "@dry/conformance", "private": true, "type": "module", "devDependencies": { "@types/bun": "latest" } }

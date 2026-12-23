@@ -1,0 +1,24 @@
+/target
+/state.txt
+/state/
+/state.db
+/state.txt.tmp
+/models.json.tmp
+/dist
+/vendor-dl
+/*.host.json
+/*.host.json.tmp
+/*.sessions/
+/*.changes/
+/*.restart.json
+/*.trials/
+/*.builds/
+/*.work/
+# The run an agent keeps in the folder it works in: it holds every file the model read.
+.dry/
+/crates/app/dist
+/state.redb
+# The kernel's files a browser needs, gathered for Trunk by scripts/kernel-web.sh.
+/unkernel-web
+# Worktrees that agents build in, each a checkout of its own.
+/.claude/worktrees

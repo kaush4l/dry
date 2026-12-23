@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>dry backend: the picture</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0d1014; --tile: rgba(255,255,255,.045); --tile2: rgba(255,255,255,.08); --line: rgba(255,255,255,.14);
+    --text: #e8ebef; --dim: #98a1ad; --faint: #5d6672;
+    --iface: #7cb7ff; --abstract: #c79bff; --impl: #e8ebef; --object: #ffcf7a;
+    --agree: #5fd39a; --differs: #ffb454; --missing: #ff6b6b; --unknown: #6f7884;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(1200px 700px at 20% -10%, #1a2230, var(--bg)); color: var(--text);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; min-height: 100vh; }
+  header { display: flex; align-items: center; gap: 24px; padding: 14px 22px; border-bottom: 1px solid var(--line);
+           position: sticky; top: 0; background: rgba(13,16,20,.82); backdrop-filter: blur(14px); z-index: 5; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: .2px; }
+  h1 small { color: var(--dim); font-weight: 400; margin-left: 8px; }
+  nav { display: flex; gap: 4px; background: var(--tile); border-radius: 10px; padding: 3px; }
+  nav button { all: unset; cursor: pointer; padding: 6px 14px; border-radius: 8px; color: var(--dim); }
+  nav button[aria-selected=true] { background: var(--tile2); color: var(--text); }
+  nav button:focus-visible { outline: 2px solid var(--iface); }
+  .navnote { color: var(--faint); font-size: 12px; align-self: center; padding: 0 4px 0 10px; }
+  /* The engine view: your words, my proposals, and the code. */
+  .who { display: inline-flex; align-items: center; gap: 4px; font: 600 10.5px/1 system-ui; padding: 3px 7px; border-radius: 999px; white-space: nowrap; }
+  .who.you { background: rgba(255,207,122,.16); color: var(--object); }
+  .who.claude { border: 1.5px dashed var(--abstract); color: var(--abstract); }
+  .who.open { border: 1.5px dashed var(--differs); color: var(--differs); }
+  .who.code { background: rgba(255,180,84,.16); color: var(--differs); }
+  .quote { border-left: 3px solid var(--object); background: var(--tile); border-radius: 8px; padding: 10px 14px; margin: 0 0 18px; max-width: 980px; }
+  .quote p { margin: 0 0 4px; } .quote .who { margin-bottom: 6px; }
+  .eng { display: grid; grid-template-columns: minmax(330px, 1.25fr) 70px minmax(240px, 1fr); gap: 0; align-items: start; max-width: 1060px; }
+  .card { border-radius: 16px; padding: 14px 16px; background: var(--tile); }
+  .card.abstract { border: 2px dotted var(--abstract); }
+  .card.impl { border: 2px solid rgba(232,235,239,.35); }
+  .card h2 { margin: 0; font: 600 18px/1.2 ui-monospace, "SF Mono", Menlo, monospace; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .card.abstract h2 .nm { font-style: italic; color: var(--abstract); }
+  .card h2 .tag { font: 400 12px system-ui; color: var(--dim); }
+  .part { margin-top: 14px; }
+  .part > .label { font-size: 11.5px; color: var(--dim); text-transform: uppercase; letter-spacing: .6px; margin-bottom: 6px; }
+  .m { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: start; padding: 7px 9px; border-radius: 10px; cursor: pointer; }
+  .m:hover, .m.sel { background: var(--tile2); }
+  .m code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; white-space: nowrap; }
+  .m .says code { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+  .m .says { color: var(--dim); font-size: 12.5px; grid-column: 2 / 4; }
+  .m .key { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: rgba(199,155,255,.16); color: var(--abstract); font: 700 12px system-ui; grid-row: span 2; }
+  .m.entry .key { background: rgba(255,207,122,.18); color: var(--object); }
+  .m.must code { font-style: italic; color: var(--abstract); }
+  .ext { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; min-height: 220px; color: var(--dim); font-size: 12px; gap: 4px; }
+  .ext .arrow { font-size: 26px; color: var(--text); line-height: 1; }
+  .flow { margin: 22px 0 0; max-width: 1060px; }
+  .lifeline { display: flex; align-items: center; gap: 0; flex-wrap: wrap; margin-top: 10px; }
+  .lifeline .st { border-radius: 999px; padding: 6px 12px; border: 1.5px solid var(--object); background: rgba(255,207,122,.08); font-size: 12.5px; cursor: pointer; }
+  .lifeline .st.open { border-style: dashed; border-color: var(--differs); background: transparent; }
+  .lifeline .to { color: var(--dim); padding: 0 8px; }
+  pre.java { background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font: 12.5px/1.55 ui-monospace, "SF Mono", Menlo, monospace; overflow-x: auto; margin: 10px 0 0; max-width: 1060px; }
+  pre.java .c { color: var(--faint); } pre.java .k { color: var(--iface); } pre.java .p { color: var(--abstract); } pre.java .y { color: var(--object); }
+  .codebox { border-left: 3px solid var(--differs); background: var(--tile); border-radius: 8px; padding: 10px 14px; max-width: 1060px; margin-top: 10px; }
+  .codebox ul { margin: 6px 0 0; padding-left: 18px; } .codebox li { margin: 3px 0; }
+  h3.sect { font-size: 14px; margin: 28px 0 0; display: flex; gap: 10px; align-items: center; }
+  .partcol { display: flex; flex-direction: column; gap: 10px; }
+  .card.iface { border: 2px dashed var(--iface); padding: 10px 14px; }
+  .card.iface .nm { color: var(--iface); }
+  .card.iface.later { opacity: .55; border-color: var(--faint); }
+  .card.iface.later .nm { color: var(--dim); }
+  .impl { display: flex; align-items: center; gap: 8px; padding: 4px 9px; border-radius: 8px; cursor: pointer; flex-wrap: wrap; }
+  .impl:hover, .impl.sel { background: var(--tile2); }
+  .impl code { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
+  .keychip { font: 600 12px ui-monospace, monospace; padding: 2px 8px; border-radius: 6px; background: rgba(95,211,154,.14); color: var(--agree); }
+  .arrow2 { color: var(--dim); }
+  .holds { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; padding: 3px 9px; }
+  .m.open .key { background: rgba(255,180,84,.16); color: var(--differs); }
+  .pick { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 10px 0; max-width: 1060px; font-size: 12.5px; }
+  .pick .box { border: 1px solid var(--line); background: var(--tile); border-radius: 10px; padding: 7px 11px; }
+  .pick .to { color: var(--dim); }
+  .newline { font: 15px/1.9 ui-monospace, "SF Mono", Menlo, monospace; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 12px; padding: 10px 16px; margin: 8px 0 8px; max-width: 1060px; cursor: pointer; }
+  .newline .k { color: var(--iface); } .newline .impl-name { color: var(--text); font-weight: 600; }
+  .newline .arg { border: 1.5px solid var(--object); background: rgba(255,207,122,.1); border-radius: 999px; padding: 1px 9px; margin: 0 2px; font-size: 13px; white-space: nowrap; }
+  .newline .comma { color: var(--dim); }
+  .fallback { font: 12.5px ui-monospace, monospace; background: rgba(0,0,0,.3); border-radius: 8px; padding: 6px 9px; margin: 8px 0; overflow-wrap: anywhere; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; max-width: 1060px; }
+  .card.resp { border: 2px dashed var(--differs); cursor: pointer; }
+  .card.resp:hover, .card.resp.sel { background: var(--tile2); }
+  .card.resp .label { font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .5px; }
+  .card.resp .vals { display: block; font: 600 15px ui-monospace, monospace; margin: 6px 0; color: var(--text); }
+  .card.resp .says { color: var(--dim); font-size: 12.5px; } .card.resp .at { color: var(--faint); font: 11px ui-monospace, monospace; margin-top: 6px; }
+  .m.hold code { color: var(--text); }
+  .cmp { display: flex; flex-direction: column; gap: 6px; max-width: 1060px; }
+  .cmprow { display: grid; grid-template-columns: 22px 1fr auto; gap: 2px 8px; align-items: baseline; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--tile); cursor: pointer; }
+  .cmprow:hover, .cmprow.sel { background: var(--tile2); }
+  .cmprow .mk { font-weight: 700; } .cmprow .w { font-size: 11.5px; }
+  .cmprow .says { grid-column: 2 / 4; color: var(--dim); font-size: 12.5px; }
+  .legend { margin-left: auto; display: flex; gap: 14px; color: var(--dim); font-size: 12px; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  main { display: grid; grid-template-columns: minmax(0,1fr) 300px; gap: 0; }
+  #view { padding: 20px 22px 60px; min-width: 0; }
+  aside { border-left: 1px solid var(--line); padding: 18px; position: sticky; top: 55px; height: calc(100vh - 55px); overflow: auto; }
+  aside h2 { font-size: 16px; margin: 0 0 2px; }
+  aside .sub { color: var(--dim); margin-bottom: 14px; }
+  aside dl { margin: 0; display: grid; grid-template-columns: 92px 1fr; gap: 6px 10px; }
+  aside dt { color: var(--dim); } aside dd { margin: 0; }
+  aside .said { margin-top: 14px; padding: 10px 12px; border-left: 3px solid var(--object); background: var(--tile); border-radius: 6px; }
+  aside .diff { margin-top: 14px; padding: 10px 12px; border-left: 3px solid var(--differs); background: var(--tile); border-radius: 6px; }
+  @media (max-width: 1280px) {
+    main { grid-template-columns: minmax(0,1fr); }
+    aside { position: fixed; right: 14px; bottom: 14px; top: auto; width: 320px; height: auto; max-height: 46vh; z-index: 6;
+            background: rgba(20,24,30,.92); backdrop-filter: blur(16px); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+    aside:not(.on) { display: none; }
+    .eng { grid-template-columns: minmax(0, 1fr) !important; }
+    .ext { min-height: 0 !important; flex-direction: row !important; padding: 10px 0; }
+    .ext .arrow { transform: rotate(90deg); }
+  }
+  aside .close { all: unset; cursor: pointer; float: right; color: var(--dim); font-size: 18px; line-height: 1; padding: 2px 6px; }
+  .intro { color: var(--dim); max-width: 860px; margin: 0 0 18px; }
+  .intro b { color: var(--text); font-weight: 600; }
+
+  /* The four kinds: shape and border tell the kind, so colour is never the only sign. */
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; margin: 2px; border-radius: 6px; cursor: pointer;
+          border: 1.5px solid var(--line); background: var(--tile); font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text);
+          max-width: calc(100% - 4px); white-space: nowrap; }
+  .chip .n, .chip .t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .chip.interface { border-style: dashed; border-color: var(--iface); color: var(--iface); background: transparent; }
+  .chip.abstract { border-style: dotted; border-color: var(--abstract); color: var(--abstract); font-style: italic; }
+  .chip.implementation { border-color: rgba(232,235,239,.35); }
+  .chip.object { border-radius: 999px; border-color: var(--object); background: rgba(255,207,122,.1); }
+  .chip.object .n { text-decoration: underline; text-underline-offset: 3px; }
+  .chip .t { color: var(--dim); }
+  .chip:hover, .chip.lit { background: var(--tile2); box-shadow: 0 0 0 3px rgba(124,183,255,.18); }
+  .chip.dim { opacity: .28; }
+  .chip.sel { box-shadow: 0 0 0 2px var(--text); }
+  .mark { width: 15px; height: 15px; border-radius: 50%; display: inline-grid; place-items: center; font: 700 10px/1 system-ui; color: #0d1014; flex: none; font-style: normal; }
+  .mark.agree { background: var(--agree); } .mark.differs { background: var(--differs); }
+  .mark.missing { background: var(--missing); } .mark.unknown { background: transparent; border: 1.5px solid var(--unknown); color: var(--unknown); }
+
+  .kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .col { background: var(--tile); border: 1px solid var(--line); border-radius: 14px; padding: 12px; min-width: 0; }
+  .col h3 { margin: 0; font-size: 14px; display: flex; align-items: baseline; gap: 8px; }
+  .col h3 .count { color: var(--dim); font-weight: 400; }
+  .col .means { color: var(--dim); font-size: 12px; margin: 2px 0 10px; min-height: 34px; }
+  .col.empty .means::after { content: " None in the code."; color: var(--differs); }
+  .group { margin: 8px 0 4px; } .group > summary { cursor: pointer; color: var(--dim); font-size: 12px; list-style: none; }
+  .group > summary::before { content: "▸ "; } .group[open] > summary::before { content: "▾ "; }
+  .iface-card { border: 1px dashed rgba(124,183,255,.35); border-radius: 10px; padding: 6px; margin-bottom: 8px; }
+  .iface-card .impls { padding-left: 14px; border-left: 1.5px solid rgba(124,183,255,.25); margin: 4px 0 0 8px; }
+  .nested { padding-left: 14px; }
+  .nested .chip { max-width: calc(100% - 4px); }
+
+  svg text { fill: var(--text); font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
+  svg .dimtext { fill: var(--dim); font-family: -apple-system, system-ui, sans-serif; font-size: 12px; }
+  svg .node { cursor: pointer; }
+  svg .node:hover > rect:first-child { fill: rgba(255,255,255,.06); }
+  .stage-title { font-family: -apple-system, system-ui, sans-serif !important; font-weight: 600; font-size: 13px !important; }
+  .scroll { overflow-x: auto; background: var(--tile); border: 1px solid var(--line); border-radius: 14px; padding: 8px; }
+  /* The response view: code and data side by side, the round trip, four ways compared. */
+  .split { display: grid; grid-template-columns: 170px 1fr 1fr; gap: 6px; max-width: 1060px; font-size: 12.5px; }
+  .split > div { background: var(--tile); border-radius: 10px; padding: 8px 12px; }
+  .split .h { background: none; color: var(--dim); font-size: 11.5px; text-transform: uppercase; letter-spacing: .6px; padding-bottom: 0; }
+  .split .side { font-weight: 600; }
+  .split .code { border-left: 3px solid var(--abstract); } .split .data { border-left: 3px solid var(--object); }
+  .trip { display: flex; align-items: stretch; flex-wrap: wrap; gap: 0; max-width: 1200px; margin-top: 10px; }
+  .trip .box { width: 168px; border-radius: 12px; padding: 9px 11px; background: var(--tile); cursor: pointer; font-size: 12px; color: var(--dim); }
+  .trip .box b { display: block; color: var(--text); font: 600 13px ui-monospace, "SF Mono", Menlo, monospace; margin-bottom: 4px; }
+  .trip .box.object { border: 2px solid var(--object); } .trip .box.code { border: 2px dotted var(--abstract); } .trip .box.data { border: 2px dashed var(--line); }
+  .trip .box:hover, .trip .box.sel { background: var(--tile2); }
+  .trip .to { align-self: center; color: var(--dim); padding: 0 6px; }
+  .words { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 1060px; margin-top: 12px; }
+  .words pre { margin: 4px 0 0; white-space: pre-wrap; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .words .label { font-size: 11.5px; color: var(--dim); text-transform: uppercase; letter-spacing: .6px; }
+  .words .hit { background: rgba(95,211,154,.18); color: var(--agree); border-radius: 3px; }
+  .ctable { border-collapse: separate; border-spacing: 4px; max-width: 1200px; font-size: 12.3px; }
+  .ctable th { text-align: left; color: var(--dim); font-weight: 600; font-size: 11.5px; padding: 4px 8px; vertical-align: bottom; }
+  .ctable th.ours { color: var(--object); }
+  .ctable td { background: var(--tile); border-radius: 8px; padding: 7px 9px; vertical-align: top; color: var(--dim); }
+  .ctable td.q { background: none; color: var(--text); font-weight: 600; width: 150px; }
+  .ctable td.ours { border: 1px solid rgba(255,207,122,.35); color: var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <h1>dry backend <small id="stamp"></small></h1>
+  <nav role="tablist">
+    <button role="tab" data-view="engine" aria-selected="true">Engine</button>
+    <button role="tab" data-view="response">Response</button>
+    <span class="navnote">the code as built:</span>
+    <button role="tab" data-view="kinds">Kinds</button>
+    <button role="tab" data-view="runtime">Objects</button>
+    <button role="tab" data-view="life">Life</button>
+    <a class="navnote" href="loop.html" style="color:var(--object);text-decoration:none">one step, object by object →</a>
+  </nav>
+  <div class="legend">
+    <span><i class="mark agree">✓</i> as you picture it</span>
+    <span><i class="mark differs">≠</i> differs from your picture</span>
+    <span><i class="mark missing">+</i> you expect it; the code lacks it</span>
+    <span><i class="mark unknown">?</i> in the code; not in your picture yet</span>
+  </div>
+</header>
+<main>
+  <section id="view"></section>
+  <aside id="detail"><h2>Click anything</h2><div class="sub">Its facts show here: what it is, where it is written, what it holds, and what your picture says of it.</div></aside>
+</main>
+
+<script src="built.js"></script>
+<script src="life.js"></script>
+<script src="imagined.js"></script>
+<script>
+"use strict";
+const B = window.BUILT, L = window.BUILT_LIFE, Y = window.IMAGINED;
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+document.getElementById("stamp").textContent = `Java lane, read ${B.at.slice(0, 16).replace("T", " ")}`;
+
+// ---- the types, by an id that tells nested ones apart (Heard.CameBack, Bodies.CameBack) ----------------
+const types = B.types.map((t) => ({ ...t, id: t.parent ? `${t.parent}.${t.name}` : t.name }));
+const byId = new Map(types.map((t) => [t.id, t]));
+/** The type a simple name means: the top-level one first, else the only nested one. */
+function resolve(name) {
+  if (byId.has(name)) return byId.get(name);
+  const nested = types.filter((t) => t.name === name);
+  return nested.length === 1 ? nested[0] : null;
+}
+/** The types that fill an interface: those that implement it by name, where the name means this interface. */
+const implementers = (iface) => types.filter((t) => t.implements.includes(iface.name) && (t.parent === iface.name || resolve(iface.name) === iface));
+const heldBy = (t) => types.filter((o) => o.holds.some((h) => resolve(h.type) === t)).map((o) => o.id);
+
+// ---- your picture against the code ----------------------------------------------------------------------
+function statusOfType(t) {
+  const mine = Y.types.find((y) => y.name === t.id || y.name === t.name);
+  if (!mine) return { s: "unknown" };
+  const diffs = [];
+  const set = (a) => [...(a ?? [])].sort().join(", ");
+  if (mine.kind && mine.kind !== t.kind) diffs.push(`you: ${mine.kind}; code: ${t.kind}`);
+  if (mine.implements && set(mine.implements) !== set(t.implements)) diffs.push(`implements. You: ${set(mine.implements) || "nothing"}; code: ${set(t.implements) || "nothing"}`);
+  if (mine.holds) {
+    const want = set(mine.holds.map((h) => h.type)), got = set(t.holds.map((h) => h.type));
+    if (want !== got) diffs.push(`holds. You: ${want || "nothing"}; code: ${got || "nothing"}`);
+  }
+  return { s: diffs.length ? "differs" : "agree", diffs, said: mine.said };
+}
+const missingTypes = () => Y.types.filter((y) => !types.some((t) => t.id === y.name || t.name === y.name));
+const MARK = { agree: "✓", differs: "≠", missing: "+", unknown: "?" };
+const mark = (s) => `<i class="mark ${s}" title="${esc(s)}">${MARK[s]}</i>`;
+const chip = (t) => `<span class="chip ${t.kind}" data-type="${esc(t.id)}" tabindex="0">${mark(statusOfType(t).s)}<span class="n">${esc(t.id)}</span></span>`;
+const chipDemo = (kind) => `<span class="chip ${kind}" style="padding:0 6px;cursor:default;font-size:11px">${kind === "object" ? '<span class="n">x</span>' : "T"}</span>`;
+
+// ---- view 1: the four kinds ------------------------------------------------------------------------------
+function kinds() {
+  const ifaces = types.filter((t) => t.kind === "interface");
+  const abstracts = types.filter((t) => t.kind === "abstract");
+  const filled = new Set(ifaces.flatMap((i) => implementers(i).map((t) => t.id)));
+  const impl = types.filter((t) => t.kind === "implementation" && !filled.has(t.id));
+  const pkgs = [...new Set(impl.map((t) => t.pkg))];
+  const objects = B.singletons.map((s) => ({ ...s, t: resolve(s.type) })).filter((o) => o.t);
+  const col = (kind, title, means, count, body) =>
+    `<div class="col ${count ? "" : "empty"}"><h3>${chipDemo(kind)} ${title} <span class="count">${count}</span></h3><div class="means">${means}</div>${body}</div>`;
+  $("#view").innerHTML = `
+    <p class="intro">Every type the Java backend has, sorted into your four words. <b>Hover</b> one to light up what it is tied to; <b>click</b> for its facts.
+      An interface carries the implementations that fill it. The fourth column is what Spring makes when the lane starts; the next tab shows what lives below them.</p>
+    <div class="kinds">
+      ${col("interface", "Interface", "A promise: what can be asked of it, never how. Its implementations are listed under it.", ifaces.length,
+        ifaces.map((i) => `<div class="iface-card">${chip(i)}<div class="impls">${implementers(i).map(chip).join("") || '<span class="t">no implementation</span>'}</div></div>`).join(""))}
+      ${col("abstract", "Abstract", "Half built: some of the how is written, the rest is left to the kinds below it.", abstracts.length, abstracts.map(chip).join(""))}
+      ${col("implementation", "Implementation", "A kind that can be made: a class, a record or an enum. Grouped by package; nested ones indented.", impl.length,
+        pkgs.map((p) => {
+          const own = impl.filter((t) => t.pkg === p && !t.parent), inner = impl.filter((t) => t.pkg === p && t.parent);
+          const orphans = inner.filter((n) => !own.some((t) => t.name === n.parent));
+          return `<details class="group" ${["host", "engine", "model"].includes(p) ? "open" : ""}><summary>${esc(p)} · ${own.length + inner.length}</summary>
+            ${own.map((t) => chip(t) + inner.filter((n) => n.parent === t.name).map((n) => `<div class="nested">${chip(n)}</div>`).join("")).join("")}
+            ${orphans.map((n) => `<div class="nested">${chip(n)}</div>`).join("")}</details>`;
+        }).join(""))}
+      ${col("object", "Object", "A thing that exists while the lane runs. These are the ones made once, at the start.", objects.length,
+        objects.map((o) => `<div><span class="chip object" data-type="${esc(o.t.id)}" tabindex="0"><span class="n">${esc(o.name)}</span><span class="t">: ${esc(o.t.name)}</span></span></div>`).join(""))}
+    </div>
+    ${missingTypes().length ? `<h3 style="margin-top:22px">You expect these; the code has none of them</h3>${missingTypes().map((y) => `<span class="chip ${y.kind}">${mark("missing")}${esc(y.name)}</span>`).join("")}` : ""}`;
+  wireChips();
+}
+
+/** Hover: light what a type is tied to (implements, implemented by, holds, held by) and dim the rest. Click: its facts. */
+function wireChips() {
+  const all = [...document.querySelectorAll("[data-type]")];
+  for (const el of all) {
+    el.addEventListener("mouseenter", () => {
+      const t = byId.get(el.dataset.type);
+      const tied = new Set([t.id, ...t.implements.map((n) => resolve(n)?.id), ...implementersOf(t),
+        ...t.holds.map((h) => resolve(h.type)?.id), ...heldBy(t)]);
+      for (const c of all) c.classList.add(tied.has(c.dataset.type) ? "lit" : "dim");
+    });
+    el.addEventListener("mouseleave", () => { for (const c of all) c.classList.remove("lit", "dim"); });
+    const pick = () => { for (const c of all) c.classList.remove("sel"); el.classList.add("sel"); showType(byId.get(el.dataset.type)); };
+    el.addEventListener("click", pick);
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter") pick(); });
+  }
+}
+const implementersOf = (t) => (t.kind === "interface" ? implementers(t).map((x) => x.id) : []);
+
+function showType(t) {
+  const st = statusOfType(t);
+  const list = (a) => (a.length ? a.map((x) => `<code>${esc(x)}</code>`).join(", ") : '<span style="color:var(--faint)">nothing</span>');
+  $("#detail").innerHTML = `<h2>${esc(t.id)}</h2>
+    <div class="sub">${t.kind}${t.kind === "implementation" ? ` (a Java ${t.form})` : ""}${t.sealed ? ", sealed: only the ones listed may implement it" : ""}</div>
+    <dl>
+      <dt>written in</dt><dd><code>${esc(t.file)}:${t.line}</code></dd>
+      <dt>package</dt><dd>${esc(t.pkg)}</dd>
+      ${t.parent ? `<dt>inside</dt><dd><code>${esc(t.parent)}</code></dd>` : ""}
+      <dt>implements</dt><dd>${list(t.implements)}</dd>
+      ${t.extends ? `<dt>extends</dt><dd><code>${esc(t.extends)}</code></dd>` : ""}
+      ${t.kind === "interface" ? `<dt>filled by</dt><dd>${list(implementersOf(t))}</dd>` : ""}
+      <dt>holds</dt><dd>${list(t.holds.map((h) => `${h.name}: ${h.type}${h.many ? " ✱" : ""}`))}</dd>
+      <dt>held by</dt><dd>${list(heldBy(t))}</dd>
+    </dl>
+    ${st.s === "unknown" ? `<div class="diff" style="border-color:var(--unknown)">Not in your picture yet. Say what you expect of it, and it is marked ✓ or ≠.</div>` : ""}
+    ${st.diffs?.length ? `<div class="diff">${st.diffs.map(esc).join("<br>")}</div>` : ""}
+    ${st.said ? `<div class="said">You said: “${esc(st.said)}”</div>` : ""}`;
+}
+
+// ---- view 2: the objects at runtime ----------------------------------------------------------------------
+const SHOWN_ROOTS = ["instances", "modelClient", "events", "telemetry", "engineFiles"];
+/** The objects as the code makes them: Spring's ones at the start, then what each holds, a few levels deep. */
+function objectTree() {
+  const sharedName = new Map(B.singletons.map((s) => [s.type, s.name]));
+  const node = (name, t, many, depth, path) => {
+    const n = { name, t, many, kids: [] };
+    if (depth >= 3) { n.more = t.holds.length; return n; }
+    for (const h of t.holds) {
+      const ht = resolve(h.type);
+      if (!ht) continue;
+      if (sharedName.has(ht.name) && sharedName.get(ht.name) !== name) { n.kids.push({ name: h.name, t: ht, shared: sharedName.get(ht.name), kids: [] }); continue; }
+      if (path.includes(ht.id)) continue;
+      const kid = node(h.name, ht, h.many, depth + 1, [...path, ht.id]);
+      if (ht.kind === "interface") kid.oneOf = implementers(ht).map((x) => x.name);
+      n.kids.push(kid);
+    }
+    return n;
+  };
+  return SHOWN_ROOTS.map((r) => B.singletons.find((s) => s.name === r)).filter(Boolean).map((s) => node(s.name, resolve(s.type), false, 0, [s.type]));
+}
+
+function runtime() {
+  const roots = objectTree();
+  const ROW = 30, COL = 175, rows = [];
+  const place = (n, depth) => { n.x = 20 + depth * COL; n.y = 26 + rows.length * ROW; rows.push(n); n.kids.forEach((k) => place(k, depth + 1)); };
+  for (const r of roots) { place(r, 0); rows.push(null); }
+  const edges = [], nodes = [];
+  const walk = (n) => {
+    for (const k of n.kids) { edges.push(`<path d="M${n.x + 12} ${n.y + 10} V${k.y} H${k.x}" fill="none" stroke="rgba(255,255,255,.2)"/>`); walk(k); }
+    const st = statusOfType(n.t).s;
+    const label = `${n.many ? "✱ " : ""}${n.name} : ${n.t.name}`;
+    const w = label.length * 7.6 + 34;
+    const note = n.shared ? `the same ${n.shared} the whole lane shares` : n.oneOf ? `is one of: ${n.oneOf.join(" | ")}` : n.more ? `holds ${n.more} more…` : "";
+    nodes.push(`<g class="node" data-type="${esc(n.t.id)}">
+      <rect x="${n.x}" y="${n.y - 12}" width="${w}" height="22" rx="11" fill="${n.shared ? "none" : "rgba(255,207,122,.1)"}" stroke="var(--object)" ${n.shared ? 'stroke-dasharray="3 3"' : ""}/>
+      <circle cx="${n.x + 12}" cy="${n.y - 1}" r="5.5" fill="${st === "unknown" ? "none" : `var(--${st})`}" stroke="var(--${st})"/>
+      <text x="${n.x + 24}" y="${n.y + 3}" text-decoration="underline">${esc(label)}</text>
+      ${note ? `<text class="dimtext" x="${n.x + w + 8}" y="${n.y + 3}">${esc(note)}</text>` : ""}</g>`);
+  };
+  roots.forEach(walk);
+  $("#view").innerHTML = `
+    <p class="intro">What exists while the lane runs, and what holds what. Each pill is an <b>object</b>, written <u>name : Type</u>; <b>✱</b> means many (a list or a map).
+      A <b>dashed</b> pill is not a new object: it points at the one the whole lane shares. Where a field's type is an <b>interface</b>, the object is one of its implementations, named on the right.</p>
+    <div class="scroll"><svg width="1500" height="${rows.length * ROW + 20}">${edges.join("")}${nodes.join("")}</svg></div>`;
+  for (const g of document.querySelectorAll("svg .node")) g.addEventListener("click", () => showType(byId.get(g.dataset.type)));
+}
+
+// ---- view 3: the life, step by step ----------------------------------------------------------------------
+function life() {
+  const actors = L.actors, LEFT = 370, COLW = 66, ROW = 32;
+  let y = 76;
+  const parts = [], steps = [];
+  actors.forEach((a, i) => {
+    const x = LEFT + i * COLW + COLW / 2, [first, ...rest] = a.label.split(" ");
+    parts.push(`<text class="dimtext" x="${x}" y="24" text-anchor="middle" style="fill:var(--text);font-weight:600;font-size:11px">${esc(first)}</text>
+      <text class="dimtext" x="${x}" y="40" text-anchor="middle" style="font-size:10px">${esc(rest.join(" "))}</text>`);
+  });
+  for (const stage of L.stages) {
+    const mine = Y.life.filter((s) => s.stage === stage.id && !stage.steps.some((b) => b.id === s.id));
+    const startY = y;
+    parts.push(`<text class="stage-title" x="12" y="${y}">${stage.loop ? "↻ " : ""}${esc(stage.title)}</text>`);
+    y += ROW * 0.9;
+    for (const s of [...stage.steps.map((s) => ({ ...s, from: "code" })), ...mine.map((s) => ({ ...s, from: "you" }))]) {
+      const yours = Y.life.find((m) => m.id === s.id);
+      const st = s.from === "you" ? "missing" : !yours ? "unknown" : yours.on === s.on && (yours.to ?? null) === (s.to ?? null) ? "agree" : "differs";
+      const ai = actors.findIndex((a) => a.id === s.on), bi = actors.findIndex((a) => a.id === s.to);
+      const ax = LEFT + ai * COLW + COLW / 2, bx = LEFT + bi * COLW + COLW / 2;
+      steps.push(s);
+      parts.push(`<g class="node" data-step="${esc(s.id)}">
+        <rect x="6" y="${y - 16}" width="${LEFT + actors.length * COLW - 6}" height="${ROW - 4}" rx="6" fill="transparent"/>
+        <circle cx="24" cy="${y - 2}" r="5.5" fill="${st === "unknown" ? "none" : `var(--${st})`}" stroke="var(--${st})"/>
+        <text class="dimtext" x="38" y="${y + 2}" style="fill:var(--text)">${esc(s.says.length > 52 ? s.says.slice(0, 50) + "…" : s.says)}</text>
+        <circle cx="${ax}" cy="${y - 2}" r="5" fill="var(--object)"/>
+        ${bi >= 0 ? `<line x1="${ax}" y1="${y - 2}" x2="${bx + (bx > ax ? -8 : 8)}" y2="${y - 2}" stroke="var(--object)" stroke-width="1.5" marker-end="url(#arrow)"/>` : ""}
+      </g>`);
+      y += ROW;
+    }
+    if (stage.loop) parts.push(`<path d="M${LEFT - 16} ${startY + 14} v${y - startY - 30}" stroke="var(--dim)" stroke-dasharray="2 4" fill="none"/>
+      <text class="dimtext" x="${LEFT - 22}" y="${(startY + y) / 2}" text-anchor="end">↻</text>`);
+    y += ROW * 0.7;
+  }
+  const lanes = actors.map((a, i) => `<line x1="${LEFT + i * COLW + COLW / 2}" y1="52" x2="${LEFT + i * COLW + COLW / 2}" y2="${y}" stroke="rgba(255,255,255,.08)"/>`).join("");
+  $("#view").innerHTML = `
+    <p class="intro">The life of the backend, from the lane's start to its end. Each row is one thing that happens: the <b>dot</b> is the object that does it,
+      the <b>arrow</b> points at the one it asks. <b>↻</b> marks the part that goes round. Click a row for where it is written in the code.</p>
+    <div class="scroll"><svg width="${LEFT + actors.length * COLW + 10}" height="${y + 10}">
+      <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--object)"/></marker></defs>
+      ${lanes}${parts.join("")}</svg></div>`;
+  for (const g of document.querySelectorAll("[data-step]")) g.addEventListener("click", () => {
+    const s = steps.find((x) => x.id === g.dataset.step), actor = (i) => actors.find((a) => a.id === i), yours = Y.life.find((m) => m.id === s.id);
+    $("#detail").innerHTML = `<h2>${esc(s.says)}</h2><div class="sub">${esc(s.id)}</div>
+      <dl><dt>done by</dt><dd>${esc(actor(s.on)?.label)} <span style="color:var(--dim)">(${esc(actor(s.on)?.note)})</span></dd>
+      ${s.to ? `<dt>asks</dt><dd>${esc(actor(s.to)?.label)} <span style="color:var(--dim)">(${esc(actor(s.to)?.note)})</span></dd>` : ""}
+      ${s.at ? `<dt>written in</dt><dd><code>${esc(s.at)}</code></dd>` : ""}</dl>
+      ${s.from === "you" ? `<div class="diff" style="border-color:var(--missing)">You expect this step; the code has nothing like it here.</div>` : ""}
+      ${!yours && s.from === "code" ? `<div class="diff" style="border-color:var(--unknown)">Not in your picture yet.</div>` : ""}
+      ${yours?.said ? `<div class="said">You said: “${esc(yours.said)}”</div>` : ""}`;
+  });
+}
+
+// ---- view 0: the engine, the first element modelled ------------------------------------------------------
+const who = (by, open) => (open ? '<span class="who open">? open</span>' : by === "you" ? '<span class="who you">” your words</span>' : '<span class="who claude">◇ my proposal</span>');
+/** A clickable line: its detail goes to the facts panel. */
+const line = (cls, key, name, says, by, extra = {}) => `<div class="m ${cls}${extra.open ? " open" : ""}" data-name="${esc(name)}" data-say="${esc(says)}" data-by="${esc(by)}"
+    data-said="${esc(extra.said ?? "")}" data-open="${extra.open ? 1 : ""}" data-why="${esc(extra.why ?? "")}">
+  <span class="key">${esc(key)}</span><code>${esc(name)}</code>${who(by, extra.open)}<span class="says">${esc(says)}</span></div>`;
+function engineView() {
+  const E = Y.engine;
+  $("#view").innerHTML = `
+    <div class="quote"><span class="who you">” your words</span>${E.said.map((s) => `<p>${esc(s)}</p>`).join("")}</div>
+    <p class="intro">Only the engine. <span class="who you">” your words</span> are yours, <span class="who claude">◇ my proposal</span> fills a gap, <span class="who open">? open</span> is not decided.
+      Click any line for its detail and the words it came from.</p>
+
+    <h3 class="sect" style="margin-top:6px">How one is made ${who(E.made.by)} <span class="who code" style="background:rgba(95,211,154,.14);color:var(--agree)">✓ checked when compiled</span></h3>
+    <div class="newline" data-name="new ReactEngine(…)" data-say="${esc(E.made.says)}" data-by="you" data-said="${esc(E.made.said)}">
+      <span style="white-space:nowrap"><span class="k">new</span> <span class="impl-name">ReactEngine</span>(</span>${E.made.args.map((a) => `<span class="arg">${esc(a)}</span>`).join('<span class="comma">,</span> ')})</div>
+    <div class="m" style="max-width:1060px" data-name="every engine is a ReactEngine" data-say="${esc(E.abstractNote)}" data-by="you" data-said="${esc(E.readerSaid)}">
+      <span class="key">▪</span><code>Reader (Markdown | Sqlite) → EngineSpec → new ReactEngine(…)</code>${who("you")}<span class="says">${esc(E.abstractNote)}</span></div>
+
+    <h3 class="sect">What goes into a prompt <span class="who you">” your words</span> <span class="who code" style="background:rgba(255,255,255,.06);color:var(--dim)">order not decided</span></h3>
+    ${E.prompt.parts.map((x) => line("hold", "▪", x.name, x.says + " Seen in: " + x.seen + ".", "you", { said: E.prompt.said })).join("")}
+    <div style="color:var(--dim);font-size:12.5px;margin:10px 0 4px">Seen in the sources, not in your five:</div>
+    ${E.prompt.missing.map((x) => line("step", "?", x.name, x.says + " Seen in: " + x.seen + ".", "", { open: true })).join("")}
+    <div class="codebox" style="max-width:1060px"><b>Not new: each folds into one of yours</b><ul>${E.prompt.folds.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+      <div style="color:var(--dim);font-size:12px">${esc(E.prompt.sources)}</div></div>
+
+    <div class="eng" style="margin-top:16px">
+      <div class="card abstract">
+        <h2><span class="nm">Engine</span><span class="tag">abstract class</span></h2>
+        <div class="part"><div class="label">What it holds: all of it from the brackets of new</div>
+          ${E.holds.map((h) => line("hold", "▪", `${h.name} : ${h.type}`, h.says, h.by, { said: h.said, open: h.open })).join("")}</div>
+        <div class="part"><div class="label">Its methods, in the order of its life</div>
+          ${E.methods.map((m, i) => line("step", String(i + 1), m.name, m.says, m.by, { said: m.said, open: m.open })).join("")}</div>
+      </div>
+      <div class="ext"><span class="arrow">◁</span>extends</div>
+      <div class="partcol">
+        <div class="card impl"><h2><span class="nm">ReactEngine</span><span class="tag">every engine</span></h2>
+          <div style="color:var(--dim);font-size:12.5px;margin-top:6px">A class of its own, made with <code>new</code>. Its prompt template, tools, response and inference are what it is given.</div></div>
+        <div class="card iface"><h2><span class="nm">PromptReader</span><span class="tag">gets the prompt template's elements</span></h2>
+          <div class="impl" data-name="MarkdownReader" data-say="Reads {folder}/{name}.md: above the first ## is the description, under ## instructions the instructions." data-by="you"><span class="keychip">.md</span><span class="arrow2">→</span><code>MarkdownReader</code></div>
+          <div class="impl" data-name="SqliteReader" data-say="Reads the row {name} of the table prompts(name, description, instructions)." data-by="you"><span class="keychip">sqlite</span><span class="arrow2">→</span><code>SqliteReader</code></div></div>
+        <div class="card iface"><h2><span class="nm">Inference</span><span class="tag">asking the model</span></h2>
+          <div class="fallback"><code>this.inference = inference != null ? inference : <b>App.INFERENCE</b>;</code></div>
+          <div style="color:var(--dim);font-size:12.5px">${esc(E.inference.original)}</div></div>
+      </div>
+    </div>
+
+    <h3 class="sect">Your LocalAgents, beside your words</h3>
+    <p class="intro" style="margin:6px 0 10px">${esc(E.localAgents.at)}. Click a row for where it is.</p>
+    <div class="cmp">${E.localAgents.rows.map((r) => { const [m, col, word] = ({ same: ["✓", "var(--agree)", "same as yours"], close: ["≈", "var(--object)", "close"], differs: ["≠", "var(--differs)", "differs"] })[r.match];
+      return `<div class="cmprow" data-name="${esc(r.topic)}" data-say="${esc(r.theirs)}" data-by="you" data-why="${esc(r.where)}">
+        <span class="mk" style="color:${col}">${m}</span><b>${esc(r.topic)}</b><span class="w" style="color:${col}">${word}</span><div class="says">${esc(r.theirs)}</div></div>`; }).join("")}</div>
+
+    <h3 class="sect">From start, and one step after another <span class="who you">” your words</span> <span class="who claude">◇ the step is my proposal</span></h3>
+    <div class="lifeline">${(E.life ?? E.methods).map((m, i) => `${i ? '<span class="to">→</span>' : ""}<span class="st ${m.open ? "open" : ""}" data-say="${esc(m.says)}" data-name="${esc(m.name)}" data-open="${m.open ? 1 : ""}" data-by="you">${m.open ? "? " : ""}${esc(m.name)}</span>`).join("")}</div>
+
+    <h3 class="sect">The same, as Java <span class="who claude">◇ my proposal, from your words</span></h3>
+    <pre class="java">${javaOf(E)}</pre>
+
+    <h3 class="sect">Changed from the last picture</h3>
+    <div class="codebox" style="border-color:var(--abstract)"><ul>${E.replaced.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
+
+    <h3 class="sect">Today's code <span class="who code">≠ the code</span></h3>
+    <div class="codebox"><code>${esc(E.code.at)}</code><ul>
+      ${E.code.same.map((x) => `<li><span style="color:var(--agree)">✓</span> ${esc(x)}</li>`).join("")}
+      ${E.code.says.map((x) => `<li><span style="color:var(--differs)">≠</span> ${esc(x)}</li>`).join("")}</ul></div>`;
+  wireSays();
+}
+/** Every element with data-say in the view shows its detail in the facts panel when clicked. */
+function wireSays() {
+  for (const el of document.querySelectorAll("#view [data-say]")) el.addEventListener("click", () => {
+    for (const c of document.querySelectorAll("#view .sel")) c.classList.remove("sel");
+    el.classList.add("sel");
+    const { open, by, said, why } = el.dataset;
+    $("#detail").innerHTML = `<h2><code>${esc(el.dataset.name)}</code></h2>
+      <div class="sub">${open ? "open: your words do not say yet" : by === "you" ? "from your words" : by === "code" ? "read from the code as built" : "my proposal, filling a gap in your words"}</div>
+      <p>${esc(el.dataset.say)}</p>
+      ${why ? `<p style="color:var(--dim)">${esc(why)}</p>` : ""}
+      ${said ? `<div class="said">You said: “${esc(said)}”</div>` : ""}
+      ${(by !== "you" && by !== "code") || open ? `<div class="diff" style="border-color:var(--abstract)">Not decided by you yet. Say “yes”, or say what it should be.</div>` : ""}`;
+  });
+}
+/** The engine as Java, from your words: what goes in the brackets of new, and the fallback. */
+function javaOf(E) {
+  const c = (t) => `<span class="c">${esc(t)}</span>`, k = (t) => `<span class="k">${esc(t)}</span>`, p = (t) => `<span class="p">${esc(t)}</span>`, y = (t) => `<span class="y">${esc(t)}</span>`;
+  return [
+    `${k("public abstract class")} ${p("Engine")} {`,
+    `    ${c("// Made new for each request from what is kept; gone when it ends.")}`,
+    `    ${k("private final")} PromptTemplate promptTemplate;`,
+    `    ${k("private final")} History history;              ${c("// the messages so far, read from history/chat.md")}`,
+    `    ${k("private final")} List&lt;Tool&gt; tools;`,
+    `    ${k("private final")} Response response;     ${c("// the contract: its instructions go last in the prompt; the answer parses back into it")}`,
+    `    ${k("private final")} Inference inference;   ${c("// its own, or the app's")}`,
+    ``,
+    `    ${c("// The initialize: everything in the brackets. Leave one out and it does not compile.")}`,
+    `    ${k("protected")} ${y("Engine")}(PromptTemplate promptTemplate, List&lt;Tool&gt; tools, Response response) {`,
+    `        ${k("this")}(promptTemplate, tools, response, App.INFERENCE);   ${c("// no inference given: the app's")}`,
+    `    }`,
+    `    ${k("protected")} ${y("Engine")}(PromptTemplate promptTemplate, List&lt;Tool&gt; tools, Response response, Inference inference) {`,
+    `        ${k("this")}.promptTemplate = promptTemplate;`,
+    `        ${k("this")}.tools = tools;`,
+    `        ${k("this")}.response = response;`,
+    `        ${k("this")}.inference = inference;`,
+    `    }`,
+    ``,
+    `    ${c("// Event driven: each input from the queue invokes it.  ? what it does inside")}`,
+    `    ${k("public")} Response ${y("loop")}(Input input) { ${c("/* ? */")} }`,
+        `}`,
+    ``,
+    `${k("public class")} ${p("ReactEngine")} ${k("extends")} Engine {`,
+    `    ${k("public")} ${y("ReactEngine")}(PromptTemplate promptTemplate, List&lt;Tool&gt; tools, Response response) {`,
+    `        ${k("super")}(promptTemplate, tools, response);`,
+    `    }`,
+    `}`,
+    ``,
+    `${c("// In the application:")}`,
+    `Engine helper = ${k("new")} ${y("ReactEngine")}(`,
+    `        ${k("new")} PromptTemplate(${c("/* its elements */")}),`,
+    `        List.of(${k("new")} ReadFile(), ${k("new")} WriteFile()),`,
+    `        ${k("new")} Response(${c("/* ? its variables */")}));         ${c("// no inference: App.INFERENCE")}`,
+  ].join("\n");
+}
+
+// ---- view: the structured response, the second object modelled ------------------------------------------
+/** Response::standard()'s fields, copied from engine-rs/src/main.rs:113-117, to show the text it writes. */
+const STANDARD = [
+  ["thinking", "one short sentence on what you do in this answer"],
+  ["say", "what the person sees: your answer, or how the task is going"],
+  ["done", "\"yes\" when the task is finished and you wait for the person; \"no\" to take another step"],
+];
+/** The fields you decided: think and act; reply is a tool in act (decided 2026-12-19). */
+const DECIDED = [
+  ["think", "one short sentence on what you do in this answer"],
+  ["act", "the tools to call, in order; call reply to answer the person and end the task"],
+];
+/** The decided fields as both formats write them, every key a list (decided 2026-12-19). */
+function twoFormats() {
+  const keys = DECIDED.map(([n, s]) => `- ${n}: ${s}`).join("\n");
+  const dots = DECIDED.map(([n]) => n);
+  return [
+    { name: "JSON",
+      instructions: `Answer with one JSON object and nothing else. Every key holds a list of values, also when there is one. Its keys, in this order:\n${keys}\nLike this:\n{${dots.map((n) => `"${n}": ["..."]`).join(", ")}}`,
+      answer: `{"think": ["17 was last, so 16"], "act": ["reply \\"16, then 15\\""]}` },
+    { name: "TOON",
+      instructions: `Answer with every key, in this order, each on a line of its own, written key [] with its values inside the brackets, separated by commas. A value that holds a comma goes in quotes. One value or many. Nothing else. The keys:\n${keys}\nLike this:\n${dots.map((n) => `${n} []`).join("\n")}`,
+      answer: `think ["17 was last, so 16"]\nact [reply "16, then 15"]` },
+  ];
+}
+function responseView() {
+  const R = Y.response;
+  const instructions = `## Response format\nAnswer with one JSON object and nothing else, with these fields:\n${STANDARD.map(([n, s]) => `- "${n}": ${s}`).join("\n")}`;
+  const first = `{"thinking": "count one down", "say": "17", "done": "no"}`;
+  const words = `Sure, counting on.\n\n${first}\n\n{"thinking": "and again", "say": "16", "done": "no"}`;
+  $("#view").innerHTML = `
+    <div class="quote"><span class="who you">” your words</span>${R.said.map((s) => `<p>${esc(s)}</p>`).join("")}</div>
+    <p class="intro">The structured response: one of the objects that support the engine. <b>Built</b> parts are read from
+      <code>engine-rs/src/main.rs</code>; <span class="who claude">◇ my proposal</span> and <span class="who open">? open</span> are not decided. Click anything for its detail.</p>
+
+    <h3 class="sect" style="margin-top:6px">The same split, front and back <span class="who you">” your words</span></h3>
+    <div class="split"><div class="h"></div><div class="h">code: the behaviour, fixed</div><div class="h">data: from an .md file</div>
+      ${R.split.map((s) => `<div class="side">${esc(s.side)}</div><div class="code">${esc(s.code)}</div><div class="data">${esc(s.data)}</div>`).join("")}</div>
+
+    <h3 class="sect">One round trip, as built today</h3>
+    <div class="trip">${R.trip.map((t, i) => `${i ? '<span class="to">→</span>' : ""}<div class="box ${t.kind}" data-name="${esc(t.name)}" data-say="${esc(t.says)}" data-by="code" data-why="${esc(t.at)}"><b>${esc(t.name)}</b>${esc(t.says.split(". ")[0])}.</div>`).join("")}</div>
+    <p class="intro" style="margin:8px 0 0;font-size:12px"><span style="color:var(--object)">▭</span> an object &nbsp; <span style="color:var(--abstract)">┈</span> code that runs &nbsp; <span style="color:var(--dim)">╌</span> words, not yet an object</p>
+    <div class="words">
+      <div><div class="label">instructions(): the text put last in the prompt</div><pre>${esc(instructions)}</pre></div>
+      <div><div class="label">the model's words → parse() keeps the first object</div><pre>${esc(words).replace(esc(first), `<span class="hit">${esc(first)}</span>`)}</pre>
+        <div style="color:var(--dim);font-size:12px;margin-top:6px">→ Answer { thinking: "count one down", say: "17", done: "no" } · the person sees <b style="color:var(--text)">17</b>, and the task goes on.</div></div>
+    </div>
+    <div class="codebox" style="margin-top:10px"><span style="color:var(--differs)">When it fails, as built:</span> ${esc(R.failed)}</div>
+    <h3 class="sect">Failure is flow, and flow is the engine's <span class="who you">” your words</span> <span class="who code" style="background:rgba(95,211,154,.14);color:var(--agree)">✓ decided</span></h3>
+    ${line("hold", "▪", "parse fails → engine asks again → fails again → stop", R.flow.says, "you", { said: R.flow.said })}
+    ${line("hold", "▪", "reply is a tool; it ends the loop", R.reply.says, "you", { said: R.reply.said })}
+    <div class="codebox" style="max-width:1060px"><pre style="margin:0">Engine loop, one input:
+  ask the model
+  parse(words) ── ok ──→ run each tool in act ── reply? ──→ give its words to the person, stop
+      │                         └── no reply ──→ ask the model again
+      └── error ──→ retries left? (default 1, set per engine)
+                        yes → send the error back, ask again
+                        no  → stop with the error</pre></div>
+
+    <h3 class="sect">One object, two formats <span class="who you">” your words</span> <span class="who code" style="background:rgba(95,211,154,.14);color:var(--agree)">✓ decided</span></h3>
+    <div class="m" style="max-width:1060px" data-name="Format: Json | Toon" data-say="${esc(R.formats.says)}" data-by="you" data-said="${esc(R.formats.said)}">
+      <span class="key">▪</span><code>Format: Json | Toon</code>${who("you")}<span class="says">${esc(R.formats.says)}</span></div>
+    ${line("hold", "▪", "every key is a list: key [], quotes for commas", R.lists.says, "you", { said: R.lists.said })}
+    ${line("hold", "▪", "file name = object name", R.file.says, "you", { said: R.file.said })}
+    <div class="words">${twoFormats().map((f) => `<div><div class="label">${esc(f.name)}: instructions()</div><pre>${esc(f.instructions)}</pre>
+      <div class="label" style="margin-top:10px">${esc(f.name)}: the model's answer · ${f.answer.length} characters</div><pre>${esc(f.answer)}</pre></div>`).join("")}</div>
+    <div style="color:var(--dim);font-size:12.5px;margin-top:8px;max-width:1060px">Both parse() into the same <b style="color:var(--text)">Standard { think: ["17 was last, so 16"], act: ["reply \"16, then 15\""] }</b>; the engine sees reply, gives the person <b style="color:var(--text)">16, then 15</b>, and stops the loop.
+      and write() turns that Answer back into its format's text (for the history), which parse() reads again: one object, read and written both ways.</div>
+    <div class="codebox" style="border-color:var(--object)"><b>Your archive had this shape</b> · <code>${esc(R.formats.before.at)}</code>
+      <ul>${R.formats.before.rows.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
+
+    <h3 class="sect">Its life, as built</h3>
+    <div class="lifeline">${R.life.map((m, i) => `${i ? '<span class="to">→</span>' : ""}<span class="st" data-say="${esc(m.says)}" data-name="${esc(m.name)}" data-by="code">${esc(m.name)}</span>`).join("")}</div>
+
+    <h3 class="sect">Four ways the same round trip is done</h3>
+    <div class="scroll"><table class="ctable">
+      <tr><th></th>${R.compare.columns.map((c, i) => `<th class="${i === 3 ? "ours" : ""}">${esc(c)}</th>`).join("")}</tr>
+      ${R.compare.rows.map((r) => `<tr><td class="q">${esc(r.q)}</td>${r.a.map((a, i) => `<td class="${i === 3 ? "ours" : ""}">${esc(a)}</td>`).join("")}</tr>`).join("")}
+    </table></div>
+    <p class="intro" style="margin:6px 0 0;font-size:12px">LangChain read 2026-12-19 from langchain_core/output_parsers (pydantic.py, json.py, openai_tools.py), langchain_classic/output_parsers (fix.py, retry.py) and docs.langchain.com. LocalAgents from your repo, read 2026-12-17.</p>
+
+    <h3 class="sect">A response as a backend component <span class="who claude">◇ my proposal</span></h3>
+    <div class="words">
+      <div><div class="label">${esc(R.proposal.file)}: the data, and the name Standard</div><pre>${esc(R.proposal.md.join("\n"))}</pre></div>
+      <div><div class="label">the code: one part written by the build, one by hand</div><pre>${esc(R.proposal.rust.join("\n"))}</pre></div>
+    </div>
+    <div class="m" style="max-width:1060px;margin-top:6px" data-name="a response as a component" data-say="${esc(R.proposal.says)}" data-by="claude">
+      <span class="key">◇</span><code>data from .md, behaviour fixed, checked at build</code>${who("claude")}<span class="says">${esc(R.proposal.says)}</span></div>
+
+    <h3 class="sect">Open: each changes what gets built <span class="who open">? open</span></h3>
+    ${R.open.map((o) => line("step", "?", o.name, o.says, "", { open: true })).join("")}`;
+  wireSays();
+}
+
+// The facts panel: on a narrow window it floats, so it shows only once something is clicked, with a ✕ to close it.
+const aside = $("#detail");
+new MutationObserver(() => {
+  if (aside.querySelector(".close")) return;
+  aside.classList.add("on");
+  aside.insertAdjacentHTML("afterbegin", '<button class="close" title="close (Esc)">✕</button>');
+  aside.querySelector(".close").addEventListener("click", () => aside.classList.remove("on"));
+}).observe(aside, { childList: true });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") aside.classList.remove("on"); });
+
+// ---- tabs: click, or the keys 1, 2, 3 ---------------------------------------------------------------------
+const VIEWS = { engine: engineView, response: responseView, kinds, runtime, life };
+function open(name) {
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", String(b.dataset.view === name));
+  $(".legend").style.display = name === "engine" || name === "response" ? "none" : ""; // its marks are for the code views
+  VIEWS[name]();
+  history.replaceState(null, "", `#${name}`);
+}
+for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", () => open(b.dataset.view));
+document.addEventListener("keydown", (e) => { const v = { 0: "engine", 1: "kinds", 2: "runtime", 3: "life" }[e.key]; if (v && !e.metaKey && !e.ctrlKey) open(v); });
+open(VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : "engine");
+</script>
+</body>
+</html>

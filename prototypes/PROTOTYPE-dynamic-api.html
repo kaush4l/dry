@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<!-- PROTOTYPE, throwaway. Answers one question; see the intro. Delete once decided. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE: a page added while the app runs brings its own API routes</title>
+<style>
+  :root { --accent: #2f6fde; --ink: #1d1f23; --soft: #6a6f78; --line: #e3e5e9; --bg: #f7f8fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  main { max-width: 1240px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 26px; line-height: 1.15; letter-spacing: -0.01em; margin: 0 0 8px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--soft); margin: 0 0 12px; }
+  h3 { font-size: 15px; margin: 0 0 6px; }
+  p { margin: 0 0 10px; }
+  .intro { max-width: 860px; color: var(--soft); margin-bottom: 24px; }
+  .intro b { color: var(--ink); }
+  .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 20px; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; min-width: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--soft); font-weight: 500; }
+  textarea, .mono { font: 13px/1.45 ui-monospace, Menlo, monospace; }
+  textarea { width: 100%; min-height: 330px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
+  button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  input, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); }
+  .tag.added { background: #e8f0fd; border-color: #c7d9fa; color: var(--accent); }
+  .changed { background: #fff6d6; }
+  .result { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); white-space: pre-wrap; }
+  .result.bad { border-color: #f1c3be; background: #fdf1ef; }
+  .result.good { border-color: #bfe3cc; background: #eef8f1; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .steps button { display: block; width: 100%; text-align: left; margin-bottom: 6px; }
+  .steps button.done { color: var(--soft); text-decoration: line-through; }
+  .steps button.next { border-color: var(--accent); box-shadow: 0 0 0 2px #dbe6fb; }
+  .soft { color: var(--soft); font-size: 14px; }
+  /* The app being prototyped: a nav column and the shown page. */
+  .app { display: grid; grid-template-columns: 170px 1fr; min-height: 330px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .nav { background: var(--bg); border-right: 1px solid var(--line); padding: 10px; }
+  .nav button { display: block; width: 100%; text-align: left; border: 0; background: transparent; margin-bottom: 2px; }
+  .nav button.on { background: #dfe8fb; color: var(--accent); font-weight: 600; }
+  .nav .path { display: block; font: 11px ui-monospace, Menlo, monospace; color: var(--soft); }
+  .page { padding: 16px 18px; min-width: 0; }
+  .page > * { margin-bottom: 12px; }
+  .el-label { font-size: 18px; font-weight: 600; }
+  .el-list { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
+  .el-list div { padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .el-list div:last-child { border-bottom: 0; }
+  .el-form { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .el-count { display: inline-block; font-weight: 600; padding: 2px 10px; border-radius: 99px; background: #e8f0fd; color: var(--accent); }
+  .pending { margin-top: 12px; border: 1px solid #c7d9fa; background: #f3f7fe; border-radius: 10px; padding: 12px 14px; }
+  .pending.blocked { border-color: #f1c3be; background: #fdf1ef; }
+  .pending ul { margin: 4px 0 8px; padding-left: 18px; }
+  .pending .k { font-size: 13px; color: var(--soft); text-transform: uppercase; letter-spacing: 0.05em; }
+  .bound { display: block; font: 11px ui-monospace, Menlo, monospace; color: var(--soft); margin-top: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A page added while the app runs brings its own API routes</h1>
+  <div class="intro">
+    <p><b>The question.</b> The backend can already do the work: find, list, add and remove records in the app's places. The left navigation holds routes to pages. If a page is Markdown, can that one file also declare the API routes its elements call, so a new page (nav entry, elements, and routes) is added <b>while the app runs</b> and shows at once?</p>
+    <p><b>The model tried here.</b> A page file has a <b>route</b> (its nav entry), an <b>api</b> section (each line binds a route to one backend operation the build already ships), and <b>content</b> (elements, each bound to a route by name). Adding the file runs the same strict checks as the build: an element must call a route that exists, a form's inputs must be what the route takes, an operation must be one of the shipped ones. Pass, and the nav, the routes and the page appear together; fail, and nothing changes. Elements read through the routes, so every page showing the same data updates after any call. All in memory; reload to start over.</p>
+  </div>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>The app</h2>
+      <div id="app"></div>
+      <div id="pending"></div>
+      <div id="last" class="result" style="margin-top:12px">Nothing yet.</div>
+    </section>
+
+    <section class="panel">
+      <h2>Write a page (free play)</h2>
+      <div class="row" style="margin-top:0">
+        <select id="preset"></select>
+        <button id="load">Load into the editor</button>
+      </div>
+      <div style="margin-top:10px"><textarea id="editor" spellcheck="false"></textarea></div>
+      <div class="row"><button class="primary" id="add">Add this page now</button></div>
+    </section>
+
+    <section class="panel">
+      <h2>Guided walkthroughs</h2>
+      <div class="tabs" id="tabs"></div>
+      <div id="scenario"></div>
+    </section>
+
+    <section class="panel">
+      <h2>API routes the app answers</h2>
+      <div id="routes"></div>
+      <h2 style="margin-top:18px">Data the app holds</h2>
+      <div id="data"></div>
+      <h2 style="margin-top:18px">Calls so far</h2>
+      <div id="log" class="soft">None.</div>
+    </section>
+  </div>
+</main>
+
+<!-- ============ The logic: pure, no page in it. Liftable. ============ -->
+<script>
+const App = (() => {
+  // What the backend already does: the operations the build ships. A page
+  // file can only bind a route to one of these.
+  const OPERATIONS = ['list', 'find', 'count', 'add', 'remove'];
+  const METHODS = ['GET', 'POST', 'DELETE'];
+  const ELEMENTS = ['label', 'list', 'count', 'form', 'button'];
+  // The objects: what a record in each place holds (as ui/objects/*.md).
+  const OBJECTS = {
+    projects: { title: 'text', about: 'text?' },
+    notes: { project: 'text', text: 'text' },
+  };
+
+  const params = (path) => path.split('/').filter(s => s.startsWith(':')).map(s => s.slice(1));
+  const shape = (path) => path.split('/').map(s => (s.startsWith(':') ? ':' : s)).join('/');
+  const key = (method, path) => `${method} ${path}`;
+
+  // Read one page file into { page, errors }. Items nest by two spaces.
+  function read(md) {
+    const errors = [];
+    const page = { name: null, about: [], route: null, apis: [], content: [] };
+    let section = null;
+    md.split('\n').forEach((raw, i) => {
+      const at = i + 1, line = raw.trim();
+      if (!line) return;
+      if (line.startsWith('# ')) { page.name = line.slice(2).trim(); return; }
+      if (line.startsWith('## ')) {
+        section = line.slice(3).trim();
+        if (!['route', 'api', 'content'].includes(section)) errors.push({ at, say: `"${section}": a page has route, api and content` });
+        return;
+      }
+      if (!section) { page.about.push(line); return; }
+      const depth = (raw.match(/^ */)[0].length) / 2;
+      if (!line.startsWith('- ')) { errors.push({ at, say: 'a line in a section is an item: "- ..."' }); return; }
+      const item = line.slice(2).trim();
+      if (section === 'route') {
+        if (page.route) errors.push({ at, say: 'a page has one route' });
+        else if (!/^\/[a-z0-9-]*$/.test(item)) errors.push({ at, say: 'a page route is a path: "- /notes"' });
+        else page.route = item;
+      } else if (section === 'api') {
+        if (depth === 0) {
+          const m = item.match(/^([A-Z]+)\s+(\/\S*):\s*([a-z]+)\s+([a-z]+)(?:\s+where\s+([a-z_]+)\s*=\s*(\S+))?$/);
+          if (!m) { errors.push({ at, say: 'an api line is "- METHOD /path: operation place" (optionally "where field = $x")' }); return; }
+          const [, method, path, op, place, field, value] = m;
+          if (!METHODS.includes(method)) { errors.push({ at, say: `"${method}": a route is ${METHODS.join(', ')}` }); return; }
+          if (!OPERATIONS.includes(op)) { errors.push({ at, say: `"${op}": the backend does ${OPERATIONS.join(', ')}; a page binds a route to one of them and runs no code of its own` }); return; }
+          page.apis.push({ method, path, op, place, field, value, takes: [], at });
+        } else {
+          const api = page.apis[page.apis.length - 1];
+          const m = item.match(/^takes:\s*(.+)$/);
+          if (!api || !m) { errors.push({ at, say: 'under an api line: "- takes: a, b"' }); return; }
+          api.takes = m[1].split(',').map(s => s.trim()).filter(Boolean);
+        }
+      } else if (section === 'content') {
+        if (depth === 0) {
+          const m = item.match(/^([a-z]+)(?::\s*(.*))?$/);
+          if (!m || !ELEMENTS.includes(m[1])) { errors.push({ at, say: `"${item.split(':')[0]}": an element is ${ELEMENTS.join(', ')}` }); return; }
+          page.content.push({ kind: m[1], words: (m[2] || '').trim(), at, inputs: [] });
+        } else {
+          const el = page.content[page.content.length - 1];
+          const m = item.match(/^([a-z]+):\s*(.*)$/);
+          if (!el || !m) { errors.push({ at, say: 'under an element: "- key: value"' }); return; }
+          if (m[1] === 'input') el.inputs.push(m[2].trim());
+          else el[m[1]] = m[2].trim();
+        }
+      }
+    });
+    if (!page.name) errors.push({ at: 1, say: 'a page starts with its name: "# notes"' });
+    if (!page.route) errors.push({ at: 1, say: 'a page names its route: "## route" then "- /notes"' });
+    return { page, errors };
+  }
+
+  // Every route the app answers, with the page that declared it.
+  function routes(state, without) {
+    const all = {};
+    for (const page of Object.values(state.pages)) {
+      if (page.name === without) continue;
+      for (const api of page.apis) all[key(api.method, api.path)] = { ...api, page: page.name };
+    }
+    return all;
+  }
+
+  // The checks the build runs on shipped pages, run on an added one.
+  function check(page, state) {
+    const errors = [];
+    const kept = state.pages[page.name];
+    if (kept && kept.origin === 'built in') errors.push({ at: 1, say: `"${page.name}" is built in; an added page does not replace it` });
+    for (const other of Object.values(state.pages))
+      if (other.name !== page.name && other.route === page.route) errors.push({ at: 1, say: `${page.route} is already the "${other.name}" page` });
+    const others = routes(state, page.name);
+    for (const api of page.apis) {
+      const object = OBJECTS[api.place];
+      const inputs = new Set([...params(api.path), ...api.takes]);
+      for (const other of Object.values(others))
+        if (other.method === api.method && shape(other.path) === shape(api.path)) errors.push({ at: api.at, say: `${api.method} ${api.path} is already answered, by the "${other.page}" page` });
+      if (!object) { errors.push({ at: api.at, say: `"${api.place}": the app has no such place (it has ${Object.keys(OBJECTS).join(', ')})` }); continue; }
+      if (api.field && !(api.field in object)) errors.push({ at: api.at, say: `"${api.field}": a record in ${api.place} has ${Object.keys(object).join(', ')}` });
+      if (api.value && api.value.startsWith('$') && !inputs.has(api.value.slice(1))) errors.push({ at: api.at, say: `${api.value}: not taken, and not part of the route` });
+      if ((api.op === 'find' || api.op === 'remove') && !api.field) errors.push({ at: api.at, say: `${api.op} says which: "where field = $x"` });
+      if (api.op === 'add') for (const [field, type] of Object.entries(object))
+        if (!type.endsWith('?') && !inputs.has(field)) errors.push({ at: api.at, say: `adding to ${api.place} needs "${field}"; take it` });
+      for (const t of api.takes) if (!(t in object)) errors.push({ at: api.at, say: `"${t}": a record in ${api.place} has ${Object.keys(object).join(', ')}` });
+      if (api.method === 'GET' && (api.op === 'add' || api.op === 'remove')) errors.push({ at: api.at, say: `GET only reads; ${api.op} is POST or DELETE` });
+    }
+    const known = { ...others };
+    for (const api of page.apis) known[key(api.method, api.path)] = api;
+    for (const el of page.content) {
+      if (el.kind === 'label') continue;
+      const bound = el.kind === 'button' ? el.call : el.words;
+      if (!bound) { errors.push({ at: el.at, say: el.kind === 'button' ? 'a button says what it calls: "- call: DELETE /api/..."' : `a ${el.kind} names the route it uses: "- ${el.kind}: GET /api/..."` }); continue; }
+      const [method, path] = bound.split(/\s+/);
+      const target = Object.values(known).find(a => a.method === method && (a.path === path || (el.kind === 'button' && same(a.path, path))));
+      if (!target) { errors.push({ at: el.at, say: `${bound}: no page declares this route` }); continue; }
+      if ((el.kind === 'list' || el.kind === 'count') && method !== 'GET') errors.push({ at: el.at, say: `a ${el.kind} reads: it uses a GET route` });
+      if (el.kind === 'list' && !el.shows) errors.push({ at: el.at, say: 'a list says what each row shows: "- shows: {field}"' });
+      if (el.kind === 'list') for (const ref of (el.shows || '').match(/\{[a-z_]+\}/g) || [])
+        if (!(ref.slice(1, -1) in (OBJECTS[target.place] || {}))) errors.push({ at: el.at, say: `${ref}: a record in ${target.place} has ${Object.keys(OBJECTS[target.place] || {}).join(', ')}` });
+      if (el.kind === 'form') {
+        if (method === 'GET') errors.push({ at: el.at, say: 'a form sends: it uses a POST or DELETE route' });
+        const wants = [...params(target.path), ...target.takes];
+        for (const w of wants) if (!el.inputs.includes(w)) errors.push({ at: el.at, say: `${bound} takes "${w}"; the form has no input for it` });
+        for (const i of el.inputs) if (!wants.includes(i)) errors.push({ at: el.at, say: `input "${i}": ${bound} does not take it` });
+      }
+      if (el.kind === 'button' && target.takes.length) errors.push({ at: el.at, say: `${bound} takes ${target.takes.join(', ')}; a button has no inputs (use a form)` });
+    }
+    return errors;
+  }
+  const fills = (pattern, path) => pattern.split('/').every((p, i) => p.startsWith(':') || p === path.split('/')[i]);
+  // A route pattern, and a path that fills its :parts.
+  const same = (pattern, path) => pattern.split('/').length === path.split('/').length && fills(pattern, path);
+
+  // Answer one API call against the places. Mutates `places`.
+  function call(state, places, method, path, body) {
+    const asked = path.split('/');
+    const api = Object.values(routes(state)).find(a => a.method === method && a.path.split('/').length === asked.length && fills(a.path, path));
+    if (!api) return { status: 404, body: `no route answers ${method} ${path}` };
+    const input = {};
+    api.path.split('/').forEach((p, i) => { if (p.startsWith(':')) input[p.slice(1)] = decodeURIComponent(asked[i]); });
+    for (const t of api.takes) {
+      const given = (body || {})[t];
+      if (given === undefined || given === '') return { status: 400, body: `${method} ${api.path} takes ${t}; nothing ran` };
+      input[t] = String(given);
+    }
+    const value = (v) => (v && v.startsWith('$') ? input[v.slice(1)] : v);
+    const match = (r) => !api.field || String(r[api.field]) === String(value(api.value));
+    const place = places[api.place];
+    if (api.op === 'list') return { status: 200, body: place.filter(match) };
+    if (api.op === 'count') return { status: 200, body: place.filter(match).length };
+    if (api.op === 'find') { const r = place.find(match); return r ? { status: 200, body: r } : { status: 404, body: `no ${api.place} where ${api.field} = ${value(api.value)}` }; }
+    if (api.op === 'add') {
+      const record = {};
+      for (const f of Object.keys(OBJECTS[api.place])) if (input[f] !== undefined) record[f] = input[f];
+      place.push(record); return { status: 201, body: record, changed: api.place };
+    }
+    if (api.op === 'remove') {
+      const before = place.length;
+      places[api.place] = place.filter(r => !match(r));
+      return { status: 200, body: `removed ${before - places[api.place].length}`, changed: api.place };
+    }
+  }
+
+  // The elements on other pages that call one of `keys` ("METHOD /path").
+  function users(state, keys, without) {
+    const found = [];
+    for (const other of Object.values(state.pages)) {
+      if (other.name === without) continue;
+      for (const el of other.content) {
+        const bound = el.kind === 'button' ? el.call : el.words;
+        if (!bound || el.kind === 'label') continue;
+        const [m, p] = bound.split(/\s+/);
+        for (const k of keys) { const [km, kp] = k.split(' '); if (km === m && (kp === p || same(kp, p))) found.push({ page: other.name, at: el.at, kind: el.kind, route: k }); }
+      }
+    }
+    return found;
+  }
+
+  // What changing `old` into `next` does: routes and elements added,
+  // removed or changed, and what on other pages it would break.
+  function diff(state, old, next) {
+    const byKey = (page) => Object.fromEntries(page.apis.map(a => [key(a.method, a.path), a]));
+    const does = (a) => `${a.op} ${a.place}${a.field ? ` where ${a.field} = ${a.value}` : ''}${a.takes.length ? `; takes ${a.takes.join(', ')}` : ''}`;
+    const was = byKey(old), now = byKey(next);
+    const routesAdded = Object.keys(now).filter(k => !was[k]).map(k => `${k}: ${does(now[k])}`);
+    const gone = Object.keys(was).filter(k => !now[k]);
+    const altered = Object.keys(now).filter(k => was[k] && does(was[k]) !== does(now[k]));
+    const shown = (e) => e.kind + (e.words ? `: ${e.words}` : '') + (e.call ? ` (${e.call})` : '');
+    const before = old.content.map(shown), after = next.content.map(shown);
+    // A removed route breaks whatever calls it; a changed one breaks a form
+    // whose inputs no longer match what it takes.
+    const breaks = users(state, gone, old.name).map(u => `"${u.page}" line ${u.at}: its ${u.kind} calls ${u.route}, which this change removes`);
+    for (const u of users(state, altered, old.name))
+      if (u.kind === 'form' && was[u.route].takes.join() !== now[u.route].takes.join()) breaks.push(`"${u.page}" line ${u.at}: its form sends ${was[u.route].takes.join(', ')}; ${u.route} would take ${now[u.route].takes.join(', ')}`);
+    return {
+      route: old.route === next.route ? null : `${old.route} → ${next.route}`,
+      routesAdded, routesRemoved: gone, routesChanged: altered.map(k => `${k}: ${does(was[k])} → ${does(now[k])}`),
+      elementsAdded: after.filter(x => !before.includes(x)), elementsRemoved: before.filter(x => !after.includes(x)),
+      breaks,
+    };
+  }
+
+  const initial = () => ({
+    places: { projects: [{ title: 'skeleton', about: 'The app you are looking at.' }, { title: 'wick', about: 'A small robot.' }], notes: [] },
+    pages: {}, shown: null, calls: [], last: null, pending: null,
+  });
+
+  function reduce(state, action) {
+    const s = structuredClone(state);
+    s.last = null;
+    if (action.type === 'add-page') {
+      const { page, errors } = read(action.md);
+      const all = errors.length ? errors : check(page, s);
+      if (all.length) { s.last = { ok: false, what: `Refused the page "${page.name || 'unnamed'}": the nav, routes and pages are as they were`, lines: all.map(e => `line ${e.at}: ${e.say}`) }; return s; }
+      const replaced = s.pages[page.name];
+      if (replaced && !action.origin && !action.confirmed) {
+        const d = diff(s, replaced, page);
+        s.pending = { name: page.name, md: action.md, diff: d };
+        s.last = { ok: d.breaks.length === 0, lines: [], what: d.breaks.length
+          ? `The change to "${page.name}" waits, and cannot be confirmed: it breaks other pages. The page shows as it was.`
+          : `The change to "${page.name}" waits for you: confirm or discard. The page shows as it was.` };
+        return s;
+      }
+      s.pending = null;
+      s.pages[page.name] = { ...page, origin: action.origin || 'added while running' };
+      if (!action.origin) s.shown = page.name;
+      const made = page.apis.map(a => key(a.method, a.path));
+      s.last = { ok: true, lines: made.length ? ['routes: ' + made.join(', ')] : [], changed: page.name,
+        what: replaced ? `Confirmed: the "${page.name}" page shows the change now` : `Added the "${page.name}" page at ${page.route}, with ${made.length} API route${made.length === 1 ? '' : 's'}` };
+      return s;
+    }
+    if (action.type === 'remove-page') {
+      const page = s.pages[action.name];
+      if (!page) { s.last = { ok: false, what: `No page "${action.name}"`, lines: [] }; return s; }
+      if (page.origin === 'built in') { s.last = { ok: false, what: `"${action.name}" is built in; only added pages are removed while running`, lines: [] }; return s; }
+      const using = users(s, page.apis.map(a => key(a.method, a.path)), page.name).map(u => `"${u.page}" line ${u.at} uses ${u.route}`);
+      if (using.length) { s.last = { ok: false, what: `Kept the "${page.name}" page: other pages call its routes`, lines: using }; return s; }
+      if (s.pending && s.pending.name === page.name) s.pending = null;
+      delete s.pages[action.name];
+      if (s.shown === action.name) s.shown = Object.keys(s.pages)[0];
+      s.last = { ok: true, what: `Removed the "${page.name}" page and its routes. What they wrote stays.`, lines: [] };
+      return s;
+    }
+    if (action.type === 'confirm') {
+      if (!s.pending) { s.last = { ok: false, what: 'No change is waiting', lines: [] }; return s; }
+      // Checked again now: other pages may have changed while it waited.
+      const d = diff(s, s.pages[s.pending.name], read(s.pending.md).page);
+      if (d.breaks.length) { s.pending.diff = d; s.last = { ok: false, what: `Not confirmed: the change to "${s.pending.name}" breaks other pages`, lines: d.breaks }; return s; }
+      return reduce(s, { type: 'add-page', md: s.pending.md, confirmed: true });
+    }
+    if (action.type === 'discard') {
+      if (!s.pending) return s;
+      const name = s.pending.name; s.pending = null;
+      s.last = { ok: true, what: `Discarded the change to "${name}"; it stays as it was`, lines: [] };
+      return s;
+    }
+    if (action.type === 'show') { if (s.pages[action.name]) s.shown = action.name; return s; }
+    if (action.type === 'send') {
+      // An element on the shown page sends: a form with its inputs, or a button.
+      const el = s.pages[s.shown].content[action.index];
+      if (!el || !['form', 'button'].includes(el.kind)) { s.last = { ok: false, what: 'Nothing there to send', lines: [] }; return s; }
+      const [method, path] = (el.kind === 'button' ? el.call : el.words).split(/\s+/);
+      let full = path; const body = {};
+      for (const i of el.inputs) { if (path.includes(':' + i)) full = full.replace(':' + i, encodeURIComponent(action.values[i] || '')); else body[i] = action.values[i]; }
+      const answer = call(s, s.places, method, full, body);
+      s.calls.push(`${method} ${full} ${Object.keys(body).length ? JSON.stringify(body) : ''} → ${answer.status}`);
+      s.last = { ok: answer.status < 400, what: `${el.button || el.words || 'Button'}: ${method} ${full} → ${answer.status}`, lines: [typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body)], changed: answer.changed };
+      return s;
+    }
+    return s;
+  }
+
+  // What the shown page draws: each element with its data read through its
+  // route, now. Pure: reading changes nothing.
+  function view(state) {
+    const page = state.pages[state.shown];
+    const nav = Object.values(state.pages).map(p => ({ name: p.name, route: p.route, on: p.name === state.shown, origin: p.origin }));
+    if (!page) return { nav, elements: [] };
+    const places = structuredClone(state.places);
+    const elements = page.content.map((el) => {
+      if (el.kind === 'list' || el.kind === 'count') {
+        const [method, path] = el.words.split(/\s+/);
+        const answer = call(state, places, method, path, {});
+        if (el.kind === 'count') return { ...el, value: answer.body };
+        return { ...el, rows: Array.isArray(answer.body) ? answer.body.map(r => el.shows.replace(/\{([a-z_]+)\}/g, (_, f) => r[f] ?? '')) : [] };
+      }
+      return el;
+    });
+    return { nav, elements, page };
+  }
+
+  return { reduce, initial, view, routes };
+})();
+</script>
+
+<!-- ============ The page: a thin shell over App. Throwaway. ============ -->
+<script>
+const FILES = {
+  'home (built in)': `# home
+The main page.
+
+## route
+- /
+
+## api
+- GET /api/projects: list projects
+
+## content
+- label: Projects
+- list: GET /api/projects
+  - shows: {title}: {about}`,
+  'notes': `# notes
+Notes on every project.
+
+## route
+- /notes
+
+## api
+- GET /api/notes: list notes
+- POST /api/notes: add notes
+  - takes: project, text
+
+## content
+- label: Notes
+- list: GET /api/notes
+  - shows: {project}: {text}
+- form: POST /api/notes
+  - input: project
+  - input: text
+  - button: Add a note`,
+  'notes, with a count and a clear button': `# notes
+Notes on every project.
+
+## route
+- /notes
+
+## api
+- GET /api/notes: list notes
+- GET /api/notes/count: count notes
+- POST /api/notes: add notes
+  - takes: project, text
+- DELETE /api/notes/:project: remove notes where project = $project
+
+## content
+- label: Notes
+- count: GET /api/notes/count
+- list: GET /api/notes
+  - shows: {project}: {text}
+- form: POST /api/notes
+  - input: project
+  - input: text
+  - button: Add a note
+- button: Clear wick's notes
+  - call: DELETE /api/notes/wick`,
+  'notes, without its list route': `# notes
+Notes on every project; the list moves to the board.
+
+## route
+- /notes
+
+## api
+- POST /api/notes: add notes
+  - takes: project, text
+
+## content
+- label: Notes
+- form: POST /api/notes
+  - input: project
+  - input: text
+  - button: Add a note`,
+  'board: reads the notes routes, declares none': `# board
+Everything at a glance, from routes other pages declare.
+
+## route
+- /board
+
+## content
+- label: Board
+- list: GET /api/projects
+  - shows: {title}
+- list: GET /api/notes
+  - shows: {text} ({project})`,
+  'wrong: the form asks for what the route does not take': `# quick
+A quick note.
+
+## route
+- /quick
+
+## api
+- POST /api/quick: add notes
+  - takes: project, text
+
+## content
+- form: POST /api/quick
+  - input: text
+  - input: colour
+  - button: Add`,
+  'wrong: a list on a route nobody declares': `# people
+The people.
+
+## route
+- /people
+
+## content
+- list: GET /api/people
+  - shows: {name}`,
+  'unsafe: binds a route to code': `# wipe
+Tries to run a command on the host.
+
+## route
+- /wipe
+
+## api
+- POST /api/wipe: run shell
+
+## content
+- button: Wipe
+  - call: POST /api/wipe`,
+  'wrong: takes the home route': `# start
+A second front page.
+
+## route
+- /
+
+## content
+- label: Hello`,
+};
+
+let state = App.initial();
+state = App.reduce(state, { type: 'add-page', md: FILES['home (built in)'], origin: 'built in' });
+state.shown = 'home'; state.last = null;
+const START = structuredClone(state);
+
+function dispatch(action) { state = App.reduce(state, action); render(); }
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function render() {
+  const v = App.view(state);
+  const changed = state.last && state.last.changed;
+  const pageChanged = state.last && state.last.ok && state.pages[changed];
+  document.getElementById('app').innerHTML = `<div class="app"><div class="nav">` +
+    v.nav.map(n => `<button class="${n.on ? 'on' : ''} ${pageChanged && changed === n.name ? 'changed' : ''}" data-show="${esc(n.name)}">${esc(n.name[0].toUpperCase() + n.name.slice(1))}<span class="path">${esc(n.route)}${n.origin === 'built in' ? '' : ' · added'}</span></button>`).join('') +
+    `</div><div class="page ${pageChanged && changed === state.shown ? 'changed' : ''}">` +
+    v.elements.map((el, i) => {
+      if (el.kind === 'label') return `<div class="el-label">${esc(el.words)}</div>`;
+      if (el.kind === 'count') return `<div><span class="el-count">${esc(el.value)}</span><span class="bound">${esc(el.words)}</span></div>`;
+      if (el.kind === 'list') return `<div><div class="el-list">${el.rows.length ? el.rows.map(r => `<div>${esc(r)}</div>`).join('') : '<div class="soft">Nothing yet.</div>'}</div><span class="bound">${esc(el.words)}</span></div>`;
+      if (el.kind === 'form') return `<div><div class="el-form" data-form="${i}">${el.inputs.map(n => `<input data-input="${esc(n)}" placeholder="${esc(n)}" size="12">`).join('')}<button class="primary" data-send="${i}">${esc(el.button || 'Send')}</button></div><span class="bound">${esc(el.words)}</span></div>`;
+      if (el.kind === 'button') return `<div><button data-send="${i}">${esc(el.words)}</button><span class="bound">${esc(el.call)}</span></div>`;
+    }).join('') + `</div></div>`;
+
+  const pend = state.pending, box = document.getElementById('pending');
+  if (!pend) box.innerHTML = '';
+  else {
+    const d = pend.diff, part = (title, items) => items.length ? `<div class="k">${title}</div><ul>${items.map(x => `<li class="mono">${esc(x)}</li>`).join('')}</ul>` : '';
+    box.innerHTML = `<div class="pending ${d.breaks.length ? 'blocked' : ''}"><h3>Waiting: a change to the "${esc(pend.name)}" page</h3>` +
+      (d.route ? part('Nav route moves', [d.route]) : '') + part('Routes added', d.routesAdded) + part('Routes removed', d.routesRemoved) + part('Routes changed', d.routesChanged) +
+      part('Elements added', d.elementsAdded) + part('Elements removed', d.elementsRemoved) + part('It would break', d.breaks) +
+      (d.routesAdded.length + d.routesRemoved.length + d.routesChanged.length + d.elementsAdded.length + d.elementsRemoved.length === 0 && !d.route ? '<p class="soft">Nothing a page draws or calls changes.</p>' : '') +
+      `<div class="row"><button class="primary" data-confirm="1" ${d.breaks.length ? 'disabled' : ''}>Confirm the change</button><button data-discard="1">Discard it</button></div></div>`;
+  }
+
+  const last = document.getElementById('last');
+  if (!state.last) { last.className = 'result'; last.textContent = 'Nothing yet.'; }
+  else { last.className = 'result ' + (state.last.ok ? 'good' : 'bad'); last.innerHTML = `<b>${esc(state.last.what)}</b>` + (state.last.lines.length ? '\n' + state.last.lines.map(esc).join('\n') : ''); }
+
+  const r = Object.values(App.routes(state));
+  document.getElementById('routes').innerHTML = `<table><tr><th>Route</th><th>Does</th><th>Declared by</th><th></th></tr>` +
+    r.map(a => `<tr><td class="mono">${a.method} ${esc(a.path)}</td><td class="soft">${a.op} ${a.place}${a.field ? ` where ${a.field} = ${esc(a.value)}` : ''}${a.takes.length ? '; takes ' + a.takes.join(', ') : ''}</td><td>${esc(a.page)}</td><td></td></tr>`).join('') + '</table>' +
+    `<div class="row">` + Object.values(state.pages).filter(p => p.origin !== 'built in').map(p => `<button data-remove="${esc(p.name)}">Remove the "${esc(p.name)}" page</button>`).join('') + `</div>`;
+
+  const p = state.places;
+  document.getElementById('data').innerHTML = `<h3>projects</h3><table>` + p.projects.map(x => `<tr><td>${esc(x.title)}</td><td class="soft">${esc(x.about || '')}</td></tr>`).join('') + '</table>' +
+    `<h3 style="margin-top:14px">notes</h3>` + (p.notes.length ? `<table class="${changed === 'notes' ? 'changed' : ''}">` + p.notes.map(x => `<tr><td>${esc(x.project)}</td><td>${esc(x.text)}</td></tr>`).join('') + '</table>' : `<p class="soft ${changed === 'notes' ? 'changed' : ''}">None.</p>`);
+  document.getElementById('log').innerHTML = state.calls.length ? state.calls.map(c => `<div class="mono">${esc(c)}</div>`).join('') : 'None.';
+  renderScenario();
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.confirm) dispatch({ type: 'confirm' });
+  if (t.dataset.discard) dispatch({ type: 'discard' });
+  if (t.dataset.show) dispatch({ type: 'show', name: t.dataset.show });
+  if (t.dataset.remove) dispatch({ type: 'remove-page', name: t.dataset.remove });
+  if (t.dataset.send !== undefined) {
+    const values = {};
+    const form = t.closest('[data-form]');
+    if (form) form.querySelectorAll('input').forEach(i => { values[i.dataset.input] = i.value; });
+    dispatch({ type: 'send', index: Number(t.dataset.send), values });
+  }
+});
+
+const preset = document.getElementById('preset');
+preset.innerHTML = Object.keys(FILES).map(k => `<option>${esc(k)}</option>`).join('');
+preset.value = 'notes';
+document.getElementById('editor').value = FILES['notes'];
+document.getElementById('load').onclick = () => { document.getElementById('editor').value = FILES[preset.value]; };
+document.getElementById('add').onclick = () => dispatch({ type: 'add-page', md: document.getElementById('editor').value });
+
+// Guided walkthroughs: each resets to the start, then runs its steps in order.
+const add = (k) => ({ label: `Add the page file "${k}"`, action: { type: 'add-page', md: FILES[k] }, file: k });
+const show = (name) => ({ label: `Click "${name[0].toUpperCase() + name.slice(1)}" in the nav`, action: { type: 'show', name } });
+const send = (label, index, values) => ({ label, action: { type: 'send', index, values: values || {} } });
+const SCENARIOS = [
+  { name: 'A new page, while running', about: 'The app starts with one page, Home, and one route. Add the Notes page while it runs: a nav entry, two API routes and the page itself appear together, and the app shows it. Send a note through its form and the list redraws from its route.',
+    steps: [add('notes'), send('On Notes, add a note: skeleton, "Ship the glass cards"', 2, { project: 'skeleton', text: 'Ship the glass cards' }), show('home'), show('notes')] },
+  { name: 'Change the page you are on', about: 'With Notes shown, add a changed Notes file. It does not apply at once: it waits, showing the routes and elements it adds, while the page stays as it was. Confirm, and the count and the clear button appear with the two routes they need.',
+    steps: [add('notes'), send('Add a note: wick, "Order the wheels"', 2, { project: 'wick', text: 'Order the wheels' }), send('Add a note: skeleton, "Fix the label padding"', 2, { project: 'skeleton', text: 'Fix the label padding' }),
+      add('notes, with a count and a clear button'), { label: 'Confirm the change', action: { type: 'confirm' } }, send(`Press "Clear wick's notes"`, 4)] },
+  { name: 'A change that would break a page', about: 'Board reads GET /api/notes, which Notes declares. A changed Notes that drops that route waits, shows that it would break Board, and cannot be confirmed. Discard it and nothing changed.',
+    steps: [add('notes'), add('board: reads the notes routes, declares none'), show('notes'), add('notes, without its list route'),
+      { label: 'Try to confirm the change', action: { type: 'confirm' } }, { label: 'Discard it', action: { type: 'discard' } }] },
+  { name: 'Refused at the door', about: 'The checks the build runs on shipped pages run on an added one. Each of these is refused with its line, and the nav, the routes and the shown page stay as they were.',
+    steps: [add('wrong: the form asks for what the route does not take'), add('wrong: a list on a route nobody declares'), add('unsafe: binds a route to code'), add('wrong: takes the home route')] },
+  { name: 'Pages that lean on each other', about: 'Board declares no routes: it reads the ones Home and Notes declare. While Board uses a Notes route, Notes cannot be removed; remove Board first, then Notes goes, and its routes with it. The notes it wrote stay in the data.',
+    steps: [add('notes'), send('Add a note: wick, "Order the battery"', 2, { project: 'wick', text: 'Order the battery' }), add('board: reads the notes routes, declares none'),
+      { label: 'Try to remove the "notes" page', action: { type: 'remove-page', name: 'notes' } }, { label: 'Remove the "board" page', action: { type: 'remove-page', name: 'board' } },
+      { label: 'Remove the "notes" page', action: { type: 'remove-page', name: 'notes' } }] },
+];
+let current = 0, nextStep = 0;
+function startScenario(i) { current = i; nextStep = 0; state = structuredClone(START); render(); }
+function renderScenario() {
+  document.getElementById('tabs').innerHTML = SCENARIOS.map((s, i) => `<button class="${i === current ? 'on' : ''}" data-tab="${i}">${esc(s.name)}</button>`).join('');
+  const s = SCENARIOS[current];
+  document.getElementById('scenario').innerHTML = `<p class="soft">${esc(s.about)}</p><div class="steps">` +
+    s.steps.map((st, i) => `<button data-step="${i}" class="${i < nextStep ? 'done' : i === nextStep ? 'next' : ''}" ${i === nextStep ? '' : 'disabled'}>${i + 1}. ${esc(st.label)}</button>`).join('') +
+    `</div><div class="row"><button data-restart="1">Start this walkthrough over</button></div>`;
+}
+document.getElementById('tabs').addEventListener('click', e => { if (e.target.dataset.tab) startScenario(Number(e.target.dataset.tab)); });
+document.getElementById('scenario').addEventListener('click', e => {
+  if (e.target.dataset.restart) return startScenario(current);
+  if (e.target.dataset.step === undefined) return;
+  const st = SCENARIOS[current].steps[Number(e.target.dataset.step)];
+  if (st.file) { document.getElementById('editor').value = FILES[st.file]; preset.value = st.file; }
+  nextStep++; dispatch(st.action);
+});
+startScenario(0);
+</script>
+</body>
+</html>

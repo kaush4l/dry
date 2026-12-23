@@ -1,0 +1,20 @@
+data: {"id":"chatcmpl-7c2f32d1","object":"chat.completion.chunk","created":1797430499,"model":"small","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-7c2f32d1","object":"chat.completion.chunk","created":1797430499,"model":"small","choices":[{"index":0,"delta":{"role":"assistant"}}]}
+
+data: {"id":"chatcmpl-7c2f32d1","object":"chat.completion.chunk","created":1797430499,"model":"small","choices":[{"index":0,"delta":{"reasoning_content":"\nThe"}}]}
+
+data: {"id":"chatcmpl-7c2f32d1","object":"chat.completion.chunk","created":1797430500,"model":"small","choices":[{"index":0,"delta":{"reasoning_content":" user wants me to call a tool with path a.txt. I don't have"}}]}
+
+data: {"id":"chatcmpl-7c2f32d1","object":"chat.completion.chunk","created":1797430500,"model":"small","choices":[{"index":0,"delta":{"reasoning_content":" a \"call tool\" capability beyond the read tool. I can try"}}]}
+
+data: {"id":"chatcmpl-7c2f32d1","object":"chat.completion.chunk","created":1797430500,"model":"small","choices":[{"index":0,"delta":{"reasoning_content":" to read a.txt using the read tool."}}]}
+
+data: {"id":"chatcmpl-7c2f32d1","object":"chat.completion.chunk","created":1797430500,"model":"small","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_2f3faf16","type":"function","function":{"name":"read","arguments":"{\"path\": \"a.txt\"}"}}]}}]}
+
+data: {"id":"chatcmpl-7c2f32d1","object":"chat.completion.chunk","created":1797430500,"model":"small","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"id":"chatcmpl-7c2f32d1","object":"chat.completion.chunk","created":1797430500,"model":"small","choices":[],"usage":{"prompt_tokens":174,"completion_tokens":65,"total_tokens":239,"input_tokens":174,"output_tokens":65,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":40},"time_to_first_token":0.29,"time_to_first_visible_token":0.29,"total_time":0.71,"prompt_eval_duration":0.29,"generation_duration":0.42,"prompt_tokens_per_second":597.04,"generation_tokens_per_second":154.96}}
+
+data: [DONE]
+

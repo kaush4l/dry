@@ -1,0 +1,125 @@
+# The app: opens the window. `cargo run` builds and starts this crate's binary, `dry`.
+[package]
+name = "dry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Each line takes the version pinned in the root Cargo.toml.
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui-component.workspace = true
+gpui-kit-assets.workspace = true
+dry-core.workspace = true
+# The chat page: a chat with one engine, and what the model is sent.
+chat.workspace = true
+engine = { path = "../engine" }
+# The chat page waits for the person's answer, and takes the tools' wishes.
+futures-channel = "0.3.34"
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+inventory.workspace = true
+base64.workspace = true
+redb.workspace = true
+image.workspace = true
+web-time.workspace = true
+chrono.workspace = true
+
+# Lists the fonts installed on the machine. A browser has no such list (and
+# this crate's C part does not build for wasm), so it is left out there.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The chat page waits for its model on a background thread.
+pollster = "0.4"
+font-kit.workspace = true
+# What runs an instance's steps: sends the request to the model server, and
+# reads, writes and runs commands in the instance's folder. A browser page
+# can do neither the same way (it sends no plain HTTP and has no shell).
+dry-agent.workspace = true
+# Connects this app to a server on another machine, to show and steer its
+# instances. It needs sockets, which a browser page does not give.
+dry-client.workspace = true
+
+# Lets other devices see and steer this machine's instances. Only on a
+# computer: a browser page cannot listen on the network, and a phone pauses
+# the app as soon as it leaves the screen, which would drop every client.
+[target.'cfg(not(any(target_family = "wasm", target_os = "ios")))'.dependencies]
+dry-server.workspace = true
+# Fetches the app's page for phones from the published site, once, when the
+# person asks (src/serve/web_fetch.rs): the HTTP client the models and the
+# connect side already use, with the same TLS. rustls is named only to hand
+# ureq its crypto library (ring), as crates/agent does.
+ureq.workspace = true
+rustls.workspace = true
+
+# The Mac app's own: a hidden web view of the system's, which runs the Linux
+# machine of a session in the embedded mode (src/kernel_host).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-web-kit.workspace = true
+dispatch2.workspace = true
+# `render_to_image`, which reads the window's own drawing for the chat's
+# `screen` tools; GPUI gives it only with this feature. (The test executor it
+# also brings is used only by who asks for it.)
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+
+# The browser's: its storage (OPFS) holds state.redb; these reach it.
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+# Only the browser APIs the app calls, each a feature.
+web-sys = { workspace = true, features = [
+    "Window",
+    "Document",
+    "Navigator",
+    "StorageManager",
+    "Storage",
+    "Event",
+    "FileSystemDirectoryHandle",
+    "FileSystemGetFileOptions",
+    "FileSystemFileHandle",
+    "File",
+    "Blob",
+    "FileSystemWritableFileStream",
+    "WritableStream",
+    "DomException",
+    "MediaQueryList",
+    "MediaQueryListEvent",
+    "console",
+    # An instance's model call, sent with the page's own fetch (web/fetch.rs).
+    "Headers",
+    "RequestInit",
+    "RequestRedirect",
+    # A picture, asked with no cookie and no word on the page (fetch.rs).
+    "RequestCredentials",
+    "ReferrerPolicy",
+    "Response",
+    "ResponseType",
+    # Its answer, read as it comes, and cut off on a stop.
+    "AbortController",
+    "AbortSignal",
+    "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "ReadableStreamReadResult",
+    # A picture of what the page's canvas shows (web/canvas.rs).
+    "Element",
+    "HtmlCanvasElement",
+    "CanvasRenderingContext2d",
+    "ImageData",
+    # A picture the person picks from their files (web/picked.rs).
+    "HtmlElement",
+    "HtmlInputElement",
+    "FileList",
+] }
+
+
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+wasm-bindgen-test.workspace = true
+
+# The build script (build.rs) reads the component library's own module list,
+# asking cargo where its source is (cargo metadata answers in JSON).
+[build-dependencies]
+serde_json.workspace = true

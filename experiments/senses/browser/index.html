@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>dry senses</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 system-ui; }
+  body { max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+  .row { display: grid; grid-template-columns: 8rem 1fr 4rem; gap: .25rem 1rem; padding: .75rem 0; border-top: 1px solid #8884; }
+  .row h2 { font-size: 1rem; margin: 0; }
+  .row button { align-self: start; padding: .4rem; }
+  .quiet { opacity: .7; }
+  .got { grid-column: 2 / 4; }
+  .got img, .got video { display: block; max-width: 20rem; max-height: 14rem; }
+  .ready { color: #1a8f3c; } .will_ask { color: #b06a00; } .refused { color: #c22; }
+  #on { position: sticky; top: 0; }
+  #on p { margin: 0 0 .25rem; padding: .5rem .75rem; background: #c22; color: #fff; border-radius: .4rem; }
+  meter { width: 12rem; }
+</style>
+<h1>What this app can take in and give out here</h1>
+<p class="quiet">Nothing is opened until its Try is pressed, and it is closed as soon as one thing is taken.</p>
+<div id="on" role="status"></div>
+<main id="rows"></main>
+<script type="module">
+  import start from "./senses_browser.js";
+  await start();
+</script>
+</html>

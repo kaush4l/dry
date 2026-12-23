@@ -1,0 +1,10 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Java lane" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="dry.lane.Application" />
+    <module name="lane-java" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/java" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<!-- The Mac app's hidden page: nobody sees it. It runs the Linux machines
+     of the sessions in the embedded mode, as the browser's page does
+     (crates/app/index.html), with the same kernel and the same tools.js.
+     The app serves it, and the kernel's files under unkernel/, itself
+     (kernel_host/files.rs); it tells the page what to do by running one
+     line of script (kernel_host/calls.rs), and the page says what happened
+     with one message each time, as JSON text. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>dry: the Linux machines</title>
+</head>
+<body>
+  <script type="module">
+    // One message to the app: the handler the app gave the page, named "dry".
+    const say = (message) => window.webkit.messageHandlers.dry.postMessage(JSON.stringify(message));
+    const words = (problem) => String(problem?.message ?? problem);
+    // What goes wrong in the page with nobody waiting for it is said too.
+    addEventListener("error", (event) => say({ problem: `${event.message} (${event.filename}:${event.lineno})` }));
+    addEventListener("unhandledrejection", (event) => say({ problem: words(event.reason) }));
+
+    // The kernel's tools and terminals, as in the browser's page: nothing
+    // of the kernel is fetched until a session is opened or a command run.
+    let fetched; // the kernel's code, once something needed it
+    const code = () => {
+      if (!fetched) {
+        // The app carries a machine's network (below): the tools are told how.
+        fetched = import("./unkernel/tools.js").then((tools) => (tools.carried(carrier), tools));
+        fetched.catch(() => (fetched = undefined)); // not fetched: the next call tries again
+      }
+      return fetched;
+    };
+    const needs = (name) => async (...given) => (await code())[name](...given);
+    const asks = (name, none) => async (...given) => (fetched ? (await fetched)[name](...given) : none);
+    const kernel = {
+      run: needs("run"),
+      act: needs("act"),
+      open: needs("open"),
+      type: asks("type"),
+      resize: asks("resize"),
+      close: asks("close"),
+      stop: asks("stop"),
+      stats: asks("stats", "null"),
+      kernels: asks("kernels", "[]"),
+      settled: asks("settled", "null"),
+      equip: needs("equip"),
+      forget: needs("forget"),
+      disks: needs("disks"),
+    };
+    window.dryKernel = kernel;
+
+    // Bytes cross to the app and back as base64 text: a message carries no
+    // bytes as they are. (toBase64, fromBase64: in Safari since 18.2.)
+    const toBase64 = (bytes) => {
+      if (bytes.toBase64) return bytes.toBase64();
+      let text = "";
+      for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+      return btoa(text);
+    };
+    const fromBase64 = (text) => (Uint8Array.fromBase64 ? Uint8Array.fromBase64(text) : Uint8Array.from(atob(text), (letter) => letter.charCodeAt(0)));
+
+    // A machine's network, carried by the app (kernel_host/relay.rs). A
+    // page opens no connection of its own, so the kernel is given a backend
+    // that only passes on what the guest wants, and the app decides each
+    // lookup and each connection: this page decides nothing, and holds no
+    // list. No `udp`: none is carried.
+    //
+    //   the guest ── lookup(name) ──► say {net:"lookup"}  ──► the app ──► dryHost.net("looked", …)
+    //             ── connect(…)  ──► say {net:"connect"} ──► the app ──► "connected", then "data"…, "ended", "closed"
+    //             ── write(bytes) ─► say {net:"send"}    ──► the app ──► "sent": that many left for the host
+    const view = Number(new URLSearchParams(location.search).get("view"));
+    const lookups = new Map(); // the number of a lookup → what to do with its answer
+    const connections = new Map(); // a connection's number → what the guest has of it
+    let numbered = 0;
+    // What the app said of a connection reaches the guest in order, and
+    // not while the guest asked for a pause: it waits here meanwhile. The
+    // app is told what the guest took, and sends no more than the guest takes.
+    const deliver = (connection, one) => {
+      while (!one.paused && one.waiting.length && connections.get(connection) === one) {
+        const [what, more] = one.waiting.shift();
+        if (what === "data") {
+          one.events.onData(more);
+          say({ net: "took", connection, count: more.length });
+        } else if (what === "ended") {
+          one.events.onEnd();
+        } else {
+          connections.delete(connection);
+          one.events.onClose(more ? new Error(more) : null);
+        }
+      }
+    };
+    const carrier = (machine) => ({
+      lookup(name) {
+        return new Promise((found, failed) => {
+          const asked = ++numbered;
+          lookups.set(asked, { found, failed });
+          say({ net: "lookup", machine, asked, name });
+        });
+      },
+      connect({ host, port }, events) {
+        // The view's number is in it: a later page's connections have other numbers.
+        const connection = view * 4294967296 + ++numbered;
+        const one = { events, paused: false, waiting: [], buffered: 0 };
+        connections.set(connection, one);
+        say({ net: "connect", machine, connection, host, port });
+        return {
+          write(data) {
+            one.buffered += data.length;
+            say({ net: "send", connection, bytes: toBase64(data) });
+          },
+          end() {
+            say({ net: "end", connection });
+          },
+          destroy() {
+            if (connections.get(connection) === one) connections.delete(connection);
+            say({ net: "close", connection });
+          },
+          pause() {
+            one.paused = true;
+          },
+          resume() {
+            one.paused = false;
+            deliver(connection, one);
+          },
+          get buffered() {
+            return one.buffered;
+          },
+        };
+      },
+    });
+
+    // What the app calls. Nothing here gives anything back: what comes of
+    // a call is said in a message, a moment or a few seconds later.
+    window.dryHost = {
+      // What came of something a guest asked of the network.
+      net(what, number, more) {
+        if (what === "looked") {
+          const asked = lookups.get(number);
+          lookups.delete(number);
+          // (ENOTFOUND: the kernel's own word for a name that does not exist.)
+          if (more) asked?.found([more]);
+          else asked?.failed(Object.assign(new Error("not found"), { code: "ENOTFOUND" }));
+          return;
+        }
+        const one = connections.get(number);
+        if (!one) return; // dropped by the guest meanwhile
+        if (what === "connected") one.events.onConnect();
+        else if (what === "sent") {
+          one.buffered = Math.max(0, one.buffered - more);
+          one.events.onDrain();
+        } else {
+          one.waiting.push([what, what === "data" ? fromBase64(more) : more]);
+          deliver(number, one);
+        }
+      },
+      // `opening`: the number of this open, said back with everything that
+      // comes of it, so the app tells it from an earlier one of the same id.
+      // `network`, `disk`: how its machine is equipped when it is made now.
+      open(id, opening, columns, lines, network, disk) {
+        kernel
+          .equip(id, network, disk)
+          .then(() =>
+            kernel.open(
+              id,
+              columns,
+              lines,
+              (bytes) => say({ wrote: id, opening, bytes: toBase64(bytes) }),
+              (how, number) => say({ ended: id, opening, how, number }),
+            ),
+          )
+          .then(
+            () => say({ opened: id, opening }),
+            (problem) => say({ failed: id, opening, why: words(problem) }),
+          );
+      },
+      type(id, text) {
+        kernel.type(id, fromBase64(text)).catch(() => {});
+      },
+      resize(id, columns, lines) {
+        kernel.resize(id, columns, lines).catch(() => {});
+      },
+      // Said when it has stopped, however that went: only then may the
+      // app let go of this page, since a machine with a disk writes what
+      // it still holds to it as it stops.
+      stop(id) {
+        kernel
+          .stop(id)
+          .catch((problem) => say({ problem: `${id}: its Linux machine was not stopped: ${words(problem)}` }))
+          .then(() => say({ stopped: id, view }));
+      },
+      // One of the functions above that answer with text: kernels, stats, run.
+      ask(asked, what, given) {
+        Promise.resolve()
+          .then(() => kernel[what](...given))
+          .then(
+            (text) => say({ answer: asked, text: String(text) }),
+            (problem) => say({ answer: asked, problem: words(problem) }),
+          );
+      },
+    };
+    // Ready, and of which view: the app gave the number in the address.
+    say({ ready: true, view });
+  </script>
+</body>
+</html>

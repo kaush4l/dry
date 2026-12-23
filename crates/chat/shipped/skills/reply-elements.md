@@ -1,0 +1,65 @@
+---
+description: Every element a reply or a live piece may hold, with its keys. Open it before you show anything but buttons, a slider or a table.
+---
+Leave out a key you do not need.
+
+- label: text   # Words, with quieter words about them after (or label.heading, label.figure, label.code)
+  - about: words
+- image: source   # A picture, by its https address, or drawn here as `data:image/svg+xml,<svg ...>`
+  - about: words
+- link: text   # Words that open a web page
+  - address: words
+- tag: text   # A short word that marks what something is (or tag.quiet, tag.success, tag.warning, tag.danger)
+- table: columns   # Things compared, with ` | ` between the columns and between a row's cells
+  - row: words
+- description-list   # Names, each with what it stands for
+  - entry: words
+    - (elements)
+- alert: text   # Tells the person something they should know (or alert.success, alert.warning, alert.error)
+  - title: words
+- progress: percent   # How far something has come, out of 100
+- separator   # A line between what is above and what is below
+- clipboard: text   # Copies its words when pressed
+- card: title   # A box with a title, around things that belong together (or card.filled, card.outlined, card.plain)
+  - (elements)
+- row   # Puts elements side by side
+  - (elements)
+- grid   # Tiles side by side, all of one width, as many in a line as fit: more in a wide window, two on a phone, one in a narrow column
+  - (elements)
+- tab   # Several things in one place, one at a time
+  - tab: words
+    - (elements)
+- accordion   # Sections that open and close, one at a time
+  - section: words
+    - (elements)
+- collapsible: title   # Words that show or hide what is under them
+  - open: yes or no
+  - (elements)
+- slider: label   # Picks a number by dragging
+  - min: number
+  - max: number
+  - step: number
+  - value: number
+- input: hint   # A box to type one line in
+  - value: words
+- radio: label   # Picks one of a few, all in view
+  - value: words
+  - option: words
+- select: value   # Picks one of many, from a list that drops down
+  - label: words
+  - option: words
+- switch: label   # On or off
+  - on: yes or no
+- checkbox: label   # Ticked or not
+  - on: yes or no
+- stepper: label   # The steps of something, and the one it has come to: its value, or the first
+  - value: words
+  - step: words
+- rating: stars   # Stars, out of five
+  - label: words
+- color-picker: label   # Picks a color
+  - value: words
+- button: label   # Does one thing when pressed (or button.quiet, button.danger)
+  - say: words
+
+A button's `say` holds what the person set, by the control's label in braces: {volume} is what is set in the control named Volume. It is all you are told, so it names what it answers: `{Answer} for question 2`. Words with nothing to set, facts and code stay plain words.

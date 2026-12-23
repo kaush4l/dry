@@ -1,0 +1,302 @@
+Every element, in every look and every size. The build refuses to leave one
+out, and `dry --check` draws what shows here: so nothing sits in a tab that
+is not the first. It is the app's own check of its elements, not a page for
+a person at work: the page list leaves it out, and it is opened by its name
+(`dry --page gallery`, `?page=gallery` in a browser).
+
+## content
+- page-title
+- label: Every element, in every look and size
+- label: Simple
+- card: button
+  - row
+    - button: Primary
+    - button.quiet: Quiet
+    - button.danger: Danger
+    - button.small: Small
+- card: tag
+  - row
+    - tag: Primary
+    - tag.quiet: Quiet
+    - tag.success: Success
+    - tag.warning: Warning
+    - tag.danger: Danger
+    - tag.small: Small
+- card: alert
+  - alert: The theme is kept.
+    - title: Saved
+  - alert.success: Every check passed.
+  - alert.warning: One picture is missing.
+  - alert.error: The theme was not read.
+- card: avatar, badge, spinner, kbd, clipboard
+  - row
+    - avatar.small: Ada Lovelace
+    - avatar: Alan Turing
+    - avatar.large: Grace Hopper
+    - badge: 3
+      - avatar: Ada Lovelace
+    - spinner.small
+    - spinner
+    - spinner.large
+    - kbd: cmd-k
+    - clipboard: Copied from dry
+- card: progress, separator, shimmer, skeleton
+  - progress: 60
+  - separator
+  - shimmer: Reading the state...
+  - skeleton
+- card: label, link
+  - label: A theme
+    - about: and its quieter words
+  - label.heading: A heading
+  - label.figure: 42
+  - label.code: - [x] Kept as it was written
+  - link: The component library
+    - address: https://github.com/longbridge/gpui-component
+- card: status-line
+  - status-line: helper 1
+    - about: Waiting for your yes or no to terminal
+    - state: needs-you
+  - status-line: shell 2
+    - about: Running
+    - state: working
+    - open: yes
+  - status-line: builder 3
+    - about: Done; say more to go on
+    - state: waiting
+  - status-line: codex 4
+    - about: Could not start: "/Users/ada/projects/site": there is no folder there.
+    - state: failed
+  - status-line: claude 5
+    - about: Ended with exit code 1
+    - state: ended
+- card: tile, grid
+  - grid
+    - tile: helper 1
+      - about: Waiting for your yes or no to terminal
+      - state: needs-you
+    - tile: shell 2
+      - about: Running
+      - state: working
+      - open: yes
+    - tile: a builder the person gave a long name of their own
+      - about: Done; say more to go on
+      - state: waiting
+    - tile: codex 4
+      - about: Could not start: "/Users/ada/projects/site": there is no folder there.
+      - state: failed
+    - tile: claude 5
+      - about: Ended with exit code 1
+      - state: ended
+    - tile: The Linux machine of shell 6
+      - about: 412 MB in use, of at most 2048 MB
+      - state: working
+      - meter: 20
+    - tile: local
+      - about: A thing that does not run has no mark
+    - tile.figure: 12
+      - about: running
+    - tile.figure: 2
+      - about: need you
+      - state: needs-you
+- card: columns
+  - columns
+    - column: narrow
+      - label.heading: Read first
+      - label: A narrow column, beside the rest where there is room and above it where there is not.
+    - column: wide
+      - label.heading: The rest
+      - label: The wide column takes the room that is left.
+      - progress: 40
+- card: action-line
+  - action-line: Home
+    - about: page
+    - keys: cmd-1
+  - action-line: helper 1
+    - about: instance
+    - state: needs-you
+    - picked: yes
+  - action-line: shell in a Linux machine, with a name too long for the line it is on
+    - about: start a session
+    - keys: cmd-shift-s
+  - action-line: Dark
+    - about: variation
+    - call: set-preferences
+      - variation: dark
+- card: palette
+  - palette: Search and run
+  - label: Its lines, as `palette-line` lays out the object `palette`
+  - palette-line: palette
+- label: Holding
+- row
+  - card: Glass
+    - label: A card
+  - card.filled: Filled
+    - label: A card
+  - card.outlined: Outlined
+    - label: A card
+  - card.plain: Plain
+    - label: A card
+- card: setting
+  - setting: Preview tabs
+    - about: One tab is used again until it is pinned.
+    - switch
+      - on: yes
+  - setting: Tab order
+    - select
+      - option: Most recent
+      - option: Position
+- card: accordion
+  - accordion
+    - section: What is a theme?
+      - label: A name, and the colors it sets.
+    - section: What is a variation?
+      - label: Light or dark.
+- card: collapsible
+  - collapsible: More about it
+    - open: yes
+    - label: It was hidden.
+- card: chat
+  - chat
+- card: agents
+  - agents
+- card: image
+  - image: pebbles-light
+    - about: A picture the Cat theme ships
+  - image: https://example.org/a-picture.png
+    - about: One on the web, which waits to be asked for
+- card: table
+  - table: Element | Holds | Remembers
+    - row: slider | nothing | its number
+    - row: card | elements | nothing
+- card: clock
+  - clock
+- card: breadcrumb, page-title
+  - breadcrumb
+  - page-title
+- card: description-list
+  - description-list
+    - entry: Theme
+      - label: Cat
+    - entry: Variation
+      - tag: dark
+- card: form
+  - form
+    - field: Name
+      - input: Your name
+    - field: Variation
+      - select
+        - option: Light
+        - option: Dark
+- card: empty
+  - empty: No projects yet
+    - about: A project you add shows here.
+    - button: Add one
+- label: Remembering
+- card: tab
+  - tab
+    - tab: Page
+      - label: What the first tab shows.
+    - tab: Themes
+      - label: What the second tab shows.
+- card: change
+  - change: preferences.variation
+- card: qr
+  - qr: https://192.168.1.20:8443/#pair=ABC234
+- card: checkbox, switch
+  - row
+    - checkbox: Ticked
+      - on: yes
+    - checkbox: Not ticked
+    - switch: Dark
+      - on: yes
+    - switch: Quiet
+- card: radio
+  - radio: Size
+    - option: Small
+    - option: Medium
+    - option: Large
+- card: input, select
+  - input: Type here
+  - select
+    - option: Default
+    - option: Cat
+    - option: Terminal
+- card: slider, rating, pagination
+  - slider: Volume
+    - value: 40
+  - slider: How warm
+    - min: 15
+    - max: 25
+    - step: 0.5
+    - value: 20.5
+  - rating: 3
+    - label: How it was
+  - pagination: 9
+- card: stepper
+  - stepper: How far it is
+    - value: Set
+    - step: Make
+    - step: Set
+    - step: Share
+- card: color-picker
+  - color-picker: Accent
+    - value: #D9733F
+- card: folder-picker
+  - folder-picker: ~/notes
+- card: wallpaper
+  - wallpaper
+- card: changed-lines
+  - changed-lines: + One line added
+- card: terminal
+  - terminal: sample
+  - terminal.fill: sample-fill
+- card: workspace
+  - workspace: sample
+- label: Popping up
+- card: notification
+  - row
+    - notification: Info
+      - message: The theme is kept.
+      - title: Saved
+    - notification.success: Success
+      - message: Every check passed.
+    - notification.warning: Warning
+      - message: One picture is missing.
+    - notification.error: Error
+      - message: The theme was not read.
+- card: popover, menu, dialog, sheet
+  - row
+    - popover: Popover
+      - label: It opens by its button.
+      - checkbox: It remembers
+    - menu: Menu
+      - item: Light
+        - call: set-preferences
+          - variation: light
+      - item: Dark
+        - call: set-preferences
+          - variation: dark
+      - item: Does nothing
+    - dialog: Dialog
+      - title: A dialog
+      - label: It stays until it is closed.
+      - input: Type here
+    - sheet: Sheet
+      - title: A sheet
+      - label: It comes from the side.
+      - switch: It remembers
+- card: tooltip, hover-card
+  - row
+    - tooltip: What the button does
+      - button: Rest here
+    - hover-card: Or on these words
+      - label: More about them.
+- card: command
+  - command: Find a command
+    - item: Light
+      - call: set-preferences
+        - variation: light
+    - item: Dark
+      - call: set-preferences
+        - variation: dark

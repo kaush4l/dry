@@ -1,0 +1,26 @@
+# Trunk builds the browser app: `trunk build --release` writes dist/, static
+# files any plain file server can send (index.html, a .js loader, the .wasm).
+
+[build]
+# The page, in the app's crate, next to its Cargo.toml.
+target = "crates/app/index.html"
+dist = "dist"
+
+[serve]
+# 8080 is the owner's own `dx serve`.
+port = 8095
+
+# Before each build: gather the kernel's files a browser needs into
+# unkernel-web/ (scripts/kernel-web.sh says which, and why not the rest).
+# The page then has that folder copied beside the app as dist/unkernel/.
+[[hooks]]
+stage = "pre_build"
+command = "bash"
+command_arguments = ["scripts/kernel-web.sh"]
+
+[tools]
+# The wasm-opt a release build runs over the app's .wasm (binaryen). Named,
+# so every machine uses the one this was measured with: Trunk takes it from
+# the PATH when that is this version, and fetches it otherwise (the Pages
+# build does). Unnamed, Trunk would fetch its own default, version_123.
+wasm_opt = "version_131"

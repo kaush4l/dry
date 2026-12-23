@@ -1,0 +1,14 @@
+node_modules/
+.next/
+dist/
+target/
+state/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+next-env.d.ts
+*.tsbuildinfo
+.lanes/
+.idea/

@@ -1,0 +1,7 @@
+# Cargo.toml. The Python replica of the Rust crate `engine`: one .py file per .rs file, same names.
+# Spec: docs/superpowers/specs/2026-12-19-engine-response-spec.md
+[project]
+name = "engine"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = ["pydantic>=2.10"]

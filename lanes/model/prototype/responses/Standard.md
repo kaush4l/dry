@@ -1,0 +1,2 @@
+- think: one short sentence on what you do in this answer
+- act: the tools to call, in order; call reply to answer the person and end the task

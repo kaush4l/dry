@@ -1,0 +1,29 @@
+# An experiment: talking with an agent while it works (docs/full-duplex.md). A workspace of its own,
+# so the app's build and its Cargo.lock never see it.
+[workspace]
+
+[package]
+name = "talk"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The app's engine as it is: nothing in it was changed for this.
+engine = { path = "../../crates/engine" }
+# The time, also in a browser, where std's Instant does not run. The engine's own version.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
+# Words of an answer handed from the thread that reads them to the future that waits for them.
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await", "async-await-macro"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# Reads an answer word by word. The engine's own version.
+ureq = { version = "=3.6.0", default-features = false, features = ["json"] }
+serde_json = "1"
+# Runs one future on the thread it is called from.
+pollster = "0.4"
+
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+# Runs the tests as wasm. Pinned to the app's version, which matches the installed runner.
+wasm-bindgen-test = "=0.3.80"

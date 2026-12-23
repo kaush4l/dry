@@ -1,0 +1,44 @@
+# The engine: every engine is one ReactEngine, made from Markdown files. No UI, no server.
+# It builds for a computer and for a browser (wasm32): only how the model is reached differs.
+# Versions are written here, not taken from a workspace, so lanes/chat builds it too.
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+engine-macros = { path = "../engine-macros" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# Says which key of a record a wrong value was under, for a file:line error.
+serde_path_to_error = "0.1"
+# The time a message was said, and the time now in # Context: local time, also in a browser.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
+
+# A computer asks the model over http or https, blocking (on a thread of its own). TLS is rustls with
+# ring, as everywhere in dry (the root Cargo.toml says why): rustls is named only to hand ureq ring.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+# The agents' data as tables in one file (src/store/sqlite.rs). bundled: SQLite's own C code is
+# compiled in, so every machine has the same SQLite and none needs one installed.
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
+
+# A browser asks with the page's fetch.
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+js-sys = "=0.3.107"
+web-sys = { version = "=0.3.107", features = ["Window", "AbortController", "AbortSignal", "Request", "RequestInit", "RequestMode", "RequestRedirect", "RequestCredentials", "ReferrerPolicy", "Response", "ResponseType", "Headers", "Navigator", "Storage", "console"] }
+# The same SQLite, compiled to wasm by clang (a Mac's and Ubuntu's own can).
+rusqlite = { version = "=0.44.0", default-features = false, features = ["ffi-sqlite-wasm-rs", "serialize"] }
+# Never named in the code: turns on the browser's clock and random numbers in the SQLite that
+# rusqlite brings, which does not link without them.
+sqlite-wasm-rs = { version = "=0.7.1", default-features = false, features = ["wasm-bindgen"] }
+
+[dev-dependencies]
+pollster = "0.4"
+
+# Tests that run in a real browser: cargo test -p engine --test shared --target wasm32-unknown-unknown
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"

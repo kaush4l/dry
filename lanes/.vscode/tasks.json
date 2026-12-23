@@ -1,0 +1,18 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Scripted model (8090)",
+      "type": "shell",
+      "command": "bun conformance/mock-model.ts",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Check all lanes",
+      "type": "shell",
+      "command": "./lanes.sh check",
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+# The core: what the app knows (today, the tokens and themes), with no GPUI
+# and no file access in it. Named dry-core because `core` is Rust's own.
+[package]
+name = "dry-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+toml.workspace = true
+# A kept document is a tree (a JSON value); serde maps a tree onto a struct.
+serde.workspace = true
+serde_json.workspace = true
+# Compares two texts line by line (src/diff.rs).
+similar.workspace = true
+# The terminal's screen (src/terminal): vte reads the control codes a
+# program sends, unicode-width says how many cells a letter takes.
+vte.workspace = true
+unicode-width.workspace = true
+# A terminal's bytes travel inside an ask's JSON as base64 text
+# (src/machine/bytes.rs). Pure Rust, so it builds for the browser too.
+base64.workspace = true
+
+# The build script (build.rs) reads the default theme with the same reader.
+[build-dependencies]
+toml.workspace = true
+serde_json.workspace = true

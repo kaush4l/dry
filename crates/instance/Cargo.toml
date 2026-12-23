@@ -1,0 +1,16 @@
+# The sealed instance: the engine compiled to one .wasm file that imports
+# nothing. Built for wasm32-unknown-unknown; see src/lib.rs.
+[package]
+name = "dry-instance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+# cdylib: a library built as a file another program loads (here, a .wasm
+# file a host loads). rlib: also an ordinary Rust library, so its tests run.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dry-core.workspace = true
+serde_json.workspace = true

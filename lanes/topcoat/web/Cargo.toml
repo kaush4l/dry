@@ -1,0 +1,20 @@
+[package]
+name = "dry-topcoat-web"
+version = "0.1.0"
+edition = "2024"
+
+# Its own project: built for the browser by ../build.sh, then put into the server's program.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# dry's own core: the pets' life, the themes and the terminal's screen, the same code the Mac app runs.
+dry-core = { path = "../../../crates/core" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,75 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dry-server-readonly",
+      "runtimeExecutable": "cargo",
+      "runtimeArgs": [
+        "run",
+        "-p",
+        "dry-server",
+        "--",
+        "--read-only"
+      ],
+      "port": 8090
+    },
+    {
+      "name": "web-dist",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "--directory",
+        "dist",
+        "8095"
+      ],
+      "port": 8095
+    },
+    {
+      "name": "prototypes",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "prototypes",
+        "8096"
+      ],
+      "port": 8096
+    },
+    {
+      "name": "model-lab",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kaush/Downloads/Dev/model-lab && exec .venv/bin/python -m lab.serve --port 8790"
+      ],
+      "port": 8790
+    },
+    {
+      "name": "notebook",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kaush/Downloads/Dev/model-lab/notebook/page && exec /Users/kaush/Downloads/Dev/model-lab/.venv/bin/python -m http.server --bind 127.0.0.1 ${PORT:-8791}"
+      ],
+      "port": 8791
+    },
+    {
+      "name": "resume-site",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "/Users/kaush/Downloads/Dev/kaush4l.github.io/dist",
+        "8097"
+      ],
+      "port": 8097
+    }
+  ]
+}

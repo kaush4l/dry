@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<!-- The browser's page: Trunk compiles dry-chat with the gpui feature to .wasm and adds its loader. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dry chat</title>
+  <style>html, body { margin: 0; height: 100%; background: #f6f5f2; overflow: hidden; }</style>
+  <link data-trunk rel="rust" data-bin="dry-chat" data-cargo-features="gpui" data-cargo-no-default-features>
+</head>
+<body>
+  <script type="module">
+    addEventListener("TrunkApplicationStarted", () => window.wasmBindings.start());
+  </script>
+</body>
+</html>

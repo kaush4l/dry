@@ -1,0 +1,37 @@
+# The chat's pages on their own, to try both UIs: the engine and the chat (dry's crates/engine and
+# crates/chat, which the app's chat page uses too) drawn by Topcoat or by GPUI, picked when built:
+#
+#   cargo run --features topcoat     a server; the page is HTML, at http://127.0.0.1:8170
+#   cargo run --features gpui        a window on this Mac
+#   trunk serve                      GPUI compiled to wasm: the whole app in a browser tab
+#
+# Its own project, not part of dry's workspace.
+[workspace]
+resolver = "3"
+members = ["crates/chat"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+
+[workspace.dependencies]
+engine = { path = "../../crates/engine" }
+chat = { path = "../../crates/chat" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# Runs an async function to its end on the thread it is called on.
+pollster = "0.4"
+# The same versions skeleton (../../../skeleton) builds GPUI with, native and in a browser.
+gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false, features = ["font-kit"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", default-features = false, features = ["font-kit", "runtime_shaders"] }
+gpui-component = "=0.10.0"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+web-sys = "=0.3.107"
+# The web framework. Pinned exactly: it is experimental and breaks between versions.
+topcoat = "=0.12.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+
+[profile.dev.package."*"]
+opt-level = 3

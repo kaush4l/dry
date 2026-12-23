@@ -1,0 +1,1495 @@
+<!DOCTYPE html>
+<!-- PROTOTYPE, throwaway. Answers one question; see the intro. Delete once decided. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE: one object, kept in files you can read</title>
+<style>
+  :root { --accent: #2f6fde; --ink: #1d1f23; --soft: #6a6f78; --line: #e3e5e9; --bg: #f7f8fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  main { max-width: 1500px; margin: 0 auto; padding: 28px 24px 64px; }
+  h1 { font-size: 26px; line-height: 1.15; letter-spacing: -0.01em; margin: 0 0 8px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--soft); margin: 0 0 12px; }
+  h2 .soft { text-transform: none; letter-spacing: 0; }
+  h3 { font-size: 14px; margin: 18px 0 6px; }
+  p { margin: 0 0 10px; }
+  .intro { max-width: 980px; color: var(--soft); }
+  .intro b { color: var(--ink); }
+  .soft { color: var(--soft); font-size: 13px; }
+  .mono, code, textarea { font: 12.5px/1.5 ui-monospace, Menlo, monospace; }
+  button { font: inherit; font-size: 14px; padding: 5px 11px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  input, select, textarea { font: inherit; font-size: 14px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .tag { display: inline-block; font-size: 12px; line-height: 18px; padding: 0 8px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); white-space: nowrap; }
+  .tag.overdue, .tag.bad { background: #fdf1ef; border-color: #f1c3be; color: #b3261e; }
+  .tag.today, .tag.kept { background: #fff6d6; border-color: #f0dc95; color: #7a5b00; }
+  .tag.done, .tag.good { background: #eef8f1; border-color: #bfe3cc; color: #1e7a3c; }
+  .tag.extra { background: #e8f0fd; border-color: #c7d9fa; color: var(--accent); }
+
+  .chain { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; margin: 14px 0 8px; }
+  .chain div { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; }
+  .chain b { display: block; font-size: 14px; }
+  .chain span { font-size: 12px; color: var(--soft); }
+  .chain i { align-self: center; color: var(--soft); font-style: normal; }
+  .checks { margin: 6px 0 20px; font-size: 14px; }
+  .checks summary { cursor: pointer; }
+  .checks ul { margin: 6px 0 0; padding-left: 20px; }
+
+  .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+  #walk { grid-row: 1 / span 2; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+  #files { grid-column: 2 / 4; }
+  @media (max-width: 1150px) {
+    .layout { grid-template-columns: 1fr; }
+    #walk { grid-row: auto; position: static; max-height: none; }
+    #files { grid-column: auto; }
+  }
+
+  /* Walkthroughs */
+  .walks { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+  .walks button { text-align: left; }
+  .walks button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .steps button { display: block; width: 100%; text-align: left; margin-top: 6px; }
+  .steps button.done { color: var(--soft); text-decoration: line-through; }
+  .steps button.next { border-color: var(--accent); box-shadow: 0 0 0 2px #dbe6fb; }
+  .steps .look { font-size: 13px; color: var(--ink); background: #f3f7fe; border-left: 3px solid var(--accent); padding: 4px 8px; margin: 4px 0 0; border-radius: 0 6px 6px 0; }
+  .watch { font-size: 13px; background: var(--bg); border-radius: 8px; padding: 6px 10px; }
+
+  /* The app's components */
+  .comp { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
+  .comp-h { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; margin-bottom: 6px; }
+  .comp-h .mono { font-weight: 400; color: var(--soft); font-size: 11.5px; }
+  .item { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; border-top: 1px solid var(--line); }
+  .item:first-of-type { border-top: 0; }
+  .item .grow { flex: 1; min-width: 0; }
+  .item .grow > * { margin-right: 4px; }
+  .tick { width: 26px; height: 26px; padding: 0; border-radius: 50%; flex: none; }
+  .tick.on { background: #eef8f1; border-color: #bfe3cc; color: #1e7a3c; }
+  .x { border: 0; background: transparent; color: var(--soft); padding: 0 6px; font-size: 18px; line-height: 1; }
+  .item.isdone b { text-decoration: line-through; color: var(--soft); }
+  .notes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; position: relative; }
+  .card .x { position: absolute; top: 4px; right: 2px; }
+  .card .body { white-space: pre-wrap; font-size: 14px; margin-top: 4px; }
+  .month-h { display: flex; gap: 8px; align-items: center; }
+  .month-h button { padding: 0 8px; }
+  .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; font-size: 11.5px; }
+  .month .wd { color: var(--soft); text-align: center; }
+  .day { min-height: 58px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; cursor: pointer; overflow: hidden; }
+  .day:hover { border-color: #c7d9fa; }
+  .day.blank { border: 0; cursor: default; }
+  .day.today { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .day .n { color: var(--soft); }
+  .ev, .rm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 4px; padding: 0 3px; margin-top: 2px; }
+  .ev { background: #e8f0fd; color: var(--accent); }
+  .rm { background: #fff6d6; color: #7a5b00; }
+  .rm.done { background: transparent; color: var(--soft); text-decoration: line-through; }
+  #add .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+  #add label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+  #add label i { font-style: normal; color: var(--soft); font-size: 11.5px; margin-left: 6px; }
+  #add textarea { min-height: 34px; resize: vertical; }
+  #add input[type=checkbox] { align-self: flex-start; margin-top: 6px; }
+
+  /* The server */
+  .facts { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; margin: 0; font-size: 14px; }
+  .facts dt { color: var(--soft); }
+  .facts dd { margin: 0; }
+  .facts label { margin-right: 10px; }
+  .wire { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 8px 10px; font: 12.5px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+  .wire.good { border-color: #bfe3cc; background: #eef8f1; }
+  .wire.bad { border-color: #f1c3be; background: #fdf1ef; }
+  .warn { border: 1px solid #f0dc95; background: #fff6d6; border-radius: 8px; padding: 6px 10px; font-size: 13px; margin-top: 10px; }
+  ul.notes { margin: 0; padding-left: 18px; font-size: 13px; }
+  ol.boot { margin: 0; padding-left: 20px; font-size: 13px; }
+  ol.boot li { margin-bottom: 4px; }
+  ol.boot .mono { color: var(--soft); display: block; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.mono { white-space: nowrap; }
+  tr.hit td { background: #e8f0fd; }
+
+  /* Files */
+  .files { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 900px) { .files { grid-template-columns: 1fr; } }
+  .ftabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }
+  .ftabs button { font: 12.5px ui-monospace, Menlo, monospace; padding: 3px 9px; }
+  .ftabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .ftabs .dot { color: #d89b00; }
+  .code { font: 12.5px/1.5 ui-monospace, Menlo, monospace; background: #fbfbfc; border: 1px solid var(--line); border-radius: 8px; padding: 8px 0; max-height: 520px; overflow: auto; white-space: pre; }
+  .code .ln { padding: 0 12px; min-height: 1.5em; }
+  .code .ln.chg { background: #fff6d6; }
+  .gone { margin-top: 6px; border: 1px solid #f1c3be; background: #fdf1ef; border-radius: 8px; padding: 6px 12px; font: 12.5px/1.5 ui-monospace, Menlo, monospace; color: #b3261e; white-space: pre; overflow: auto; }
+  .gone b { font: 600 12px system-ui, sans-serif; display: block; }
+  .gone div { text-decoration: line-through; }
+  textarea.edit { width: 100%; min-height: 420px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>PROTOTYPE: one object, kept in files you can read</h1>
+  <p class="intro"><b>The question.</b> Can a full-stack app be a thin helper around files a person can read and write: one
+    object, <b>State</b> (notes, reminders, calendar), whose shape is declared in Markdown, whose data sits in Markdown, YAML or
+    JSON interchangeably, whose <b>to_string is JSON</b>, served by routes to UI components; and still restart into the
+    <b>exact same object</b>? And what happens to what a person writes by hand that the object cannot use?</p>
+  <p class="intro"><b>Assumed.</b> The shape (which lists, which values, which kinds) lives in <code>state.object.md</code>, like
+    <code>ui/objects/*.md</code>. Code knows only: kinds (text, date, yes/no, list…), three formats, the routes, and two lifecycle
+    rules. The logic is the first <code>&lt;script&gt;</code> on this page, pure, no page in it; it mirrors
+    <code>crate::Document</code> (a file gives a tree; the object maps the tree onto itself and back; what it cannot use becomes a
+    note). The files below persist in this browser under <code>PROTOTYPE-state-objects-wipe-me</code>, so reloading the page is a
+    real server restart.</p>
+  <div class="chain">
+    <div><b>state.object.md</b><span>the shape: lists, values, kinds</span></div><i>→</i>
+    <div><b>state.md · .yaml · .json</b><span>the data, in words you can read</span></div><i>→</i>
+    <div><b>tree</b><span>JSON's shape, no types yet</span></div><i>→</i>
+    <div><b>State</b><span>the object; to_string is JSON</span></div><i>→</i>
+    <div><b>routes</b><span>POST /reminders → a method</span></div><i>→</i>
+    <div><b>UI</b><span>reminders, calendar, notes</span></div>
+  </div>
+  <div id="checks"></div>
+
+  <div class="layout">
+    <section class="panel" id="walk"></section>
+    <section class="panel" id="app"></section>
+    <section class="panel" id="server"></section>
+    <section class="panel" id="files"></section>
+  </div>
+</main>
+
+<script>
+// BACKEND START ---------------------------------------------------------------
+// The backend, pure: no DOM, no page. The page calls it; nothing flows back.
+// A server value is never changed in place: every call returns the next one,
+// so any moment can be printed, compared or replayed.
+
+const DECLARATION_FILE = 'state.object.md';
+
+// The files the app starts with: the shape, and the data in Markdown.
+const SEED = {
+  'state.object.md': `# State
+Everything one person keeps: notes, reminders and the calendar.
+Each "## list" below is one list in the object. Each "- name: kind"
+is one value its items hold. The first value names an item: in a
+Markdown file it is the "## heading". A paragraph value is the words
+under the heading. Kinds the code knows: text, paragraph, date, time,
+date-time, yes/no, number, list, one of a / b. Add "optional" or
+"default x" after a kind.
+
+## notes
+Something written down to keep.
+- title: text
+- made: date
+- tags: list, optional
+- body: paragraph, optional
+
+## reminders
+Something to do by a time. Done, with a repeat, moves it on instead.
+- title: text
+- due: date-time
+- repeat: one of never / daily / weekly, default never
+- done: yes/no, default no
+
+## calendar
+Something happening on a day.
+- title: text
+- day: date
+- start: time, optional
+- end: time, optional
+- where: text, optional
+`,
+  'state.md': `---
+object: State
+declaration: state.object.md
+version: 1
+---
+
+# notes
+
+## Groceries
+- made: 2026-12-12
+- tags: home, weekly
+
+Milk, eggs, coffee.
+
+## Gift ideas
+- made: 2026-12-10
+- tags: family
+
+A warm scarf.
+A book of maps.
+
+# reminders
+
+## Water the plants
+- due: 2026-12-12 09:00
+- repeat: weekly
+- done: no
+
+## Call the dentist
+- due: 2026-12-15 10:00
+- repeat: never
+- done: no
+
+# calendar
+
+## Build night
+- day: 2026-12-13
+- start: 20:00
+- end: 23:00
+
+## Team lunch
+- day: 2026-12-16
+- start: 12:30
+- end: 13:30
+- where: Corner café
+
+## Mum's birthday
+- day: 2026-12-21
+`,
+};
+
+// ---- Small helpers ----------------------------------------------------------
+
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isOneLine = raw => ['string', 'number', 'boolean'].includes(typeof raw);
+const isBlank = raw => raw === undefined || raw === null
+  || (typeof raw === 'string' && raw.trim() === '') || (Array.isArray(raw) && raw.length === 0);
+// A raw value as a person would write it, for notes and for writing back.
+const shown = raw => Array.isArray(raw) ? raw.join(', ') : isObject(raw) ? JSON.stringify(raw) : String(raw);
+const copy = value => Array.isArray(value) ? [...value] : value;
+const slug = text => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'item';
+const toString = state => JSON.stringify(state, null, 2);
+
+// An id from a title, unique among `taken`: "Call the dentist" gives call-the-dentist.
+function uniqueId(base, taken) {
+  let id = base;
+  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+  return id;
+}
+
+function isDay(text) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return false;
+  const day = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
+  return day.getUTCMonth() === +match[2] - 1 && day.getUTCDate() === +match[3];
+}
+const isClock = text => /^([01]\d|2[0-3]):[0-5]\d$/.test(text ?? '');
+
+// ---- Kinds: the only types the code knows ------------------------------------
+// A kind reads what a file holds (text in Markdown, typed in YAML and JSON)
+// into a value, and writes a value as Markdown words. YAML and JSON write a
+// value by its own type: yes/no is `no` in Markdown, `false` in YAML and JSON.
+
+const ok = value => ({ value });
+const bad = expected => ({ expected });
+
+const KINDS = {
+  text: {
+    read: raw => isOneLine(raw) ? ok(String(raw).trim()) : bad('words on one line'),
+    write: value => value,
+  },
+  paragraph: {
+    read: raw => isOneLine(raw) ? ok(String(raw).trim()) : bad('words'),
+    write: value => value,
+  },
+  date: {
+    read: raw => isDay(String(raw).trim()) ? ok(String(raw).trim()) : bad('a day, like 2026-12-13'),
+    write: value => value,
+  },
+  time: {
+    read: raw => isClock(String(raw).trim()) ? ok(String(raw).trim()) : bad('a time, like 09:30'),
+    write: value => value,
+  },
+  'date-time': {
+    read: raw => {
+      const [day, clock] = String(raw).trim().split(/[ T]/);
+      return isDay(day) && isClock(clock) ? ok(`${day} ${clock}`) : bad('a day and time, like 2026-12-13 09:30');
+    },
+    write: value => value,
+  },
+  'yes/no': {
+    read: raw => {
+      const word = String(raw).trim().toLowerCase();
+      if (word === 'yes' || word === 'true') return ok(true);
+      if (word === 'no' || word === 'false') return ok(false);
+      return bad('yes or no');
+    },
+    write: value => value ? 'yes' : 'no',
+  },
+  number: {
+    read: raw => String(raw).trim() !== '' && isFinite(Number(raw)) ? ok(Number(raw)) : bad('a number'),
+    write: value => String(value),
+  },
+  list: {
+    read: raw => {
+      const parts = Array.isArray(raw) ? raw.map(String) : isOneLine(raw) ? String(raw).split(',') : null;
+      return parts ? ok(parts.map(part => part.trim()).filter(Boolean)) : bad('words, separated by commas');
+    },
+    write: value => value.join(', '),
+  },
+};
+
+function readValue(field, raw) {
+  if (field.kind !== 'one of') return KINDS[field.kind].read(raw);
+  const word = isOneLine(raw) ? String(raw).trim() : null;
+  return field.choices.includes(word) ? ok(word) : bad(`one of ${field.choices.join(' / ')}`);
+}
+const writeValue = (field, value) => field.kind === 'one of' ? value : KINDS[field.kind].write(value);
+
+// ---- Markdown: an outline of headings, `- name: value` lines and words -----------
+// One reader for both the shape and the data. Front matter (between `---`
+// lines) is metadata. A `- name: value` line is always a value; any other
+// line under a heading is words.
+
+function splitPair(text) {
+  const at = text.indexOf(':');
+  if (at <= 0) return null;
+  const key = text.slice(0, at).trim();
+  if (!/^[\w][\w \-/]*$/.test(key)) return null;
+  return [key, text.slice(at + 1).trim()];
+}
+
+function readOutline(text) {
+  const problems = [];
+  const outline = { meta: {}, sections: [] };
+  const lines = text.split('\n');
+  let index = 0;
+  if (lines[0]?.trim() === '---') {
+    for (index = 1; index < lines.length && lines[index].trim() !== '---'; index++) {
+      const line = lines[index].trim();
+      if (!line) continue;
+      const pair = splitPair(line);
+      if (pair) outline.meta[pair[0]] = pair[1];
+      else problems.push(`line ${index + 1}: "${line}" is not "name: value"; not used`);
+    }
+    index++;
+  }
+  let top = null;
+  let item = null;
+  for (; index < lines.length; index++) {
+    const number = index + 1;
+    const line = lines[index].trim();
+    const here = item ?? top;
+    if (!line) {
+      if (here?.text.length) here.text.push('');
+      continue;
+    }
+    if (line.startsWith('<!--') && line.endsWith('-->')) continue;
+    if (line.startsWith('## ')) {
+      item = { heading: line.slice(3).trim(), pairs: [], text: [], number };
+      if (top) top.children.push(item);
+      else problems.push(`line ${number}: "${line}" comes before any "# heading"; not used`);
+      continue;
+    }
+    if (line.startsWith('# ')) {
+      top = { heading: line.slice(2).trim(), pairs: [], text: [], children: [], number };
+      item = null;
+      outline.sections.push(top);
+      continue;
+    }
+    if (!here) {
+      problems.push(`line ${number}: "${line}" comes before any heading; not used`);
+      continue;
+    }
+    const pair = line.startsWith('- ') ? splitPair(line.slice(2)) : null;
+    if (pair) here.pairs.push({ key: pair[0], value: pair[1], number });
+    else here.text.push(line);
+  }
+  // Blank lines at the end of words are spacing, not words.
+  for (const section of outline.sections.flatMap(top => [top, ...top.children])) {
+    while (section.text.at(-1) === '') section.text.pop();
+  }
+  return { outline, problems };
+}
+
+// Which value is the `## heading`, and which is the words under it, for a list.
+function markdownKeys(collection) {
+  const fields = collection?.fields ?? [];
+  return {
+    heading: fields[0]?.name ?? 'title',
+    words: fields.find(field => field.kind === 'paragraph')?.name ?? 'text',
+  };
+}
+
+// Data Markdown to a tree. Markdown names two values by place (the heading
+// and the words), so this reader needs the shape; YAML and JSON do not.
+function readMarkdown(text, declaration) {
+  const { outline, problems } = readOutline(text);
+  const tree = { meta: outline.meta };
+  for (const top of outline.sections) {
+    const name = top.heading.toLowerCase();
+    if (top.pairs.length || top.text.length) {
+      problems.push(`line ${top.number}: "# ${top.heading}" holds items ("## name"), not values or words; those are not used`);
+    }
+    if (name in tree) {
+      problems.push(`line ${top.number}: "# ${top.heading}" twice; the first is kept`);
+      continue;
+    }
+    const keys = markdownKeys(declaration.collections.find(collection => collection.name === name));
+    tree[name] = top.children.map(child => {
+      const item = { [keys.heading]: child.heading };
+      for (const pair of child.pairs) {
+        if (pair.key in item) problems.push(`line ${pair.number}: "${pair.key}" twice in "${child.heading}"; the first is kept`);
+        else item[pair.key] = pair.value;
+      }
+      if (child.text.length) item[keys.words] = child.text.join('\n');
+      return item;
+    });
+  }
+  return { tree, problems };
+}
+
+// Every list to write: the declared ones in their order, then any kept as written.
+function eachList(state, declaration) {
+  const declared = declaration.collections.map(collection => [collection.name, state[collection.name] ?? [], collection]);
+  const unread = Object.entries(state.unread ?? {}).map(([name, items]) => [name, items, null]);
+  return [...declared, ...unread];
+}
+
+// An item's values in the order a file writes them: declared, then kept as written.
+function itemPairs(item, collection) {
+  if (!collection) return Object.entries(item).filter(([key]) => key !== 'id' && key !== 'unread');
+  const declared = collection.fields.filter(field => item[field.name] !== undefined).map(field => [field.name, item[field.name], field]);
+  return [...declared, ...Object.entries(item.unread ?? {})];
+}
+
+function writeMarkdown(state, declaration) {
+  const out = ['---', ...Object.entries(state.meta).map(([key, value]) => `${key}: ${value}`), '---'];
+  for (const [name, items, collection] of eachList(state, declaration)) {
+    out.push('', `# ${name}`);
+    const keys = markdownKeys(collection);
+    for (const item of items) {
+      out.push('', `## ${shown(item[keys.heading] ?? '(no name)').replace(/\n/g, ' ')}`);
+      let words = null;
+      for (const [key, value, field] of itemPairs(item, collection)) {
+        if (key === keys.heading) continue;
+        if (key === keys.words) words = shown(value);
+        else out.push(`- ${key}: ${String(field ? writeValue(field, value) : shown(value)).replace(/\n/g, ' ')}`);
+      }
+      if (words) out.push('', ...words.split('\n'));
+    }
+  }
+  return out.join('\n') + '\n';
+}
+
+// ---- YAML: the subset a person writes for lists of items ------------------------
+// Maps, lists, `[a, b]`, `|` blocks, quotes, true/false, numbers, comments.
+
+function yamlPair(text) {
+  const match = /^([^\s:"'\[\]{}#\-][^:]*?)\s*:(?:\s+(.*))?$/.exec(text);
+  return match ? [match[1].trim(), (match[2] ?? '').trim()] : null;
+}
+
+function splitOutsideQuotes(text) {
+  const parts = [];
+  let current = '';
+  let quoted = false;
+  for (const char of text) {
+    if (char === '"') quoted = !quoted;
+    if (char === ',' && !quoted) {
+      parts.push(current);
+      current = '';
+    } else current += char;
+  }
+  parts.push(current);
+  return parts;
+}
+
+function readYaml(text) {
+  const problems = [];
+  const lines = text.split('\n').map((raw, index) => ({ raw: raw.replace(/\t/g, '  ').replace(/\s+$/, ''), number: index + 1 }));
+  let index = 0;
+  const indentOf = line => line.raw.length - line.raw.trimStart().length;
+  const isSkipped = line => line.raw.trim() === '' || line.raw.trim().startsWith('#');
+  const isDash = line => /^-( |$)/.test(line.raw.trim());
+  const skip = () => { while (index < lines.length && isSkipped(lines[index])) index++; };
+
+  function scalar(text, number) {
+    if (text.startsWith('"')) {
+      try { return JSON.parse(text); } catch { problems.push(`line ${number}: ${text} is not a closed "quote"`); return text; }
+    }
+    if (text.startsWith("'")) return text.length > 1 && text.endsWith("'") ? text.slice(1, -1).replace(/''/g, "'") : text;
+    if (text.startsWith('[')) {
+      if (!text.endsWith(']')) { problems.push(`line ${number}: ${text} is not a closed [list]`); return text; }
+      const inner = text.slice(1, -1).trim();
+      return inner === '' ? [] : splitOutsideQuotes(inner).map(part => scalar(part.trim(), number));
+    }
+    const plain = text.replace(/\s+#.*$/, '');
+    if (/^(true|false)$/i.test(plain)) return plain.toLowerCase() === 'true';
+    if (/^(null|~)$/i.test(plain)) return null;
+    if (/^-?\d+(\.\d+)?$/.test(plain)) return Number(plain);
+    return plain;
+  }
+
+  function blockText(keyIndent) {
+    const taken = [];
+    while (index < lines.length && (lines[index].raw.trim() === '' || indentOf(lines[index]) > keyIndent)) {
+      taken.push(lines[index].raw);
+      index++;
+    }
+    while (taken.length && taken.at(-1).trim() === '') taken.pop();
+    const margin = Math.min(...taken.filter(line => line.trim()).map(line => line.length - line.trimStart().length));
+    return taken.map(line => line.slice(margin)).join('\n');
+  }
+
+  function block(indent) {
+    skip();
+    if (index >= lines.length || indentOf(lines[index]) < indent) return null;
+    return isDash(lines[index]) ? list(indentOf(lines[index])) : map(indentOf(lines[index]));
+  }
+
+  function map(indent) {
+    const out = {};
+    for (skip(); index < lines.length; skip()) {
+      const line = lines[index];
+      const at = indentOf(line);
+      if (at < indent || (at === indent && isDash(line))) break;
+      index++;
+      if (at > indent) { problems.push(`line ${line.number}: indented more than the line above expects; not used`); continue; }
+      const pair = yamlPair(line.raw.trim());
+      if (!pair) { problems.push(`line ${line.number}: "${line.raw.trim()}" is not "name: value"; not used`); continue; }
+      const [key, rest] = pair;
+      let value;
+      if (rest === '|' || rest === '|-' || rest === '>') value = blockText(at);
+      else if (rest === '') {
+        skip();
+        const next = lines[index];
+        const holds = next && (indentOf(next) > at || (indentOf(next) === at && isDash(next)));
+        value = holds ? block(indentOf(next)) : null;
+      } else value = scalar(rest, line.number);
+      if (key in out) problems.push(`line ${line.number}: "${key}" twice; the first is kept`);
+      else out[key] = value;
+    }
+    return out;
+  }
+
+  function list(indent) {
+    const out = [];
+    for (skip(); index < lines.length; skip()) {
+      const line = lines[index];
+      if (indentOf(line) !== indent || !isDash(line)) break;
+      const rest = line.raw.trim().slice(1).trimStart();
+      if (rest === '') { index++; out.push(block(indent + 1)); continue; }
+      if (yamlPair(rest)) {
+        // "- name: value": the item is a map whose first line sits after the dash.
+        const itemIndent = line.raw.length - rest.length;
+        line.raw = ' '.repeat(itemIndent) + rest;
+        out.push(map(itemIndent));
+      } else {
+        index++;
+        out.push(scalar(rest, line.number));
+      }
+    }
+    return out;
+  }
+
+  const tree = block(0);
+  skip();
+  if (index < lines.length) problems.push(`line ${lines[index].number} on: not inside anything above; not used`);
+  if (!isObject(tree)) return { tree: {}, problems: [...problems, 'the file holds no "name: value" lines at the top'] };
+  return { tree, problems };
+}
+
+function yamlScalar(value, inList = false) {
+  if (typeof value === 'boolean' || typeof value === 'number') return String(value);
+  if (value === null || value === undefined) return '~';
+  if (Array.isArray(value)) return `[${value.map(part => yamlScalar(part, true)).join(', ')}]`;
+  const text = String(value);
+  const risky = text === '' || text !== text.trim() || /^[-?:,\[\]{}#&*!|>'"%@`]/.test(text) || /: | #|:$/.test(text)
+    || /^(true|false|null|~|-?\d+(\.\d+)?)$/i.test(text) || (inList && /[,\]"]/.test(text));
+  return risky ? JSON.stringify(text) : text;
+}
+
+function writeYaml(state, declaration) {
+  const out = ['meta:', ...Object.entries(state.meta).map(([key, value]) => `  ${key}: ${yamlScalar(value)}`)];
+  for (const [name, items, collection] of eachList(state, declaration)) {
+    if (!items.length) { out.push(`${name}: []`); continue; }
+    out.push(`${name}:`);
+    for (const item of items) {
+      itemPairs(item, collection).forEach(([key, value], position) => {
+        const lead = position === 0 ? '  - ' : '    ';
+        if (typeof value === 'string' && value.includes('\n')) {
+          out.push(`${lead}${key}: |`, ...value.split('\n').map(line => line ? `      ${line}` : ''));
+        } else out.push(`${lead}${key}: ${yamlScalar(value)}`);
+      });
+    }
+  }
+  return out.join('\n') + '\n';
+}
+
+// ---- JSON: the object's own to_string -----------------------------------------
+
+function readJson(text) {
+  try {
+    const tree = JSON.parse(text);
+    return isObject(tree) ? { tree, problems: [] } : { tree: {}, problems: ['the file holds JSON, but not an object'] };
+  } catch (error) {
+    return { tree: {}, problems: [`not JSON: ${error.message}`] };
+  }
+}
+
+const FORMATS = {
+  md: { name: 'Markdown', read: readMarkdown, write: writeMarkdown },
+  yaml: { name: 'YAML', read: readYaml, write: writeYaml },
+  json: { name: 'JSON', read: readJson, write: state => toString(state) + '\n' },
+};
+const formatOf = file => FORMATS[file.split('.').pop()] ?? null;
+
+// ---- The shape: state.object.md -------------------------------------------------
+
+function readField(collection, pair, problems) {
+  const where = `${collection}.${pair.key}`;
+  const [kindWords, ...flags] = pair.value.split(',').map(part => part.trim());
+  const field = { name: pair.key, kind: 'text', optional: false };
+  if (kindWords.startsWith('one of ')) {
+    field.kind = 'one of';
+    field.choices = kindWords.slice(7).split('/').map(choice => choice.trim()).filter(Boolean);
+  } else if (KINDS[kindWords]) field.kind = kindWords;
+  else problems.push(`${where}: "${kindWords}" is not a kind the code knows (${Object.keys(KINDS).join(', ')}, one of a / b); read as text`);
+  for (const flag of flags) {
+    if (flag === 'optional') field.optional = true;
+    else if (flag.startsWith('default ')) {
+      const read = readValue(field, flag.slice(8));
+      if ('value' in read) field.default = read.value;
+      else problems.push(`${where}: default "${flag.slice(8)}" is not ${read.expected}; no default`);
+    } else problems.push(`${where}: "${flag}" is not "optional" or "default …"; not used`);
+  }
+  return field;
+}
+
+function readDeclaration(text) {
+  const { outline, problems } = readOutline(text);
+  const top = outline.sections[0];
+  if (!top) return { declaration: { name: 'State', collections: [] }, problems: [...problems, 'no "# Name" heading, so the object has no lists'] };
+  if (outline.sections.length > 1) problems.push(`only the first "# heading" is read ("${top.heading}")`);
+  const declaration = { name: top.heading, collections: [] };
+  for (const child of top.children) {
+    const name = child.heading.toLowerCase();
+    const fields = child.pairs.map(pair => readField(name, pair, problems));
+    if (fields.length) declaration.collections.push({ name, about: child.text.join(' '), fields });
+    else problems.push(`${name}: declares no values; not used`);
+  }
+  return { declaration, problems };
+}
+
+// ---- Lifecycle: the two rules written as code ------------------------------------------
+// Everything else (lists, values, kinds, defaults) comes from the md. A rule
+// names the values it needs; at boot the server says whether the shape has them.
+
+function shiftDue(due, days) {
+  const [day, clock] = due.split(' ');
+  const [year, month, date] = day.split('-').map(Number);
+  return `${new Date(Date.UTC(year, month - 1, date + days)).toISOString().slice(0, 10)} ${clock}`;
+}
+
+const RULES = [
+  {
+    name: 'An event ends after it starts',
+    collection: 'calendar',
+    needs: ['start', 'end'],
+    check: item => item.start && item.end && item.end <= item.start ? 'it ends before it starts' : null,
+  },
+  {
+    name: 'A reminder, done',
+    collection: 'reminders',
+    needs: ['due', 'repeat', 'done'],
+    complete: item => {
+      if (item.done) return { status: 409, error: `"${item.title}" is already done` };
+      const days = { daily: 1, weekly: 7 }[item.repeat];
+      if (!days) return { item: { ...item, done: true } };
+      if (!item.due) return { status: 409, error: `"${item.title}" has no due to move on from` };
+      return { item: { ...item, due: shiftDue(item.due, days) } };
+    },
+  },
+];
+
+function ruleMissing(rule, declaration) {
+  const collection = declaration.collections.find(each => each.name === rule.collection);
+  if (!collection) return [`a list "${rule.collection}"`];
+  return rule.needs.filter(name => !collection.fields.some(field => field.name === name));
+}
+
+function checksFor(collectionName, declaration) {
+  return RULES.filter(rule => rule.collection === collectionName && rule.check && !ruleMissing(rule, declaration).length);
+}
+
+// ---- The object: a tree given its types, by the shape ------------------------------------
+// Lenient, like crate::Document: what cannot be used becomes a note, and the
+// rest still reads. The policy says what happens to it: "drop" (gone at the
+// next save) or "keep" (carried in `unread` and written back as it was).
+
+function typeItem(rawItem, collection, declaration, keep, notes) {
+  const raw = { ...(isObject(rawItem.unread) ? rawItem.unread : {}), ...rawItem };
+  delete raw.unread;
+  delete raw.id;
+  const label = `${collection.name} › ${shown(raw[collection.fields[0].name] ?? '(no name)')}`;
+  const lost = keep ? 'kept as written' : 'gone at the next save';
+  const fields = {};
+  const unread = {};
+  for (const field of collection.fields) {
+    const got = raw[field.name];
+    delete raw[field.name];
+    if (isBlank(got)) {
+      if ('default' in field) fields[field.name] = copy(field.default);
+      else if (!field.optional) notes.push(`${label}: no ${field.name}, which every item needs`);
+      continue;
+    }
+    const read = readValue(field, got);
+    if ('value' in read) { fields[field.name] = read.value; continue; }
+    notes.push(`${label}: ${field.name} "${shown(got)}" is not ${read.expected}; ${lost}`);
+    if (keep) unread[field.name] = got;
+  }
+  for (const [key, got] of Object.entries(raw)) {
+    notes.push(`${label}: "${key}" is not a value ${collection.name} has; ${lost}`);
+    if (keep) unread[key] = got;
+  }
+  for (const rule of checksFor(collection.name, declaration)) {
+    const why = rule.check(fields);
+    if (why) notes.push(`${label}: ${why} (read anyway: the file is yours)`);
+  }
+  return { fields, unread };
+}
+
+function typeTree(tree, declaration, policy) {
+  const notes = [];
+  const keep = policy === 'keep';
+  const state = { meta: { object: declaration.name, declaration: DECLARATION_FILE, version: '1' } };
+  for (const [key, value] of Object.entries(isObject(tree.meta) ? tree.meta : {})) state.meta[key] = shown(value);
+  if (state.meta.object !== declaration.name) {
+    notes.push(`the file says it holds "${state.meta.object}"; read as ${declaration.name}`);
+    state.meta.object = declaration.name;
+  }
+  const lists = { ...(isObject(tree.unread) ? tree.unread : {}), ...tree };
+  delete lists.meta;
+  delete lists.unread;
+  for (const collection of declaration.collections) {
+    const raw = lists[collection.name];
+    delete lists[collection.name];
+    const items = [];
+    state[collection.name] = items;
+    if (isBlank(raw)) continue;
+    if (!Array.isArray(raw)) { notes.push(`${collection.name}: not a list of items; not used`); continue; }
+    raw.forEach((rawItem, position) => {
+      if (!isObject(rawItem)) { notes.push(`${collection.name} #${position + 1}: not an item; not used`); return; }
+      const { fields, unread } = typeItem(rawItem, collection, declaration, keep, notes);
+      const title = fields[collection.fields[0].name];
+      const id = uniqueId(slug(title !== undefined ? shown(title) : `${collection.name}-${position + 1}`), new Set(items.map(item => item.id)));
+      items.push({ id, ...fields, ...(Object.keys(unread).length ? { unread } : {}) });
+    });
+  }
+  const unreadLists = {};
+  for (const [name, raw] of Object.entries(lists)) {
+    const items = Array.isArray(raw) ? raw.filter(isObject) : [];
+    const kept = keep && items.length > 0;
+    notes.push(`"${name}": not a list ${declaration.name} has; ${kept ? 'kept as written' : 'gone at the next save'}`);
+    if (kept) unreadLists[name] = items;
+  }
+  if (Object.keys(unreadLists).length) state.unread = unreadLists;
+  return { state, notes };
+}
+
+// ---- Changes: (state, action) → state, checked strictly ----------------------------------
+// A file is read leniently (problems become notes); a request is checked
+// strictly (problems are refused, and nothing changes).
+
+function addItem(state, action, declaration) {
+  const collection = declaration.collections.find(each => each.name === action.collection);
+  if (!collection) return { status: 404, error: `${declaration.name} has no list "${action.collection}"` };
+  const given = isObject(action.fields) ? { ...action.fields } : {};
+  const problems = [];
+  const fields = {};
+  for (const field of collection.fields) {
+    const got = given[field.name];
+    delete given[field.name];
+    if (isBlank(got)) {
+      if ('default' in field) fields[field.name] = copy(field.default);
+      else if (!field.optional) problems.push(`${field.name} is missing`);
+      continue;
+    }
+    const read = readValue(field, got);
+    if ('value' in read) fields[field.name] = read.value;
+    else problems.push(`${field.name}: "${shown(got)}" is not ${read.expected}`);
+  }
+  for (const key of Object.keys(given)) problems.push(`${key}: not a value ${collection.name} has`);
+  for (const rule of checksFor(collection.name, declaration)) {
+    const why = rule.check(fields);
+    if (why) problems.push(why);
+  }
+  if (problems.length) return { status: 422, error: problems.join('; ') };
+  const list = state[collection.name] ?? [];
+  const id = uniqueId(slug(shown(fields[collection.fields[0].name])), new Set(list.map(item => item.id)));
+  const added = { id, ...fields };
+  return { status: 201, state: { ...state, [collection.name]: [...list, added] }, body: added };
+}
+
+function apply(state, action, declaration) {
+  if (action.type === 'add') return addItem(state, action, declaration);
+  if (action.type === 'remove') {
+    const list = state[action.collection];
+    if (!declaration.collections.some(each => each.name === action.collection) || !Array.isArray(list)) {
+      return { status: 404, error: `${declaration.name} has no list "${action.collection}"` };
+    }
+    if (!list.some(item => item.id === action.id)) return { status: 404, error: `no ${action.collection} item "${action.id}"` };
+    return { status: 200, state: { ...state, [action.collection]: list.filter(item => item.id !== action.id) }, body: { removed: action.id } };
+  }
+  if (action.type === 'complete') {
+    const rule = RULES.find(each => each.complete);
+    const missing = ruleMissing(rule, declaration);
+    if (missing.length) return { status: 409, error: `the rule "${rule.name}" needs ${missing.join(', ')} in reminders; ${DECLARATION_FILE} does not declare it` };
+    const item = (state.reminders ?? []).find(each => each.id === action.id);
+    if (!item) return { status: 404, error: `no reminder "${action.id}"` };
+    const result = rule.complete(item);
+    if (result.error) return result;
+    return { status: 200, state: { ...state, reminders: state.reminders.map(each => each.id === action.id ? result.item : each) }, body: result.item };
+  }
+  return { status: 400, error: `no action "${action.type}"` };
+}
+
+// ---- Comparing two objects: where they differ, by path -----------------------------------------
+
+function diff(before, after, path = 'State', out = []) {
+  if (out.length >= 20) return out;
+  if (isObject(before) && isObject(after)) {
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) diff(before[key], after[key], `${path}.${key}`, out);
+    return out;
+  }
+  if (Array.isArray(before) && Array.isArray(after) && [...before, ...after].every(isObject)) {
+    const ids = [...new Set([...before, ...after].map(item => item.id))];
+    if (ids.every(id => id !== undefined)) {
+      for (const id of ids) diff(before.find(item => item.id === id), after.find(item => item.id === id), `${path}[${id}]`, out);
+      return out;
+    }
+  }
+  if (JSON.stringify(before) !== JSON.stringify(after)) {
+    out.push(`${path}: ${JSON.stringify(before) ?? 'nothing'} → ${JSON.stringify(after) ?? 'nothing'}`);
+  }
+  return out;
+}
+
+// ---- The server: boot, routes, save ----------------------------------------------------------
+
+function boot(disk, from, policy) {
+  const steps = [];
+  const { declaration, problems: shapeProblems } = readDeclaration(disk[DECLARATION_FILE] ?? '');
+  const shape = declaration.collections.map(each => `${each.name} (${each.fields.map(field => field.name).join(', ')})`).join('; ');
+  steps.push({ did: `Read ${DECLARATION_FILE}: the shape`, got: `${declaration.name}: ${shape || 'no lists'}`, notes: shapeProblems });
+
+  const format = formatOf(from);
+  let tree = {};
+  let readProblems = [];
+  if (!format) readProblems = [`${from}: not a file this server reads (.md, .yaml, .json); starting empty`];
+  else if (disk[from] === undefined) readProblems = [`there is no ${from} on disk; starting empty`];
+  else ({ tree, problems: readProblems } = format.read(disk[from], declaration));
+  const branches = Object.entries(tree).map(([key, value]) => Array.isArray(value) ? `${key}: ${value.length}` : key).join(', ');
+  steps.push({ did: `Read ${from}${format ? ` as ${format.name}` : ''}: the data, as a tree`, got: `{ ${branches} }`, notes: readProblems });
+
+  const { state, notes: typeNotes } = typeTree(tree, declaration, policy);
+  const held = declaration.collections.map(each => `${state[each.name].length} ${each.name}`).join(', ');
+  steps.push({ did: 'Give the tree its types, by the shape', got: `State with ${held || 'nothing'}`, notes: typeNotes });
+
+  const ruleNotes = [];
+  const ready = RULES.map(rule => {
+    const missing = ruleMissing(rule, declaration);
+    if (missing.length) ruleNotes.push(`rule "${rule.name}" cannot run: needs ${missing.join(', ')} in ${rule.collection}`);
+    return `${rule.name}: ${missing.length ? 'cannot run' : 'ready'}`;
+  });
+  steps.push({ did: 'Check the rules (code) find the values they need', got: ready.join('; '), notes: ruleNotes });
+
+  const keptIn = format ? from : 'state.md';
+  return { disk, keptIn, policy, declaration, state, steps, bootFile: from, bootText: disk[from] ?? '', lastWritten: disk[keptIn], log: [] };
+}
+
+const reply = (server, status, body, saved = null) => ({ server, response: { status, body, saved } });
+
+function save(server, file, status = 200, body = null) {
+  const format = formatOf(file);
+  if (file === DECLARATION_FILE) return reply(server, 400, { error: `${DECLARATION_FILE} is the shape, not the data` });
+  if (!format) return reply(server, 400, { error: `${file}: not a file this server writes (.md, .yaml, .json)` });
+  const text = format.write(server.state, server.declaration);
+  const next = { ...server, disk: { ...server.disk, [file]: text }, keptIn: file, lastWritten: text };
+  return reply(next, status, body ?? { keptIn: file }, file);
+}
+
+function change(server, action) {
+  const result = apply(server.state, action, server.declaration);
+  if (result.error) return reply(server, result.status, { error: result.error });
+  return save({ ...server, state: result.state, log: [...server.log, action] }, server.keptIn, result.status, result.body);
+}
+
+function restart(server, file) {
+  const next = boot(server.disk, file, server.policy);
+  const differences = diff(server.state, next.state);
+  const notes = next.steps.flatMap(step => step.notes).length;
+  return reply(next, 200, { readFrom: file, sameAsBefore: differences.length === 0, differences, notes });
+}
+
+function writeByHand(server, file, body) {
+  if (file !== DECLARATION_FILE && !formatOf(file)) return reply(server, 400, { error: `${file}: not a file this server reads` });
+  const text = String(body.text ?? '');
+  return reply({ ...server, disk: { ...server.disk, [file]: text } }, 200, { wrote: file, lines: text.split('\n').length }, file);
+}
+
+const ROUTES = [
+  { method: 'GET', path: '/state', does: 'the object, as its JSON (its to_string)', run: server => reply(server, 200, server.state) },
+  { method: 'POST', path: '/reminders/:id/done', does: 'a reminder done; the rule (code) says what that means', run: (server, params) => change(server, { type: 'complete', id: params.id }) },
+  { method: 'POST', path: '/save/:file', does: 'keep the object in this file from now on', run: (server, params) => save(server, params.file) },
+  { method: 'POST', path: '/restart/:file', does: 'forget memory; read the object from this file', run: (server, params) => restart(server, params.file) },
+  { method: 'PUT', path: '/files/:file', does: 'a person writes a file (nothing reads it until a restart)', run: (server, params, body) => writeByHand(server, params.file, body) },
+  { method: 'POST', path: '/:list', does: 'add one item, checked against the shape', run: (server, params, body) => change(server, { type: 'add', collection: params.list, fields: body }) },
+  { method: 'DELETE', path: '/:list/:id', does: 'remove one item', run: (server, params) => change(server, { type: 'remove', collection: params.list, id: params.id }) },
+];
+
+function matchPath(pattern, path) {
+  const want = pattern.split('/').filter(Boolean);
+  const got = path.split('/').filter(Boolean);
+  if (want.length !== got.length) return null;
+  const params = {};
+  for (let at = 0; at < want.length; at++) {
+    if (want[at].startsWith(':')) params[want[at].slice(1)] = decodeURIComponent(got[at]);
+    else if (want[at] !== got[at]) return null;
+  }
+  return params;
+}
+
+function handle(server, request) {
+  for (const route of ROUTES) {
+    const params = route.method === request.method ? matchPath(route.path, request.path) : null;
+    if (!params) continue;
+    const result = route.run(server, params, request.body ?? {});
+    result.response.route = `${route.method} ${route.path}`;
+    return result;
+  }
+  return reply(server, 404, { error: `no route ${request.method} ${request.path}` });
+}
+
+const withPolicy = (server, policy) => ({ ...server, policy });
+
+// The boot file read again, every logged change applied again: the same object?
+function replay(server) {
+  const format = formatOf(server.bootFile);
+  const { tree } = format ? format.read(server.bootText, server.declaration) : { tree: {} };
+  let { state } = typeTree(tree, server.declaration, server.policy);
+  for (const action of server.log) {
+    const result = apply(state, action, server.declaration);
+    if (!result.error) state = result.state;
+  }
+  return diff(server.state, state);
+}
+
+// ---- Golden checks: run on every page load -----------------------------------------------------
+
+function selfCheck() {
+  const checks = [];
+  const check = (name, pass, detail = '') => checks.push({ name, pass: Boolean(pass), detail });
+  const fresh = boot({ ...SEED }, 'state.md', 'drop');
+  const seedNotes = fresh.steps.flatMap(step => step.notes);
+  check('The seed files read with no notes', seedNotes.length === 0, seedNotes.join('; '));
+  check('state.md, written back, is the same text', writeMarkdown(fresh.state, fresh.declaration) === SEED['state.md']);
+  for (const file of ['state.yaml', 'state.json']) {
+    const saved = handle(fresh, { method: 'POST', path: `/save/${file}` }).server;
+    const back = handle(saved, { method: 'POST', path: `/restart/${file}` });
+    check(`md → ${file} → restart: the same object`, back.response.body.sameAsBefore, back.response.body.differences.join('; '));
+    check(`${file}, read and written again, is the same text`, back.server.disk[file] === formatOf(file).write(back.server.state, back.server.declaration));
+  }
+  const late = handle(fresh, { method: 'POST', path: '/calendar', body: { title: 'Late', day: '2026-12-17', start: '15:00', end: '14:00' } });
+  check('An event ending before it starts is refused; the file is untouched', late.response.status === 422 && late.server.disk['state.md'] === SEED['state.md']);
+  const watered = handle(fresh, { method: 'POST', path: '/reminders/water-the-plants/done' });
+  check('A weekly reminder, done, moves on 7 days and stays open', watered.response.body.due === '2026-12-19 09:00' && watered.response.body.done === false);
+  const twice = handle(handle(fresh, { method: 'POST', path: '/reminders/call-the-dentist/done' }).server, { method: 'POST', path: '/reminders/call-the-dentist/done' });
+  check('A one-off reminder done twice is refused', twice.response.status === 409);
+  const edited = SEED['state.md'].replace('- repeat: never', '- repeat: never\n- priority: high');
+  for (const policy of ['drop', 'keep']) {
+    let server = boot({ ...SEED, 'state.md': edited }, 'state.md', policy);
+    server = handle(server, { method: 'POST', path: '/reminders/water-the-plants/done' }).server;
+    const survived = server.disk['state.md'].includes('- priority: high');
+    check(`"${policy}": a hand-written line the object does not know is ${policy === 'keep' ? 'kept' : 'gone'} after a save`, policy === 'keep' ? survived : !survived);
+  }
+  check('Replaying the log from the boot file gives the same object', replay(watered.server).length === 0);
+  return checks;
+}
+// BACKEND END -----------------------------------------------------------------
+</script>
+
+<script>
+// The page: a thin shell over the backend above. It only calls `handle`,
+// `boot`, `replay` and `withPolicy`, and draws what they return.
+
+const STORE_KEY = 'PROTOTYPE-state-objects-wipe-me';
+const SEED_TODAY = '2026-12-13';
+const CHECKS = selfCheck();
+const STATUS_WORDS = { 200: 'OK', 201: 'Created', 400: 'Bad request', 404: 'Not found', 409: 'Conflict', 422: 'Refused' };
+
+let server;
+let shell;
+
+const freshShell = () => ({
+  today: SEED_TODAY, month: SEED_TODAY.slice(0, 7), fileTab: 'state.md', editing: false,
+  addTo: 'reminders', prefill: {}, last: null, before: null, walk: null, step: 0, banner: '',
+});
+
+const esc = text => String(text ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+const tag = (text, kind = '') => `<span class="tag ${kind}">${esc(text)}</span>`;
+const has = name => server.declaration.collections.find(collection => collection.name === name);
+
+function persist() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify({ disk: server.disk, keptIn: server.keptIn, policy: server.policy, today: shell.today }));
+  } catch { /* file:// in some browsers has no storage; the page still works, it just forgets on reload */ }
+}
+
+function snapshot() {
+  return { disk: { ...server.disk }, json: toString(server.state), state: server.state };
+}
+
+// Every UI action goes through here: a request to the server, never the object itself.
+function call(method, path, body) {
+  const before = snapshot();
+  const result = handle(server, { method, path, body });
+  server = result.server;
+  shell.before = before;
+  shell.last = { method, path, body, ...result.response };
+  if (result.response.saved) shell.fileTab = result.response.saved;
+  else if (path.startsWith('/restart/')) shell.fileTab = server.keptIn;
+  shell.editing = false;
+  persist();
+  render();
+  return result.response;
+}
+
+const editFile = (file, change) => call('PUT', `/files/${file}`, { text: change(server.disk[file] ?? '') });
+
+function startFresh(walk = null) {
+  server = boot({ ...SEED }, 'state.md', 'drop');
+  shell = { ...freshShell(), walk };
+  shell.before = snapshot();
+  persist();
+  render();
+}
+
+// ---- Free play --------------------------------------------------------------------
+
+const ui = {
+  done: data => call('POST', `/reminders/${data.id}/done`),
+  remove: data => call('DELETE', `/${data.list}/${data.id}`),
+  restart: data => call('POST', `/restart/${data.file}`),
+  saveAs: data => call('POST', `/save/${data.file}`),
+  tab: data => { shell.fileTab = data.file; shell.editing = false; render(); },
+  edit: () => { shell.editing = true; render(); document.querySelector('textarea.edit')?.focus(); },
+  cancel: () => { shell.editing = false; render(); },
+  write: () => call('PUT', `/files/${shell.fileTab}`, { text: document.querySelector('textarea.edit').value }),
+  month: data => {
+    const [year, month] = shell.month.split('-').map(Number);
+    shell.month = new Date(Date.UTC(year, month - 1 + Number(data.delta), 1)).toISOString().slice(0, 7);
+    render();
+  },
+  pickDay: data => {
+    shell.addTo = 'calendar';
+    shell.prefill = { day: data.day };
+    render();
+    document.querySelector('#add [name="f-title"]')?.focus();
+  },
+  addTo: value => { shell.addTo = value; shell.prefill = {}; render(); },
+  policy: value => { server = withPolicy(server, value); persist(); render(); },
+  today: value => { if (value) { shell.today = value; shell.month = value.slice(0, 7); persist(); render(); } },
+  replay: () => {
+    const differences = replay(server);
+    shell.before = snapshot();
+    shell.last = {
+      method: 'DEBUG', path: 'replay (not a route)', status: differences.length ? 409 : 200,
+      body: { bootFile: server.bootFile, changesReplayed: server.log.length, sameAsMemory: differences.length === 0, differences },
+    };
+    render();
+  },
+  wipe: () => { try { localStorage.removeItem(STORE_KEY); } catch { /* no storage: nothing to wipe */ } startFresh(); },
+  walk: data => startFresh(Number(data.index)),
+  step: data => {
+    const index = Number(data.index);
+    if (index !== shell.step) return;
+    WALKS[shell.walk].steps[index].run();
+    shell.step = index + 1;
+    render();
+  },
+  add: form => {
+    const collection = has(form.dataset.list);
+    const fields = {};
+    for (const field of collection.fields) {
+      const input = form.querySelector(`[name="f-${CSS.escape(field.name)}"]`);
+      if (!input) continue;
+      const value = input.type === 'checkbox' ? (input.checked ? 'yes' : 'no') : input.value.replace(/^(\d{4}-\d{2}-\d{2})T/, '$1 ');
+      if (value.trim() !== '') fields[field.name] = value;
+    }
+    const response = call('POST', `/${collection.name}`, fields);
+    if (response.status < 300) { shell.prefill = {}; render(); }
+  },
+};
+
+document.addEventListener('click', event => {
+  const target = event.target.closest('[data-do]');
+  if (target && !target.disabled) ui[target.dataset.do](target.dataset);
+});
+document.addEventListener('change', event => {
+  const target = event.target.closest('[data-change]');
+  if (target) ui[target.dataset.change](target.value);
+});
+document.addEventListener('submit', event => {
+  event.preventDefault();
+  ui[event.target.dataset.submit](event.target);
+});
+
+// ---- Guided walkthroughs ------------------------------------------------------------
+
+const DENTIST_PRIORITY = text => text.replace('## Call the dentist\n', '## Call the dentist\n- priority: high\n');
+
+const WALKS = [
+  {
+    name: 'One object, three files',
+    about: 'The object is read from state.md, and every change is written back to that same file. Then it moves to YAML, then JSON. Each restart must rebuild the very same object.',
+    watch: 'After each restart the last request says "sameAsBefore": true. Compare the three files: the same data, each in its own words (no / false, "home, weekly" / [home, weekly]).',
+    steps: [
+      { label: 'Add a reminder: Book flights, 18 Dec 09:00', run: () => call('POST', '/reminders', { title: 'Book flights', due: '2026-12-18 09:00' }),
+        look: 'state.md gained a "## Book flights" section and the JSON in memory an item with id book-flights. The server wrote the file; the UI only sent a request.' },
+      { label: 'Replay: boot file + the log of changes', run: () => ui.replay(),
+        look: 'state.md as it was at boot, plus every change since, gives the object in memory. Any moment can be rebuilt.' },
+      { label: 'Restart from state.md', run: () => call('POST', '/restart/state.md'),
+        look: 'Memory was thrown away and rebuilt from the file alone: "sameAsBefore": true.' },
+      { label: 'Keep it in YAML from now on', run: () => call('POST', '/save/state.yaml'),
+        look: 'A new file, state.yaml. Same data: done is false, tags are [home, weekly], a two-line body is a | block. Changes now go here, so state.md is left behind.' },
+      { label: 'Restart from state.yaml', run: () => call('POST', '/restart/state.yaml'), look: 'Same object again.' },
+      { label: 'Keep it in JSON from now on', run: () => call('POST', '/save/state.json'),
+        look: 'state.json is exactly the object\'s to_string, ids included. Markdown and YAML never write the id: it comes from the title.' },
+      { label: 'Restart from state.json', run: () => call('POST', '/restart/state.json'), look: 'Same object. Three files, one object.' },
+    ],
+  },
+  {
+    name: 'You edit the file by hand',
+    about: 'The file is yours. You open state.md in an editor and write a line the object does not know, and later a date it cannot read. What happens to them when the server saves?',
+    watch: '"What it could not use" in the server panel, then the lines of state.md after a save.',
+    steps: [
+      { label: 'Under Call the dentist, write "- priority: high"', run: () => editFile('state.md', DENTIST_PRIORITY),
+        look: 'Only the disk changed. The server warns: state.md changed after it read it, and the next change would overwrite your edit. Nothing reads a file until a restart.' },
+      { label: 'Restart from state.md', run: () => call('POST', '/restart/state.md'),
+        look: 'A note: "priority" is not a value reminders has; gone at the next save. The rule now is "drop".' },
+      { label: 'Tick "Water the plants" done (any change saves)', run: () => call('POST', '/reminders/water-the-plants/done'),
+        look: 'state.md was written again from the object, and your "- priority: high" line is gone. Lenient reading plus writing back loses what you wrote.' },
+      { label: 'Switch the rule to "keep it as written"', run: () => ui.policy('keep'), look: 'It takes effect at the next restart.' },
+      { label: 'Write "- priority: high" again, and restart', run: () => { editFile('state.md', DENTIST_PRIORITY); call('POST', '/restart/state.md'); },
+        look: 'The note now says "kept as written". In memory the reminder carries "unread": { "priority": "high" }; the row shows it.' },
+      { label: 'Tick "Water the plants" done again', run: () => call('POST', '/reminders/water-the-plants/done'),
+        look: 'state.md was written again, and this time "- priority: high" survived.' },
+      { label: 'Mistype a date: "due: next tuesday", and restart', run: () => { editFile('state.md', text => text.replace('- due: 2026-12-15 10:00', '- due: next tuesday')); call('POST', '/restart/state.md'); },
+        look: 'Call the dentist has no due it can use: the row marks it, the calendar cannot place it, and "next tuesday" is kept as written for you to fix.' },
+    ],
+  },
+  {
+    name: 'Change the object, not the code',
+    about: 'Reminders get a priority. Nothing in the code changes: only state.object.md (the shape) and state.md (the data).',
+    watch: 'After the restart: the add form, the reminder rows and the JSON all have "priority".',
+    steps: [
+      { label: 'In state.object.md, give reminders "- priority: one of low / normal / high, default normal"',
+        run: () => editFile('state.object.md', text => text.replace('- done: yes/no, default no\n', '- done: yes/no, default no\n- priority: one of low / normal / high, default normal\n')),
+        look: 'The shape changed on disk. The server read the shape at boot, so it does not know yet.' },
+      { label: 'In state.md, give Call the dentist "- priority: high"', run: () => editFile('state.md', DENTIST_PRIORITY), look: 'Data written by hand, as before.' },
+      { label: 'Restart from state.md', run: () => call('POST', '/restart/state.md'),
+        look: 'No notes. The dentist is high (from the file), the others normal (the default). The JSON has it, the rows show it, the add form has a Priority select.' },
+      { label: 'Add: Renew passport, low priority', run: () => call('POST', '/reminders', { title: 'Renew passport', due: '2027-01-10 09:00', priority: 'low' }),
+        look: 'Saved. Every reminder in state.md now has a "- priority:" line: the save writes the whole object.' },
+      { label: 'Add: Fix the boiler, priority "urgent"', run: () => call('POST', '/reminders', { title: 'Fix the boiler', due: '2026-12-14 08:00', priority: 'urgent' }),
+        look: 'Refused: "urgent" is not one of low / normal / high. That check came from a line of Markdown, not from code.' },
+    ],
+  },
+  {
+    name: 'A reminder\'s life',
+    about: 'The one piece written as code: what "done" means. A repeating reminder moves on; a one-off is done; done twice is refused. The rule needs values from the shape.',
+    watch: 'The due and status of each reminder, and the status code of each request.',
+    steps: [
+      { label: 'Water the plants (weekly, overdue): done', run: () => call('POST', '/reminders/water-the-plants/done'),
+        look: 'Due moved from 12 Dec to 19 Dec. Still open, now upcoming. state.md has the new due.' },
+      { label: 'Call the dentist (no repeat): done', run: () => call('POST', '/reminders/call-the-dentist/done'), look: 'done: yes. The calendar strikes it through.' },
+      { label: 'Call the dentist: done again', run: () => call('POST', '/reminders/call-the-dentist/done'),
+        look: '409 Conflict: already done. The UI let you press it; the server\'s rule refused. The object and the file did not change.' },
+      { label: 'Move today to 20 Dec', run: () => ui.today('2026-12-20'),
+        look: 'Water the plants (due 19 Dec) is overdue again. Today is the viewer\'s clock, not part of the object: nothing was saved.' },
+      { label: 'Take "repeat" out of the shape, then restart', run: () => { editFile('state.object.md', text => text.replace('- repeat: one of never / daily / weekly, default never\n', '')); call('POST', '/restart/state.md'); },
+        look: 'Boot says the rule "A reminder, done" cannot run: it needs repeat. Each reminder\'s "repeat" line is now a value reminders does not have.' },
+      { label: 'Water the plants: done', run: () => call('POST', '/reminders/water-the-plants/done'),
+        look: '409: the rule names what the shape is missing. Code needs data from the md; when the md drops it, the server says so instead of guessing.' },
+    ],
+  },
+  {
+    name: 'What the server refuses',
+    about: 'A file is read leniently: problems become notes. A request is checked strictly: problems are refused. A refusal leaves the object and the file as they were.',
+    watch: 'The status code and the reason; state.md has no highlighted lines after a refusal.',
+    steps: [
+      { label: 'Add an event that ends before it starts (15:00 to 14:00)', run: () => call('POST', '/calendar', { title: 'Late meeting', day: '2026-12-17', start: '15:00', end: '14:00' }),
+        look: '422: it ends before it starts. That is a rule (code).' },
+      { label: 'Add a reminder due "soon"', run: () => call('POST', '/reminders', { title: 'Pay rent', due: 'soon' }),
+        look: '422: "soon" is not a day and time. That is a kind (from the shape).' },
+      { label: 'Add a note with a "mood"', run: () => call('POST', '/notes', { title: 'Ideas', made: '2026-12-13', mood: 'happy' }),
+        look: '422: mood is not a value notes have. A request may not invent values; a file may (as a note).' },
+      { label: 'Remove a note that is not there', run: () => call('DELETE', '/notes/shopping'), look: '404.' },
+      { label: 'Write the same bad event into state.md by hand, and restart',
+        run: () => { editFile('state.md', text => text.replace('# calendar\n', '# calendar\n\n## Late meeting\n- day: 2026-12-17\n- start: 15:00\n- end: 14:00\n')); call('POST', '/restart/state.md'); },
+        look: 'Read anyway, with a note: it ends before it starts. The server does not refuse what you wrote; it tells you.' },
+    ],
+  },
+];
+
+// ---- Drawing --------------------------------------------------------------------------------
+
+// Lines of `text` not in `before` are changed; lines of `before` left over were removed.
+function changedLines(text, before) {
+  const counts = new Map();
+  for (const line of (before ?? '').split('\n')) counts.set(line, (counts.get(line) ?? 0) + 1);
+  const lines = text.split('\n').map(line => {
+    const left = counts.get(line) ?? 0;
+    if (left > 0) { counts.set(line, left - 1); return { line, changed: false }; }
+    return { line, changed: before !== undefined };
+  });
+  const removed = [...counts].flatMap(([line, left]) => Array(left).fill(line)).filter(line => line.trim());
+  return { lines, removed };
+}
+
+function codeBlock(text, before) {
+  const { lines, removed } = changedLines(text.replace(/\n$/, ''), before?.replace(/\n$/, ''));
+  const gone = removed.length ? `<div class="gone"><b>Removed by the last request:</b>${removed.map(line => `<div>${esc(line)}</div>`).join('')}</div>` : '';
+  return `<div class="code">${lines.map(({ line, changed }) => `<div class="ln${changed ? ' chg' : ''}">${esc(line)}</div>`).join('')}</div>${gone}`;
+}
+
+function renderChecks() {
+  const passed = CHECKS.filter(each => each.pass).length;
+  const rows = CHECKS.map(each => `<li>${each.pass ? '✓' : '✗'} ${esc(each.name)}${each.detail ? ` <span class="soft">${esc(each.detail)}</span>` : ''}</li>`).join('');
+  return `<details class="checks"${passed < CHECKS.length ? ' open' : ''}><summary>Golden checks: <b>${passed} of ${CHECKS.length} pass</b>
+    <span class="soft">(the backend run against itself on load: round trips, rules, the keep/drop rule)</span></summary><ul>${rows}</ul></details>`;
+}
+
+function renderWalk() {
+  const tabs = WALKS.map((walk, index) => `<button data-do="walk" data-index="${index}" class="${shell.walk === index ? 'on' : ''}">${esc(walk.name)}</button>`).join('');
+  let body = '<p class="soft">Pick one. Each starts again from the same two files. Or play freely: every button in the app and the server panel is a request.</p>';
+  if (shell.walk !== null) {
+    const walk = WALKS[shell.walk];
+    const steps = walk.steps.map((step, index) => {
+      const state = index < shell.step ? 'done' : index === shell.step ? 'next' : '';
+      const look = index < shell.step ? `<p class="look">${esc(step.look)}</p>` : '';
+      return `<button data-do="step" data-index="${index}" class="${state}" ${index > shell.step ? 'disabled' : ''}>${index + 1}. ${esc(step.label)}</button>${look}`;
+    }).join('');
+    const finished = shell.step >= walk.steps.length ? '<p class="soft" style="margin-top:10px">Done. Play on, or pick another.</p>' : '';
+    body = `<p>${esc(walk.about)}</p><p class="watch"><b>Watch:</b> ${esc(walk.watch)}</p><div class="steps">${steps}</div>${finished}`;
+  }
+  return `<h2>Walkthroughs</h2><div class="walks">${tabs}</div>${body}`;
+}
+
+// What a component does not draw itself: other declared values, what is missing, what was kept.
+function extras(item, collection, drawnByComponent) {
+  const out = [];
+  for (const field of collection.fields) {
+    const required = !field.optional && !('default' in field);
+    if (item[field.name] === undefined) {
+      if (required) out.push(tag(`no ${field.name}`, 'bad'));
+    } else if (!drawnByComponent.includes(field.name)) {
+      out.push(tag(`${field.name}: ${shown(writeValue(field, item[field.name]))}`, 'extra'));
+    }
+  }
+  const kept = Object.entries(item.unread ?? {}).map(([key, value]) => `${key}: ${shown(value)}`);
+  if (kept.length) out.push(tag(`kept as written: ${kept.join('; ')}`, 'kept'));
+  return out.join(' ');
+}
+
+const needs = (name, what) => `<div class="comp"><div class="comp-h">${esc(what)}</div><p class="soft">Needs a list "${esc(name)}" in state.object.md.</p></div>`;
+
+function fullDay(value) {
+  const [day, clock] = value.split(' ');
+  const date = new Date(`${day}T00:00:00Z`);
+  return `${date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}${clock ? `, ${clock}` : ''}`;
+}
+
+function reminderStatus(item) {
+  if (item.done) return ['done', 'done'];
+  if (!item.due) return [null, '']; // extras() already says "no due"
+  const day = item.due.slice(0, 10);
+  if (day < shell.today) return ['overdue', 'overdue'];
+  if (day === shell.today) return ['today', 'today'];
+  return ['upcoming', ''];
+}
+
+function renderReminders() {
+  const collection = has('reminders');
+  if (!collection) return needs('reminders', 'Reminders');
+  const rows = server.state.reminders.map(item => {
+    const [status, kind] = reminderStatus(item);
+    return `<div class="item ${item.done ? 'isdone' : ''}">
+      <button class="tick ${item.done ? 'on' : ''}" data-do="done" data-id="${esc(item.id)}" title="POST /reminders/${esc(item.id)}/done">${item.done ? '✓' : ''}</button>
+      <div class="grow"><b>${esc(item.title)}</b> <span class="soft">${item.due ? esc(fullDay(item.due)) : ''}</span>
+        ${item.repeat && item.repeat !== 'never' ? tag(`every ${item.repeat === 'daily' ? 'day' : 'week'}`) : ''} ${status ? tag(status, kind) : ''}
+        ${extras(item, collection, ['title', 'due', 'repeat', 'done'])}</div>
+      <button class="x" data-do="remove" data-list="reminders" data-id="${esc(item.id)}" title="DELETE /reminders/${esc(item.id)}">×</button></div>`;
+  }).join('') || '<p class="soft">None.</p>';
+  return `<div class="comp"><div class="comp-h">Reminders <span class="mono">state.reminders</span></div>${rows}</div>`;
+}
+
+function renderCalendar() {
+  if (!has('calendar') && !has('reminders')) return needs('calendar', 'Calendar');
+  const [year, month] = shell.month.split('-').map(Number);
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const lead = (first.getUTCDay() + 6) % 7;
+  const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const events = server.state.calendar ?? [];
+  const reminders = server.state.reminders ?? [];
+  const cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(name => `<div class="wd">${name}</div>`);
+  for (let blank = 0; blank < lead; blank++) cells.push('<div class="day blank"></div>');
+  for (let date = 1; date <= days; date++) {
+    const day = `${shell.month}-${String(date).padStart(2, '0')}`;
+    const onDay = events.filter(event => event.day === day).sort((a, b) => (a.start ?? '').localeCompare(b.start ?? ''));
+    const due = reminders.filter(item => item.due?.startsWith(day));
+    cells.push(`<div class="day ${day === shell.today ? 'today' : ''}" data-do="pickDay" data-day="${day}" title="Add an event on ${day}">
+      <span class="n">${date}</span>
+      ${onDay.map(event => `<div class="ev" title="${esc(event.title)}${event.where ? ` · ${esc(event.where)}` : ''}">${event.start ? `${esc(event.start)} ` : ''}${esc(event.title)}</div>`).join('')}
+      ${due.map(item => `<div class="rm ${item.done ? 'done' : ''}" title="${esc(item.title)}">⏰ ${esc(item.title)}</div>`).join('')}</div>`);
+  }
+  const name = first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const unplaced = events.filter(event => !event.day).length;
+  return `<div class="comp"><div class="comp-h"><span class="month-h"><button data-do="month" data-delta="-1">‹</button>${esc(name)}<button data-do="month" data-delta="1">›</button></span>
+    <span class="mono">state.calendar + reminders' due</span></div><div class="month">${cells.join('')}</div>
+    ${unplaced ? `<p class="soft">${unplaced} event(s) with no day cannot be placed.</p>` : ''}</div>`;
+}
+
+function renderNotes() {
+  const collection = has('notes');
+  if (!collection) return needs('notes', 'Notes');
+  const cards = server.state.notes.map(item => `<div class="card">
+      <button class="x" data-do="remove" data-list="notes" data-id="${esc(item.id)}" title="DELETE /notes/${esc(item.id)}">×</button>
+      <b>${esc(item.title)}</b><div class="soft">${item.made ? esc(fullDay(item.made)) : ''}</div>
+      <div>${(item.tags ?? []).map(each => tag(each)).join(' ')} ${extras(item, collection, ['title', 'made', 'tags', 'body'])}</div>
+      ${item.body ? `<div class="body">${esc(item.body)}</div>` : ''}</div>`).join('') || '<p class="soft">None.</p>';
+  return `<div class="comp"><div class="comp-h">Notes <span class="mono">state.notes</span></div><div class="notes-grid">${cards}</div></div>`;
+}
+
+function kindWords(field) {
+  const kind = field.kind === 'one of' ? `one of ${field.choices.join(' / ')}` : field.kind;
+  return `${kind}${field.optional ? ', optional' : ''}${'default' in field ? `, default ${writeValue(field, field.default)}` : ''}`;
+}
+
+function fieldInput(field) {
+  const name = `f-${esc(field.name)}`;
+  const preset = shell.prefill[field.name] ?? ('default' in field ? writeValue(field, field.default) : '');
+  if (field.kind === 'yes/no') return `<input type="checkbox" name="${name}" ${preset === 'yes' ? 'checked' : ''}>`;
+  if (field.kind === 'one of') {
+    const blank = field.optional && !('default' in field) ? '<option value=""></option>' : '';
+    return `<select name="${name}">${blank}${field.choices.map(choice => `<option ${choice === preset ? 'selected' : ''}>${esc(choice)}</option>`).join('')}</select>`;
+  }
+  if (field.kind === 'paragraph') return `<textarea name="${name}" rows="1">${esc(preset)}</textarea>`;
+  const type = { date: 'date', time: 'time', 'date-time': 'datetime-local', number: 'number' }[field.kind] ?? 'text';
+  const placeholder = field.kind === 'list' ? 'a, b, c' : '';
+  return `<input type="${type}" name="${name}" value="${esc(preset)}" placeholder="${placeholder}">`;
+}
+
+function renderAddForm() {
+  const collections = server.declaration.collections;
+  if (!collections.length) return '';
+  const collection = has(shell.addTo) ?? collections[0];
+  const options = collections.map(each => `<option ${each === collection ? 'selected' : ''}>${esc(each.name)}</option>`).join('');
+  const fields = collection.fields.map(field => `<label>${esc(field.name)}<i>${esc(kindWords(field))}</i>${fieldInput(field)}</label>`).join('');
+  return `<form class="comp" id="add" data-submit="add" data-list="${esc(collection.name)}">
+    <div class="comp-h">Add to <select data-change="addTo">${options}</select><span class="mono">built from state.object.md</span></div>
+    <div class="fields">${fields}</div>
+    <div class="row"><button class="primary" type="submit">Add · POST /${esc(collection.name)}</button>
+      <span class="soft">Click a calendar day to add an event on it.</span></div></form>`;
+}
+
+function renderApp() {
+  return `<h2>The app <span class="soft">· UI components, each fed one list of State</span></h2>
+    ${renderReminders()}${renderCalendar()}${renderNotes()}${renderAddForm()}`;
+}
+
+function renderWire() {
+  const last = shell.last;
+  if (!last) return '<p class="soft">Nothing yet. Every click in the app is a request; it shows here.</p>';
+  const sent = last.body?.text !== undefined && last.method === 'PUT'
+    ? `{ "text": "… the whole file, ${last.body.text.split('\n').length} lines …" }`
+    : last.method !== 'DEBUG' && last.body && Object.keys(last.body).length ? JSON.stringify(last.body) : '';
+  const good = last.status < 300;
+  const changes = shell.before ? diff(shell.before.state, server.state) : [];
+  const route = last.route ? `  <span class="soft">matched ${esc(last.route)}</span>` : '';
+  const outcome = last.saved ? ` · wrote ${esc(last.saved)}` : good ? '' : ' · nothing changed, nothing written';
+  return `<div class="wire ${good ? 'good' : 'bad'}"><b>${esc(last.method)} ${esc(last.path)}</b>${route}
+${sent ? `→ ${esc(sent)}\n` : ''}← ${last.status} ${STATUS_WORDS[last.status] ?? ''}${outcome}
+${esc(JSON.stringify(last.body ?? {}, null, 2))}</div>
+${changes.length ? `<p class="soft" style="margin-top:6px"><b>The object changed:</b><br>${changes.slice(0, 6).map(esc).join('<br>')}</p>` : ''}`;
+}
+
+function renderServer() {
+  const notes = server.steps.flatMap(step => step.notes);
+  const held = [...server.declaration.collections.map(each => `${server.state[each.name].length} ${each.name}`),
+    ...Object.entries(server.state.unread ?? {}).map(([name, items]) => `${items.length} ${name} (kept as written)`)].join(' · ');
+  const stale = server.disk[server.keptIn] !== server.lastWritten;
+  const files = ['state.md', 'state.yaml', 'state.json'].map(file => `<button data-do="saveAs" data-file="${file}" ${file === server.keptIn ? 'disabled' : ''}>.${file.split('.')[1]}</button>`).join('');
+  const routes = ROUTES.map(route => `<tr class="${shell.last?.route === `${route.method} ${route.path}` ? 'hit' : ''}"><td class="mono">${route.method} ${esc(route.path)}</td><td>${esc(route.does)}</td></tr>`).join('');
+  return `<h2>The server <span class="soft">· the object in memory, and what it did</span></h2>
+    ${shell.banner ? `<p class="watch">${esc(shell.banner)}</p>` : ''}
+    <dl class="facts">
+      <dt>Object</dt><dd><b>${esc(server.declaration.name)}</b>, shaped by ${DECLARATION_FILE}</dd>
+      <dt>Kept in</dt><dd><b class="mono">${esc(server.keptIn)}</b>, written back after every change</dd>
+      <dt>Holds</dt><dd>${esc(held)}</dd>
+      <dt>Can't read</dt><dd><label><input type="radio" name="policy" value="drop" data-change="policy" ${server.policy === 'drop' ? 'checked' : ''}> drop it, with a note</label>
+        <label><input type="radio" name="policy" value="keep" data-change="policy" ${server.policy === 'keep' ? 'checked' : ''}> keep it as written</label>
+        <span class="soft">(from the next restart)</span></dd>
+      <dt>Today</dt><dd><input type="date" value="${shell.today}" data-change="today"> <span class="soft">the viewer's clock, not in the object</span></dd>
+    </dl>
+    <div class="row"><button data-do="restart" data-file="${esc(server.keptIn)}">Restart from ${esc(server.keptIn)}</button>
+      <span class="soft">Keep in:</span>${files}<button data-do="replay">Replay the log</button><button data-do="wipe">Start again</button></div>
+    ${stale ? `<div class="warn"><b>${esc(server.keptIn)} changed on disk</b> after the server read it. The next change writes the object over it: restart first to read your edit.</div>` : ''}
+    <h3>Last request</h3>${renderWire()}
+    <h3>What it could not use <span class="soft">(${notes.length})</span></h3>
+    ${notes.length ? `<ul class="notes">${notes.map(note => `<li>${esc(note)}</li>`).join('')}</ul>` : '<p class="soft">Nothing: every line was used.</p>'}
+    <h3>How it booted <span class="soft">(${esc(server.bootFile)})</span></h3>
+    <ol class="boot">${server.steps.map(step => `<li>${esc(step.did)}<span class="mono">${esc(step.got)}</span></li>`).join('')}</ol>
+    <h3>Routes</h3><table>${routes}</table>`;
+}
+
+function renderFiles() {
+  const names = Object.keys(server.disk).sort((a, b) => (a === DECLARATION_FILE ? -1 : b === DECLARATION_FILE ? 1 : a.localeCompare(b)));
+  if (server.disk[shell.fileTab] === undefined) shell.fileTab = server.keptIn;
+  const before = shell.before?.disk ?? {};
+  const tabs = names.map(name => {
+    const changed = before[name] !== server.disk[name];
+    return `<button data-do="tab" data-file="${esc(name)}" class="${name === shell.fileTab ? 'on' : ''}">${esc(name)}${name === server.keptIn ? ' ★' : ''}${changed ? ' <span class="dot">●</span>' : ''}</button>`;
+  }).join('');
+  const file = shell.fileTab;
+  const isShape = file === DECLARATION_FILE;
+  const restartFrom = isShape ? server.keptIn : file;
+  const tools = shell.editing
+    ? `<button class="primary" data-do="write">Write the file · PUT /files/${esc(file)}</button><button data-do="cancel">Cancel</button>`
+    : `<button data-do="edit">Edit by hand</button><button data-do="restart" data-file="${esc(restartFrom)}">Restart from ${esc(restartFrom)}</button>`;
+  const view = shell.editing ? `<textarea class="edit" spellcheck="false">${esc(server.disk[file])}</textarea>` : codeBlock(server.disk[file] ?? '', before[file]);
+  const what = isShape ? 'the shape: read at every boot' : file === server.keptIn ? '★ where the object is kept' : 'not where the object is kept now';
+  return `<h2>Files on disk <span class="soft">· the only thing a restart keeps</span></h2>
+    <div class="files">
+      <div><div class="ftabs">${tabs}</div><p class="soft">${esc(what)}. ● changed by the last request.</p>${view}<div class="row">${tools}</div></div>
+      <div><div class="ftabs"><button class="on">In memory: State.toString()</button></div>
+        <p class="soft">The object as JSON. POST /save/state.json writes exactly this.</p>${codeBlock(toString(server.state), shell.before?.json)}</div>
+    </div>`;
+}
+
+function render() {
+  document.getElementById('checks').innerHTML = renderChecks();
+  document.getElementById('walk').innerHTML = renderWalk();
+  document.getElementById('app').innerHTML = renderApp();
+  document.getElementById('server').innerHTML = renderServer();
+  document.getElementById('files').innerHTML = renderFiles();
+}
+
+// A page load is a server start: from the files this page kept, or from the seed.
+(function start() {
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null'); } catch { kept = null; }
+  if (!kept?.disk) return startFresh();
+  server = boot(kept.disk, kept.keptIn, kept.policy);
+  shell = { ...freshShell(), today: kept.today ?? SEED_TODAY, month: (kept.today ?? SEED_TODAY).slice(0, 7) };
+  shell.banner = `Started from the files this page kept (${kept.keptIn}): a page reload is a server restart. "Start again" wipes them.`;
+  shell.before = snapshot();
+  render();
+})();
+</script>
+</body>
+</html>

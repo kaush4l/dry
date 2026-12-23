@@ -1,0 +1,200 @@
+//! graph.rs: cards and the arrows between them, drawn where `layout.rs` puts them. A drawing wider
+//! than its place is made smaller, down to what can still be read; past that it is scrolled across.
+
+
+use std::rc::Rc;
+
+use dry_core::ui::word;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{AnyElement, App, AppContext as _, Bounds, Entity, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Sizable as _, h_flex, v_flex};
+
+use super::layout::{Arrow, Spot, Way, lay};
+use crate::chat::ink::Ink;
+use crate::components::Typed;
+use crate::elements::width_of;
+
+pub struct Card {
+    pub title: String,
+    /// Under the title: a field and what it is, or a step and what happens.
+    pub lines: Vec<(String, String)>,
+}
+
+pub struct Line {
+    pub from: usize,
+    pub to: usize,
+    pub words: String,
+    pub number: Option<usize>,
+}
+
+pub struct Drawing {
+    pub cards: Vec<Card>,
+    pub lines: Vec<Line>,
+    /// The number of the line that is happening.
+    pub marked: Option<usize>,
+}
+
+const TITLE: f32 = 14.;
+const WORDS: f32 = 12.;
+/// A line of words' height, in its letters' size.
+const HIGH: f32 = 1.4;
+const INSET: (f32, f32) = (12., 8.);
+/// Words are broken past this.
+const WIDEST_CARD: f32 = 190.;
+const WIDEST_WORDS: f32 = 92.;
+const SMALLEST: f32 = 0.8;
+const LARGEST: f32 = 1.8;
+
+/// How a drawing is looked at: how wide its place is, and how large the person made it.
+#[derive(Default)]
+struct Sight {
+    width: f32,
+    zoom: Option<f32>,
+}
+
+/// A card or an arrow's words with its lines broken, at the size they are drawn at.
+struct Set {
+    title: Vec<String>,
+    /// Each line: the name it begins with, and what comes after.
+    lines: Vec<(String, String)>,
+    size: (f32, f32),
+}
+
+pub fn draw(id: &str, drawing: &Drawing, kept: &mut Typed, ink: &Ink, window: &mut Window, cx: &mut App) -> AnyElement {
+    let sight: Entity<Sight> = kept.get_or_make(&format!("{id}, its sight"), || cx.new(|_| Sight::default()));
+    let cards: Vec<Set> = drawing.cards.iter().map(|card| set_card(card, window, cx)).collect();
+    let words: Vec<Set> = drawing.lines.iter().map(|line| set_words(line, window, cx)).collect();
+    let sizes: Vec<(f32, f32)> = cards.iter().map(|card| card.size).collect();
+    let arrows: Vec<Arrow> = drawing.lines.iter().zip(&words).map(|(line, words)| Arrow { from: line.from, to: line.to, words: words.size }).collect();
+    let laid = Rc::new(lay(&sizes, &arrows));
+    // Room at the edges, so no line's thickness is cut.
+    let (width, height) = (laid.width + 4., laid.height + 4.);
+    let place = sight.read(cx).width;
+    let fits = if place > 0. { (place / width).clamp(SMALLEST, 1.) } else { 1. };
+    let zoom = sight.read(cx).zoom.unwrap_or(fits);
+    let marked = drawing.marked;
+    let is_marked = |line: &Line| marked.is_some() && line.number == marked;
+    let ends: Vec<usize> = drawing.lines.iter().filter(|line| is_marked(line)).flat_map(|line| [line.from, line.to]).collect();
+
+    let marks: Vec<bool> = drawing.lines.iter().map(is_marked).collect();
+    let (soft, accent) = (ink.soft.opacity(0.7), ink.accent);
+    let ways = laid.clone();
+    let lines = canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        // The marked one last, over the others.
+        for on in [false, true] {
+            for (way, _) in ways.arrows.iter().zip(&marks).filter(|(_, marked)| **marked == on) {
+                paint(way, bounds, zoom, if on { accent } else { soft }, if on { 2.2 } else { 1.4 }, window);
+            }
+        }
+    });
+    let boxes = cards.iter().zip(&laid.boxes).enumerate().map(|(at, (card, spot))| {
+        let is_at_an_end = ends.contains(&at) || (marked.is_some() && drawing.cards[at].lines.iter().any(|(number, _)| Some(number.as_str()) == marked.map(|marked| marked.to_string()).as_deref()));
+        at_its_spot(spot, zoom).rounded(px(8. * zoom)).border_1().border_color(if is_at_an_end { ink.accent } else { ink.line }).bg(if is_at_an_end { ink.picked } else { ink.surface }).justify_center().when(card.lines.is_empty(), |one| one.items_center()).px(px(INSET.0 * zoom)).children(card.title.iter().map(|line| words_line(line, TITLE * zoom).font_weight(FontWeight::SEMIBOLD))).children(card.lines.iter().map(|(name, what)| h_flex().child(words_line(name, WORDS * zoom)).child(words_line(what, WORDS * zoom).text_color(ink.soft))))
+    });
+    let told = words.iter().zip(&laid.arrows).zip(&drawing.lines).filter(|((words, _), _)| !words.title.is_empty()).map(|((words, way), line)| {
+        at_its_spot(&way.words, zoom).items_center().bg(ink.back).text_color(if is_marked(line) { ink.accent } else { ink.ink }).children(words.title.iter().map(|line| words_line(line, WORDS * zoom)))
+    });
+    let page = div().relative().flex_none().w(px(width * zoom)).h(px(height * zoom)).child(lines.absolute().inset_0()).children(boxes).children(told);
+    let measured = sight.clone();
+    let measure = canvas(
+        move |bounds, window, cx| {
+            let now = f32::from(bounds.size.width);
+            if (measured.read(cx).width - now).abs() > 1. {
+                measured.update(cx, |sight, _| sight.width = now);
+                // Drawn again, now that it is known how wide its place is.
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    );
+    let is_wider = place > 0. && width * zoom > place + 1.;
+    let scrolled = h_flex().id(SharedString::from(format!("{id}, across"))).w_full().overflow_x_scroll().when(!is_wider, |row| row.justify_center()).child(page);
+    let closer = |name: &'static str, label: &'static str, says, to: Option<f32>| {
+        let sight = sight.clone();
+        Button::new(SharedString::from(format!("{id}, {name}"))).label(label).accessibility_label(ink.say.say(says)).xsmall().ghost().on_click(move |_, window, cx| {
+            sight.update(cx, |sight, _| sight.zoom = to);
+            window.refresh();
+        })
+    };
+    let zooms = h_flex().w_full().justify_end().gap(ink.gap[0]).child(closer("smaller", "−", word::CANVAS_SMALLER, Some((zoom / 1.2).max(SMALLEST / 1.5)))).child(closer("larger", "+", word::CANVAS_LARGER, Some((zoom * 1.2).min(LARGEST)))).child(closer("whole", ink.say.say(word::CANVAS_FIT), word::CANVAS_FIT, None));
+    v_flex().relative().w_full().min_w_0().gap(ink.gap[0]).child(measure.absolute().inset_0()).child(zooms).child(scrolled).into_any_element()
+}
+
+fn at_its_spot(spot: &Spot, zoom: f32) -> gpui::Div {
+    v_flex().absolute().left(px((spot.x + 2.) * zoom)).top(px((spot.y + 2.) * zoom)).w(px(spot.width * zoom)).h(px(spot.height * zoom))
+}
+
+fn words_line(words: &str, size: f32) -> gpui::Div {
+    div().flex_none().text_size(px(size)).line_height(px(size * HIGH)).whitespace_nowrap().child(words.to_string())
+}
+
+fn set_card(card: &Card, window: &Window, cx: &App) -> Set {
+    let (title, mut wide) = broken(&card.title, WIDEST_CARD, TITLE * 1.06, window, cx);
+    let mut lines = Vec::new();
+    for (name, what) in &card.lines {
+        let whole = if what.is_empty() { name.clone() } else { format!("{name}  {what}") };
+        let (broken, this) = broken(&whole, WIDEST_CARD, WORDS, window, cx);
+        wide = wide.max(this);
+        lines.extend(broken.into_iter().enumerate().map(|(at, line)| match line.strip_prefix(name.as_str()).filter(|_| at == 0) {
+            // (A space at a line's end is not drawn, so the gap stands before what follows.)
+            Some(what) => (name.clone(), what.replace(' ', "\u{a0}")),
+            None => (String::new(), line),
+        }));
+    }
+    let high = title.len() as f32 * TITLE * HIGH + lines.len() as f32 * WORDS * HIGH;
+    Set { title, lines, size: ((wide + 2. * INSET.0 + 4.).max(84.), high + 2. * INSET.1) }
+}
+
+fn set_words(line: &Line, window: &Window, cx: &App) -> Set {
+    let words = [line.number.map(|number| number.to_string()).unwrap_or_default(), line.words.clone()].iter().filter(|part| !part.is_empty()).cloned().collect::<Vec<_>>().join(". ");
+    let (title, wide) = broken(&words, WIDEST_WORDS, WORDS, window, cx);
+    let size = if words.is_empty() { (10., 0.) } else { (wide + 8., title.len() as f32 * WORDS * HIGH) };
+    Set { title: if words.is_empty() { Vec::new() } else { title }, lines: Vec::new(), size }
+}
+
+/// Words on as many lines as they need, and how wide the widest is. One word wider than a line has a
+/// line of its own.
+fn broken(words: &str, most: f32, size: f32, window: &Window, cx: &App) -> (Vec<String>, f32) {
+    let wide = |line: &str| width_of(line, px(size), window, cx);
+    let mut lines: Vec<String> = Vec::new();
+    for word in words.split(' ') {
+        match lines.last_mut() {
+            Some(line) if wide(&format!("{line} {word}")) <= most => *line += &format!(" {word}"),
+            _ => lines.push(word.to_string()),
+        }
+    }
+    let widest = lines.iter().map(|line| wide(line)).fold(0., f32::max);
+    (lines, widest.ceil())
+}
+
+/// The line from point to point, bent only between rows, and the head at its end.
+fn paint(way: &Way, bounds: Bounds<Pixels>, zoom: f32, colour: gpui::Hsla, thick: f32, window: &mut Window) {
+    const HEAD: f32 = 7.;
+    let at = |(x, y): (f32, f32)| point(bounds.left() + px((x + 2.) * zoom), bounds.top() + px((y + 2.) * zoom));
+    let [first, .., before, last] = way.points[..] else { return };
+    let down = if last.1 >= before.1 && last.1 > first.1 { 1. } else { -1. };
+    let mut line = PathBuilder::stroke(px(thick));
+    line.move_to(at(first));
+    // It ends in the head's middle, or a thick line shows past its tip.
+    let end = (last.0, last.1 - down * HEAD * 0.7);
+    let points: Vec<(f32, f32)> = way.points[1..way.points.len() - 1].iter().copied().chain([end]).collect();
+    let mut from = first;
+    for to in points {
+        let half = (to.1 - from.1) / 2.;
+        match (to.0 - from.0).abs() < 0.5 {
+            true => line.line_to(at(to)),
+            false => line.cubic_bezier_to(at(to), at((from.0, from.1 + half)), at((to.0, to.1 - half))),
+        }
+        from = to;
+    }
+    let mut head = PathBuilder::fill();
+    head.move_to(at(last));
+    head.line_to(at((last.0 - HEAD * 0.62, last.1 - down * HEAD)));
+    head.line_to(at((last.0 + HEAD * 0.62, last.1 - down * HEAD)));
+    head.close();
+    // (One with no length has no path, and nothing to show.)
+    for path in [line.build(), head.build()].into_iter().flatten() {
+        window.paint_path(path, colour);
+    }
+}

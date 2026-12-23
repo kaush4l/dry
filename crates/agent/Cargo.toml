@@ -1,0 +1,32 @@
+# The first host: a terminal program that runs one engine in one folder.
+# It does what the engine in dry-core only decides: sends the request,
+# reads and writes the files, runs the commands, asks the person.
+[package]
+name = "dry-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dry-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Sends one HTTP request and waits for the reply. Small, and blocking on
+# purpose: a host does one thing at a time, in the order the engine asks.
+ureq.workspace = true
+# Named only to hand ureq its crypto library (ring): see transport.rs.
+rustls.workspace = true
+# Runs a sealed instance (the engine compiled to a .wasm file) inside this
+# program, for --sealed. An interpreter: it reads the file's instructions
+# one by one, and the file can reach nothing but the bytes it is handed.
+# Two features added to the shared line, both needed for a safe host:
+# validate: checks a file is well-formed wasm before it runs. Without it the
+# interpreter only offers an unchecked load, and a broken file could then
+# corrupt this program instead of being refused with a sentence.
+# auto-dispatch: in a debug build the interpreter then steps through the
+# file's instructions in a plain loop. Without it, each instruction run
+# deepens the call stack, and a long step ends this program (stack overflow).
+wasmi.workspace = true
+# Opens a real terminal (a pty) for a program that stays open: a shell, or an
+# agent's own terminal program (src/ptys.rs).
+portable-pty.workspace = true

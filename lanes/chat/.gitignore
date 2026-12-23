@@ -1,0 +1,4 @@
+target/
+dist/
+app/history/
+app/settings.md

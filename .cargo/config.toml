@@ -1,0 +1,39 @@
+# Settings cargo reads for every command run in this folder.
+
+# Short names for the browser checks, so each is one command.
+[alias]
+# Compile the app for the browser (wasm32-unknown-unknown): it builds, but
+# nothing runs, so it shows only that the code is fit for the browser.
+check-web = "check -p dry --target wasm32-unknown-unknown"
+# Compile core to WebAssembly and run its tests there (WASI, so they can print).
+test-wasm = "test -p dry-core --target wasm32-wasip1"
+# Run the app's browser tests in a real browser: headless Chrome.
+test-browser = "test -p dry --target wasm32-unknown-unknown"
+
+# A test compiled to WebAssembly is no program the OS can start, so cargo
+# hands it to a runner: wasmtime for WASI.
+[target.wasm32-wasip1]
+runner = "wasmtime"
+
+# For the browser: wasm-bindgen-test-runner serves the test on a local page
+# and drives a browser to it.
+[target.wasm32-unknown-unknown]
+runner = "wasm-bindgen-test-runner"
+# A release build strips its programs of everything (`strip = true` in
+# Cargo.toml); a .wasm is stripped of debugger tables only, in every kind
+# of build. Stripping everything also removes the list of wasm features the
+# compiler used (the `target_features` section), which wasm-bindgen and
+# wasm-opt read: without it `trunk build --release` stops with "memory.copy
+# operations require bulk memory operations". The names that stay cost the
+# app's .wasm nothing (wasm-opt removes them afterwards) and the sealed
+# instance 0.1 MB. Stripping nothing instead made that instance 2.2 MB, not
+# 0.4 MB: the standard library's debugger tables came with it.
+# These flags come after the profile's own, and the last one counts. (A
+# RUSTFLAGS set in the shell replaces these lines and brings the error back;
+# and Trunk's `data-keep-debug` would find no debugger tables to keep.)
+rustflags = ["-C", "strip=debuginfo"]
+
+[env]
+# The runner takes the first browser driver it finds, and Safari's is also
+# on this Mac: this names Chrome's (ChromeDriver, matched to Chrome's version).
+CHROMEDRIVER = "chromedriver"

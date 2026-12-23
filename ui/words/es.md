@@ -1,0 +1,228 @@
+Español
+
+## chat
+- title: Chat
+- here: en este ordenador
+- in-browser: en este navegador
+- model-and-server: Modelo y servidor
+- clear: Vaciar
+- say: Escribe algo. Intro lo envía.
+- send: Enviar
+- thinking: pensando…
+- reading: Leyendo {name}…
+- prompt-length: Longitud del prompt: {length}
+- prompts-sent: Prompts enviados en la última petición: {count}
+- engine-stopped: Se detuvo: {problem}
+- you-stopped: Lo detuviste.
+- allow: Permitir
+- refuse: Rechazar
+- asks: El modelo quiere usar {tool}. No se hace nada hasta que lo digas.
+- pin: Mantener a la vista
+- unpin: Devolver a su sitio
+- pinned: {name} se mantiene a la vista arriba.
+- tab-prompt: Prompt
+- tab-template: Plantilla
+- tab-system: Instrucciones
+- tab-inference: Inferencia
+- tab-tools: Herramientas
+- about-prompt: Lo que recibe el modelo si pulsas Enviar ahora ({length}). Sigue lo que escribes.
+- about-template: La forma del prompt: cada sección y lo que lleva.
+- about-system: agents/{name}/agent.md, después de sus metadatos. Se envía como # Instructions.
+- about-response: Respuesta: responses/{name}.md, escrita como {format}. Se envía como # Response Format.
+- about-inference: Quién responde, según los ajustes. La longitud del prompt la cuenta el tokenizador del modelo.
+- about-tools: Se envía como # Tools. Todo agente tiene reply.
+- about-skills: Habilidades, enviadas como # Skills; el modelo las abre y las cierra.
+- no-skills: Este agente no tiene habilidades.
+- skill-open: (abierta)
+- measured: longitud del prompt
+- reasoning: Razonamiento
+- most-tokens: Máximo de tokens por respuesta
+- not-a-number: Máximo de tokens por respuesta: un número entero
+- context: Longitud del contexto: con ella se compara la del prompt. 64K si no se indica.
+- back: Volver al chat
+- stop: Parar
+- stopping: Parando…
+- others-turn: {name} sigue trabajando. Se atiende una petición a la vez.
+- tab-work: Trabajo
+- tab-design: Diseño
+- phases: Fases
+- phase-at: {name}: {done} de {all} hechas
+- all-done: Todas las fases están hechas
+- folder: Su carpeta: {path}
+- folder-empty: Aún no hay nada.
+- in-the-prompt: abierto
+- about-open: Un archivo marcado como abierto va en cada prompt.
+- getting-ready: Preparando su máquina Linux…
+- tab-chat: Chat
+- tab-preview: Vista previa
+- tab-files: Archivos
+- tab-terminal: Terminal
+- tab-runs: En marcha
+- open-files: Archivos abiertos
+- no-instance: Aún no tiene instancia. Di algo y se inicia una.
+- instance-stopped: La instancia no está en marcha.
+- instance-start: Iniciarla
+- in-another-tab: Otra pestaña de este navegador tiene la instancia en marcha, y solo una pestaña puede.
+- use-it-here: Usarla aquí
+- nothing-listens: Aún no responde nada. Pide al agente que ejecute su aplicación, o inicia un servidor en el terminal: su página se ve aquí.
+- no-answer-on: Ya no responde nada en el puerto {port}.
+- port: Puerto {port}
+- reload: Volver a cargar
+- phone: Ancho de teléfono
+- desktop: Ancho completo
+- errors: {count} errores. El último: {error}
+- leave: La aplicación enlaza a otro sitio. Se abre en una pestaña nueva, fuera de la vista previa:
+- leave-open: Abrir esta dirección
+- leave-not: No abrir
+- preview-ready: Hay respuesta en el puerto {port}.
+- preview-open: Abrir la vista previa
+- download: Descargar proyecto
+- upload: Subir archivos
+- uploaded: Archivos añadidos: {count}
+- save: Guardar
+- not-saved: {path} tiene cambios sin guardar.
+- close-anyway: Cerrar sin guardar
+- keep-editing: Seguir editando
+- changed-meanwhile: {path} ha cambiado desde que lo abriste.
+- save-over: Guardar lo mío encima
+- take-new: Tomar el nuevo
+- no-runs: No hay nada en marcha. Lo que el agente inicia y deja en marcha, como un servidor, aparece aquí.
+- run-running: en marcha
+- run-suspended: en pausa
+- run-ended: terminado
+- suspend: Pausar
+- resume: Reanudar
+- new-terminal: Terminal nuevo
+
+## canvas
+- step: Paso {at} de {all}: {what}
+- steps: {all} pasos. Recórrelos con las flechas.
+- back: El paso anterior
+- on: El paso siguiente
+- smaller: Más pequeño
+- larger: Más grande
+- fit: Ajustar
+- nowhere: {button} aún no lleva a ninguna parte.
+- note: ¿Qué debería ser distinto aquí?
+- tell: Decírselo al agente
+
+## connect
+- title: Conecta un modelo
+- what-dry-is: dry es un chat con un agente que escribe archivos, ejecuta pequeños programas en su propia máquina Linux y cambia las páginas de esta app cuando se lo pides.
+- about: Necesita un modelo para pensar, y no trae ninguno: conecta uno tuyo, en un servidor del que tengas una clave o en tu propio equipo.
+- kind: Tipo de API
+- chat-api: Chat completions
+- messages-api: Messages
+- about-kind: Al servidor se le pregunta en su dirección, seguida de {path}. Casi todos hablan chat completions; unos pocos, messages.
+- address: Dirección
+- address-hint: https://… o http://127.0.0.1:…, casi todas acaban en /v1
+- key: Clave, si el servidor la pide
+- key-hint: Déjala vacía si el servidor no la necesita
+- key-is-set: Puesta. Escribe otra para cambiarla
+- not-a-key: Eso no es una clave: una clave no lleva espacios ni letras con acento.
+- key-in-page: La clave está en la memoria de esta página y solo se envía a ese servidor. Se pierde al recargar o cerrar la página. Aquí no se puede guardar: todas las páginas de {site} comparten el almacenamiento de este navegador, y cualquiera podría leerla.
+- key-in-app: La clave está en la memoria y solo se envía a ese servidor. Se pierde al cerrar la app, si no la guardas.
+- keep-key: Guardarla en el almacén de contraseñas de este equipo
+- key-not-kept: El almacén de contraseñas no aceptó la clave. Se mantiene hasta cerrar la app.
+- key-again: La clave no se guardó. Escríbela otra vez para seguir con {model}.
+- find: Buscar sus modelos
+- disconnect: Desconectar
+- asking: Preguntando al servidor por sus modelos…
+- found: Modelos allí: {count}. Elige uno para conectarlo.
+- pick: Elige un modelo
+- filter: Buscar por nombre
+- connected: Conectado a {model} en {server}.
+- privacy: Lo que envías, y lo que el agente lee para responder, va a ese servidor. Todo lo demás se queda contigo.
+- before-here: Tu navegador puede preguntar si esta página puede acceder a los dispositivos de tu red: permítelo. El servidor también debe aceptar páginas de {site}: es su ajuste de CORS.
+- never-from-here: Este navegador no deja que ninguna página web acceda a un modelo de tu equipo. Usa un servidor con clave, otro navegador como Chrome o Firefox, o la app de dry para Mac.
+- not-an-address: Eso no es una dirección: empieza por https:// o http://, y tras los dos puntos va un número.
+- key-needs-https: No se envió nada. {server} es http sin cifrar a otro equipo, y cualquiera por el camino podría leer la clave. Usa su dirección https://, o deja la clave vacía.
+- nothing-here: Nada responde en {server}. Inicia el servidor del modelo en este equipo y revisa el número tras los dos puntos.
+- nothing-there: Nada responde en {server}. Revisa la dirección y tu conexión.
+- not-allowed: Tu navegador no ha permitido que esta página acceda a {server}. Abre los ajustes del sitio junto a la dirección de la página, permite el acceso a la red local e inténtalo de nuevo.
+- plain-from-https: Tu navegador no dejó que esta página accediera a {server}: es http sin cifrar en otro equipo, y esta página es https. Usa una dirección https://, o la app de dry para Mac.
+- closed-to-pages: {server} está en marcha, pero no acepta esta página. En los ajustes del servidor activa CORS para {site}, reinícialo e inténtalo de nuevo.
+- redirected: {server} envía a sus visitantes a otra dirección. No se sigue, para que tu clave no vaya a otro sitio. Escribe la dirección a la que lleva.
+- key-wanted: {server} pide una clave. Escríbela arriba e inténtalo de nuevo.
+- key-refused: {server} no aceptó la clave. Comprueba que esté entera, que siga siendo válida y que sea de este servidor.
+- not-found: {server} responde, pero no tiene ahí una lista de modelos. Casi todas las direcciones acaban en /v1.
+- refused: {server} respondió con un error ({status}).
+- not-an-answer: Algo responde en {server}, pero no como el servidor de un modelo. Revisa la dirección y el tipo de API.
+- no-models: {server} responde, y no tiene ningún modelo. Carga uno allí e inténtalo de nuevo.
+- said: Dice: {words}
+- first: Conecta antes un modelo: no se envió nada.
+- examples: Algo para empezar. Al pulsarlo queda en el cuadro de abajo.
+- example-program: Escribe un pequeño programa en Python que muestre los primeros 20 números primos, ejecútalo y enséñame lo que mostró.
+- example-answer: Compara en una tabla tres formas de hacer café: cuánto tarda cada una, qué necesita y a qué sabe.
+- example-page: Haz una página en esta app donde pueda llevar una lista de libros por leer.
+- without: Sin modelo aún puedes probar una terminal de Linux: abre la página Server y pulsa New instance.
+- answers: Cómo responde
+- about-answers: Lo que no está puesto no se envía: muchos servidores rechazan lo que no conocen.
+- not-set: sin poner
+- temperature: Temperatura, de 0 a 2. Vacía si no se pone
+
+## agents
+- title: Agentes
+- new: Agente nuevo
+- about-new: Un agente propio: lo que se le dice, lo que puede usar, su chat y su memoria.
+- new-name: Su nombre: letras, cifras, - y _
+- new-about: Para qué sirve, en una línea
+- make: Crearlo
+- cancel: Cancelar
+- attention: Requiere atención
+- no-server: No se encontró ningún servidor de modelos
+- about-no-server: Nada responde en {server}, así que ningún agente puede pensar. Inícialo, o nombra otro en Modelo y servidor, en la página del chat.
+- try-again: Probar otra vez
+- unreadable: No se puede leer su archivo
+- unknown-tools: Nombra herramientas que la app no tiene
+- about-unknown-tools: Con ellas no puede empezar: {names}. Apágalas en Herramientas.
+- who: Quién es
+- name: Nombre
+- about-name: Su carpeta se llama como él: agents/{name}/. Un duplicado puede tener otro nombre.
+- description: Descripción
+- about-description: Para qué sirve, en una línea.
+- instructions: Instrucciones
+- about-instructions: Todo chat nuevo parte de ellas.
+- how-it-thinks: Cómo piensa
+- model: Modelo
+- about-model: Al que pregunta.
+- reasoning: Razonamiento
+- about-reasoning: Cuánto piensa antes de responder.
+- the-apps: El de la app: {value}
+- memory: Memoria
+- about-memory: Guarda lo que conviene saber de un chat al siguiente.
+- note-work: Lo que anotó
+- about-note-work: Datos, lugares y lo que funcionó.
+- note-person: Lo que sabe de ti
+- about-note-person: Lo que te gusta y cómo trabajas.
+- note-empty: Nada todavía
+- clear: Vaciar
+- what-it-can-use: Qué puede usar
+- skills: Habilidades
+- about-skills: Conocimientos que abre cuando los necesita.
+- always: Siempre a mano
+- about-always: Habilidades que van enteras en cada petición.
+- artifacts: Artefactos
+- about-artifacts: Herramientas, habilidades y textos que van juntos y se dan de una vez.
+- from-artifact: Lo tiene por el artefacto {name}. {about}
+- tools: Herramientas
+- about-tools: Lo que puede hacer además de responder. Su respuesta está siempre.
+- some-on: {on} de {all} activas
+- no-such-tool: La app no tiene una herramienta con este nombre.
+- how-it-works: Cómo trabaja
+- phases: Fases
+- about-phases: Las partes de un trabajo largo, en orden, cada una con su lista. Sin ninguna, solo responde.
+- wait-for-me: Esperar mi sí
+- retries: Nuevos intentos
+- about-retries: Cuántas veces puede responder de nuevo cuando una respuesta no se puede leer.
+- folder: Carpeta
+- about-folder: Dónde están sus archivos y órdenes, desde la carpeta personal de su máquina Linux.
+- saved: Guardado
+- chat: Chatear con él
+- duplicate: Duplicar
+- about-duplicate: El mismo agente con otro nombre, con el chat y la memoria vacíos.
+- delete: Borrar
+- about-delete: ¿Borrar {name}? Se va, con su chat y su memoria, y también cada agente de su equipo. Sus archivos se quedan en la máquina Linux. No se puede deshacer.
+- about-delete-shipped: ¿Borrar {name}? Se va, con su chat, su memoria y tus cambios, y también cada agente de su equipo. Sus archivos se quedan en la máquina Linux. No se puede deshacer. Viene con la app, así que vuelve a estar como venía.
+- keep: Conservarlo
+- is-working: Está trabajando. Páralo antes en la página del chat.

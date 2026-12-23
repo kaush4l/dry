@@ -1,0 +1,5 @@
+{
+  "name": "dry-lanes",
+  "private": true,
+  "workspaces": ["ui", "web", "bun", "conformance"]
+}

@@ -1,0 +1,27 @@
+[package]
+name = "hands-mac"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hands"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+hands = { path = "../core" }
+# Its eyes: the picture of a window.
+channels = { path = "../../senses/channels" }
+senses-mac = { path = "../../senses/mac" }
+serde_json = "1.0.156"
+# Asks the local model. Plain HTTP to this machine: no TLS, so none of its features.
+ureq = { version = "=3.6.0", default-features = false }
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+objc2-application-services = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-screen-capture-kit = "0.3.2"

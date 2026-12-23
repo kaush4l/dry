@@ -1,0 +1,14 @@
+# #[tool]: writes a Tool from a function (its name, the first line of its doc comment, its
+# parameter's name, and a call that runs it).
+[package]
+name = "engine-macros"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"

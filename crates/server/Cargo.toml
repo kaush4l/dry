@@ -1,0 +1,34 @@
+# The server: lets other devices (a phone, a second copy of the app) see
+# and steer the Mac's instances, over TLS, after pairing once with a code.
+# A library the app starts on its own thread, so the window and the server
+# share one set of instances.
+[package]
+name = "dry-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dry-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The web server: routes, request bodies, the stream of changes, TLS.
+actix-web.workspace = true
+# Builds the stream of changes one step at a time.
+futures-util.workspace = true
+# TLS, with ring as its one crypto backend.
+rustls.workspace = true
+# Reads the server's own certificate, to hash the public key inside it.
+rustls-webpki.workspace = true
+# SHA-256 for token hashes and the pin; random bytes for codes and tokens.
+ring.workspace = true
+# Makes the server's certificate and key, once.
+rcgen.workspace = true
+# The squares of the pairing QR picture.
+qrcode.workspace = true
+# The browser build's files: unpacked for a browser that takes no gzip, and
+# packed when a build is kept (`web_build.rs`).
+flate2.workspace = true
+# A page's own inline scripts are named in its content policy by their
+# hashes, which that header writes in base64.
+base64.workspace = true

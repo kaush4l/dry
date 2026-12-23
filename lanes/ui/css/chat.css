@@ -1,0 +1,37 @@
+/* The conversation. */
+.chat { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.transcript { flex: 1; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.bubble { max-width: min(640px, 92%); padding: 10px 14px; border-radius: 18px; overflow-wrap: anywhere; }
+.bubble.me { align-self: flex-end; background: var(--accent); color: var(--accent-ink); border-bottom-right-radius: 6px; }
+.bubble.me a { color: inherit; }
+.bubble.ai { align-self: flex-start; background: var(--surface-2); border-bottom-left-radius: 6px; }
+.bubble.live { outline: 1px solid rgba(126,176,255,.35); }
+.caret { display: inline-block; width: 7px; height: 15px; margin-left: 3px; vertical-align: -2px; background: var(--accent); border-radius: 2px; animation: pulse 1s ease-in-out infinite; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md p { margin: 8px 0; } .md .md-h { font-weight: 650; }
+.md ul, .md ol { margin: 8px 0; padding-left: 22px; }
+.md code { background: rgba(0,0,0,.28); padding: 1px 5px; border-radius: 6px; }
+.md .md-code { background: rgba(0,0,0,.35); padding: 10px 12px; border-radius: 12px; overflow-x: auto; }
+.md .md-code code { background: none; padding: 0; }
+.md blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
+.bubble.me .md code { background: rgba(0,0,0,.15); }
+.thought { margin-bottom: 6px; color: var(--think); font-size: 13px; } .thought pre { color: var(--muted); margin-top: 6px; }
+.notes { align-self: center; color: var(--muted); font-size: 13px; max-width: 92%; }
+.tool-card { align-self: flex-start; width: min(560px, 94%); border: 1px solid var(--line); border-radius: 16px; background: rgba(0,0,0,.22); padding: 10px 14px; }
+.tool-card.asks { border-color: rgba(255,180,84,.6); background: rgba(255,180,84,.08); }
+.tool-card header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.tool-name { color: var(--accent); font-weight: 600; }
+.tool-args { margin-top: 8px; color: var(--muted); max-height: 160px; overflow: auto; }
+.tool-result { margin-top: 8px; } .tool-result summary, .thought summary, .notes summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.tool-result pre { margin-top: 6px; max-height: 260px; overflow: auto; background: rgba(0,0,0,.25); padding: 8px 10px; border-radius: 10px; }
+.tool-result pre.bad { color: var(--bad); }
+.tool-ask { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; } .tool-ask p { flex-basis: 100%; }
+.chat-status { padding: 0 18px; display: grid; gap: 8px; } .chat-status:empty { display: none; }
+.banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; background: var(--surface-2); }
+.banner.bad { background: rgba(255,123,123,.12); } .banner.warm { background: rgba(255,180,84,.12); }
+.composer { padding: 12px 18px 16px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+.composer textarea { resize: none; width: 100%; background: rgba(0,0,0,.28); border: 1px solid var(--line); border-radius: 16px; padding: 10px 14px; min-height: 52px; max-height: 160px; }
+.composer-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.composer select { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 8px 12px; min-height: 40px; }
+.hint { font-size: 12px; margin-left: auto; }
+@media (max-width: 860px) { .hint { display: none; } }
