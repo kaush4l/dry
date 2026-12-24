@@ -4,8 +4,8 @@ as they are added.
 
 ## data
 - title: text
-  - hint: What it is called
+  - hint: {hints.project-title}
 - about: text, optional
-  - hint: What it is
+  - hint: {hints.project-about}
 - uses: list
   - hint: Rust, GPUI

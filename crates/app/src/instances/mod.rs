@@ -56,7 +56,7 @@ pub mod steered;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use dry_core::engine::{Agent, Card, Engine, Heard, Run, Want, phase};
+use dry_core::engine::{Agent, Call, Card, Engine, Heard, Run, Want, phase};
 use dry_core::instances::{Shown, Who, summary};
 use dry_core::machine::Mode;
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,6 @@ use crate::host;
 use crate::store::Store;
 pub use documents::{all, read};
 use documents::{next_number, write};
-pub use models::save_model;
 
 /// The folder in the store that holds each instance's own files.
 pub const FOLDERS: &str = "folders";
@@ -96,12 +95,24 @@ const ENGINES: &[(&str, &str)] = &[
     ("designer", include_str!("../../../../engines/designer.md")),
 ];
 
-/// The engines there are to start an instance of, in the order the app
-/// carries them: each one's name, and what its file says it is for (its
-/// first words). One whose file does not read is left out: it could not
-/// be started either, and the build's tests say so first.
-pub fn engines() -> Vec<(String, String)> {
-    ENGINES.iter().filter_map(|(name, _)| carried(name).ok()).map(|engine| (engine.name, engine.about)).collect()
+/// The engines there are to start an instance of, by name, each with what
+/// its file says it is for (its first words): those the app carries, then
+/// the person's `own`, when the instances are kept here. One whose file
+/// cannot be read is among them, with why in place of what it is for.
+pub fn engines(own: Option<&dyn Store>) -> Vec<There> {
+    let said = |name: &str, read: Result<Engine, String>| (name.to_string(), read.map(|engine| engine.about));
+    let carried = ENGINES.iter().map(|(name, text)| said(name, engine_of(name, text)));
+    let own = own.into_iter().flat_map(|store| own_names(store).into_iter().map(move |name| (store, name)));
+    carried.chain(own.map(|(store, name)| said(&name, engine_named(store, &name)))).collect()
+}
+
+/// An engine there is: its name, and what it is for, or why its file cannot be read.
+pub type There = (String, Result<String, String>);
+
+/// The names of the person's engine files, but for those the app carries.
+pub fn own_names(store: &dyn Store) -> Vec<String> {
+    let files = store.every_file(ENGINE_FILES);
+    files.iter().filter_map(|file| file.strip_suffix(".md")).filter(|name| ENGINES.iter().all(|(known, _)| known != name)).map(str::to_string).collect()
 }
 
 /// One writer of the instances at a time, in this app: the window's
@@ -149,9 +160,34 @@ pub struct Instance {
     /// Who answered each question, by the id of the call asked about.
     #[serde(default)]
     pub answered_by: BTreeMap<String, Who>,
+    /// The question that waits, and the version it was first kept at; `None`
+    /// while none waits.
+    // (`default`: one kept before this was there reads as `None`.)
+    #[serde(default)]
+    pub asked: Option<Asking>,
     /// Grows by one at every write, so a page or a client knows to read again.
     #[serde(default)]
     pub version: u64,
+}
+
+/// One asking of the person. A call can be asked about twice, so the call's
+/// id does not say which question is meant: `since` does. No version is ever
+/// given twice (`documents::write`), so no two askings have the same id, nor
+/// has one of an instance that was removed and whose name is used again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Asking {
+    /// What the person is shown.
+    pub call: Call,
+    pub since: u64,
+}
+
+impl Asking {
+    /// What an answer names: `call-7~41`. It travels as the question's own
+    /// id, so any client, an older one too, gives back that of the question
+    /// it shows.
+    pub fn id(&self) -> String {
+        format!("{}~{}", self.call.id, self.since)
+    }
 }
 
 /// The mode of an instance whose document does not say: this host's.
@@ -171,8 +207,9 @@ pub struct Whole {
 pub enum Steer {
     /// Say something to it.
     Say(String),
-    /// Answer the call it waits on: yes, it may run, or no. `call` is the
-    /// id of the call the person was shown; `by` is who answered.
+    /// Answer the question it waits on: yes, it may run, or no. `call` is
+    /// the id of the question the person was shown (`Asking::id`); `by` is
+    /// who answered.
     Allow { call: String, yes: bool, by: Who },
     /// Stop its run.
     Stop,
@@ -262,6 +299,9 @@ impl Whole {
             card.full = agent.full(&self.run);
             card.phase = phase_in_words(agent, &self.run);
         }
+        if let (Some(asks), Some(asked)) = (&mut card.asks, &instance.asked) {
+            asks.id = asked.id();
+        }
         Shown { instance: card, run: self.run.clone(), growing: None }
     }
 }
@@ -282,7 +322,8 @@ pub fn folder(id: &str) -> String {
 }
 
 /// Start an instance of the engine named, and keep it, with an empty run.
-/// The model is the one named here, else the engine's, else `local`. When
+/// The model is the one named here, else the one its engine's file is pinned
+/// to, else the app's one model (`models::the_apps`). When
 /// no agent can be made (no endpoint file, a wrong one), the instance is
 /// kept all the same, failed with the reason, so the person sees what to
 /// put right and can try again. Refused for an engine the app does not
@@ -296,12 +337,12 @@ pub fn start(store: &dyn Store, engine: &str, model: Option<&str>, offered: &[Ca
 /// it cannot work in is refused, and nothing is kept.
 pub fn start_in(store: &dyn Store, engine: &str, model: Option<&str>, folder: Option<&str>, offered: &[Card]) -> Result<Whole, String> {
     if let Some(why) = host::CANNOT_RUN_HERE {
-        return Err(why.to_string());
+        return Err(crate::words::spoken(store).say(why).to_string());
     }
     let engine = engine_named(store, engine)?;
     let model = match model {
         Some(model) => model.to_string(),
-        None => engine.model.clone().unwrap_or_else(|| models::MODEL.to_string()),
+        None => engine.model.clone().unwrap_or_else(|| models::the_apps(store)),
     };
     models::check_name(&model)?;
     // A box left blank is no folder chosen.
@@ -317,7 +358,7 @@ pub fn start_in(store: &dyn Store, engine: &str, model: Option<&str>, folder: Op
     };
     let id = format!("{}-{number}", engine.name);
     before::forget_all(store, &id)?;
-    let instance = Instance { id, number, engine: engine.name.clone(), model, works_in, mode: host::MODE, agent, failed, answered_by: BTreeMap::new(), version: 0 };
+    let instance = Instance { id, number, engine: engine.name.clone(), model, works_in, mode: host::MODE, agent, failed, answered_by: BTreeMap::new(), asked: None, version: 0 };
     write(store, Whole { instance, run: Run::new(&engine.name) })
 }
 
@@ -339,20 +380,17 @@ pub fn steer(store: &dyn Store, id: &str, steer: Steer, offered: &[Card]) -> Res
 }
 
 /// Give the run the person's yes or no, and keep who gave it, by the id of
-/// the call it answers. Only while `call` is still the call the run waits
-/// on: a yes never reaches a call the person was not shown. Checked here,
+/// the call it answers. Only while the question answered is still the one
+/// that waits: a yes never reaches one the person was not shown, not even
+/// a second one about the same call. Checked here,
 /// under the same turn as the write (`steer` holds it), so no other write
 /// can move the run on between the check and the answer.
 fn allowed(store: &dyn Store, mut whole: Whole, call: &str, yes: bool, by: Who) -> Result<String, String> {
     let id = whole.instance.id.clone();
-    let waiting = match whole.want() {
-        Ok(Want::Person(asked)) => asked.id,
-        _ => String::new(),
-    };
-    if waiting.is_empty() || waiting != call {
+    let Some(asked) = whole.instance.asked.take().filter(|asked| asked.id() == call) else {
         return Err(format!("{id}: {NO_LONGER_WAITING}"));
-    }
-    whole.instance.answered_by.insert(waiting, by);
+    };
+    whole.instance.answered_by.insert(asked.call.id, by);
     let done = if yes { "it may run" } else { "told no" };
     told(store, whole, Heard::Allowed(yes), done)
 }
@@ -480,15 +518,17 @@ fn failed(store: &dyn Store, mut whole: Whole, why: String) -> Result<Outcome, S
 
 /// Open every run as it should be after the app was closed (`Run::reopened`):
 /// a call the person allowed that never answered may have run, so it is
-/// closed and not run twice. Once per start, before any step is taken. Says
-/// how many runs changed.
+/// closed and not run twice. A question kept by an app that did not yet say
+/// which asking it was is asked anew. Once per start, before any step is
+/// taken. Says how many runs changed.
 pub fn reopen_all(store: &dyn Store) -> Result<usize, String> {
     let _turn = one_writer();
     let mut changed = 0;
     // One that cannot be read is said when the page is loaded; here it is passed by.
     for mut whole in all(store, &mut Vec::new()) {
         let reopened = whole.run.clone().reopened();
-        if reopened == whole.run {
+        let is_unmarked = whole.instance.asked.is_none() && matches!(whole.want(), Ok(Want::Person(_)));
+        if reopened == whole.run && !is_unmarked {
             continue;
         }
         whole.run = reopened;
@@ -588,32 +628,37 @@ fn one_writer() -> MutexGuard<'static, ()> {
     ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The engine the app carries by this name, read from its file.
-fn carried(name: &str) -> Result<Engine, String> {
-    let Some((_, text)) = ENGINES.iter().find(|(known, _)| *known == name) else {
-        let names: Vec<&str> = ENGINES.iter().map(|(known, _)| *known).collect();
-        return Err(format!("{name}: not an engine this app carries ({})", names.join(", ")));
-    };
+/// The names of the engines the app carries.
+pub fn ships() -> Vec<String> {
+    ENGINES.iter().map(|(name, _)| name.to_string()).collect()
+}
+
+/// The file of one the app carries.
+pub fn shipped_text(name: &str) -> Option<&'static str> {
+    ENGINES.iter().find(|(known, _)| *known == name).map(|(_, text)| *text)
+}
+
+fn engine_of(name: &str, text: &str) -> Result<Engine, String> {
     Engine::read(name, text).map_err(|problems| problems.join("\n"))
 }
 
 /// The engine named: the one the app carries by that name, else the
 /// person's own file `engines/<name>.md` in the state. A file with a
 /// mistake is refused with every problem in it.
-fn engine_named(store: &dyn Store, name: &str) -> Result<Engine, String> {
-    if ENGINES.iter().any(|(known, _)| *known == name) {
-        return carried(name);
+pub fn engine_named(store: &dyn Store, name: &str) -> Result<Engine, String> {
+    if let Some(text) = shipped_text(name) {
+        return engine_of(name, text);
     }
     // (A name is checked before it becomes part of a path.)
     if name.is_empty() || name != dry_core::plain(name) {
-        return carried(name);
+        return Err(format!("{name}: an engine is named as its file is, in small letters, digits and dashes"));
     }
     let file = format!("{ENGINE_FILES}/{name}.md");
-    let Some(bytes) = store.read_bytes(&file)? else {
-        return carried(name).map_err(|why| format!("{why}, and the state has no {file}"));
+    let Some(text) = crate::state::read_text(store, &file)? else {
+        let known: Vec<String> = ENGINES.iter().map(|(known, _)| known.to_string()).chain(own_names(store)).collect();
+        return Err(format!("{name}: not an engine there is ({}), and the state has no {file}", known.join(", ")));
     };
-    let text = String::from_utf8(bytes).map_err(|_| format!("{file}: not text"))?;
-    Engine::read(name, &text).map_err(|problems| problems.join("\n"))
+    engine_of(name, &text)
 }
 
 /// The agent for an engine, asking the endpoint named, with the tools
@@ -623,7 +668,7 @@ fn made(store: &dyn Store, engine: &Engine, model: &str, offered: &[Card]) -> Re
     let endpoint = models::endpoint(store, model)?;
     // A tool of the app's own that the file names directly (`app.save-theme`)
     // is carded from the app's table.
-    let offered = crate::tools::model::offered_to(engine, offered);
+    let offered = crate::tools::model::offered_to(store, engine, offered);
     Ok(Agent::new(engine.clone(), &offered, endpoint)?.serving_in(host::MODE))
 }
 
@@ -639,12 +684,31 @@ mod tests {
     /// first words, the one started by default first.
     #[test]
     fn the_engines_to_start_are_those_the_app_carries_each_with_what_it_is_for() {
-        let engines = engines();
+        let engines = engines(None);
         let names: Vec<&str> = engines.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, [ENGINE, "builder", "designer"]);
-        assert_eq!(carried("designer").unwrap().about, "Changes the app itself, with the app's own tools: its themes, pets, pages and their parts, the page shown, the panes.");
-        assert_eq!(engines[0].1, "Works in one folder: reads, writes and changes its files, and runs commands there, to do what the person asks.");
-        assert_eq!(engines[1].1, "Makes one change in a folder in three phases: plans it, builds it, then proves it works.");
+        assert_eq!(engines[2].1, Ok("Changes the app itself, with the app's own tools: its themes, pets, pages and their parts, the page shown, the panes.".into()));
+        assert_eq!(engines[0].1, Ok("Works in one folder: reads, writes and changes its files, and runs commands there, to do what the person asks.".into()));
+        assert_eq!(engines[1].1, Ok("Makes one change in a folder in three phases: plans it, builds it, then proves it works.".into()));
+    }
+
+    #[test]
+    fn the_persons_own_engines_are_listed_beside_them_and_one_that_cannot_be_read_says_why() {
+        let store = Database::in_memory();
+        for (file, text) in [("adder", "Adds.\n\n## instructions\nYou add.\n"), ("broken", "Adds.\n\n## tool\n- read\n"), ("helper", "Not this one.\n\n## instructions\nNo.\n"), ("My One", "x")] {
+            store.write_bytes(&format!("engines/{file}.md"), text.as_bytes()).unwrap();
+        }
+        let listed = engines(Some(&store));
+        let own = &listed[3..];
+        assert_eq!(listed[..3], engines(None));
+        assert_eq!(own.len(), 3, "{own:?}");
+        assert_eq!(own[0], ("My One".into(), Err("My One: an engine is named as its file is, in small letters, digits and dashes".into())));
+        assert_eq!(own[1], ("adder".into(), Ok("Adds.".into())));
+        assert!(own[2].0 == "broken" && own[2].1.as_ref().is_err_and(|why| why.starts_with("broken")), "{own:?}");
+        // What a press shows of them, in the language there is.
+        let about: Vec<String> = [&dry_core::ui::LANGUAGES[0], &dry_core::ui::LANGUAGES[1]].map(|language| shown::engines(&own[2..], language)[0].words("about").to_string()).into();
+        assert!(about[0].starts_with("Its file cannot be read: broken") && about[1].starts_with("Su archivo no se puede leer: broken"), "{about:?}");
+        assert!(start(&store, "pilot", None, &host::offered()).unwrap_err().starts_with("pilot: not an engine there is (helper, builder, designer, My One, adder, broken)"));
     }
 
     const LOCAL: &str = "The model here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:8873/v1\n- model: small\n";
@@ -674,12 +738,9 @@ mod tests {
         Heard::Replied { status: 200, body: body.to_string() }
     }
 
-    /// The id of the call the instance waits on the person for.
+    /// The id of the question the instance waits on the person for.
     fn waiting_call(store: &dyn Store, id: &str) -> String {
-        match read(store, id).unwrap().want().unwrap() {
-            Want::Person(call) => call.id,
-            other => panic!("no question waits: {other:?}"),
-        }
+        read(store, id).unwrap().shown().instance.asks.expect("a question waits").id
     }
 
     /// Start one, say something to it, and give back what its run asks.
@@ -723,9 +784,9 @@ mod tests {
     #[test]
     fn an_unknown_engine_or_a_model_name_that_is_no_file_name_is_refused() {
         let store = store();
-        assert_eq!(start(&store, "pilot", None, &host::offered()).unwrap_err(), "pilot: not an engine this app carries (helper, builder, designer), and the state has no engines/pilot.md");
+        assert_eq!(start(&store, "pilot", None, &host::offered()).unwrap_err(), "pilot: not an engine there is (helper, builder, designer), and the state has no engines/pilot.md");
         // A name that could not name a file is never looked for as one.
-        assert_eq!(start(&store, "../pilot", None, &host::offered()).unwrap_err(), "../pilot: not an engine this app carries (helper, builder, designer)");
+        assert_eq!(start(&store, "../pilot", None, &host::offered()).unwrap_err(), "../pilot: an engine is named as its file is, in small letters, digits and dashes");
         assert!(start(&store, ENGINE, Some("../secrets"), &host::offered()).unwrap_err().contains("an endpoint is named as its file is"));
         assert!(store.names(documents::FOLDER).is_empty(), "nothing kept");
         assert!(read(&store, "../x").unwrap_err().contains("an instance's id is letters"));
@@ -763,7 +824,55 @@ mod tests {
         assert!(steer(&store, &id, answer("b"), &offered_here()).is_err());
         assert_eq!(steer(&store, &id, answer(&call), &offered_here()), Ok(format!("{id}: it may run")));
         let Want::Tool(runs) = read(&store, &id).unwrap().want().unwrap() else { panic!("the call runs") };
-        assert_eq!(runs.id, call);
+        assert_eq!(runs.id, "a");
+    }
+
+    /// A yes sent from a phone that comes after the question was answered here, while the app asks anew about
+    /// the same call: it was to what the first question showed, so the second still waits.
+    #[test]
+    fn a_late_yes_to_the_first_question_about_a_call_is_none_to_the_second() {
+        let store = store();
+        let id = start(&store, "designer", None, &host::offered()).unwrap().instance.id;
+        let answer = |call: &str, yes| steer(&store, &id, Steer::Allow { call: call.into(), yes, by: Who::Here }, &host::offered());
+        let hears = |heard_now: Heard| {
+            let wants = read(&store, &id).unwrap().want().unwrap();
+            assert_eq!(heard(&store, &id, &wants, Ok(heard_now)), Ok(Outcome::Heard));
+        };
+        let asks = |would: &str| Heard::Asks(Box::new(Call { id: String::new(), name: "remove".into(), with: json!({ "it would answer": would }) }));
+        steer(&store, &id, Steer::Say("Take it away".into()), &host::offered()).unwrap();
+        hears(reply("", &[("a", "app-call", "{\"tool\":\"remove\",\"with\":{\"kind\":\"projects\",\"name\":\"dry\"}}")]));
+        hears(asks("as shipped again"));
+        let first = waiting_call(&store, &id);
+        // A model changed meanwhile leaves it the question it was.
+        steer(&store, &id, Steer::Model("local".into()), &host::offered()).unwrap();
+        assert_eq!(waiting_call(&store, &id), first);
+        assert!(answer("a", true).unwrap_err().ends_with(NO_LONGER_WAITING), "the call's own id names no question");
+        answer(&first, true).unwrap();
+        hears(asks("taken away"));
+        let second = waiting_call(&store, &id);
+        assert_ne!(first, second);
+        for late in [true, false] {
+            assert!(answer(&first, late).unwrap_err().ends_with(NO_LONGER_WAITING));
+        }
+        assert_eq!(waiting_call(&store, &id), second, "it still waits");
+        answer(&second, true).unwrap();
+        assert!(matches!(read(&store, &id).unwrap().want().unwrap(), Want::Tool(call) if call.id == "a"));
+    }
+
+    /// Kept by an app that did not say which asking it was: it is asked anew, and an answer by the call's id is none.
+    #[test]
+    fn a_question_from_before_askings_had_ids_is_asked_anew() {
+        let store = store();
+        let (id, model) = asking_the_model(&store);
+        heard(&store, &id, &model, Ok(reply("", &[("a", "terminal", "{\"command\":\"ls\"}")]))).unwrap();
+        let mut old = read(&store, &id).unwrap().instance;
+        old.asked = None;
+        store.write_bytes(&documents::instance_document(&id), &serde_json::to_vec(&old).unwrap()).unwrap();
+        let by_the_call = || steer(&store, &id, Steer::Allow { call: "a".into(), yes: true, by: Who::Here }, &offered_here());
+        assert!(by_the_call().is_err());
+        assert_eq!((reopen_all(&store), reopen_all(&store)), (Ok(1), Ok(0)));
+        assert!(by_the_call().is_err());
+        assert!(waiting_call(&store, &id).starts_with("a~"));
     }
 
     /// A stop, then the reply of the very moment before it: whichever the
@@ -878,7 +987,7 @@ mod tests {
 
     #[test]
     fn the_builder_ships_beside_the_helper_with_its_three_phases_and_lacks_nothing_here() {
-        let builder = carried("builder").unwrap();
+        let builder = engine_named(&store(), "builder").unwrap();
         let phases: Vec<(&str, Option<Vec<String>>)> = builder.phases.iter().map(|phase| (phase.name.as_str(), phase.tools.clone())).collect();
         let only = |tools: &[&str]| Some(tools.iter().map(|tool| tool.to_string()).collect::<Vec<String>>());
         assert_eq!(phases, [("plan", only(&["read", "artifact"])), ("build", None), ("prove", only(&["read", "run-command"]))]);
@@ -1104,10 +1213,10 @@ mod tests {
             });
             let whole = read(&first, &id).unwrap();
             for call in whole.instance.answered_by.keys() {
-                assert_eq!(call, &old, "only the old question was answered, round {round}");
+                assert_eq!(call, "a", "only the old question was answered, round {round}");
             }
             if let Ok(Want::Person(newer)) = whole.want() {
-                assert_ne!(newer.id, old, "round {round}");
+                assert_eq!(newer.id, "b", "round {round}");
                 assert!(!whole.instance.answered_by.contains_key(&newer.id), "the newer question waits unanswered, round {round}");
             }
             if let Err(why) = from_phone {

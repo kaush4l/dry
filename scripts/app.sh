@@ -59,6 +59,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>dry can be a server on your home network, for a device you pair with it.</string>
+  <key>NSMicrophoneUsageDescription</key><string>To hear you while you dictate, or while you have it always listen. Nothing of the sound is kept or leaves this Mac.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>To turn what you say into words, on this Mac alone. The chat's model, which may run on another computer, is given the words you dictate, to mend them before you send them (Settings turn this off), and what you say after the wake word.</string>
 </dict>
 </plist>
 PLIST

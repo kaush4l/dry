@@ -112,7 +112,7 @@ pub struct Words {
 /// (Not the engine's `Answer`, which is what a model answered.)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Answer {
-    /// The id of the call the person was shown.
+    /// The id of the question the person was shown, as its card's `asks` has it.
     pub call: String,
     pub yes: bool,
 }

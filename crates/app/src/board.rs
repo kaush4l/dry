@@ -37,6 +37,8 @@ use dry_core::Record;
 use dry_core::instances::Shown as Instance;
 
 use crate::instances::shown::{self as instances, On};
+use dry_core::ui::{Language, Word, word};
+
 use crate::network::ServerCard;
 use crate::running::{self, Running, State};
 use crate::sessions::shown as sessions;
@@ -52,12 +54,14 @@ pub struct From<'a> {
     pub opened: Option<&'a str>,
     /// The sessions kept, whose bell rang, and the Linux machines in use.
     pub sessions: &'a sessions::Shown,
-    /// The endpoint files there are, by name.
+    /// The models an instance can be given, by name.
     pub models: &'a [String],
+    /// The one a new instance asks, unless its engine names another.
+    pub new_asks: &'a str,
     /// The model each instance kept here asks: its id, then the model's name.
     pub asks: &'a [(String, String)],
     /// Every engine there is: its name, and what it is for.
-    pub engines: &'a [(String, String)],
+    pub engines: &'a [crate::instances::There],
     /// The engine the home page shows.
     pub engine: &'a str,
     /// Whether a new instance may be started from here.
@@ -68,6 +72,10 @@ pub struct From<'a> {
     pub look: [&'a str; 4],
     /// Everything the store keeps.
     pub kept: &'a [Entry],
+    /// How many changes to the app's own files wait to be kept or dropped.
+    pub changes: usize,
+    /// What the tiles speak.
+    pub language: &'static Language,
 }
 
 /// What a press on a tile opens, as a tile's `to` writes it and the tool
@@ -110,13 +118,6 @@ impl Place {
     }
 }
 
-/// What is said while no model is kept and a run is asked for: what is
-/// missing, and where to add it.
-pub const NO_MODEL: &str = "No model is kept, so a run has nothing to ask. Add one on the models page (Settings, then Models), then start the run again.";
-
-/// What a new run says when it is given no words.
-pub const NO_WORDS: &str = "Say what the run should do first.";
-
 /// One tile: a record in the shape every list of tiles has. A value left
 /// out is not written, so its part of the tile is not drawn.
 fn tile(id: &str, name: &str, says: &str, state: Option<State>, meter: Option<u64>, open: bool, to: Place) -> Record {
@@ -136,8 +137,8 @@ fn record(id: &str, values: &[(&str, String)]) -> Record {
 /// Everything that runs, in the order the list of what runs has it, each
 /// with whether it is an instance (and so opens on the home page).
 fn all(from: &From) -> Vec<(Running, bool)> {
-    let of_instances = from.instances.iter().map(|one| running::of_instance(one, from.on));
-    let of_sessions = from.sessions.sessions.iter().map(|session| running::of_session(session, from.sessions.rang.contains(&session.id)));
+    let of_instances = from.instances.iter().map(|one| running::of_instance(one, from.on, from.language));
+    let of_sessions = from.sessions.sessions.iter().map(|session| running::of_session(session, from.sessions.rang.contains(&session.id), from.language));
     let ids: Vec<&str> = from.instances.iter().map(|one| one.instance.id.as_str()).collect();
     running::in_order(of_instances.chain(of_sessions).collect()).into_iter().map(|one| (ids.contains(&one.id.as_str()), one)).map(|(run, one)| (one, run)).collect()
 }
@@ -150,42 +151,33 @@ fn place_of(one: &Running, run: bool) -> Place {
 
 /// A thing that runs as a tile: its name, what it is doing and where, in
 /// one line, and its state.
-fn running_tile(one: &Running, run: bool, open: bool) -> Record {
-    tile(&one.id, &one.name, &format!("{} · {}", one.doing, one.place), Some(one.state), None, open, place_of(one, run))
+fn running_tile(one: &Running, run: bool, open: bool, language: &Language) -> Record {
+    tile(&one.id, &one.name, &language.fill(word::TILES_SAYS, &[("doing", &one.doing), ("place", &one.place)]), Some(one.state), None, open, place_of(one, run))
 }
 
-/// `count` things as words: "none", "1 working", "3 working".
-fn counted(count: usize, one: &str, many: &str) -> Option<String> {
-    match count {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        more => Some(format!("{more} {many}")),
-    }
+/// `count` things as `many` says it, or, when there are none, as `none` does.
+fn counted(count: usize, many: Word, none: Word, language: &Language) -> String {
+    language.fill(if count == 0 { none } else { many }, &[("count", &count.to_string())])
 }
 
 /// How `things` stand, counted by state, in the list's order: "1 needs
-/// you, 2 working, 1 ended"; `none` when there are none.
-fn by_state(things: &[&Running], none: &str) -> String {
+/// you, 2 working, 1 ended"; that there are none yet, when there are none.
+fn by_state(things: &[&Running], language: &Language) -> String {
     let count = |state: State| things.iter().filter(|one| one.state == state).count();
-    let said = [
-        counted(count(State::NeedsYou), "needs you", "need you"),
-        counted(count(State::Working), "working", "working"),
-        counted(count(State::Waiting), "waiting", "waiting"),
-        counted(count(State::Failed), "failed", "failed"),
-        counted(count(State::Ended), "ended", "ended"),
-    ];
-    let said: Vec<String> = said.into_iter().flatten().collect();
-    if said.is_empty() { none.to_string() } else { said.join(", ") }
+    let need = if count(State::NeedsYou) == 1 { word::TILES_ONE_NEEDS_YOU } else { word::TILES_NEED_YOU };
+    let said = [(State::NeedsYou, need), (State::Working, word::TILES_WORKING), (State::Waiting, word::TILES_WAITING), (State::Failed, word::TILES_FAILED), (State::Ended, word::TILES_ENDED)];
+    let said: Vec<String> = said.into_iter().map(|(state, words)| (count(state), words)).filter(|(count, _)| *count > 0).map(|(count, words)| language.fill(words, &[("count", &count.to_string())])).collect();
+    if said.is_empty() { language.say(word::TILES_NONE_YET).to_string() } else { said.join(", ") }
 }
 
 /// The things of one kind that have not ended, a tile each, then one tile
 /// that counts those that have, which a press on opens `ended`.
-fn not_ended(things: &[(Running, bool)], run: bool, ended: Place, about: &str) -> Vec<Record> {
+fn not_ended(things: &[(Running, bool)], run: bool, ended: Place, about: Word, language: &Language) -> Vec<Record> {
     let of_kind = || things.iter().filter(move |(_, is_run)| *is_run == run).map(|(one, _)| one);
-    let mut tiles: Vec<Record> = of_kind().filter(|one| one.state != State::Ended).map(|one| running_tile(one, run, false)).collect();
+    let mut tiles: Vec<Record> = of_kind().filter(|one| one.state != State::Ended).map(|one| running_tile(one, run, false, language)).collect();
     let over = of_kind().filter(|one| one.state == State::Ended).count();
     if over > 0 {
-        tiles.push(tile("ended", &running::ended_words(over), about, Some(State::Ended), None, false, ended));
+        tiles.push(tile("ended", &running::ended_words(over, language), language.say(about), Some(State::Ended), None, false, ended));
     }
     tiles
 }
@@ -193,7 +185,7 @@ fn not_ended(things: &[(Running, bool)], run: bool, ended: Place, about: &str) -
 /// What a thing that needs the person asks, in a line: an instance's
 /// question, as its card's title has it; a session's words.
 fn asks(from: &From, one: &Running) -> String {
-    let question = from.instances.iter().find(|shown| shown.instance.id == one.id).and_then(|shown| instances::question(shown, from.on));
+    let question = from.instances.iter().find(|shown| shown.instance.id == one.id).and_then(|shown| instances::question(shown, from.on, from.language));
     question.map_or_else(|| one.doing.clone(), |question| question.words("title").to_string())
 }
 
@@ -211,17 +203,16 @@ fn percent(part: u64, whole: u64) -> u64 {
 
 /// What the state is kept in, and how much it is: a database keeps
 /// documents, a folder of files keeps every one as a file.
-fn kept_in(kept: &[Entry]) -> String {
+fn kept_in(kept: &[Entry], language: &Language) -> String {
     let bytes: u64 = kept.iter().map(|entry| entry.bytes).sum();
-    let things = match kept.len() {
-        1 => "1 thing".to_string(),
-        many => format!("{many} things"),
+    let said = match (kept.len(), kept.iter().any(|entry| entry.kind == "document")) {
+        (0, _) => word::TILES_NOTHING_KEPT,
+        (1, true) => word::TILES_DATABASE_ONE,
+        (_, true) => word::TILES_DATABASE,
+        (1, false) => word::TILES_FILES_ONE,
+        (_, false) => word::TILES_FILES,
     };
-    match kept.iter().any(|entry| entry.kind == "document") {
-        _ if kept.is_empty() => "Nothing is kept yet".to_string(),
-        true => format!("A database: {} in {things}", crate::live::size(bytes)),
-        false => format!("Files: {} in {things}", crate::live::size(bytes)),
-    }
+    language.fill(said, &[("size", &crate::live::size(bytes)), ("count", &kept.len().to_string())])
 }
 
 /// Whether this app as a server is on, and reached: on and listening, on
@@ -237,30 +228,33 @@ fn server_state(card: &ServerCard) -> Option<State> {
 
 /// How this app as a server stands, in the few words a tile has room for:
 /// whether it listens, and at which address.
-fn server_says(card: &ServerCard) -> String {
+fn server_says(card: &ServerCard, language: &Language) -> String {
     match (&card.cannot, card.wish.on, &card.listening, &card.problem) {
-        (Some(why), _, _, _) => why.clone(),
-        (None, false, _, _) => "Off".to_string(),
-        (None, true, Some(address), _) => format!("On at {address}"),
-        (None, true, None, Some(problem)) => format!("Could not start: {problem}"),
-        (None, true, None, None) => "Starting".to_string(),
+        (Some(why), _, _, _) => language.say(*why).to_string(),
+        (None, false, _, _) => language.say(word::TILES_OFF).to_string(),
+        (None, true, Some(address), _) => language.fill(word::TILES_ON_AT, &[("address", address)]),
+        (None, true, None, Some(problem)) => language.fill(word::TILES_COULD_NOT_START_WHY, &[("why", problem)]),
+        (None, true, None, None) => language.say(word::TILES_STARTING).to_string(),
     }
 }
 
 /// A Linux machine's memory in the few words a tile has room for: what is
 /// in use, of the most it may use.
-fn memory_says(kernel: &crate::sessions::kernels::Kernel) -> String {
-    match (kernel.used, kernel.limit) {
-        (Some(used), Some(limit)) => format!("{used} of {limit} MB in use"),
-        (Some(used), None) => format!("{used} MB in use"),
-        (None, Some(limit)) => format!("Not known yet, of {limit} MB"),
-        (None, None) => "Not known yet".to_string(),
-    }
+fn memory_says(kernel: &crate::sessions::kernels::Kernel, language: &Language) -> String {
+    let said = match (kernel.used, kernel.limit) {
+        (Some(_), Some(_)) => word::TILES_MEMORY,
+        (Some(_), None) => word::TILES_MEMORY_USED,
+        (None, Some(_)) => word::TILES_MEMORY_LIMIT,
+        (None, None) => word::TILES_MEMORY_UNKNOWN,
+    };
+    let number = |known: Option<u64>| known.map(|known| known.to_string()).unwrap_or_default();
+    language.fill(said, &[("used", &number(kernel.used)), ("limit", &number(kernel.limit))])
 }
 
 /// The records of the object `object`, when it is one this file fills.
 pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
     let things = all(from);
+    let language = from.language;
     let here = from.on == On::ThisMachine;
     let no_model = here && from.models.is_empty();
     let home = crate::pages::HOME;
@@ -269,23 +263,25 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
             let waiting: Vec<&(Running, bool)> = things.iter().filter(|(one, _)| one.state == State::NeedsYou).collect();
             let run = things.iter().filter(|(one, _)| matches!(one.state, State::NeedsYou | State::Working | State::Waiting)).count();
             let first = waiting.first().map_or(Place::Page(crate::pages::OPENING.to_string()), |(one, run)| place_of(one, *run));
-            let need = tile("need-you", &waiting.len().to_string(), if waiting.len() == 1 { "needs you" } else { "need you" }, (!waiting.is_empty()).then_some(State::NeedsYou), None, false, first);
-            let running = tile("running", &run.to_string(), if run == 1 { "runs" } else { "run" }, None, None, false, Place::Page(running::SESSIONS_PAGE.to_string()));
+            // A change that waits needs a yes or no too: it stands on the dashboard itself, below.
+            let needs = waiting.len() + from.changes;
+            let need = tile("need-you", &needs.to_string(), language.say(if needs == 1 { word::TILES_NEED_ONE } else { word::TILES_NEED }), (needs > 0).then_some(State::NeedsYou), None, false, first);
+            let running = tile("running", &run.to_string(), language.say(if run == 1 { word::TILES_RUN_ONE } else { word::TILES_RUN }), None, None, false, Place::Page(running::SESSIONS_PAGE.to_string()));
             let (used, limit) = memory(from);
             let machines = from.sessions.kernels.len();
             let sessions = || Place::Page(running::SESSIONS_PAGE.to_string());
             let memory = match (machines, limit) {
-                (0, _) => tile("memory", "0", "Linux machines in use", None, None, false, sessions()),
-                (1, 0) => tile("memory", "1", "Linux machine; its memory is not known yet", None, None, false, sessions()),
-                (_, 0) => tile("memory", &machines.to_string(), "Linux machines; their memory is not known yet", None, None, false, sessions()),
-                (1, _) => tile("memory", &format!("{used} MB"), &format!("of {limit} MB, in 1 Linux machine"), None, Some(percent(used, limit)), false, sessions()),
-                _ => tile("memory", &format!("{used} MB"), &format!("of {limit} MB, in {machines} Linux machines"), None, Some(percent(used, limit)), false, sessions()),
+                (0, _) => tile("memory", "0", language.say(word::TILES_NO_MACHINES), None, None, false, sessions()),
+                (1, 0) => tile("memory", "1", language.say(word::TILES_MACHINE_UNKNOWN), None, None, false, sessions()),
+                (_, 0) => tile("memory", &machines.to_string(), language.say(word::TILES_MACHINES_UNKNOWN), None, None, false, sessions()),
+                (1, _) => tile("memory", &format!("{used} MB"), &language.fill(word::TILES_OF_ONE, &[("limit", &limit.to_string())]), None, Some(percent(used, limit)), false, sessions()),
+                _ => tile("memory", &format!("{used} MB"), &language.fill(word::TILES_OF_MANY, &[("limit", &limit.to_string()), ("count", &machines.to_string())]), None, Some(percent(used, limit)), false, sessions()),
             };
             vec![need, running, memory]
         }
         "waiting" => things.iter().filter(|(one, _)| one.state == State::NeedsYou).map(|(one, run)| tile(&one.id, &one.name, &asks(from, one), Some(one.state), None, false, place_of(one, *run))).collect(),
-        "run-tiles" => not_ended(&things, true, Place::Page(home.to_string()), "Stopped; each is on the home page"),
-        "session-tiles" => not_ended(&things, false, Place::Page(running::SESSIONS_PAGE.to_string()), "Start one again, or take it away"),
+        "run-tiles" => not_ended(&things, true, Place::Page(home.to_string()), word::TILES_RUNS_ENDED, language),
+        "session-tiles" => not_ended(&things, false, Place::Page(running::SESSIONS_PAGE.to_string()), word::TILES_SESSIONS_ENDED, language),
         "failure-tiles" => things.iter().filter(|(one, _)| one.state == State::Failed).map(|(one, run)| tile(&one.id, &one.name, &one.doing, Some(one.state), None, false, place_of(one, *run))).collect(),
         "machine-tiles" => {
             let machine = |kernel: &crate::sessions::kernels::Kernel| {
@@ -296,7 +292,7 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
                     None => (kernel.id.clone(), Place::Page(running::SESSIONS_PAGE.to_string())),
                 };
                 let meter = kernel.used.zip(kernel.limit).map(|(used, limit)| percent(used, limit));
-                tile(&kernel.id, &name, &memory_says(kernel), Some(State::Working), meter, false, to)
+                tile(&kernel.id, &name, &memory_says(kernel, language), Some(State::Working), meter, false, to)
             };
             from.sessions.kernels.iter().map(machine).collect()
         }
@@ -304,8 +300,8 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
         // that steers this app as a remote control: its tile goes here,
         // after the server's, once `ServerCard` says which device it is.)
         "device-tiles" => {
-            let server = tile("server", "This app as a server", &server_says(from.server), server_state(from.server), None, false, Place::Page("settings/pairing".to_string()));
-            let devices = crate::network::device_lines(from.server);
+            let server = tile("server", language.say(word::TILES_THIS_SERVER), &server_says(from.server, language), server_state(from.server), None, false, Place::Page("settings/pairing".to_string()));
+            let devices = crate::network::device_lines(from.server, language);
             let device = |line: &Record| tile(&line.id, &line.words("name"), &line.words("paired"), None, None, false, Place::Page("settings/pairing".to_string()));
             std::iter::once(server).chain(devices.iter().map(device)).collect()
         }
@@ -314,30 +310,30 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
                 // Who asks it now: the instances kept here that have not ended.
                 let askers: Vec<&str> = from.asks.iter().filter(|(_, model)| model == name).filter_map(|(id, _)| things.iter().find(|(one, _)| one.id == *id && one.state != State::Ended)).map(|(one, _)| one.name.as_str()).collect();
                 let (says, state) = match askers.is_empty() {
-                    true if name == crate::instances::models::MODEL => ("A new run asks it, unless its engine names another".to_string(), None),
-                    true => ("Kept; no run asks it now".to_string(), None),
-                    false => (format!("In use: {} asks it", askers.join(", ")), Some(State::Working)),
+                    true if name == from.new_asks => (language.say(word::TILES_ASKED_BY_NEW).to_string(), None),
+                    true => (language.say(word::TILES_ASKED_BY_NONE).to_string(), None),
+                    false => (language.fill(word::TILES_ASKED_BY, &[("names", &askers.join(", "))]), Some(State::Working)),
                 };
                 tile(name, name, &says, state, None, false, Place::Page("settings/models".to_string()))
             };
             from.models.iter().map(model).collect()
         }
-        "engine-tiles" => from.engines.iter().map(|(name, about)| tile(name, name, about, None, None, name == from.engine, Place::Engine(name.clone()))).collect(),
+        "engine-tiles" => from.engines.iter().map(|(name, about)| tile(name, name, &crate::instances::shown::about_engine(about, language), None, None, name == from.engine, Place::Engine(name.clone()))).collect(),
         "app-tiles" => {
             let [theme, variation, font, pet] = from.look;
             let settings = || Place::Page(crate::pages::SETTINGS.to_string());
             vec![
-                tile("theme", "Theme", &format!("{theme}, {variation}"), None, None, false, settings()),
-                tile("font", "Font", font, None, None, false, settings()),
-                tile("pet", "Pet", pet, None, None, false, settings()),
-                tile("state", "State", &kept_in(from.kept), None, None, false, Place::Page("settings/state".to_string())),
+                tile("theme", language.say(word::TILES_THEME), &format!("{theme}, {variation}"), None, None, false, settings()),
+                tile("font", language.say(word::TILES_FONT), font, None, None, false, settings()),
+                tile("pet", language.say(word::TILES_PET), pet, None, None, false, settings()),
+                tile("state", language.say(word::TILES_STATE), &kept_in(from.kept, language), None, None, false, Place::Page("settings/state".to_string())),
             ]
         }
         // Newest first: the instances shown are oldest first.
         "engine-runs" => {
             let runs = things.iter().filter(|(_, run)| *run).map(|(one, _)| one);
             let of_engine = |one: &&Running| one.what == from.engine;
-            let mut tiles: Vec<(u32, Record)> = runs.filter(of_engine).map(|one| (one.number, running_tile(one, true, from.opened == Some(one.id.as_str())))).collect();
+            let mut tiles: Vec<(u32, Record)> = runs.filter(of_engine).map(|one| (one.number, running_tile(one, true, from.opened == Some(one.id.as_str()), language))).collect();
             tiles.sort_by_key(|(number, _)| std::cmp::Reverse(*number));
             tiles.into_iter().map(|(_, tile)| tile).collect()
         }
@@ -346,39 +342,38 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
             let failed = things.iter().filter(|(one, _)| one.state == State::Failed).count();
             let devices = from.server.devices.len();
             let server = match server_state(from.server) {
-                Some(State::Working) => "On",
-                Some(State::Failed) => "Could not start",
-                Some(State::Waiting) => "Starting",
-                _ => "Off",
+                Some(State::Working) => word::TILES_ON,
+                Some(State::Failed) => word::TILES_COULD_NOT_START,
+                Some(State::Waiting) => word::TILES_STARTING,
+                _ => word::TILES_OFF,
             };
+            let paired = if devices == 0 { word::TILES_NONE_PAIRED } else { word::TILES_PAIRED };
             vec![record(
                 "counts",
                 &[
-                    ("runs", by_state(&of_kind(true), "None yet")),
-                    ("sessions", by_state(&of_kind(false), "None yet")),
-                    ("machines", counted(from.sessions.kernels.len(), "in use", "in use").unwrap_or_else(|| "None in use".to_string())),
-                    ("devices", format!("{server}, {}", counted(devices, "paired", "paired").unwrap_or_else(|| "none paired".to_string()))),
-                    ("models", counted(from.models.len(), "kept", "kept").unwrap_or_else(|| "None kept".to_string())),
-                    ("failures", counted(failed, "to look at", "to look at").unwrap_or_else(|| "None".to_string())),
+                    ("runs", by_state(&of_kind(true), language)),
+                    ("sessions", by_state(&of_kind(false), language)),
+                    ("machines", counted(from.sessions.kernels.len(), word::TILES_IN_USE, word::TILES_NONE_IN_USE, language)),
+                    ("devices", language.fill(paired, &[("server", language.say(server)), ("count", &devices.to_string())])),
+                    ("models", counted(from.models.len(), word::TILES_KEPT, word::TILES_NONE_KEPT, language)),
+                    ("failures", counted(failed, word::TILES_TO_LOOK_AT, word::TILES_NONE, language)),
                 ],
             )]
         }
         "home-engine" => {
-            let about = from.engines.iter().find(|(name, _)| name == from.engine).map(|(_, about)| about.clone());
-            let about = about.unwrap_or_else(|| format!("An engine of your own, from {}/{}.md in the app's state.", crate::instances::ENGINE_FILES, from.engine));
+            let about = from.engines.iter().find(|(name, _)| name == from.engine).map(|(_, about)| crate::instances::shown::about_engine(about, language)).unwrap_or_default();
             vec![record("home-engine", &[("name", from.engine.to_string()), ("about", about)])]
         }
         "new-run" => {
             let about = match (no_model, from.may_start) {
-                (true, _) => NO_MODEL.to_string(),
-                (false, false) => "The server this app is connected to does not let its clients start runs.".to_string(),
-                (false, true) => format!("Say what a new {} should do: one press starts it and tells it.", from.engine),
+                (true, _) => language.say(word::TILES_NO_MODEL).to_string(),
+                (false, false) => language.say(word::TILES_NO_STARTING).to_string(),
+                (false, true) => language.fill(word::TILES_NEW_RUN, &[("engine", from.engine)]),
             };
             vec![record("new-run", &[("about", about)])]
         }
         "model-warning" if no_model => {
-            let about = "Nothing can run until one is: an instance has no model to ask. Add one on the models page (Settings, then Models).";
-            vec![record("model-warning", &[("title", "No model is kept".to_string()), ("about", about.to_string())])]
+            vec![record("model-warning", &[("title", language.say(word::TILES_WARNING).to_string()), ("about", language.say(word::TILES_ABOUT_WARNING).to_string())])]
         }
         "model-warning" => Vec::new(),
         _ => return None,
@@ -388,9 +383,7 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
 /// Whether `name` is an engine there is: one the app carries, or one of
 /// the person's own files (`engines/<name>.md` in the store).
 pub fn engine_known(store: &dyn crate::store::Store, name: &str) -> bool {
-    let carried = crate::instances::engines().iter().any(|(known, _)| known == name);
-    let own = || !name.is_empty() && name == dry_core::plain(name) && matches!(crate::state::read_text(store, &format!("{}/{name}.md", crate::instances::ENGINE_FILES)), Ok(Some(_)));
-    carried || own()
+    crate::instances::engines(Some(store)).iter().any(|(known, _)| known == name)
 }
 
 /// The engine the home page shows: the one the preferences pick while it
@@ -419,6 +412,7 @@ pub fn sample(things: usize, machines: usize) -> (Vec<Instance>, sessions::Shown
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    use dry_core::ui::LANGUAGES;
     use super::*;
     use crate::network;
 
@@ -434,13 +428,16 @@ mod tests {
             opened: Some("helper-1"),
             sessions: &kept,
             models: &models,
+            new_asks: "local",
             asks: &asks,
-            engines: &crate::instances::engines(),
+            engines: &crate::instances::engines(None),
             engine: "helper",
             may_start: true,
             server: &network::sample_here().server,
             look: ["Default", "light", "Amarante", "cat"],
             kept: &[Entry { name: "preferences".to_string(), kind: "document", bytes: 1_200 }],
+            changes: 0,
+            language: &LANGUAGES[0],
         };
         records(object, &from).unwrap_or_else(|| panic!("{object}: not one this file fills"))
     }
@@ -479,7 +476,7 @@ mod tests {
 
     fn tiles_from_nothing() -> From<'static> {
         static NONE: std::sync::LazyLock<(sessions::Shown, ServerCard)> = std::sync::LazyLock::new(|| (sample(0, 0).1, ServerCard::default()));
-        From { instances: &[], on: On::ThisMachine, opened: None, sessions: &NONE.0, models: &[], asks: &[], engines: &[], engine: "helper", may_start: true, server: &NONE.1, look: ["Default", "light", "Amarante", "cat"], kept: &[] }
+        From { instances: &[], on: On::ThisMachine, opened: None, sessions: &NONE.0, models: &[], new_asks: "local", asks: &[], engines: &[], engine: "helper", may_start: true, server: &NONE.1, look: ["Default", "light", "Amarante", "cat"], kept: &[], changes: 0, language: &LANGUAGES[0] }
     }
 
     /// With nothing running and nothing kept, every list of things is
@@ -512,6 +509,9 @@ mod tests {
         // Those that ask, work or wait for words run: 2 + 4 + 1 of the twelve.
         assert_eq!(said(&summary)[1], four("7", "run", "", "page:server"));
         assert_eq!(said(&tiles("summary", 1, 0, &["local"]))[0], four("1", "needs you", "needs-you", "run:helper-1"));
+        // A change that waits is counted with them, and is answered on the dashboard.
+        let changed = records("summary", &From { changes: 1, ..tiles_from_nothing() }).unwrap();
+        assert_eq!(said(&changed)[0], four("1", "needs you", "needs-you", "page:dashboard"));
     }
 
     /// The runs and the sessions that have not ended are a tile each, what
@@ -557,7 +557,7 @@ mod tests {
         let devices = tiles("device-tiles", 0, 0, &[]);
         assert_eq!((devices[0].id.as_str(), &*devices[0].words("state"), &*devices[0].words("to")), ("server", "working", "page:settings/pairing"));
         assert!(devices[0].words("says").starts_with("On at "), "{}", devices[0].words("says"));
-        assert_eq!(server_says(&ServerCard::default()), "Off");
+        assert_eq!(server_says(&ServerCard::default(), &LANGUAGES[0]), "Off");
         assert!(devices[1].words("says").starts_with("Paired "), "{}", devices[1].words("says"));
         assert!(tiles("counts", 0, 0, &[])[0].words("devices").starts_with("On, 1 paired"));
         assert_eq!(server_state(&ServerCard::default()), Some(State::Ended));
@@ -575,7 +575,7 @@ mod tests {
         assert_eq!(&*warning[0].words("title"), "No model is kept");
         assert!(warning[0].words("about").contains("Settings, then Models"));
         assert!(tiles("model-warning", 0, 0, &["local"]).is_empty());
-        assert_eq!(&*tiles("new-run", 0, 0, &[])[0].words("about"), NO_MODEL);
+        assert_eq!(&*tiles("new-run", 0, 0, &[])[0].words("about"), LANGUAGES[0].say(word::TILES_NO_MODEL));
         assert!(tiles("new-run", 0, 0, &["local"])[0].words("about").starts_with("Say what a new helper should do"));
     }
 
@@ -599,9 +599,9 @@ mod tests {
     #[test]
     fn what_the_state_is_kept_in_is_said_with_how_much() {
         let entry = |kind: &'static str, bytes: u64| Entry { name: "a".to_string(), kind, bytes };
-        assert_eq!(kept_in(&[]), "Nothing is kept yet");
-        assert_eq!(kept_in(&[entry("document", 1_200), entry("file", 300)]), "A database: 1.5 KB in 2 things");
-        assert_eq!(kept_in(&[entry("file", 812)]), "Files: 812 B in 1 thing");
+        assert_eq!(kept_in(&[], &LANGUAGES[0]), "Nothing is kept yet");
+        assert_eq!(kept_in(&[entry("document", 1_200), entry("file", 300)], &LANGUAGES[0]), "A database: 1.5 KB in 2 things");
+        assert_eq!(kept_in(&[entry("file", 812)], &LANGUAGES[0]), "Files: 812 B in 1 thing");
         assert_eq!(said(&tiles("app-tiles", 0, 0, &[]))[0], four("Theme", "Default, light", "", "page:settings"));
     }
 

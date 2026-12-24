@@ -6,9 +6,12 @@ One project: its name, what it is, and what it uses.
   - row
     - tag.quiet.small: {uses}
   - row
-    - dialog: Edit
+    - dialog: {project-card.edit}
       - form
-    - dialog: Remove
+        - field: {project-card.title}
+        - field: {project-card.about}
+        - field: {project-card.uses}
+    - dialog: {project-card.remove}
       - label: {title}
-      - button.danger: Remove
+      - button.danger: {project-card.remove}
         - call: remove

@@ -80,7 +80,7 @@ impl Diff {
             }
         }
         if !diff.lines.is_empty() {
-            diff.leave_out(compared.old_slices().len() - reached);
+            diff.leave_out(compared.old_len() - reached);
         }
         Ok(diff)
     }
@@ -94,7 +94,7 @@ impl Diff {
 
     /// Take in one part of the comparison: lines kept, added or removed.
     /// `name_breaks`: a changed line says when its line break is Windows'.
-    fn take(&mut self, compared: &TextDiff<'_, '_, '_, str>, part: &DiffOp, name_breaks: bool) {
+    fn take(&mut self, compared: &TextDiff<'_, '_, str>, part: &DiffOp, name_breaks: bool) {
         for change in compared.iter_changes(part) {
             let mut words = change.value().trim_end_matches(['\n', '\r']).to_string();
             // Without these two, `- a` and `+ a` could show with nothing different.

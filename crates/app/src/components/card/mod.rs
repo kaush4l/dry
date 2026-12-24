@@ -4,12 +4,13 @@
 //! the answer to the pointer.
 
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, App, FontWeight, ParentElement, Styled, Window, div};
+use gpui::{AnyElement, App, ParentElement, Styled, Window, div};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::template::{Template, answer, arrive, plate};
 use super::{Component, Typed};
+use crate::text::{self, InStyle as _, style};
 
 /// A box with rounded corners holding text, under a title if it has one.
 #[derive(Deserialize, JsonSchema)]
@@ -27,9 +28,9 @@ impl Component for Card {
         let template = Template::current(cx);
         let card = answer(plate(id, &template), id, &template, template.radius, window, cx)
             .when_some(self.title, |card, title| {
-                card.child(div().font_weight(FontWeight::SEMIBOLD).text_color(template.primary_text).child(title))
+                card.child(div().in_style(&style(text::HEADING, cx)).text_color(template.primary_text).child(title))
             })
-            .child(div().text_sm().text_color(template.secondary_text).child(self.text));
+            .child(div().in_style(&style(text::SMALL, cx)).text_color(template.secondary_text).child(self.text));
         arrive(card, id, cx)
     }
 }

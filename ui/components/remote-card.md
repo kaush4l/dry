@@ -4,7 +4,7 @@ type as the person. While a code is open they are gone, and
 `remote-code-card` shows the code; the phone paired is `remote-phone-card`.
 
 ## layout
-- card: Remote control
+- card: {remote-card.title}
   - label: {about}
   - label: {watch-about}
   - label: {control-about}

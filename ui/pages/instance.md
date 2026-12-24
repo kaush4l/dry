@@ -6,21 +6,21 @@ page shows one alone, and the workspace's tabs and older links lead here.
 ## content
 - page-title
 - turn-line: turns
-- label.heading: What it changed
-  - about: With its own tools. Files changed by commands it ran in the terminal are not listed.
+- label.heading: {home.changed}
+  - about: {home.about-changed}
 - changed-file: changed
-  - empty: Nothing was changed yet
+  - empty: {home.nothing-changed}
 
 ## right
 - question-card: question
 - instance-panel: instance
-  - empty: No instance is open
-    - about: Open one from its tile on the home page.
-- label.heading: Its artifacts
-  - about: Texts it keeps in front of itself, such as its plan. Its model is shown each of them at every step, as it is then.
+  - empty: {instance.none-open}
+    - about: {instance.open-one}
+- label.heading: {home.artifacts}
+  - about: {home.about-artifacts}
 - artifact-card: artifacts
-  - empty: No artifact yet
+  - empty: {home.no-artifact}
 - model-choice: asked-model
-- button.quiet: Back to its engine
+- button.quiet: {instance.back}
   - call: set-preferences
     - page: home

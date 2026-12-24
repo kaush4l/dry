@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::Error;
-use crate::read::read;
+use crate::read::{Gone, read_without};
 use crate::store::{Kind, Store};
 
 pub trait Record: Serialize + DeserializeOwned {
@@ -30,23 +30,25 @@ pub trait Record: Serialize + DeserializeOwned {
 /// holding it is read the same way whatever it points to.
 pub struct Pointer {
     pub key: &'static str,
-    pub read: fn(&dyn Store, &str) -> Result<Value, Error>,
+    pub read: fn(&dyn Store, &str, &mut Vec<Gone>) -> Result<Value, Error>,
 }
 
 pub fn pointer<R: Record>(key: &'static str) -> Pointer {
-    Pointer { key, read: |store, name| read::<R>(store, name).map(|record| serde_json::to_value(record).expect("a record is JSON")) }
+    Pointer { key, read: |store, name, gone| read_without::<R>(store, name, gone).map(|record| serde_json::to_value(record).expect("a record is JSON")) }
 }
 
 /// Fields that may be written as words and come back as values once a pointer is read.
 pub mod written {
+    use std::str::FromStr;
+
     use serde::{Deserialize, Deserializer};
 
     /// A number, written `8`.
-    pub fn number<'de, D: Deserializer<'de>>(given: D) -> Result<u32, D::Error> {
+    pub fn number<'de, D: Deserializer<'de>, N: Deserialize<'de> + FromStr>(given: D) -> Result<N, D::Error> {
         #[derive(Deserialize)]
         #[serde(untagged)]
-        enum Written {
-            Number(u32),
+        enum Written<N> {
+            Number(N),
             Words(String),
         }
         match Written::deserialize(given)? {

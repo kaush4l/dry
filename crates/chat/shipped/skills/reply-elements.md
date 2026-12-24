@@ -3,8 +3,9 @@ description: Every element a reply or a live piece may hold, with its keys. Open
 ---
 Leave out a key you do not need.
 
-- label: text   # Words, with quieter words about them after (or label.heading, label.figure, label.code)
+- label: text   # Words, with quieter words about them after (or label.heading, label.figure, label.quiet, label.code, label.line)
   - about: words
+  - state: words
 - image: source   # A picture, by its https address, or drawn here as `data:image/svg+xml,<svg ...>`
   - about: words
 - link: text   # Words that open a web page
@@ -20,7 +21,7 @@ Leave out a key you do not need.
 - progress: percent   # How far something has come, out of 100
 - separator   # A line between what is above and what is below
 - clipboard: text   # Copies its words when pressed
-- card: title   # A box with a title, around things that belong together (or card.filled, card.outlined, card.plain)
+- card: title   # A box with a title, around things that belong together (or card.filled, card.outlined, card.plain, card.tile, card.picked, card.asking, card.noted)
   - (elements)
 - row   # Puts elements side by side
   - (elements)
@@ -40,7 +41,7 @@ Leave out a key you do not need.
   - max: number
   - step: number
   - value: number
-- input: hint   # A box to type one line in
+- input: hint   # A box to type in: one line, or many with the look `lines` (or input.lines)
   - value: words
 - radio: label   # Picks one of a few, all in view
   - value: words

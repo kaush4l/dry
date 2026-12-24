@@ -119,7 +119,8 @@ fn listed(part: &Part, depth: usize, top: bool) -> Vec<String> {
         Part::Tool(tool) => vec![format!("{tabs}{}{}({}): {}", if top { "" } else { "." }, tool.name, tool.args.join(", "), tool.description)],
         Part::Artifact(artifact) => {
             let inner = artifact.parts.iter().flat_map(|part| listed(part, depth + 1, false));
-            std::iter::once(format!("{tabs}{}: {}", artifact.name, artifact.description)).chain(inner).collect()
+            let description = artifact.context.as_ref().and_then(|live| live.description()).unwrap_or_else(|| artifact.description.clone());
+            std::iter::once(format!("{tabs}{}: {description}", artifact.name)).chain(inner).collect()
         }
     }
 }

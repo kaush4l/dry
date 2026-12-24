@@ -113,6 +113,12 @@ export function turn(name) {
   return new Promise((done) => navigator.locks.request(name, () => new Promise((end) => done(end))));
 }
 
+// The same without waiting: nothing when another tab has it.
+export function turnNow(name) {
+  if (!navigator.locks) return Promise.resolve(() => {});
+  return new Promise((done) => navigator.locks.request(name, { ifAvailable: true }, (lock) => (lock ? new Promise((end) => done(end)) : done())));
+}
+
 // This tab is open, for as long as it is: said by a lock of this name.
 export function alive(name) {
   if (!navigator.locks) return Promise.resolve();

@@ -95,7 +95,9 @@ pub struct Summary {
     pub doing: Doing,
     /// The last words the person or the model said, at most `MOST_LAST` characters.
     pub last: String,
-    /// The call waiting for the person's yes or no, when there is one.
+    /// The call waiting for the person's yes or no, when there is one. Its
+    /// `id` is the question's, not the call's: one asking has it and no other
+    /// (`call-7~41`), and an answer gives it back.
     pub asks: Option<Call>,
     /// How many turns the run has.
     pub turns: usize,
@@ -168,8 +170,8 @@ pub enum Action {
     /// Stop an instance's run.
     Stop { id: String },
     /// Answer the question an instance asks: may this call run. `call` is
-    /// the id of the call the person was shown, so a yes never reaches a
-    /// different call than the one they read.
+    /// the id of the question the person was shown (`Summary::asks`), so a
+    /// yes never reaches another than the one they read.
     Allow { id: String, call: String, yes: bool },
     /// Start a new instance of an engine, with first words when given.
     Start { engine: String, words: Option<String> },

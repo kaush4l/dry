@@ -3,8 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use engine::cycle::{Cycle, KIND, Request, built_in, cycle};
 use engine::{Files, Markdown, Memory, Role, Scripted, Sqlite, Store, Toolbox};
 
+use crate::quest::cycle::Watching;
+use crate::quest::shape::{Once, RoundByRound, SideBySide};
 use crate::{self as chat, Desk, Settings, Themes, Wish};
 
 /// Where nothing is kept yet, as files a test can look at.
@@ -50,7 +53,8 @@ fn themes() -> Arc<Mutex<Themes>> {
     Arc::new(Mutex::new(Themes::of(vec![("Default".into(), vec!["light".into(), "dark".into()]), ("Terminal".into(), vec!["light".into(), "dark".into(), "amber".into()])])))
 }
 
-fn tools() -> Toolbox {
+/// Every tool there is, with no app behind them.
+pub(crate) fn tools() -> Toolbox {
     chat::toolbox(themes(), &Desk::closed())
 }
 
@@ -67,8 +71,8 @@ fn a_new_chat_is_an_engine_file_with_only_its_instructions() {
     let files = files();
     let store = store_over(&files);
     assert!(chat::new_chat(&store, "talk", "Be kind.").unwrap());
-    assert_eq!(files.read("agents/talk/agent.md").unwrap().unwrap(), "---\ndescription: A chat with the model, that can see the app, change it, and write and run programs in a Linux machine.\ntools: theme, app, screen, live, files, terminal\nskills: reply-elements, app-change\nmemory: on\nnew_folder: on\n---\nBe kind.\n");
-    assert_eq!(chat::engine(&store, &tools(), "talk", model(&[])).unwrap().tools.every().len(), 32);
+    assert_eq!(files.read("agents/talk/agent.md").unwrap().unwrap(), "---\ndescription: A chat with the model, that can see the app, change it, and write and run programs in a folder of its own.\ntools: theme, app, screen, live, files, terminal\nskills: reply-elements, app-change\nmemory: on\nnew_folder: on\n---\nBe kind.\n");
+    assert_eq!(chat::engine(&store, &tools(), "talk", model(&[])).unwrap().tools.every().len(), 35);
 }
 
 #[test]
@@ -76,7 +80,7 @@ fn the_shipped_chat_is_there_before_anything_is_kept() {
     let store = store();
     assert_eq!(chat::agents(&store), ["builder", "chat", "lead"]);
     assert!(!chat::new_chat(&store, "chat", "Other.").unwrap());
-    assert_eq!(chat::engine(&store, &tools(), "chat", model(&[])).unwrap().tools.every().len(), 32);
+    assert_eq!(chat::engine(&store, &tools(), "chat", model(&[])).unwrap().tools.every().len(), 35);
 }
 
 #[test]
@@ -103,7 +107,7 @@ fn a_chat_has_the_built_in_tools_reply_and_the_react_response_by_default() {
     let store = store();
     chat::new_chat(&store, "talk", "").unwrap();
     let engine = chat::engine(&store, &tools(), "talk", model(&[])).unwrap();
-    assert_eq!(engine.tools.every().iter().map(|tool| tool.name.clone()).collect::<Vec<_>>(), ["theme.current", "theme.list", "theme.apply", "theme.apply_specific", "app.list", "app.read", "app.create", "app.update", "app.delete", "app.tools", "app.call", "screen.viewport", "screen.page", "live.show", "live.update", "live.set", "live.remove", "files.open", "files.close", "files.write", "files.edit", "terminal.run", "terminal.start", "terminal.output", "terminal.suspend", "terminal.resume", "terminal.stop", "memory.add", "memory.remove", "reply", "skills.open", "skills.close"]);
+    assert_eq!(engine.tools.every().iter().map(|tool| tool.name.clone()).collect::<Vec<_>>(), ["theme.current", "theme.list", "theme.apply", "theme.apply_specific", "app.list", "app.read", "app.create", "app.update", "app.delete", "app.set", "app.tools", "app.call", "screen.viewport", "screen.page", "live.show", "live.update", "live.set", "live.remove", "files.open", "files.close", "files.write", "files.edit", "terminal.run", "terminal.start", "terminal.output", "terminal.suspend", "terminal.resume", "terminal.stop", "memory.add", "memory.remove", "env.list", "env.create", "reply", "skills.open", "skills.close"]);
     assert_eq!(engine.response.spec.name, "React");
     assert_eq!(engine.response.spec.key_names(), ["think", "act"]);
     assert_eq!(engine.response.format.name(), "TOON");
@@ -137,7 +141,7 @@ fn the_page_sees_the_reply_and_the_history_in_order() {
     assert!(seen.rendered.contains("# Quest\nand now?"));
     assert!(seen.rendered.contains("[person] hi"));
     assert!(seen.template.contains("<!-- the goal: what the person said that started this request -->"));
-    assert_eq!(seen.length, format!("{} tokens", seen.rendered.split_whitespace().count()));
+    assert_eq!(seen.length.unwrap().to_string(), format!("{} tokens", seen.rendered.split_whitespace().count()));
 }
 
 #[test]
@@ -320,7 +324,7 @@ fn with_an_app(act: &str, said: Result<engine::Said, String>) -> (Vec<Wish>, Str
     let app = std::thread::spawn(move || {
         let mut heard = Vec::new();
         while let Ok(request) = pollster::block_on(asked.recv()) {
-            assert!(!matches!(request.wish, Wish::Instance(_)), "a chat that never used its folder starts no machine");
+            assert!(!matches!(request.wish, Wish::Work(..)), "a chat that never used its folder starts no machine");
             heard.push(request.wish);
             request.answer.give(said.clone());
         }
@@ -380,4 +384,93 @@ fn a_cleared_chat_has_said_nothing_and_keeps_its_file() {
     assert_eq!(history(&store, "talk"), []);
     assert!(files.read("agents/talk/agent.md").unwrap().unwrap().contains("Be kind."));
     assert!(chat::clear(&store, "../settings").is_err());
+}
+
+// ── What a request and a quest go by ─────────────────────────────────────
+
+/// The numbers are said here once more on purpose: whoever changes one in the shipped file is told that
+/// what is built in, for a key left out, is another then.
+#[test]
+fn the_shipped_cycles_say_what_is_built_in() {
+    let (request, refused) = cycle::<Request>(store().as_ref());
+    assert_eq!(refused, None);
+    assert_eq!((request.shorten_at, request.keep_last, request.worth, request.whole, request.long, request.named, request.same, request.hold_reply), (80, 6, 10, 12, 800, 4, 3, true));
+    assert_eq!(Request { description: String::new(), ..request }, built_in());
+    let (quest, refused) = cycle::<Watching>(store().as_ref());
+    assert_eq!(refused, None);
+    assert_eq!((quest.same, quest.mends, quest.many, quest.summed, quest.long, quest.around, quest.back, quest.short_wish, quest.before, quest.showed, quest.changes), (3, 2, 40, 2, 300, 6, 2, 12, 6, 4, 3));
+    assert_eq!(Watching { description: String::new(), ..quest }, built_in());
+    let (rounds, refused) = cycle::<RoundByRound>(store().as_ref());
+    assert_eq!((rounds.runs, rounds.least_gain, rounds.again, refused), (5, 2, 3, None));
+    assert_eq!(RoundByRound { description: String::new(), ..rounds }, built_in());
+    let (once, refused) = cycle::<Once>(store().as_ref());
+    assert_eq!((Once { description: String::new(), ..once }, refused), (built_in(), None));
+    let (beside, refused) = cycle::<SideBySide>(store().as_ref());
+    assert_eq!((SideBySide { description: String::new(), ..beside }, refused), (built_in(), None));
+}
+
+/// The table a person looks a key up in has each of them, as it ships and with its range.
+#[test]
+fn every_key_of_a_cycle_is_in_the_shipped_file_and_in_the_docs() {
+    fn has<C: Cycle>() {
+        let docs = include_str!("../../../docs/lifecycles.md");
+        let section = docs.split_once(&format!("### {}/{}.md", C::KIND.name, C::NAME)).unwrap().1.split("\n#").next().unwrap();
+        let shipped = store().record(C::KIND, C::NAME).unwrap().unwrap();
+        for (key, value) in C::DEFAULTS {
+            assert!(shipped.keys.iter().any(|written| written.key == *key), "{key} is not in the shipped file");
+            let row = match C::NUMBERS.iter().find(|(name, _)| name == key) {
+                Some((_, range)) => format!("| `{key}` | {value} | {} to {} |", range.start(), range.end()),
+                None => format!("| `{key}` |"),
+            };
+            assert!(section.contains(&row), "docs/lifecycles.md has no {row}");
+        }
+    }
+    has::<Request>();
+    has::<Watching>();
+    has::<Once>();
+    has::<RoundByRound>();
+    has::<SideBySide>();
+}
+
+/// A person's file that says no more than one number is whole; one with a mistake is not used, and says why.
+#[test]
+fn a_shape_of_the_persons_goes_over_the_shipped_one_and_is_refused_out_of_range() {
+    let store = store();
+    let rounds = || cycle::<RoundByRound>(store.as_ref());
+    store.write(crate::quest::shape::KIND, "round-by-round", &chat::values(&[("again", "4")])).unwrap();
+    assert_eq!((rounds().0.again, rounds().0.runs, rounds().1), (4, 5, None));
+    store.write(crate::quest::shape::KIND, "round-by-round", &chat::values(&[("again", "0")])).unwrap();
+    assert_eq!(rounds().0.again, 3);
+    assert!(rounds().1.unwrap().to_string().contains("again") && chat::quest::shape::refused(&store).len() == 1);
+}
+
+/// The same store all along, as in an app that was not started again.
+#[test]
+fn a_cycle_that_is_changed_counts_from_the_next_request_on() {
+    on_every_place(|store| {
+        chat::new_chat(store, "talk", "").unwrap();
+        let told = |sentence: &str| {
+            pollster::block_on(chat::send(store, &tools(), model(&["think [x]\nact []", "think [y]\nact [reply(ok)]"]), "talk", "hi", &chat::Stop::default())).reply.unwrap();
+            history(store, "talk").iter().filter(|message| message.role == Role::Engine && message.words == sentence).count()
+        };
+        assert_eq!(told("Call one."), 0);
+        store.write(KIND, "request", &chat::values(&[("no-tool", "Call one.")])).unwrap();
+        assert_eq!(told("Call one."), 1);
+        store.remove(KIND, "request").unwrap();
+        assert_eq!(told("Call one."), 1, "what ships is there again");
+    });
+}
+
+#[test]
+fn a_cycle_with_a_mistake_is_told_and_the_chat_answers_by_what_ships() {
+    let files = files();
+    let store = store_over(&files);
+    chat::new_chat(&store, "talk", "").unwrap();
+    files.write("cycles/request.md", "---\nshorten-at: 80\nkeep-last: 500\n---\n").unwrap();
+    let sent = pollster::block_on(chat::send(&store, &tools(), model(&["think [x]\nact [reply(ok)]"]), "talk", "hi", &chat::Stop::default()));
+    assert_eq!(sent.reply.unwrap(), "ok");
+    let refused = |store| pollster::block_on(chat::view(store, &tools(), model(&[]), "talk", "")).unwrap().refused.map(|problem| problem.to_string());
+    assert_eq!(refused(&store).as_deref(), Some("cycles/request.md:3: keep-last: \"500\" is not a whole number from 2 to 50"));
+    files.write("cycles/request.md", "---\nkeep-last: 5\n---\n").unwrap();
+    assert_eq!(refused(&store), None);
 }

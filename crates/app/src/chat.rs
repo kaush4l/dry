@@ -12,6 +12,8 @@
 //! chat/plan.rs    its phases, beside them
 //! chat/project.rs its folder in the instance: the files, what goes on there, the app it serves
 //! chat/side.rs    how those are drawn
+//! chat/voice.rs   dictating into the box, replies read aloud, and the wake word
+//! chat/voice_row.rs how that is drawn, at the box
 //! chat/ink.rs     what this page and the Agents page share
 //! ```
 //!
@@ -37,6 +39,8 @@ pub mod plan;
 mod project;
 mod side;
 mod steps;
+pub(crate) mod voice;
+pub(crate) mod voice_row;
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -49,21 +53,29 @@ use chat::{Request, Sent, Settings, Stop, Themes, View};
 use dry_core::Event;
 use dry_core::ui::{measure, word};
 use engine::inference::{Asked, Inference};
-use engine::{Error, Picture, Role, Said, Store, Toolbox};
+use engine::{Error, Picture, Role, Store, Toolbox};
 use futures_channel::{mpsc, oneshot};
 use gpui::{AnyElement, AnyWindowHandle, App, AppContext, AsyncApp, Context, Entity, Image, ImageFormat, IntoElement, ParentElement, ScrollHandle, Styled, WeakEntity, Window, div, px};
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, TextareaState};
 
+use crate::agents::ships;
 use crate::bridge::CurrentLook;
 use crate::components::Typed;
-use crate::desk::{self, Came, Question};
+use crate::desk::turn::{self, Who};
+use crate::desk::{self, Question};
 use crate::elements::measured_px;
-use crate::sessions::work::{self as sessions, Stands};
-use crate::{events, genui, picture, view};
+use crate::models::think;
+use crate::sessions::work::Stands;
+use crate::tools::may::{self, May};
+use crate::{events, genui, view};
 use connect::{Connect, NowSet};
 use draw::Room;
-use ink::{Changed, ChatWith, Working, language, work};
+use ink::{Changed, ChatWith, language, work};
 use project::Project;
+use voice::{HasBox, Mender, Voice};
+
+/// How many lines the box to type in has at most, before it scrolls.
+const MOST_LINES: usize = 6;
 
 /// The page the chat is on.
 pub const CHAT_PAGE: &str = "chat";
@@ -81,9 +93,6 @@ pub fn draw(id: &str, kept: &mut Typed, window: &mut Window, cx: &mut App) -> An
     // scroll inside it, and the box to type in stays at its foot.
     div().relative().w_full().min_h(measured_px(measure::CHAT_LEAST_HEIGHT, cx)).child(div().absolute().inset_0().flex().flex_col().child(page)).into_any_element()
 }
-
-/// Whether the app an instance serves can be shown live: over a browser page only.
-const HAS_PREVIEW: bool = cfg!(target_family = "wasm");
 
 /// What stands beside the messages, one at a time.
 #[derive(Clone, Copy, PartialEq)]
@@ -121,11 +130,18 @@ struct Running {
     /// The agent that answers it: another may be looked at meanwhile.
     agent: String,
     stop: Stop,
-    /// Which request it is, so that what looks after one that ended lets go.
+    /// Which request it is (`ink::begins`), so that what looks after one that ended lets go.
     number: usize,
     /// What the person said, and how many messages of theirs were kept before it.
     said: String,
     kept_before: usize,
+}
+
+/// What the person is asked: which question it is, so that a press on one that is gone answers no other.
+struct Asking {
+    number: usize,
+    question: Question,
+    answer: oneshot::Sender<bool>,
 }
 
 /// What a request that ended with a problem left for its agent, until the next one.
@@ -140,6 +156,11 @@ struct Page {
     /// The agent talked with.
     open: String,
     agents: Vec<String>,
+    /// There is more than the first agent to talk with: one of the person's own is there, or another
+    /// was talked with. Until then the strip asks for no choice; the Agents page has them all.
+    has_strip: bool,
+    /// What the model is sent stands with the messages: the settings show it and put it away.
+    shows_prompt: bool,
     /// The settings are shown, not the chat.
     in_settings: bool,
     settings: Settings,
@@ -148,7 +169,10 @@ struct Page {
     themes: Arc<Mutex<Themes>>,
     /// The tools built in, over `themes`.
     tools: Toolbox,
-    said: Entity<InputState>,
+    /// Where they ask things of the app; it is told where agents work.
+    desk: chat::Desk,
+    said: Entity<TextareaState>,
+    voice: Voice,
     view: Option<View>,
     last: Option<Sent>,
     /// Each message's reply, read; none for one that is not a model's, or that shows no elements.
@@ -163,13 +187,19 @@ struct Page {
     /// The pictures the model took in the last request, in order.
     pictures: Vec<Arc<Image>>,
     /// What the person is asked before a tool goes on, and where their answer goes.
-    asking: Option<(Question, oneshot::Sender<bool>)>,
+    asking: Option<Asking>,
+    /// How many times this page asked them: the number of the last question.
+    asked: usize,
     /// What fits side by side.
     room: Room,
+    /// How large what is under its strip is.
+    size: gpui::Size<gpui::Pixels>,
     /// Each agent's project, by its name: what is typed in one is there when the person comes back.
     projects: BTreeMap<String, Project>,
-    /// How the instance they are in stands.
+    /// How the place the agent shown works in stands.
     stands: Stands,
+    /// Why the agent shown can work nowhere: there is no such place in this app.
+    nowhere: Option<String>,
     /// The terminals drawn, each kept with where it is scrolled.
     terminals: Typed,
     /// Under the project: what goes on, not the terminal.
@@ -183,7 +213,7 @@ struct Page {
     requests: usize,
     /// The files are being read for the request that runs.
     is_following: bool,
-    /// The agent whose Linux machine is being got ready.
+    /// The agent whose place to work in is being got ready.
     waking: Option<String>,
     problem: Option<String>,
     /// Why each agent's last request stopped, by its name: another may be shown when it does.
@@ -198,16 +228,21 @@ impl Page {
     fn new(files: Arc<dyn Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let connect = cx.new(|cx| Connect::new(files.clone(), window, cx));
         cx.subscribe(&connect, |page: &mut Page, _, NowSet(settings): &NowSet, cx| {
-            page.settings = settings.clone();
+            page.settings = think::in_force(settings.clone(), cx);
             page.problem = None;
             page.wake(cx);
         })
         .detach();
         let themes = Arc::new(Mutex::new(Themes::of(Vec::new())));
-        let said = cx.new(|cx| InputState::new(window, cx).placeholder(language(cx).say(word::CHAT_SAY)));
+        let said = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, MOST_LINES).submit_on_enter(true));
         cx.subscribe_in(&said, window, |page: &mut Page, _, event: &InputEvent, window, cx| match event {
-            InputEvent::Change => page.once_typed(cx, Page::preview),
-            InputEvent::PressEnter { .. } => page.send(window, cx),
+            InputEvent::Change => {
+                let typed = page.said.read(cx).value().to_string();
+                page.voice.senses.typed(&typed);
+                page.once_typed(cx, Page::preview);
+            }
+            // (With shift it is a line break.)
+            InputEvent::PressEnter { shift: false, .. } => page.send(window, cx),
             _ => {}
         })
         .detach();
@@ -224,19 +259,37 @@ impl Page {
                 page.read_again(window, cx);
             }
             page.is_shown = is_shown;
+            if !is_shown {
+                page.left(window, cx);
+            }
         })
         .detach();
+        cx.observe_global_in::<crate::voice::CurrentVoice>(window, |page, window, cx| page.follow_choices(window, cx)).detach();
+        // Another was picked to think: the next request is its.
+        cx.observe_global::<crate::models::CurrentModels>(|page, cx| {
+            page.settings = connect::in_force(&page.files, cx);
+            page.wake(cx);
+        })
+        .detach();
+        cx.on_release(|page, cx| page.voice.unmark(cx)).detach();
         let (desk, wishes) = chat::desk::desk();
         let (pieces, canvases) = (genui::live::pieces(), crate::canvas::canvases());
+        // Who hears and speaks is asked at each turn, so another that is picked takes its place there.
+        let models = cx.try_global::<crate::models::CurrentModels>().cloned().unwrap_or_default().0;
+        let settings = connect::in_force(&files, cx);
         let mut page = Page {
             said,
-            agents: chat::agents(&files),
+            settings,
+            voice: Voice::new(crate::models::sources::listener(models.clone()), crate::models::sources::speaker(models), voice::chosen(cx), cx),
+            agents: Vec::new(),
+            has_strip: false,
+            shows_prompt: false,
             tools: toolbox(themes.clone(), &desk, &pieces, &canvases),
+            desk,
             themes,
             files,
             open: cx.try_global::<ChatWith>().map_or(FIRST.to_string(), |asked| asked.0.clone()),
             in_settings: false,
-            settings: connect.read(cx).settings(),
             connect,
             view: None,
             last: None,
@@ -247,9 +300,12 @@ impl Page {
             pinned: None,
             pictures: Vec::new(),
             asking: None,
+            asked: 0,
             room: Room::Two,
+            size: gpui::Size::default(),
             projects: BTreeMap::new(),
             stands: Stands::None,
+            nowhere: None,
             terminals: Typed::default(),
             shows_runs: false,
             messages: ScrollHandle::new(),
@@ -264,15 +320,31 @@ impl Page {
             typed: 0,
             is_shown: is_on_its_page(cx),
         };
+        page.see_agents();
         page.preview(cx);
         page.wake(cx);
         page.keep_looking(cx);
         let window = window.window_handle();
         cx.spawn(async move |page, cx| take_wishes(page, wishes, window, cx).await).detach();
+        // Its request goes with it, and so does its turn to change the app.
+        let goes = |page: &mut Page, cx: &mut App| {
+            if let Some(running) = &page.running {
+                ink::ends(running.number, cx);
+                turn::look(cx);
+            }
+        };
+        cx.on_release(goes).detach();
         page
     }
 
     // ── Which agent ──────────────────────────────────────────────────────
+
+    /// The agents as their files have them now. The strip once there stays until the app is closed.
+    fn see_agents(&mut self) {
+        self.agents = chat::agents(&self.files);
+        let is_anothers = |name: &&String| *name != FIRST && (!ships(name) || said_by_the_person(&self.files, name) > 0);
+        self.has_strip = self.has_strip || self.open != FIRST || self.agents.iter().any(|name| is_anothers(&name));
+    }
 
     fn open_chat(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.in_settings = false;
@@ -282,7 +354,7 @@ impl Page {
         }
         self.live.put_away(&self.set, cx);
         self.open = name;
-        self.agents = chat::agents(&self.files);
+        self.see_agents();
         self.view = None;
         self.problem = self.stopped.get(&self.open).map(|stopped| stopped.problem.clone());
         self.give_back(window, cx);
@@ -304,7 +376,7 @@ impl Page {
 
     /// The agents and the open one as their files have them now.
     fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.agents = chat::agents(&self.files);
+        self.see_agents();
         self.stopped.retain(|name, _| self.agents.contains(name));
         // One that was deleted has no files here either: another of its name would find them.
         self.projects.retain(|agent, _| self.agents.contains(agent));
@@ -318,26 +390,27 @@ impl Page {
         cx.notify();
     }
 
-    /// Get the agent's Linux machine and its folder ready, when it works in one: it takes a while,
-    /// and the person is likely to ask for something. Not from the gallery, nor while the page is
-    /// only measured.
+    /// See how the folder of the agent is, when it works in one. That starts nothing: a machine starts
+    /// with the first command. Not from the gallery, nor while the page is only measured.
     fn wake(&mut self, cx: &mut Context<Self>) {
-        // Its machine is fetched and started for a request, and without a model there can be none.
         if self.settings.is_connected() {
             self.start(false, cx);
         }
     }
 
-    /// The same. Asked for by the person it is with or without a model, and also for an agent that has
-    /// not worked in the machine yet.
+    /// The same; asked for by the person, the place it works in is started too, with or without a model,
+    /// and also for an agent that has not worked there yet.
     fn start(&mut self, is_asked: bool, cx: &mut Context<Self>) {
         let works_there = chat::agents::agent(&self.files, &self.open).is_ok_and(|agent| agent.has_tool("files") || agent.has_tool("terminal"));
         if !works_there || !is_on_its_page(cx) || cx.has_global::<view::Probe>() {
             return;
         }
+        self.see_places(cx);
         let (files, tools, name) = (self.files.clone(), self.tools.clone(), self.open.clone());
         let woken = name.clone();
-        self.waking = Some(woken.clone());
+        if is_asked {
+            self.waking = Some(woken.clone());
+        }
         let ready = move || async move {
             if is_asked {
                 chat::start(&files, &tools, &name).await?;
@@ -353,7 +426,7 @@ impl Page {
             }
             // (That another tab has the instance is said where it can be had back.)
             if let Err(error) = ready
-                && !matches!(sessions::stands(cx), Stands::InAnotherTab(_))
+                && !matches!(page.stands_now(cx), Stands::InAnotherTab(_))
             {
                 page.problem = Some(error.to_string());
             }
@@ -383,22 +456,24 @@ impl Page {
         .detach();
     }
 
+    /// The next engine is told where agents work, as the person has it now.
+    fn see_places(&self, cx: &App) {
+        // (Without a state, as in some tests, the sandbox alone.)
+        if let Ok(machines) = crate::with_store(cx, crate::place::machines) {
+            self.desk.works_in(machines);
+        }
+    }
+
     // ── The themes the tools see ─────────────────────────────────────────
 
     /// The themes the app's state holds and the one it shows, for the theme tools.
     fn see_themes(&self, cx: &App) {
-        let Some(CurrentLook(look)) = cx.try_global::<CurrentLook>() else { return };
-        let themes = look.themes.iter().map(|theme| (theme.name.clone(), theme.variations().into_iter().map(str::to_string).collect())).collect();
-        let current = (look.current().name.clone(), look.variation_name().to_string());
-        if let Ok(mut kept) = self.themes.lock() {
-            *kept = Themes { themes, current, picked: false };
-        }
+        see_themes(&self.themes, cx);
     }
 
     /// A theme the model picked, to be shown (`show_theme`); none when it picked none.
     fn picked_theme(&self) -> Option<(String, String)> {
-        let mut themes = self.themes.lock().ok()?;
-        std::mem::take(&mut themes.picked).then(|| themes.current.clone())
+        picked_theme(&self.themes)
     }
 
     // ── The chat ─────────────────────────────────────────────────────────
@@ -430,11 +505,21 @@ impl Page {
         cx.notify();
     }
 
-    /// The person's answer to what they were asked.
-    fn answer(&mut self, yes: bool, cx: &mut Context<Self>) {
-        if let Some((_, answer)) = self.asking.take() {
+    /// Show the person this question, whose answer goes there. Gives its number.
+    fn ask_the_person(&mut self, question: Question, answer: oneshot::Sender<bool>, cx: &mut Context<Self>) -> usize {
+        self.asked += 1;
+        self.asking = Some(Asking { number: self.asked, question, answer });
+        events::tell(Event::Waiting, cx);
+        self.messages.scroll_to_bottom();
+        cx.notify();
+        self.asked
+    }
+
+    /// The person's answer to the question of this number; none to one that is asked by now.
+    fn answer(&mut self, number: usize, yes: bool, cx: &mut Context<Self>) {
+        if let Some(asking) = self.asking.take_if(|asking| asking.number == number) {
             // Nobody waits any more when the request ended meanwhile.
-            let _ = answer.send(yes);
+            let _ = asking.answer.send(yes);
             events::tell(Event::Replied, cx);
         }
         cx.notify();
@@ -454,13 +539,14 @@ impl Page {
         if self.running.is_none() {
             self.see_themes(cx);
         }
+        self.see_places(cx);
         self.live.hold(&self.set, cx);
-        let (files, tools, settings, said, name) = (self.files.clone(), self.tools.clone(), self.settings.clone(), self.said.read(cx).value().to_string(), self.open.clone());
+        let (files, tools, choices, said, name) = (self.files.clone(), self.tools.clone(), think::choices(&self.files, cx), self.said.read(cx).value().to_string(), self.open.clone());
         let read = name.clone();
         // In a browser nothing is asked of a network before the person sends something.
-        let may_ask = settings.is_connected() && (cfg!(not(target_family = "wasm")) || self.requests > 0);
+        let may_ask = self.settings.is_connected() && (cfg!(not(target_family = "wasm")) || self.requests > 0);
         let job = move || async move {
-            let inference = if may_ask { chat::inference_of(&files, &settings, &name)? } else { Arc::new(NotAsked) };
+            let inference = if may_ask { chat::inference_of(&files, &choices, &name)? } else { Arc::new(NotAsked) };
             chat::view(&files, &tools, inference, &name, &said).await
         };
         work(cx, job, move |page, shown: Result<View, Error>, cx| {
@@ -496,16 +582,9 @@ impl Page {
         self.view = Some(shown);
     }
 
-    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let said = self.said.read(cx).value().trim().to_string();
-        if !said.is_empty() && self.say(said, cx) {
-            self.said.update(cx, |input, cx| input.set_value("", window, cx));
-        }
-    }
-
     /// Say this to the agent: what the person typed, or what a button in a reply says for them.
     /// False when it is not said: another request runs, or no model is connected.
-    fn say(&mut self, said: String, cx: &mut Context<Self>) -> bool {
+    fn say_to_the_agent(&mut self, said: String, cx: &mut Context<Self>) -> bool {
         if self.running.is_some() {
             return false;
         }
@@ -515,25 +594,25 @@ impl Page {
             return false;
         }
         self.requests += 1;
-        let (name, stop, number) = (self.open.clone(), Stop::default(), self.requests);
+        let (name, stop) = (self.open.clone(), Stop::default());
+        let number = ink::begins(&self.files, &name, cx);
         let kept_before = said_by_the_person(&self.files, &name);
         self.running = Some(Running { agent: name.clone(), stop: stop.clone(), number, said: said.clone(), kept_before });
         self.stopped.remove(&name);
-        cx.set_global(Working(Some(name.clone())));
-        sessions::begins(cx);
         events::tell_all(&[Event::Asked, Event::Thinking], cx);
         self.problem = None;
         self.last = None;
         self.pictures.clear();
         self.messages.scroll_to_bottom();
         self.see_themes(cx);
+        self.see_places(cx);
         self.live.hold(&self.set, cx);
-        let (files, tools, settings) = (self.files.clone(), self.tools.clone(), self.settings.clone());
+        let (files, tools, choices) = (self.files.clone(), self.tools.clone(), think::choices(&self.files, cx));
         if let Some(view) = &mut self.view {
             view.history.push(chat::Shown { role: Role::Person, words: said.clone(), think: None, reply: None });
         }
         let job = move || async move {
-            match chat::inference_of(&files, &settings, &name) {
+            match chat::inference_of(&files, &choices, &name) {
                 Ok(inference) => chat::send(&files, &tools, inference, &name, &said, &stop).await,
                 Err(error) => Sent { reply: Err(error), steps: Vec::new() },
             }
@@ -562,8 +641,10 @@ impl Page {
         let was_stopped = ran.as_ref().is_some_and(|running| running.stop.is_set());
         self.asking = None;
         events::tell(events::ending(sent.reply.is_ok(), was_stopped), cx);
-        cx.set_global(Working(None));
-        sessions::ends(cx);
+        if let Some(running) = &ran {
+            ink::ends(running.number, cx);
+        }
+        turn::look(cx);
         if let Some(project) = ran.as_ref().and_then(|ran| self.projects.get_mut(&ran.agent)) {
             project.is_stale = true;
         }
@@ -583,6 +664,9 @@ impl Page {
             return;
         }
         self.problem = self.stopped.get(&self.open).map(|stopped| stopped.problem.clone());
+        if let Ok(reply) = &sent.reply {
+            self.replied(reply, cx);
+        }
         self.last = Some(sent);
         self.messages.scroll_to_bottom();
     }
@@ -592,7 +676,7 @@ impl Page {
     fn give_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_empty = self.said.read(cx).value().trim().is_empty();
         let Some(unsent) = self.stopped.get_mut(&self.open).filter(|_| is_empty).and_then(|stopped| stopped.unsent.take()) else { return };
-        self.said.update(cx, |said, cx| said.set_value(unsent, window, cx));
+        self.put_in_box(unsent, window, cx);
     }
 
     /// What the agent that works has done until now, read from its files: its messages, its phases
@@ -630,7 +714,39 @@ impl Page {
         if let Some(running) = &self.running {
             running.stop.now();
         }
-        self.answer(false, cx);
+        self.answer(self.asked, false, cx);
+    }
+}
+
+impl HasBox for Page {
+    const PAGE: &'static str = CHAT_PAGE;
+
+    fn voice(&self) -> &Voice {
+        &self.voice
+    }
+
+    fn voice_mut(&mut self) -> &mut Voice {
+        &mut self.voice
+    }
+
+    fn said(&self) -> &Entity<TextareaState> {
+        &self.said
+    }
+
+    fn say(&mut self, words: String, cx: &mut Context<Self>) -> bool {
+        self.say_to_the_agent(words, cx)
+    }
+
+    fn mender(&self, _: &App) -> Option<Mender> {
+        self.settings.is_connected().then(|| Mender { files: self.files.clone(), agent: self.open.clone(), server: self.settings.base.clone() })
+    }
+
+    fn is_busy(&self) -> bool {
+        self.running.is_some()
+    }
+
+    fn last_reply(&self) -> Option<String> {
+        self.view.as_ref()?.history.last()?.reply.clone()
     }
 }
 
@@ -660,8 +776,38 @@ impl Inference for NotAsked {
     }
 }
 
+/// The themes the app's state holds and the one it shows, for the theme tools over these.
+pub(crate) fn see_themes(seen: &Mutex<Themes>, cx: &App) {
+    let Some(CurrentLook(look)) = cx.try_global::<CurrentLook>() else { return };
+    let themes = look.themes.iter().map(|theme| (theme.name.clone(), theme.variations().into_iter().map(str::to_string).collect())).collect();
+    let current = (look.current().name.clone(), look.variation_name().to_string());
+    if let Ok(mut kept) = seen.lock() {
+        *kept = Themes { themes, current, picked: false, closed: closed_to_agents() };
+    }
+}
+
+/// A theme the model picked over these, to be shown (`show_theme`); none when it picked none.
+pub(crate) fn picked_theme(seen: &Mutex<Themes>) -> Option<(String, String)> {
+    let mut themes = seen.lock().ok()?;
+    std::mem::take(&mut themes.picked).then(|| themes.current.clone())
+}
+
+/// Why an agent picks no theme by itself: the person has it ask them, or not do it. The same tool as
+/// `app.call(set_preferences, …)` calls keeps the pick, so the same mark is over both.
+fn closed_to_agents() -> Option<String> {
+    match may::in_force().of("set_preferences") {
+        May::Open => None,
+        May::Asks => Some("The person wants to be asked before the theme is changed. Call app.call(set_preferences, theme: <its name>), and they are asked.".to_string()),
+        May::Person => Some("The person changes the theme themself, and lets no agent do it. Say which one you would pick.".to_string()),
+    }
+}
+
 /// A theme the model picked is shown as a press would show it, so it is kept and stays at the next start.
-fn show_theme((theme, variation): (String, String), cx: &mut App) {
+pub(crate) fn show_theme((theme, variation): (String, String), cx: &mut App) {
+    // (Closed since the agent began.)
+    if closed_to_agents().is_some() {
+        return;
+    }
     ink::pick(serde_json::json!({ "theme": theme, "variation": variation }), cx);
 }
 
@@ -677,7 +823,7 @@ pub fn toolbox(themes: Arc<Mutex<Themes>>, desk: &chat::Desk, pieces: &Arc<chat:
 
 /// Take what an agent's tools ask of the app, one at a time, until the page is gone.
 async fn take_wishes(page: WeakEntity<Page>, mut wishes: mpsc::UnboundedReceiver<Request>, window: AnyWindowHandle, cx: &mut AsyncApp) {
-    while let Ok(Request { wish, mut answer }) = wishes.recv().await {
+    while let Ok(Request { wish, mut answer, .. }) = wishes.recv().await {
         // Asked for behind another that took long, and stopped meanwhile.
         if answer.is_let_go() {
             continue;
@@ -689,20 +835,12 @@ async fn take_wishes(page: WeakEntity<Page>, mut wishes: mpsc::UnboundedReceiver
         if let Some(picked) = picked {
             cx.update(|cx| show_theme(picked, cx));
         }
-        let mut came = cx.update(|cx| desk::run(&wish, None, cx));
-        if let Came::Asks(question) = came {
-            let Ok(yes) = asked(&page, question, cx).await else { return };
-            came = match yes {
-                true => cx.update(|cx| desk::run(&wish, Some(true), cx)),
-                false => Came::Said(Err("The person said no to this call.".to_string())),
-            };
-        }
-        let said = match came {
-            Came::Said(said) => said.map(Said::from),
-            Came::Look(shot) => picture::take(shot, window, cx).await,
-            Came::Work(work) => crate::sessions::work::does(&work, &mut answer, cx).await.map(Said::from),
-            Came::Asks(_) => Err("the person was asked, and it asks again".to_string()),
-        };
+        // (The page gone, nobody can say yes.)
+        let ask = async |question, cx: &mut AsyncApp| asked(&page, question, cx).await.unwrap_or(false);
+        let Ok(running) = page.update(cx, |page, _| page.running.as_ref().map(|running| (running.agent.clone(), running.number))) else { return };
+        let (agent, request) = running.unwrap_or_default();
+        let who = Who::Chat { agent, request };
+        let said = desk::fulfil(&wish, &who, &mut answer, ask, Some(window), cx).await;
         let seen = said.as_ref().ok().and_then(|said| said.picture.as_ref()).and_then(shown);
         let told = page.update(cx, |page, cx| {
             page.see_themes(cx);
@@ -722,13 +860,7 @@ async fn take_wishes(page: WeakEntity<Page>, mut wishes: mpsc::UnboundedReceiver
 /// Ask the person, on the chat's page, and wait for their answer. An error: the page is gone.
 async fn asked(page: &WeakEntity<Page>, question: Question, cx: &mut AsyncApp) -> Result<bool, ()> {
     let (answer, waited) = oneshot::channel();
-    page.update(cx, |page, cx| {
-        page.asking = Some((question, answer));
-        events::tell(Event::Waiting, cx);
-        page.messages.scroll_to_bottom();
-        cx.notify();
-    })
-    .map_err(|_| ())?;
+    page.update(cx, |page, cx| page.ask_the_person(question, answer, cx)).map_err(|_| ())?;
     // The question is on the chat's page: another page shown would hide it.
     cx.update(|cx| {
         if &*cx.global::<view::CurrentSource>().0.name == CHAT_PAGE {
@@ -756,3 +888,6 @@ pub(crate) mod tests;
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod project_tests;
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod side_tests;

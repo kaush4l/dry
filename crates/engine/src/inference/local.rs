@@ -14,6 +14,8 @@
 //! is asked of this computer only: it is asked as the person types, and what is typed is not sent over
 //! a network before they press Send.
 //!
+//! An answer waits for its place in the server's line first (`line.rs`); a list and a count do not.
+//!
 //! Let go of before it has answered, a browser's fetch is ended; a computer's call ends by itself, and
 //! nobody hears it.
 
@@ -25,6 +27,7 @@ use serde_json::{Value, json};
 use crate::Error;
 use crate::inference::address::{is_here, may_carry_a_key};
 use crate::inference::key::Key;
+use crate::inference::line::{Stand, Turn};
 use crate::inference::trouble::{Trouble, refused};
 use crate::inference::{Asked, Exchange, Inference, Makes, Picture, Reply};
 
@@ -40,9 +43,11 @@ pub const CONTEXT: &str = "64K";
 /// The version of the messages API this is written for.
 const MESSAGES_VERSION: &str = "2023-06-01";
 
-/// A context length's tokens, from its name: `64K` → 65536. None for a name not in CONTEXTS.
+/// A context length's tokens, from its name: `64K` → 65536; or from the number itself, for a model whose
+/// length has no name. None for any other word.
 pub fn context_tokens(name: &str) -> Option<usize> {
-    CONTEXTS.iter().find(|(named, _)| *named == name).map(|(_, tokens)| *tokens)
+    let named = CONTEXTS.iter().find(|(named, _)| *named == name).map(|(_, tokens)| *tokens);
+    named.or_else(|| name.parse().ok().filter(|tokens| *tokens > 0))
 }
 
 /// The kinds of API a server speaks.
@@ -106,6 +111,8 @@ pub struct Local {
     pub longest: Mutex<Option<usize>>,
     /// The server asked for `max_completion_tokens` in place of `max_tokens`.
     pub says_completion: AtomicBool,
+    /// Who asks, and so when it is answered.
+    pub stand: Stand,
 }
 
 impl Default for Local {
@@ -122,6 +129,7 @@ impl Default for Local {
             context: CONTEXT.into(),
             longest: Mutex::new(None),
             says_completion: AtomicBool::new(false),
+            stand: Stand::default(),
         }
     }
 }
@@ -144,7 +152,7 @@ impl Inference for Local {
                 return None;
             }
             let body = json!({"model": self.model, "prompt": text});
-            let counted = asked(self.api, &self.base, &self.key, "/tokenize", Some(body)).await.ok()?;
+            let counted = asked(self.api, &self.base, &self.key, "/tokenize", Some(body), None).await.ok()?;
             *self.longest.lock().unwrap() = counted["max_model_len"].as_u64().map(|n| n as usize);
             counted["count"].as_u64().map(|n| n as usize)
         })
@@ -171,6 +179,7 @@ impl Inference for Local {
             temperature: self.temperature,
             max_tokens: self.max_tokens,
             context: self.context.clone(),
+            stand: self.stand.clone(),
             ..Local::default()
         }))
     }
@@ -215,7 +224,8 @@ impl Local {
     }
 
     async fn asked_once(&self, content: &Value) -> Result<Value, Trouble> {
-        asked(self.api, &self.base, &self.key, self.api.path(), Some(self.body(content))).await
+        let turn = self.stand.turn(&self.base).await;
+        asked(self.api, &self.base, &self.key, self.api.path(), Some(self.body(content)), Some(turn)).await
     }
 
     fn body(&self, content: &Value) -> Value {
@@ -255,7 +265,7 @@ pub struct Listed {
 pub async fn listed(api: Api, base: &str, key: &Key) -> Result<Vec<Listed>, Trouble> {
     // The messages API gives 20 at a time when it is not told how many.
     let path = if api == Api::Messages { "/models?limit=1000" } else { "/models" };
-    let list = asked(api, base, key, path, None).await?;
+    let list = asked(api, base, key, path, None, None).await?;
     let entries = list["data"].as_array().or_else(|| list["models"].as_array()).ok_or_else(|| Trouble::NotAnAnswer { address: base.to_string(), why: "there is no list of models in it".into() })?;
     let one = |entry: &Value| Some(Listed { name: entry["id"].as_str().or_else(|| entry["name"].as_str())?.to_string(), makes: makes_of(entry) });
     let mut models: Vec<Listed> = entries.iter().filter_map(one).collect();
@@ -295,14 +305,14 @@ fn is_an_address(address: &str) -> bool {
 
 /// One request, and the JSON it is answered with. Every request to a model's server goes through
 /// here, so this is the one place a key is let go of.
-async fn asked(api: Api, base: &str, key: &Key, path: &'static str, body: Option<Value>) -> Result<Value, Trouble> {
+async fn asked(api: Api, base: &str, key: &Key, path: &'static str, body: Option<Value>, turn: Option<Turn>) -> Result<Value, Trouble> {
     if !is_an_address(base) {
         return Err(Trouble::NotAnAddress(base.to_string()));
     }
     if key.is_set() && !may_carry_a_key(base) {
         return Err(Trouble::KeyNeedsHttps(base.to_string()));
     }
-    let going = Exchange { address: base.to_string(), path, headers: headers(api, key), body, key: key.clone() };
+    let going = Exchange { address: base.to_string(), path, headers: headers(api, key), body, key: key.clone(), _turn: turn };
     let Reply { status, body } = exchange(going).await?;
     if !(200..300).contains(&status) {
         return Err(refused(base, status, &body, key));

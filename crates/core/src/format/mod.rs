@@ -19,6 +19,20 @@ mod toml;
 
 use serde_json::{Map, Value};
 
+/// What stands in a file for a line break in a value: a value is one line there, or its other lines would be
+/// read as lines of the file.
+const BREAK: char = '\u{2028}';
+
+/// A value on one line, each break in it as `BREAK`.
+pub fn on_a_line(value: &str) -> String {
+    value.replace("\r\n", "\n").replace('\n', &BREAK.to_string())
+}
+
+/// A value as it was before it stood on one line.
+pub fn off_a_line(value: &str) -> String {
+    value.replace(BREAK, "\n")
+}
+
 /// A file's content, whatever its format.
 pub struct File {
     /// The theme's name, if the file gives one.
@@ -57,6 +71,13 @@ pub trait Format {
 
     /// Write a `File` as this format's text.
     fn write(&self, file: &File) -> String;
+
+    /// `before` saying what `file` says: each line that says so already
+    /// stays as it is, and so do the comments and the order. `built_in` has
+    /// every default. `None`: this format is always written whole.
+    fn amend(&self, _before: &str, _file: &File, _built_in: &File) -> Option<String> {
+        None
+    }
 
     /// Whether a section of the same name may come twice in a file (only
     /// when the reader asks to keep repeats). A TOML file cannot say
@@ -163,7 +184,31 @@ pub fn to_text_repeating(file_name: &str, tree: &Value, defaults: &Value) -> Res
 
 fn write_tree(file_name: &str, tree: &Value, defaults: &Value, repeating: bool) -> Result<String, String> {
     let format = for_file(file_name)?;
+    Ok(format.write(&file_of(tree, defaults, repeating && format.repeats_sections())?))
+}
+
+/// The text of a file named `file_name`, now `before`, holding `tree`: only
+/// the lines whose values changed are written again, where the format can
+/// (Markdown); a TOML file is written whole, and so is one whose sections
+/// came to stand in another order where it counts (`in_order`: the order is
+/// the one on the screen). `repeating`: as `to_text_repeating`.
+pub fn amended(file_name: &str, before: &str, tree: &Value, defaults: &Value, repeating: bool, in_order: bool) -> Result<String, String> {
+    let format = for_file(file_name)?;
     let repeating = repeating && format.repeats_sections();
+    let file = file_of(tree, defaults, repeating)?;
+    let whole = format.write(&file);
+    let Some(amended) = format.amend(before, &file, &file_of(&Value::Null, defaults, repeating)?) else { return Ok(whole) };
+    // Kept only when it reads as the whole one does.
+    let read = |text: &str| {
+        let (tree, problems) = read_tree(file_name, text, repeating)?;
+        let order: Vec<String> = tree.as_object().filter(|_| in_order).map(|tree| tree.keys().cloned().collect()).unwrap_or_default();
+        Ok::<_, String>((tree, problems, order))
+    };
+    Ok(if read(&amended)? == read(&whole)? { amended } else { whole })
+}
+
+/// A tree as a file has it, each default it leaves unset among its section's pairs.
+fn file_of(tree: &Value, defaults: &Value, repeating: bool) -> Result<File, String> {
     let empty = Map::new();
     let (tree, defaults) = (tree.as_object().unwrap_or(&empty), defaults.as_object().unwrap_or(&empty));
     let mut file = File { name: None, sections: Vec::new(), problems: Vec::new() };
@@ -184,7 +229,7 @@ fn write_tree(file_name: &str, tree: &Value, defaults: &Value, repeating: bool) 
         let name = if repeating { header_of(key) } else { key };
         file.sections.push(Section { name: name.to_string(), pairs });
     }
-    Ok(format.write(&file))
+    Ok(file)
 }
 
 /// The keys of `first`, then those only `second` has.

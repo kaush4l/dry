@@ -18,7 +18,7 @@
 //! can make a read or a write here fail.
 
 use super::cell::{Cell, Row, Style, Wide, mend};
-use super::codes::Taking;
+use super::parser::Parser;
 use super::scrollback::Scrollback;
 
 /// How many lines a new screen keeps after they leave its top.
@@ -112,12 +112,9 @@ pub(super) struct Aside {
 
 /// A terminal's screen. Bytes go in with `write`; everything else reads.
 pub struct Screen {
-    // Where in a control code, or in a letter of several bytes, the last
-    // write stopped.
-    parser: vte::Parser,
-    /// The bytes of a code or a letter the program has begun and not
-    /// finished, for one who starts watching now (`unfinished.rs`).
-    pub(super) unfinished: super::unfinished::Unfinished,
+    /// Where in a control code, or in a letter of several bytes, the last
+    /// write stopped.
+    pub(super) parser: Parser,
     pub(super) columns: usize,
     pub(super) lines: usize,
     /// The screen being shown.
@@ -173,8 +170,7 @@ impl Screen {
     pub fn with_scrollback(columns: usize, lines: usize, most: usize) -> Screen {
         let (columns, lines) = (columns.clamp(1, MOST_ACROSS), lines.clamp(1, MOST_ACROSS));
         Screen {
-            parser: vte::Parser::new(),
-            unfinished: super::unfinished::Unfinished::default(),
+            parser: Parser::default(),
             columns,
             lines,
             rows: vec![vec![Cell::default(); columns]; lines],
@@ -208,18 +204,14 @@ impl Screen {
     /// inside a letter or a control code: the next write carries on.
     pub fn write(&mut self, bytes: &[u8]) {
         let before = self.cursor();
-        // The parser calls back into the screen for each letter and code,
-        // so for the length of the call it is taken out of the screen.
-        // (Rust lends a struct to one user at a time: the parser cannot be
-        // both a part of the screen and working on it.)
+        // The parser changes the screen for each letter and code, so for the
+        // length of the call it is taken out of the screen. (Rust lends a
+        // struct to one user at a time: the parser cannot be both a part of
+        // the screen and working on it. And a full reset among the bytes
+        // makes the screen anew; where the bytes stopped is not its to forget.)
         let mut parser = std::mem::take(&mut self.parser);
-        // Taken out too: a full reset among the bytes makes the screen anew,
-        // and where the bytes stopped is not the screen's to forget.
-        let mut unfinished = std::mem::take(&mut self.unfinished);
-        parser.advance(&mut Taking(self), bytes);
-        unfinished.feed(bytes);
+        parser.feed(self, bytes);
         self.parser = parser;
-        self.unfinished = unfinished;
         // The cursor is drawn on its line: moved or hidden, both lines changed.
         let after = self.cursor();
         if after != before {

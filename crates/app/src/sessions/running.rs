@@ -221,6 +221,8 @@ fn login_shell() -> String {
 /// screen of this id was shown before; else 80 by 24, and the element's
 /// first drawing says what fits.
 fn start(id: &str, kind: &SessionKind, again: bool, folder: &Path, wake: Option<Sender<()>>) -> Result<Pumping, String> {
+    #[cfg(test)]
+    dry_agent::shell::of_a_test();
     let (columns, lines) = terminals::wanted(id).unwrap_or(FIRST_SIZE);
     // The session's id is the key its pty is kept under.
     let mut machine = NativeMachine::open(folder, Stop::new())?.with_terminals_of(id);

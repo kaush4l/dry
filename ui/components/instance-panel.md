@@ -10,8 +10,8 @@ next, and the buttons that stop it or try again.
   - label: {asks}
   - label: {used}
   - form
-    - field: Message
-    - button: Send
+    - field: {instance-panel.message}
+    - button: {instance-panel.send}
   - row
     - button.danger.small: {stop}
       - call: stop-instance

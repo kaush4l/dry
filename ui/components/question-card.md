@@ -10,7 +10,7 @@ and the two answers.
         - id: {id}
         - answer: yes
         - call: {call}
-    - button.quiet.small: No
+    - button.quiet.small: {question-card.no}
       - call: answer-instance
         - id: {id}
         - answer: no

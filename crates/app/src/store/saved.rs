@@ -92,6 +92,10 @@ impl Store for Saved {
     fn files(&self, folder: &str) -> Vec<String> {
         self.database.files(folder)
     }
+
+    fn agents(&self) -> Result<std::sync::Arc<dyn engine::Store>, String> {
+        self.database.agents()
+    }
 }
 
 /// What a start does with the bytes it read for `state.redb`.

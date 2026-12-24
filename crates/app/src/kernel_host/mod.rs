@@ -30,6 +30,7 @@
 //! | `page.html`   | the hidden page |
 //! | `webview.rs`  | the web view itself, on the main thread |
 //! | `check.rs`    | `dry --check-kernel`: one real machine, started and used, with no window |
+//! | `speed.rs`    | `dry --check-kernel speed`: an agent's small job, timed there and on the computer itself |
 //!
 //! A window-side service that the host reaches through a plain interface.
 //! The host (`hosting/`) names no toolkit and runs on a thread of its own;
@@ -59,6 +60,7 @@ mod kernels;
 pub mod reach;
 pub mod relay;
 pub mod sessions;
+mod speed;
 #[cfg(test)]
 pub mod tests;
 mod webview;

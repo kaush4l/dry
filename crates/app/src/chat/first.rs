@@ -9,7 +9,9 @@ use gpui_component::v_flex;
 
 use super::Page;
 use super::ink::Ink;
+use super::voice::HasBox as _;
 use crate::elements::measured_px;
+use crate::text::InStyle as _;
 
 const EXAMPLES: [Word; 3] = [word::CONNECT_EXAMPLE_PROGRAM, word::CONNECT_EXAMPLE_ANSWER, word::CONNECT_EXAMPLE_PAGE];
 
@@ -29,7 +31,7 @@ impl Page {
                 .rounded(ink.round)
                 .border_1()
                 .border_color(ink.line)
-                .text_sm()
+                .in_style(&ink.small)
                 .cursor_pointer()
                 .hover(|row| row.bg(ink.hover))
                 .child(words)
@@ -42,7 +44,7 @@ impl Page {
             .mx_auto()
             .flex_shrink_0()
             .gap(ink.gap[2])
-            .when(nothing_said, |screen| screen.child(div().child(ink.say.say(word::CONNECT_WHAT_DRY_IS))))
+            .when(nothing_said, |screen| screen.child(div().child(ink.say.say(if crate::host::CANNOT_USE_THIS_COMPUTER.is_some() { word::CONNECT_WHAT_DRY_IS_IN_A_SANDBOX } else { word::CONNECT_WHAT_DRY_IS }))))
             .when(!is_connected, |screen| screen.child(self.connect.clone()))
             .when(is_connected, |screen| screen.child(ink.note(ink.say.fill(word::CONNECT_CONNECTED, &[("model", &self.settings.model), ("server", &self.settings.base)])).text_color(ink.done)))
             .when(nothing_said, |screen| screen.child(v_flex().gap(ink.gap[1]).child(ink.hint(word::CONNECT_EXAMPLES)).children(examples)))
@@ -50,11 +52,9 @@ impl Page {
         Some(screen.into_any_element())
     }
 
-    fn begin_with(&mut self, words: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        self.said.update(cx, |said, cx| {
-            said.set_value(words, window, cx);
-            said.focus(window, cx);
-        });
+    pub(super) fn begin_with(&mut self, words: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.put_in_box(words.to_string(), window, cx);
+        self.said.update(cx, |said, cx| said.focus(window, cx));
         self.preview(cx);
     }
 }

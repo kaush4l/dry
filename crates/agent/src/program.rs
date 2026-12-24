@@ -18,12 +18,13 @@
 //! The stop flag ends it: the program is killed, and the call fails.
 
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use dry_core::engine::{Endpoint, Request};
 use serde_json::json;
 
+use crate::shell::shell;
 use crate::stop::Stop;
 use crate::transport::Reply;
 
@@ -40,9 +41,8 @@ pub fn ask(endpoint: &Endpoint, request: &Request, stop: &Stop) -> Result<Reply,
         return Err(format!("{}: no `command` to run.", endpoint.name));
     }
     let prompt = request.body["prompt"].as_str().unwrap_or_default().to_string();
-    let mut child = Command::new("sh")
-        .arg("-c")
-        .arg(command)
+    let mut child = shell(command)
+        .map_err(|why| format!("`{command}` was not started: {why}"))?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -126,18 +126,19 @@ mod tests {
         assert_eq!(ask(&endpoint("sleep 30"), &prompt(""), &stop).unwrap_err(), "`sleep 30` was stopped.");
     }
 
-    /// The whole way: the engine's loop, the real transport, a real program.
+    /// The whole way: the engine, the real transport, a real program.
     #[test]
-    fn the_engines_loop_asks_a_program_and_gets_its_words() {
-        use dry_core::engine::{Agent, Engine, Heard, MemoryFolder, Response, Run, Toolbox, turn};
+    fn the_engine_asks_a_program_and_gets_its_words() {
+        use crate::Transport;
+        use dry_core::engine::{Agent, Engine, Heard, Run, Toolbox, Want};
         let engine = Engine::read("helper", crate::arguments::HELPER).unwrap();
         // The program proves it was given the person's words: it counts them.
         let endpoint = endpoint("grep -c 'Person: Say hello' | sed 's/^/Lines that asked: /'");
-        let tools = Toolbox::of_files();
-        let agent = Agent::new(engine, &tools.cards(), endpoint).unwrap();
-        let mut transport = crate::Http::new(Stop::new());
-        let (run, response) = turn(&agent, &Run::new("helper"), Heard::Said("Say hello".into()), &mut transport, &tools, &mut MemoryFolder::default()).unwrap();
-        assert_eq!(response, Response::Said("Lines that asked: 1".into()));
+        let agent = Agent::new(engine, &Toolbox::of_files().cards(), endpoint).unwrap();
+        let run = agent.hear(&Run::new("helper"), Heard::Said("Say hello".into())).unwrap();
+        let Want::Model(request) = agent.want(&run) else { panic!() };
+        let reply = crate::Http::new(Stop::new()).send(&agent.endpoint, &request, &mut |_| {}).unwrap();
+        let run = agent.hear(&run, Heard::Replied { status: reply.status, body: reply.body }).unwrap();
         assert_eq!(run.reply(), Some("Lines that asked: 1"));
     }
 }

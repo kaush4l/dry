@@ -35,7 +35,7 @@ const ALL: &[About] = &[
         name: "new",
         usage: "dry new <kind> [--folder <path>] [--json]\n       dry new --engine <name> [--say <words>] [--folder <path>] [--json]",
         does: "start a session (shell, claude, codex) or an instance (--engine helper), and print its id",
-        more: "A session is a program in a terminal the host runs; its kinds are those the host lists (`dry ls --json`, under `kinds`). It starts in --folder, or in the home folder.\nAn instance is an agent with a run: --engine names its engine (helper, builder, designer), --say its first words. Without --say it waits for them (`dry send`).\nOn stdout: the new id, alone. With --json: {\"done\":\"...\",\"id\":\"shell-1\"}.",
+        more: "A session is a program in a terminal the host runs; its kinds are those the host lists (`dry ls --json`, under `kinds`). It starts in --folder, or in the home folder.\nAn instance is an agent with a run: --engine names its engine (helper, builder, designer, or one of your own from state/engines), --say its first words. Without --say it waits for them (`dry send`).\nOn stdout: the new id, alone. With --json: {\"done\":\"...\",\"id\":\"shell-1\"}.",
     },
     About {
         name: "ls",
@@ -99,7 +99,7 @@ const ALL: &[About] = &[
         name: "mcp",
         usage: "dry mcp [--in <folder>] [--config]",
         does: "be an MCP server on stdin and stdout, so an agent's program (claude, codex) can drive dry",
-        more: "Speaks the Model Context Protocol, one JSON message a line, until its input ends. It offers eight tools, each one command of this command line: start_session, list, send, key, read, wait, stop, start_instance. Each asks the host as its command does, and starts one or refuses with none as its command does.\nIt offers nothing that quits the host, pairs a device, changes what the server allows, removes a session, keeps a model or a key, or answers an instance's question: those stay the person's.\n--in <folder>: be the server for the state in that folder, not the one it is started in. An agent starts its servers in a folder of its own choosing, so name yours.\n--config: print what to add to Claude Code's or Codex's settings, with this program's path and the folder, and do nothing else.",
+        more: "Speaks the Model Context Protocol, one JSON message a line, until its input ends. It offers these tools: start_session, list, send, key, read, wait, stop, start_instance, save, set, remove. The first eight are each a command of this command line; list and read, given a kind or an address, and the last three are the calls for what the app is made of and keeps (`dry --tools` says more). Each asks the host as a command does, and starts one or refuses with none as that does.\nIt offers nothing that quits the host, pairs a device, changes what the server allows, removes a session, keeps a model or a key, or answers an instance's question: those stay the person's.\n--in <folder>: be the server for the state in that folder, not the one it is started in. An agent starts its servers in a folder of its own choosing, so name yours.\n--config: print what to add to Claude Code's or Codex's settings, with this program's path and the folder, and do nothing else.",
     },
     About { name: "help", usage: "dry help [<command>]", does: "this list, or one command's own help", more: "" },
 ];

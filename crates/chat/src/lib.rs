@@ -2,27 +2,38 @@
 //! (`agents.rs`), everything a page shows about a chat, and one request
 //! sent. Every request reads what is kept, makes a new ReactEngine, and lets it go.
 //!
-//! What ships (`shipped/`: the agents, the React response, skills, artifacts and phases) is under what the chat
+//! What ships (`shipped/`: the agents, the React response, skills, artifacts, phases
+//! and cycles) is under what the chat
 //! writes (settings, agents, what they remember and what was said), which is read first: Markdown
 //! files or a SQLite database, on a computer or in a browser (`kept.rs`).
 
 pub mod agents;
 pub mod canvas;
 pub mod desk;
+pub mod env;
 pub mod folder;
+pub mod job;
 mod kept;
 pub mod live;
+mod machine;
 mod memory;
 mod preview;
+pub mod quest;
+pub mod records;
+pub mod rights;
+pub mod roles;
 mod state;
 mod team;
 mod theme;
+pub mod which;
 pub use agents::{Note, agents};
 pub use desk::{Answer, Desk, Request, Target, Wish, Work};
+pub use machine::{Known, Machine, Machines};
 pub use folder::{Run, close_for, open_for, settle, start};
 pub use state::RequestState;
 pub use team::{Member, team};
 pub use theme::Themes;
+pub use which::{Choice, Choices};
 #[cfg(target_family = "wasm")]
 pub use kept::prepare;
 pub use kept::{Place, keep_in, kept, over_shipped, place};
@@ -30,12 +41,13 @@ pub use kept::{Place, keep_in, kept, over_shipped, place};
 use std::sync::{Arc, Mutex};
 
 use engine::inference::key::Key;
+use engine::inference::line::Stand;
 use engine::inference::local::{Api, CONTEXT, context_tokens, listed};
 use engine::inference::trouble::Trouble;
 use engine::inference::Makes;
 pub use engine::inference::local::Listed;
 use engine::record::written;
-use engine::{Error, Inference, Kind, Local, Message, ReactEngine, Record, Role, Store, Toolbox, read};
+use engine::{EngineSpec, Error, Inference, Kind, Local, Message, ReactEngine, Record, Role, Store, Toolbox, read};
 pub use engine::{Plan, Standing, Step, Stop, Word};
 use engine::element::Element;
 use serde::{Deserialize, Serialize};
@@ -80,6 +92,10 @@ pub struct Settings {
     /// The context length: 32K, 64K, 128K, 256K or 1M. 64K when nothing is said.
     #[serde(default = "context")]
     pub context: String,
+    /// How many requests its server answers at once, where the person set it (`engine::inference::line`).
+    /// It is kept with what else is set of a model, so not here.
+    #[serde(skip)]
+    pub at_once: Option<usize>,
 }
 
 /// How a setting that is not set is written: a line with nothing on it is not kept.
@@ -113,7 +129,7 @@ fn as_before() -> String {
 impl Default for Settings {
     /// Nothing connected, and nothing set that a server might refuse.
     fn default() -> Self {
-        Settings { name: settings_name(), api: chat_api(), base: String::new(), model: String::new(), sees_pictures: false, makes_pictures: false, needs_key: false, key: Key::default(), reasoning: String::new(), temperature: String::new(), max_tokens: most(), context: context() }
+        Settings { name: settings_name(), api: chat_api(), base: String::new(), model: String::new(), sees_pictures: false, makes_pictures: false, needs_key: false, key: Key::default(), reasoning: String::new(), temperature: String::new(), max_tokens: most(), context: context(), at_once: None }
     }
 }
 
@@ -212,18 +228,19 @@ fn values(pairs: &[(&str, &str)]) -> engine::store::Values {
     pairs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect()
 }
 
-/// The model an agent asks: the settings', with what the agent's own file says instead.
-pub fn inference_of(files: &Arc<dyn Store>, settings: &Settings, name: &str) -> Result<Arc<dyn Inference>, Error> {
+/// The model an agent asks, by the order of `which.rs`, reasoning as its own file says.
+pub fn inference_of(files: &Arc<dyn Store>, choices: &Choices, name: &str) -> Result<Arc<dyn Inference>, Error> {
     let agent = agents::agent(files, name)?;
-    let mut own = Settings { reasoning: agent.reasoning.unwrap_or(settings.reasoning.clone()), ..settings.clone() };
-    // Of a model the agent names itself, nobody asked what it makes.
-    if let Some(model) = agent.model.filter(|model| *model != settings.model) {
-        own = Settings { model, sees_pictures: false, makes_pictures: false, ..own };
-    }
-    Ok(inference(&own))
+    Ok(which::Among::of(choices, agent.model.as_deref(), agent.reasoning.as_deref()))
 }
 
+/// Asked for the person, so before whoever else waits for its server.
 pub fn inference(settings: &Settings) -> Arc<dyn Inference> {
+    inference_in(settings, Stand::default())
+}
+
+/// Asked by whoever stands so in its server's line.
+pub fn inference_in(settings: &Settings, stand: Stand) -> Arc<dyn Inference> {
     Arc::new(Local {
         api: settings.api(),
         base: settings.base.clone(),
@@ -234,6 +251,7 @@ pub fn inference(settings: &Settings) -> Arc<dyn Inference> {
         temperature: settings.temperature.parse().ok(),
         max_tokens: settings.max_tokens,
         context: settings.context.clone(),
+        stand: Stand { at_once: settings.at_once, ..stand },
         ..Local::default()
     })
 }
@@ -243,17 +261,20 @@ pub const BUILT_IN: &str = "theme, app, screen, live, files, terminal";
 /// The skills every new chat may open: they say what the tools above only name.
 pub const SKILLS: &str = "reply-elements, app-change";
 /// What every new chat says it is.
-const ABOUT: &str = "A chat with the model, that can see the app, change it, and write and run programs in a Linux machine.";
+const ABOUT: &str = "A chat with the model, that can see the app, change it, and write and run programs in a folder of its own.";
 
 /// The tools built in, that an engine file may name: `theme`, over the app's themes; `app` and
 /// `screen`, which ask the app behind `desk`; `files` and `terminal`, in the agent's own folder, and
 /// `preview`, of what runs there; `live` and `canvas`, which an app that draws elements puts its own
-/// in place of. `memory` and `team` need what a request has, and join it there.
+/// in place of. `memory` and `team` need what a request has, and join it there; `env` joins every agent
+/// with a terminal.
 pub fn toolbox(themes: Arc<Mutex<Themes>>, desk: &Desk) -> Toolbox {
     let shared = Toolbox::of([theme::artifact(themes).into(), desk::app(desk).into(), desk::screen(desk).into()]);
     let mut made = folder::made(desk);
+    made.push(env::made(desk));
     made.push(live::Pieces::as_written().made());
     made.push(canvas::Canvases::as_written().made(desk));
+    made.push(quest::tool::made());
     Toolbox { made, ..shared }
 }
 
@@ -267,18 +288,28 @@ pub fn engine(files: &Arc<dyn Store>, toolbox: &Toolbox, name: &str, inference: 
 }
 
 fn engine_of(shared: &Shared, name: &str) -> Result<ReactEngine, Error> {
+    agents::can_start(&shared.files, name)?;
     let mut spec = team::as_it_works(&shared.files, name, &mut Vec::new())?;
     let mut toolbox = shared.toolbox.clone();
     if spec.memory {
         toolbox.parts.push(memory::artifact(&shared.files, name).into());
         spec.tools.push("memory".into());
     }
+    if env::has(&spec) && toolbox.part(env::ENV, &spec).is_some() {
+        spec.tools.push(env::ENV.into());
+    }
     if spec.has_tool("team") {
         toolbox.parts.push(team::artifact(shared, &spec).into());
     }
-    let mut engine = ReactEngine::new(spec, shared.inference.clone(), shared.files.clone(), &toolbox)?;
-    canvas::tell(&mut engine, shared.inference.makes());
-    folder::knows(&engine, &shared.files);
+    engine_with(spec, shared.inference.clone(), &shared.files, &toolbox)
+}
+
+/// The engine of this spec, whoever it is of: an agent, or one who works on a quest.
+fn engine_with(spec: EngineSpec, inference: Arc<dyn Inference>, files: &Arc<dyn Store>, toolbox: &Toolbox) -> Result<ReactEngine, Error> {
+    let makes = inference.makes();
+    let mut engine = ReactEngine::new(spec, inference, files.clone(), toolbox)?;
+    canvas::tell(&mut engine, makes);
+    folder::knows(&engine, files);
     Ok(engine)
 }
 
@@ -316,7 +347,8 @@ pub struct View {
     pub name: String,
     pub instructions: String,
     pub inference: Vec<(String, String)>,
-    pub length: String,
+    /// Not known before it was counted or guessed.
+    pub length: Option<engine::compact::Length>,
     /// Each tool's call, `reply(words)`, and its description.
     pub tools: Vec<(String, String)>,
     pub tools_section: String,
@@ -337,7 +369,7 @@ pub struct View {
     pub summed_up: usize,
     /// Where it is in its phases; none for an agent without phases.
     pub plan: Option<Plan>,
-    /// Its folder in the instance, as it was last looked at; none for an agent without files.
+    /// Its folder, as it was last looked at; none for an agent without files.
     pub folder: Option<Folder>,
     /// The agents it made to work for it.
     pub team: Vec<Member>,
@@ -345,13 +377,20 @@ pub struct View {
     pub live: Vec<live::Piece>,
     /// The parts of its design canvas.
     pub canvas: Vec<canvas::Part>,
+    /// Why the person's own `cycles/request.md` is not used; what ships is, until it is mended.
+    pub refused: Option<Error>,
 }
 
-/// An agent's folder in the instance: the entries listed, and which files are open in the prompt.
+/// An agent's folder in its machine: the entries listed, and which files are open in the prompt.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Folder {
-    /// From the instance's home folder: `dev/builder`.
+    pub machine: Machine,
+    /// That machine's home folder: `/home/user`. Empty when there is no such machine here.
+    pub home: String,
+    /// From the home folder: `dev/builder`.
     pub path: String,
+    /// Why the agent cannot work: there is no such machine here, or its folder is not in its home.
+    pub problem: Option<String>,
     pub entries: Vec<Entry>,
     /// The commands started there that go on by themselves, as they last were.
     pub runs: Vec<Run>,
@@ -381,10 +420,11 @@ pub async fn view(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn 
         folder: folder::shown(&engine),
         live: live::shown(&engine).into_iter().map(|piece| live::Piece { shown_at: shown_before(&engine, piece.shown_at), ..piece }).collect(),
         canvas: canvas::shown(&engine),
+        refused: engine.refused.clone(),
         name: engine.name.clone(),
         instructions: engine.instructions.text.clone(),
         inference: about,
-        length: engine.context.length.as_ref().map_or("unknown".into(), ToString::to_string),
+        length: engine.context.length.clone(),
         tools: engine.tools.every().into_iter().map(|tool| (format!("{}({})", tool.name, tool.args.join(", ")), tool.description)).collect(),
         tools_section: engine.tools.write(),
         skills: engine.skills.skills.iter().map(|skill| (skill.name.clone(), skill.description.clone(), opened.contains(&skill.name))).collect(),
@@ -404,7 +444,7 @@ pub fn history(files: &Arc<dyn Store>, toolbox: &Toolbox, name: &str) -> Result<
     engine(files, toolbox, name, inference(&Settings::default())).map(|engine| said_so_far(&engine))
 }
 
-/// Gets an agent's folder ready before it is first needed: starts the instance, makes the folder,
+/// Gets an agent's folder ready before it is first needed: starts its machine, makes the folder,
 /// and looks at it. Nothing for an agent without files, or one that has not worked there (`folder.rs`).
 pub async fn wake(files: &Arc<dyn Store>, toolbox: &Toolbox, name: &str) -> Result<(), Error> {
     engine(files, toolbox, name, inference(&Settings::default()))?.refresh().await.map_err(Error::Machine)
@@ -456,8 +496,8 @@ pub async fn send(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn 
 
 #[cfg(test)]
 mod building;
-#[cfg(test)]
-mod stand_in;
+#[cfg(all(any(test, feature = "stand-in"), not(target_family = "wasm")))]
+pub mod stand_in;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

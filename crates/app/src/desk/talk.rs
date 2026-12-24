@@ -6,8 +6,6 @@
 //! `cargo test -p dry the_local_model -- --ignored --nocapture --test-threads 1`.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chat::canvas::Canvases;
@@ -26,48 +24,39 @@ use crate::components::Typed;
 use crate::store::{Database, Store};
 use crate::{canvas, genui};
 
-/// Tests run beside each other in one process: each has a folder of its own.
-static TALKS: AtomicUsize = AtomicUsize::new(0);
-
 /// The model on this machine (oMLX).
-fn glimmer() -> Settings {
+pub(super) fn glimmer() -> Settings {
     Settings { base: "http://127.0.0.1:8873/v1".into(), model: "Muse-Glimmer-1.5-30B-oQ4e-q4q8".into(), reasoning: "low".into(), temperature: "0.2".into(), ..Settings::default() }
 }
 
-const NO_PICTURE: &str = "It is drawn as its text says. (This trial has no window, so there is no picture.)";
+pub(super) const NO_PICTURE: &str = "It is drawn as its text says. (This trial has no window, so there is no picture.)";
 
 pub struct Talk<'a> {
     store: &'a dyn Store,
-    root: PathBuf,
     pieces: Arc<Pieces>,
     canvases: Arc<Canvases>,
     folder: BTreeMap<String, String>,
 }
 
-impl Drop for Talk<'_> {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root); // the system empties its own folder in the end
-    }
-}
-
 impl<'a> Talk<'a> {
+    /// A new chat over what this state has: its agents are those of the store, as in the app.
     pub fn new(store: &'a dyn Store) -> Talk<'a> {
-        let root = std::env::temp_dir().join(format!("dry-talk-{}-{}", std::process::id(), TALKS.fetch_add(1, Ordering::Relaxed)));
-        Talk { store, root, pieces: genui::live::pieces(), canvases: canvas::canvases(), folder: BTreeMap::new() }
+        store.agents().unwrap().clear("chat").unwrap();
+        Talk { store, pieces: genui::live::pieces(), canvases: canvas::canvases(), folder: BTreeMap::new() }
     }
 
     /// Do `job` where an engine runs, and answer what it asks of the app until it is done.
     fn beside_the_app<T: Send>(&mut self, job: impl FnOnce(Arc<dyn engine::Store>, engine::Toolbox) -> T + Send) -> T {
         let (desk, mut wishes) = chat::desk::desk();
-        let (root, pieces, canvases) = (self.root.clone(), self.pieces.clone(), self.canvases.clone());
+        let (agents, pieces, canvases) = (self.store.agents().unwrap(), self.pieces.clone(), self.canvases.clone());
         std::thread::scope(|threads| {
             let asking = threads.spawn(move || {
                 let themes = Themes::of(vec![("Default".into(), vec!["light".into(), "dark".into()])]);
                 let tools = crate::chat::toolbox(Arc::new(Mutex::new(themes)), &desk, &pieces, &canvases);
                 drop(desk);
-                job(chat::kept(root), tools)
+                job(agents, tools)
             });
-            while let Ok(Request { wish, answer }) = pollster::block_on(wishes.recv()) {
+            while let Ok(Request { wish, answer, .. }) = pollster::block_on(wishes.recv()) {
                 answer.give(self.does(&wish).map(engine::Said::from));
             }
             asking.join().unwrap()
@@ -76,16 +65,16 @@ impl<'a> Talk<'a> {
 
     fn does(&mut self, wish: &Wish) -> Result<String, String> {
         match wish {
-            Wish::Instance(Work::Write { path, text, .. }) => {
+            Wish::Work(_, Work::Write { path, text, .. }) => {
                 self.folder.insert(path.clone(), text.clone());
                 Ok(format!("wrote {path}"))
             }
-            Wish::Instance(Work::Edit { path, old, new, .. }) => {
+            Wish::Work(_, Work::Edit { path, old, new, .. }) => {
                 let text = self.folder.get_mut(path).filter(|text| text.matches(old.as_str()).count() == 1).ok_or("the file does not hold that text once")?;
                 *text = text.replace(old.as_str(), new);
                 Ok(format!("changed {path}"))
             }
-            Wish::Instance(Work::Look { open, .. }) => {
+            Wish::Work(_, Work::Look { open, .. }) => {
                 let tree: Vec<_> = self.folder.iter().map(|(path, text)| json!({ "path": path, "size": text.len() })).collect();
                 let file = |path: &String| match self.folder.get(path) {
                     Some(text) => json!({ "path": path, "text": text }),
@@ -93,13 +82,18 @@ impl<'a> Talk<'a> {
                 };
                 Ok(json!({ "tree": tree, "files": open.iter().map(file).collect::<Vec<_>>() }).to_string())
             }
-            Wish::Instance(Work::Run { .. }) => Err("this trial has no Linux machine".to_string()),
+            Wish::Work(_, Work::Run { .. }) => Err("this trial has no Linux machine".to_string()),
             Wish::Viewport | Wish::WholePage { .. } => Ok(NO_PICTURE.to_string()),
-            wish => match in_store(self.store, wish, Some(true)) {
-                Came::Said(said) => said,
-                Came::Look(_) => Ok(NO_PICTURE.to_string()),
-                _ => Err("this trial has no window".to_string()),
-            },
+            wish => {
+                if let Came::Asks(question) = in_store(self.store, wish, None) {
+                    println!("  asked: {} {}", question.tool, question.shown);
+                }
+                match in_store(self.store, wish, Some(true)) {
+                    Came::Said(said) => said,
+                    Came::Look(_) => Ok(NO_PICTURE.to_string()),
+                    _ => Err("this trial has no window".to_string()),
+                }
+            }
         }
     }
 
@@ -130,7 +124,7 @@ impl<'a> Talk<'a> {
 
     /// An agent that designs an app and shows it, as one does in its design phase.
     fn with_a_designer(self) -> Self {
-        let files = chat::kept(self.root.clone());
+        let files = self.store.agents().unwrap();
         chat::new_chat(&files, "designer", "You design a small app with the person before any code is written, and write none yet. Write DESIGN.md: what it is for, its objects with their fields, the life of a request, its files. Then show the design on the canvas as the skill show-design says, and ask the person to walk through it. When they want it otherwise, change it in its place.").unwrap();
         chat::agents::set(&files, "designer", "tools", "files, canvas").unwrap();
         // Named: here every folder is the same one, so none would be found free.
@@ -183,7 +177,7 @@ fn was_said(talk: &Talk, agent: &str, person: &str, calls: &[(&str, &str)]) {
     let mut messages = vec![Message::now(Role::Person, person)];
     messages.extend(calls.iter().map(|(call, input)| Message::now(Role::Tool, Called::new(call, input, Ok("done".into())).write())));
     messages.extend([Message::now(Role::Model, "think [x]\nact [reply(ok)]"), Message::now(Role::Ended, "replied")]);
-    chat::kept(talk.root.clone()).append(agent, &messages).unwrap();
+    talk.store.agents().unwrap().append(agent, &messages).unwrap();
 }
 
 #[test]
@@ -207,7 +201,7 @@ fn what_the_person_set_in_a_live_piece_is_theirs_after_another_agent_was_open(cx
     let mut talk = Talk::new(&store);
     let elements = "- label: Volume\n- slider: Volume\n  - max: 100\n  - value: 10\n- color-picker: Accent\n  - value: #d9733f\n- input: Name\n  - value: Ada\n- select: Size\n  - option: Small\n  - option: Large\n- rating: Fun";
     was_said(&talk, "chat", "a mixer", &[("live.show", &format!("mix, <<<\n{elements}\n>>>"))]);
-    chat::new_chat(&chat::kept(talk.root.clone()), "other", "Be kind.").unwrap();
+    chat::new_chat(&talk.store.agents().unwrap(), "other", "Be kind.").unwrap();
     was_said(&talk, "other", "hi", &[]);
     crate::chat::tests::ready(cx);
     let cx = cx.add_empty_window();
@@ -315,10 +309,10 @@ fn the_local_model_makes_a_page_and_a_key_that_opens_it() {
     let store = Database::in_memory();
     let mut talk = Talk::new(&store);
     talk.say("chat", "Make a page called recipes where I keep recipes, each with a title and its ingredients, and let cmd-e open it.").reply.unwrap();
-    let page = super::read(&store, "page", "recipes").unwrap();
-    println!("{page}\n{}", super::list(&store, "object").unwrap());
-    assert!(page.contains("form") && super::read(&store, "object", "recipes").is_ok(), "{page}");
-    assert!(super::read(&store, "key", "cmd-e").unwrap().contains("page: recipes"));
+    let page = crate::kinds::read(&store, "page", "recipes", None).unwrap();
+    println!("{page}\n{}", crate::kinds::list(&store, "object").unwrap());
+    assert!(page.contains("form") && crate::kinds::read(&store, "object", "recipes", None).is_ok(), "{page}");
+    assert!(crate::kinds::read(&store, "key", "cmd-e", None).unwrap().contains("page: recipes"));
 }
 
 #[test]
@@ -327,7 +321,7 @@ fn the_local_model_makes_a_pet_and_shows_it() {
     let store = Database::in_memory();
     let mut talk = Talk::new(&store);
     talk.say("chat", "Make a new pet called ash, a small grey cat with green eyes, and let me see it.").reply.unwrap();
-    println!("{}", super::read(&store, "pet", "ash").unwrap());
+    println!("{}", crate::kinds::read(&store, "pet", "ash", None).unwrap());
     let preferences: dry_core::Preferences = crate::state::read_or_new(&store, crate::state::PREFERENCES);
     assert_eq!(preferences.view.pet.map(|pet| pet.to_string()).as_deref(), Some("ash"));
 }

@@ -4,8 +4,8 @@ pairing card shows, or its address, to see its check words first.
 ## layout
 - card: {title}
   - form
-    - field: Link
-    - button: Connect
+    - field: {connect-card.link}
+    - button: {connect-card.connect}
   - form
-    - field: Address
-    - button: Look
+    - field: {connect-card.address}
+    - button: {connect-card.look}

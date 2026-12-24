@@ -51,6 +51,7 @@ use dry_agent::Stop;
 use dry_client::{Link, Linked, Over, RemoteMachine, Standing};
 use dry_core::machine::{Answer, Ask, Machine, Mode, why_not};
 use dry_core::remote::{Code, Problem};
+use dry_core::ui::{Language, word};
 
 use super::far::{self, Far};
 use super::moves::{Move, moves};
@@ -165,8 +166,11 @@ impl Connected {
             noted.extend(done.err());
         }
         // How each link stands now, in words, for the session's line.
-        for one in &self.attached {
-            far::stands(&one.id, words(&one.link.standing(), &one.far.name));
+        if !self.attached.is_empty() {
+            let language = crate::words::spoken(store);
+            for one in &self.attached {
+                far::stands(&one.id, words(&one.link.standing(), &one.far.name, language));
+            }
         }
         problems.extend(noted.into_iter().map(|problem| format!("a session: {problem}")));
         others
@@ -291,18 +295,20 @@ fn after(how: Finished, over: Option<Over>) -> State {
 
 /// How a link stands, in words, while that is more than the session's
 /// document says; `None` while it is simply live.
-pub fn words(standing: &Standing, server: &str) -> Option<String> {
+pub fn words(standing: &Standing, server: &str, language: &Language) -> Option<String> {
     let unsent = match standing.not_sent {
         0 => String::new(),
-        1 => " 1 byte typed here was not sent.".to_string(),
-        count => format!(" {count} bytes typed here were not sent."),
+        1 => format!(" {}", language.say(word::SESSIONS_BYTE_UNSENT)),
+        count => format!(" {}", language.fill(word::SESSIONS_BYTES_UNSENT, &[("count", &count.to_string())])),
     };
+    let named = |word, why: &str| language.fill(word, &[("name", server), ("why", why)]);
+    let runs = language.say(word::SESSIONS_RUNS_ON);
     match (&standing.link, &standing.refused) {
         _ if standing.over.is_some() => None,
-        (Linked::Connecting, _) => Some(format!("Connecting to {server}")),
-        (Linked::Lost { why }, _) => Some(format!("Reconnecting to {server}: {why}{unsent}")),
-        (Linked::Live, Some(refused)) => Some(format!("Running. Not taken by {server}: {}.{unsent}", there::sentence(refused))),
-        (Linked::Live, None) if standing.not_sent > 0 => Some(format!("Running.{unsent}")),
+        (Linked::Connecting, _) => Some(named(word::SESSIONS_CONNECTING, "")),
+        (Linked::Lost { why }, _) => Some(named(word::SESSIONS_RECONNECTING, why) + &unsent),
+        (Linked::Live, Some(refused)) => Some(named(word::SESSIONS_NOT_TAKEN, &there::sentence(refused)) + &unsent),
+        (Linked::Live, None) if standing.not_sent > 0 => Some(format!("{runs}{unsent}")),
         (Linked::Live, None) => None,
     }
 }
@@ -369,6 +375,7 @@ fn by_code(code: Code) -> Code {
 mod tests {
     use super::*;
     use dry_core::machine::Ended;
+    use dry_core::ui::LANGUAGES;
 
     fn standing(link: Linked) -> Standing {
         Standing { link, over: None, size: Some((80, 24)), not_sent: 0, refused: None, typed: 0, settled: 0 }
@@ -376,26 +383,26 @@ mod tests {
 
     #[test]
     fn a_live_link_says_nothing_and_a_lost_one_is_the_sessions_state_while_it_lasts() {
-        assert_eq!(words(&standing(Linked::Live), "Studio Mac"), None);
-        assert_eq!(words(&standing(Linked::Connecting), "Studio Mac"), Some("Connecting to Studio Mac".to_string()));
+        assert_eq!(words(&standing(Linked::Live), "Studio Mac", &LANGUAGES[0]), None);
+        assert_eq!(words(&standing(Linked::Connecting), "Studio Mac", &LANGUAGES[0]), Some("Connecting to Studio Mac".to_string()));
         let lost = Linked::Lost { why: "Nothing answers at 192.168.1.20:8443. Is the server switched on there?".into() };
-        assert_eq!(words(&standing(lost.clone()), "Studio Mac"), Some("Reconnecting to Studio Mac: Nothing answers at 192.168.1.20:8443. Is the server switched on there?".to_string()));
+        assert_eq!(words(&standing(lost.clone()), "Studio Mac", &LANGUAGES[0]), Some("Reconnecting to Studio Mac: Nothing answers at 192.168.1.20:8443. Is the server switched on there?".to_string()));
         // What was typed meanwhile and not sent is said with it, and after.
         let typed = Standing { not_sent: 13, ..standing(lost) };
-        assert!(words(&typed, "Studio Mac").unwrap().ends_with("Is the server switched on there? 13 bytes typed here were not sent."));
+        assert!(words(&typed, "Studio Mac", &LANGUAGES[0]).unwrap().ends_with("Is the server switched on there? 13 bytes typed here were not sent."));
         let back = Standing { not_sent: 1, ..standing(Linked::Live) };
-        assert_eq!(words(&back, "Studio Mac"), Some("Running. 1 byte typed here was not sent.".to_string()));
+        assert_eq!(words(&back, "Studio Mac", &LANGUAGES[0]), Some("Running. 1 byte typed here was not sent.".to_string()));
     }
 
     #[test]
     fn what_the_server_refused_is_said_with_how_to_allow_it_there() {
         let off = Problem::new(Code::TypingOff, "Typing into the server's sessions from another device is switched off on the server.");
         let refused = Standing { refused: Some(off), not_sent: 3, ..standing(Linked::Live) };
-        let said = words(&refused, "Studio Mac").unwrap();
+        let said = words(&refused, "Studio Mac", &LANGUAGES[0]).unwrap();
         assert_eq!(said, "Running. Not taken by Studio Mac: the server has typing into sessions switched off: on the server, allow it on its server page or with `dry call allow_typing '{\"answer\":\"yes\"}'`. 3 bytes typed here were not sent.");
         // An ended one says only what its document says.
         let over = Standing { over: Some(Over::Ended(Ended::Code(0))), ..refused };
-        assert_eq!(words(&over, "Studio Mac"), None);
+        assert_eq!(words(&over, "Studio Mac", &LANGUAGES[0]), None);
     }
 
     #[test]

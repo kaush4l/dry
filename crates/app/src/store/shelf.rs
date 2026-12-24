@@ -101,4 +101,7 @@ impl Store for Held<'_> {
     fn files(&self, folder: &str) -> Vec<String> {
         self.0.files(folder)
     }
+    fn agents(&self) -> Result<std::sync::Arc<dyn engine::Store>, String> {
+        self.0.agents()
+    }
 }

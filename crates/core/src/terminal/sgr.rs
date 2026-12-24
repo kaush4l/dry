@@ -14,11 +14,11 @@
 //! other code. With colons they arrive together as one number with parts.
 
 use super::cell::{Colour, Style};
-use vte::{Params, ParamsIter};
+use super::parser::Numbers;
 
 /// Change a style as the numbers of one code say, in order.
-pub(super) fn apply(style: &mut Style, params: &Params) {
-    let mut rest = params.iter();
+pub(super) fn apply(style: &mut Style, numbers: &Numbers) {
+    let mut rest = numbers.iter();
     while let Some(param) = rest.next() {
         // (`param` is one number and, after colons, its parts.)
         match param[0] {
@@ -57,7 +57,7 @@ pub(super) fn apply(style: &mut Style, params: &Params) {
 /// The colour a long colour code asks for: `5` and a number is one of 256,
 /// `2` and three numbers is red, green and blue. `None` when it is cut
 /// short or of a kind not known, and then nothing changes.
-fn asked(param: &[u16], rest: &mut ParamsIter) -> Option<Colour> {
+fn asked(param: &[u16], rest: &mut dyn Iterator<Item = &[u16]>) -> Option<Colour> {
     // With colons: everything is in this one number's parts.
     if let [_, kind, parts @ ..] = param {
         return match (kind, parts) {

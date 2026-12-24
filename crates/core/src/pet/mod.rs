@@ -67,6 +67,9 @@ pub struct Inputs {
     pub height: f32,
     /// The person asks for reduced motion: it holds still.
     pub still: bool,
+    /// Power is being saved: it moves in fewer pictures, and left alone it
+    /// rests.
+    pub saving: bool,
     /// The time of day here, in hours: 13.5 is half past one.
     pub hour: f64,
     /// The pointer, once it has been seen over the window.
@@ -74,6 +77,19 @@ pub struct Inputs {
     /// What the person lets it react to.
     pub reactions: Reactions,
 }
+
+impl Inputs {
+    /// Whether nothing else is new since `before` but where the pointer is,
+    /// and the hour: a pet on the move takes that in at its next picture.
+    pub fn only_moved(self, before: Inputs) -> bool {
+        let same = |pointer: Option<Pointer>| pointer.map(|pointer| (pointer.clicks, pointer.inside));
+        same(self.pointer) == same(before.pointer) && Inputs { pointer: before.pointer, hour: before.hour, ..self } == before
+    }
+}
+
+/// Seconds between two pictures of what moves while power is saved. A step
+/// still shows as a step, and a jump as a jump.
+const SAVING: f64 = 0.1;
 
 /// One rectangle to paint, in px from the top left of the pet's area.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -251,6 +267,14 @@ impl Alive {
         }
     }
 
+    /// Whether the pointer going to `to` could change what it does.
+    pub fn minds(&self, to: Pointer) -> bool {
+        match &self.life {
+            Life::Cat(_) => true,
+            Life::Ride(ride) => ride.minds(to),
+        }
+    }
+
     /// Told `event` at `t`: it does what its file says to that, if anything.
     pub fn hear(&mut self, event: Event, t: f64) {
         match &mut self.life {
@@ -288,7 +312,7 @@ impl Alive {
 mod tests {
     use super::*;
 
-    const LANE: Inputs = Inputs { width: 800.0, height: 72.0, still: false, hour: 12.0, pointer: None, reactions: Reactions::All };
+    const LANE: Inputs = Inputs { width: 800.0, height: 72.0, still: false, saving: false, hour: 12.0, pointer: None, reactions: Reactions::All };
 
     fn shipped(name: &str) -> Arc<Pet> {
         let text = super::shipped(name).expect("it ships");
@@ -316,6 +340,80 @@ mod tests {
         assert_eq!([sky(17.9), sky(18.0), sky(18.375), sky(18.75), sky(3.0)], ["#FFFFFF", "#FFFFFF", "#808080", "#000000", "#000000"].map(String::from));
         // Turned on by hand, it is wholly the next time's.
         assert_eq!(pet.colours(12.0, 1)[0].colour(|_| unreachable!()).to_text(), "#000000");
+    }
+
+    /// How many pictures `name` asks for in its first minute, told `events`
+    /// at 1 s, on a screen of 120 pictures a second.
+    fn asked(name: &str, saving: bool, events: &[Event]) -> usize {
+        let sees = Inputs { saving, height: shipped(name).lane().unwrap_or(600.0), ..LANE };
+        let mut alive = Alive::new(shipped(name), sees, 0.0);
+        let (mut t, mut count, mut told) = (0.0, 0, false);
+        while t < 60.0 {
+            alive.see(sees, t);
+            if t >= 1.0 && !told {
+                told = true;
+                events.iter().for_each(|event| alive.hear(*event, t));
+            }
+            count += 1;
+            let next = alive.frame(t).next.unwrap_or(f64::INFINITY);
+            t = if told { next } else { next.min(1.0) }.max(t + 1.0 / 120.0);
+        }
+        count
+    }
+
+    /// Exact, so a change that makes a pet ask for more is seen here.
+    #[test]
+    fn in_low_power_a_pet_asks_for_a_few_pictures_where_it_asked_for_hundreds() {
+        let counts = |name: &str, events: &[Event]| [false, true].map(|saving| asked(name, saving, events));
+        for (name, pictures) in [("cat", [607, 7]), ("cloud", [114, 7]), ("domino", [802, 3]), ("midnight", [755, 3]), ("patch", [511, 7]), ("journey", [1441, 188])] {
+            assert_eq!(counts(name, &[]), pictures, "{name}, left alone");
+        }
+        for (event, pictures) in [(Event::Thinking, [85, 11]), (Event::Waiting, [266, 62])] {
+            assert_eq!(counts("cat", &[event]), pictures, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn in_low_power_it_still_does_what_it_is_told() {
+        let sees = Inputs { saving: true, height: 600.0, ..LANE };
+        let mut cat = Alive::new(shipped("cat"), sees, 0.0);
+        cat.see(sees, 5.0);
+        let rests = cat.frame(5.0);
+        assert!(rests.next.is_some_and(|next| next > 40.0), "left alone it holds still: {:?}", rests.next);
+        cat.hear(Event::Waiting, 5.0);
+        cat.see(sees, 5.5);
+        assert_ne!(rests.draws, cat.frame(5.5).draws, "it waves");
+        // And comes to the pointer.
+        let mut cat = Alive::new(shipped("cat"), sees, 0.0);
+        cat.see(Inputs { pointer: Some(Pointer { x: 700.0, y: 100.0, clicks: 0, inside: true }), ..sees }, 0.1);
+        let left = |frame: Frame| frame.draws.iter().map(|draw| draw.x).fold(f32::MAX, f32::min);
+        assert!(left(cat.frame(3.0)) > 550.0);
+    }
+
+    /// The pointer at work on the page keeps a land going, but not in low
+    /// power; over the lane it does.
+    #[test]
+    fn in_low_power_the_land_minds_the_pointer_only_over_its_lane() {
+        let at = |saving: bool, x: f32, y: f32| Inputs { saving, pointer: Some(Pointer { x, y, clicks: 0, inside: true }), ..LANE };
+        let goes = |saving: bool, y: f32| {
+            let mut alive = Alive::new(shipped("journey"), at(saving, 0.0, y), 0.0);
+            (0..600).for_each(|step| alive.see(at(saving, step as f32, y), f64::from(step) / 10.0));
+            alive.frame(60.0).next.is_some_and(|next| next < 61.0)
+        };
+        assert_eq!([goes(false, -200.0), goes(true, -200.0), goes(true, 20.0)], [true, false, true]);
+        let mut alive = Alive::new(shipped("journey"), at(true, 0.0, -200.0), 0.0);
+        let pointer = |y: f32| at(true, 9.0, y).pointer.unwrap();
+        assert_eq!([alive.minds(pointer(-100.0)), alive.minds(pointer(10.0))], [false, true]);
+        alive.see(at(true, 0.0, 10.0), 0.1);
+        assert!(alive.minds(pointer(-100.0)), "it is told the pointer went away");
+    }
+
+    #[test]
+    fn a_move_of_the_pointer_is_no_more_than_that() {
+        let at = |x: f32, clicks: u32| Inputs { pointer: Some(Pointer { x, y: 5.0, clicks, inside: true }), ..LANE };
+        assert!(at(9.0, 0).only_moved(at(1.0, 0)) && LANE.only_moved(LANE));
+        assert!(!at(1.0, 1).only_moved(at(1.0, 0)) && !at(1.0, 0).only_moved(LANE), "a click, or its coming in");
+        assert!(!Inputs { saving: true, ..LANE }.only_moved(LANE));
     }
 
     #[test]

@@ -401,7 +401,7 @@ impl Embedded {
                     false => self.relay.forbid(id),
                 }
                 self.disks.insert(id.to_string(), disk.clone());
-                self.running.push(open(id, &self.page, &self.relay, wake, Equipped { network, disk }));
+                self.running.push(open(id, &self.page, &self.relay, wake, Equipped { network, disk }, crate::prompt::profile(store)));
                 if !self.screens.iter().any(|screen| screen == id) {
                     self.screens.push(id.to_string());
                 }
@@ -452,8 +452,9 @@ fn keep(store: &dyn Store, kept: &[Session], id: &str, change: impl FnOnce(&mut 
 ///
 /// The terminal is as large as the window last had room for, when a
 /// screen of this id was shown before; else 80 by 24, and the element's
-/// first drawing says what fits.
-fn open(id: &str, page: &Arc<dyn Page>, relay: &Arc<Relay>, wake: &Sender<()>, machine: Equipped) -> Arc<Terminal> {
+/// first drawing says what fits. `profile` is what its shell reads as it
+/// starts: the prompt.
+fn open(id: &str, page: &Arc<dyn Page>, relay: &Arc<Relay>, wake: &Sender<()>, machine: Equipped, profile: String) -> Arc<Terminal> {
     let (columns, lines) = terminals::wanted(id).unwrap_or(FIRST_SIZE);
     let opening = OPENINGS.fetch_add(1, Ordering::Relaxed) + 1;
     let terminal = Arc::new(Terminal {
@@ -469,7 +470,7 @@ fn open(id: &str, page: &Arc<dyn Page>, relay: &Arc<Relay>, wake: &Sender<()>, m
     });
     terminals::open(id, columns, lines);
     held(&OWNED).insert(id.to_string(), Arc::clone(&terminal));
-    page.tell(Call::Open { id: id.to_string(), opening, columns: cells(columns), lines: cells(lines), machine });
+    page.tell(Call::Open { id: id.to_string(), opening, columns: cells(columns), lines: cells(lines), machine, profile });
     terminal
 }
 
@@ -592,7 +593,7 @@ mod tests {
         let opening = host.scripted.opening("shell-9101");
         let disk = machine::read(&host.store, "shell-9101").disk;
         assert!(disk.starts_with("dry-shell-9101-"), "{disk}");
-        assert_eq!(host.scripted.of("shell-9101"), [Call::Open { id: "shell-9101".into(), opening, columns: 80, lines: 24, machine: Equipped { network: false, disk } }]);
+        assert_eq!(host.scripted.of("shell-9101"), [Call::Open { id: "shell-9101".into(), opening, columns: 80, lines: 24, machine: Equipped { network: false, disk }, profile: crate::prompt::profile(&host.store) }]);
         assert_eq!(host.embedded.running(), 1);
         // A look meanwhile starts no second one.
         host.keep_up();

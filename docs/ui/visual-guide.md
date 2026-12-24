@@ -176,6 +176,26 @@ Rules that follow from the spec:
 
 ### Type
 
+Since 2026-12-23 text has named styles, each a few tokens of the theme
+(`font-scale-title`, `font-weight-title`), and code asks for one by its name
+(`crates/app/src/text.rs`; the names and what they come to by default are in
+`docs/ui/reference.md`):
+
+| Style | For | Size | Weight |
+|---|---|---|---|
+| title | a page's name | 1.6x | bold |
+| section | the name of a page's part | 1.25x | bold |
+| heading | a heading over cards | 1x | semibold |
+| label | a card's title, a name over a few lines or in a tile | 0.875x | semibold |
+| body | all other text | `font-size-body` | regular |
+| small | quieter words | 0.875x | as around it |
+| note | hints | 0.75x | as around it |
+| stat, figure, clock | numbers | 1.8x, 2x, 4x | bold |
+| code | code and terminals | `font-size-code` | as around it |
+
+Which picture each sign of the app is stands in `ui/icons.md`. What follows
+is as it was written before.
+
 The tokens give one text size, `font-size-body` (16), and two text colours
 for weight of meaning, `color-text-primary` and `color-text-secondary`.
 Within that:

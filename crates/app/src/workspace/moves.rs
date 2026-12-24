@@ -357,6 +357,17 @@ pub fn resize(layout: &Layout, by: f32, divider: Option<usize>) -> Result<Layout
     Ok(layout)
 }
 
+/// How far, in hundredths, `resize` moves the divider `number` to give the
+/// parts beside it the same room: how a split begins. Nothing when they
+/// have it already.
+pub fn to_the_middle(layout: &Layout, number: usize) -> Option<f32> {
+    let mut layout = layout.clone();
+    let (path, after) = dividers(&layout).get(number.checked_sub(1)?)?.clone();
+    let Node::Split(split) = at_mut(&mut layout.root, &path) else { return None };
+    let by = (split.parts[after + 1].0 - split.parts[after].0) / 2. * 100.;
+    (by.abs() >= 0.05).then_some(by)
+}
+
 /// One pane only: the focused pane, with every other pane's tabs after
 /// its own, in reading order. Nothing is closed by it: the other panes'
 /// things are tabs here.
@@ -587,6 +598,10 @@ mod tests {
         assert_eq!(said(&resize(&first, 5., None).unwrap()), "row(55 *- | 45 -)");
         // By number, more is more for the part before it.
         assert_eq!(said(&resize(&two, 20., Some(1)).unwrap()), "row(70 - | 30 *-)");
+        // And back to where the split began.
+        let moved = resize(&two, 20., Some(1)).unwrap();
+        assert_eq!(said(&resize(&moved, to_the_middle(&moved, 1).unwrap(), Some(1)).unwrap()), "row(50 - | 50 *-)");
+        assert_eq!((to_the_middle(&two, 1), to_the_middle(&two, 2), to_the_middle(&two, 0)), (None, None, None));
         // Inside another split, a pane's own split is the one resized.
         let nested = split(&two, Side::Down).unwrap();
         assert_eq!(said(&resize(&nested, 10., None).unwrap()), "row(50 - | 50 column(40 - | 60 *-))");

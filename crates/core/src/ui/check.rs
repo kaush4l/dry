@@ -16,6 +16,10 @@
 //! together, `- project-card: projects`: one card per project. A form fills
 //! in an object the same way, `- form: projects`.
 //!
+//! Words a person reads are written where they show, or pointed at by
+//! their key: `- label.heading: {home.its-runs}` shows what `ui/words/` says
+//! under `## home`, `- its-runs`, in the language the app is in (`worded`).
+//!
 //! None of them has a word for a colour or a size in pixels: those are the
 //! theme's, so a fix for one place only cannot be written.
 
@@ -285,6 +289,8 @@ pub enum ValueKind {
     Text,
     /// Words that may be left out, and the element showing them with them.
     OptionalText,
+    /// The same, of many lines: a form asks for it in a box of lines, each with its number.
+    Lines,
     /// A folder on the person's machine, that may be left out: its path is
     /// typed, or picked from the system's own folders where there are any.
     Folder,
@@ -301,6 +307,7 @@ impl ValueKind {
         match written {
             "text" => Some(ValueKind::Text),
             "text, optional" => Some(ValueKind::OptionalText),
+            "lines, optional" => Some(ValueKind::Lines),
             "folder, optional" => Some(ValueKind::Folder),
             "list" => Some(ValueKind::List),
             _ => written.strip_prefix("one of ").filter(|object| is_name(object)).map(|object| ValueKind::OneOf(object.to_string())),
@@ -312,6 +319,7 @@ impl ValueKind {
         match self {
             ValueKind::Text => "text".to_string(),
             ValueKind::OptionalText => "text, optional".to_string(),
+            ValueKind::Lines => "lines, optional".to_string(),
             ValueKind::Folder => "folder, optional".to_string(),
             ValueKind::List => "list".to_string(),
             ValueKind::OneOf(object) => format!("one of {object}"),
@@ -378,6 +386,35 @@ pub struct Ui {
     pub pages: Vec<Page>,
     /// The records that ship, by the object they are of.
     pub records: Vec<(String, Vec<Shipped>)>,
+    /// What the files may point at by key: the words of one language.
+    pub words: Words,
+}
+
+/// Words by their key, `home.its-runs`: what a file's `{home.its-runs}` shows.
+pub type Words = std::sync::Arc<[(String, String)]>;
+
+/// The key in `{home.its-runs}`, when that is all a value is. A value of a
+/// record, `{title}`, has no dot, so the two never meet.
+pub fn key_in(value: &str) -> Option<&str> {
+    value_in(value).filter(|key| key.split_once('.').is_some_and(|(section, name)| is_name(section) && is_name(name)))
+}
+
+/// Put the words in the place of each key a file points at.
+fn worded(outline: &mut Outline, words: &Words, problems: &mut Problems) {
+    fn each(lines: &mut [Line], words: &Words, problems: &mut Problems) {
+        for line in lines {
+            if let Some(key) = line.value.as_deref().and_then(key_in).map(str::to_string) {
+                let found = words.iter().find(|(known, _)| *known == key).map(|(_, words)| words.clone());
+                if found.is_none() {
+                    problems.add(line.number, format!("`{{{key}}}`: no word has this key in `ui/words/`"));
+                }
+                (line.value, line.word) = (Some(found.unwrap_or_else(|| key.clone())), Some(key));
+            }
+            each(&mut line.inside, words, problems);
+        }
+    }
+    // (What a route is called with is no words: `api` reads it as written.)
+    outline.sections.iter_mut().filter(|section| section.name != API).for_each(|section| each(&mut section.lines, words, problems));
 }
 
 impl Ui {
@@ -407,7 +444,7 @@ impl Ui {
                 problems.push(taken(&path, name, "an object"));
                 continue;
             }
-            object(&path, name, text).map_or_else(|found| problems.extend(found), |read| self.objects.push(read));
+            object(&path, name, text, &self.words).map_or_else(|found| problems.extend(found), |read| self.objects.push(read));
         }
         // What is picked is another object's: all are read before any is asked for.
         let names: Vec<String> = self.objects.iter().map(|object| object.name.clone()).collect();
@@ -429,7 +466,7 @@ impl Ui {
                 problems.push(taken(&path, name, "a component"));
                 continue;
             }
-            component(&path, name, text, &self.contracts).map_or_else(|found| problems.extend(found), |read| self.components.push(read));
+            component(&path, name, text, &self.contracts, &self.words).map_or_else(|found| problems.extend(found), |read| self.components.push(read));
         }
 
         for file in files {
@@ -560,6 +597,11 @@ fn named(words: &str) -> String {
     words.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join("-")
 }
 
+/// What a key names in its section: `home.its-runs` gives `its-runs`.
+fn last_of(key: &str) -> &str {
+    key.split_once('.').map_or(key, |(_, name)| name)
+}
+
 /// The problems found in one file, each with the file and the line.
 struct Problems<'a> {
     file: &'a str,
@@ -672,8 +714,9 @@ pub fn clashes(contracts: &[Contract]) -> Vec<String> {
 }
 
 /// Read the object `name` from its file in `ui/objects/`.
-pub fn object(file: &str, name: &str, text: &str) -> Result<Object, Vec<String>> {
-    let (outline, mut problems) = read(file, name, text);
+pub fn object(file: &str, name: &str, text: &str, words: &Words) -> Result<Object, Vec<String>> {
+    let (mut outline, mut problems) = read(file, name, text);
+    worded(&mut outline, words, &mut problems);
     let mut object = Object { name: name.to_string(), about: outline.about.clone(), values: Vec::new(), live: false, one: false };
     if object.about.is_empty() {
         problems.add(1, "say what it is, in words, first");
@@ -682,7 +725,7 @@ pub fn object(file: &str, name: &str, text: &str) -> Result<Object, Vec<String>>
         match section.name.as_str() {
             "data" => section.lines.iter().for_each(|line| {
                 let Some(kind) = line.value.as_deref().and_then(ValueKind::read) else {
-                    problems.add(line.number, format!("`{0}`: write `- {0}: text`, `text, optional`, `folder, optional`, `list` or `one of some-object`", line.key));
+                    problems.add(line.number, format!("`{0}`: write `- {0}: text`, `text, optional`, `lines, optional`, `folder, optional`, `list` or `one of some-object`", line.key));
                     return;
                 };
                 if line.key == "id" {
@@ -718,8 +761,9 @@ pub fn object(file: &str, name: &str, text: &str) -> Result<Object, Vec<String>>
 
 /// Read the component `name` from its file. What it shows is the page's to
 /// say, so a record's words are only looked up when a page shows it.
-pub fn component(file: &str, name: &str, text: &str, contracts: &[Contract]) -> Result<Component, Vec<String>> {
-    let (outline, mut problems) = read(file, name, text);
+pub fn component(file: &str, name: &str, text: &str, contracts: &[Contract], words: &Words) -> Result<Component, Vec<String>> {
+    let (mut outline, mut problems) = read(file, name, text);
+    worded(&mut outline, words, &mut problems);
     if contracts.iter().any(|contract| contract.name == name) {
         problems.add(1, format!("`{name}` is an element already: another name"));
     }
@@ -823,46 +867,73 @@ pub struct Language {
     pub code: String,
     /// What its speakers call it, the file's first line: `English`.
     pub name: String,
-    /// Each word's name, `chat.send`, and the words.
-    pub words: Vec<(String, String)>,
+    pub words: Vec<Worded>,
 }
 
-/// Read the language `code` from its file.
-pub fn language(file: &str, code: &str, text: &str) -> Result<Language, Vec<String>> {
+/// One word of a language's file: its key, `chat.send`, the words, and the
+/// line they are on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Worded {
+    pub key: String,
+    pub words: String,
+    pub number: usize,
+}
+
+impl Language {
+    /// What it says under `key`.
+    pub fn say(&self, key: &str) -> Option<&str> {
+        self.words.iter().find(|one| one.key == key).map(|one| one.words.as_str())
+    }
+
+    /// Its words, for the files that point at them.
+    pub fn for_files(&self) -> Words {
+        self.words.iter().map(|one| (one.key.clone(), one.words.clone())).collect()
+    }
+}
+
+/// Read a file of words, and say what is wrong with it: a line with a
+/// mistake is left out, and the others hold.
+pub fn language(file: &str, code: &str, text: &str) -> (Language, Vec<String>) {
     let (outline, mut problems) = read(file, code, text);
     let mut language = Language { code: code.to_string(), name: outline.about.clone(), words: Vec::new() };
-    if language.name.is_empty() {
-        problems.add(1, "say the language's own name first: `English`");
-    }
     for section in &outline.sections {
         for line in &section.lines {
-            let name = format!("{}.{}", section.name, line.key);
-            if !is_name(&section.name) || !is_name(&line.key) || language.words.iter().any(|(known, _)| *known == name) {
-                problems.add(line.number, format!("`{name}`: one name, with no dot, used once in its section"));
+            let key = format!("{}.{}", section.name, line.key);
+            if !is_name(&section.name) || !is_name(&line.key) || language.say(&key).is_some() {
+                problems.add(line.number, format!("`{key}`: one name, with no dot, used once in its section"));
+                continue;
             }
             match &line.value {
-                Some(words) if line.inside.is_empty() => language.words.push((name, words.clone())),
+                Some(words) if line.inside.is_empty() => language.words.push(Worded { key, words: words.clone(), number: line.number }),
                 _ => problems.add(line.number, format!("`{0}`: write `- {0}: ...`", line.key)),
             }
         }
     }
-    if problems.found.is_empty() { Ok(language) } else { Err(problems.found) }
+    (language, problems.found)
+}
+
+/// Why `one`, a word of `file`, cannot stand for what the app says under
+/// the same key (`ours`), or `None`: there is such a word, and both fill in
+/// the same `{places}`.
+pub fn misfit(file: &str, one: &Worded, ours: Option<&str>) -> Option<String> {
+    let at = format!("{file}, line {}: `{}`", one.number, one.key);
+    match ours {
+        None => Some(format!("{at}: no word of the app has this key")),
+        Some(ours) if places(ours) != places(&one.words) => {
+            let listed = |words: &str| places(words).iter().map(|place| format!("{{{place}}}")).collect::<Vec<_>>().join(", ");
+            let listed = |words: &str| Some(listed(words)).filter(|places| !places.is_empty()).unwrap_or("nothing".to_string());
+            Some(format!("{at} fills in {}; it must fill in {}", listed(&one.words), listed(ours)))
+        }
+        Some(_) => None,
+    }
 }
 
 /// What is wrong with `other` beside `first`: every language says the same
 /// things, in the same order, each with the same `{places}` to fill in.
 pub fn untranslated(first: &Language, other: &Language) -> Vec<String> {
     let at = format!("ui/words/{}.md", other.code);
-    let say = |language: &Language, name: &str| language.words.iter().find(|(known, _)| known == name).map(|(_, words)| words.clone());
-    let mut found: Vec<String> = other.words.iter().filter(|(name, _)| say(first, name).is_none()).map(|(name, _)| format!("{at}: `{name}` is not in ui/words/{}.md", first.code)).collect();
-    for (name, words) in &first.words {
-        match say(other, name) {
-            None => found.push(format!("{at}: no `{name}`")),
-            Some(theirs) if places(&theirs) != places(words) => found.push(format!("{at}: `{name}` fills in {:?}, and ui/words/{}.md {:?}", places(&theirs), first.code, places(words))),
-            Some(_) => {}
-        }
-    }
-    found
+    let misfits = other.words.iter().filter_map(|one| misfit(&at, one, first.say(&one.key)));
+    misfits.chain(first.words.iter().filter(|one| other.say(&one.key).is_none()).map(|one| format!("{at}: no `{}`", one.key))).collect()
 }
 
 /// The names in braces in `words`, in name order.
@@ -879,12 +950,14 @@ pub fn words_code(languages: &[Language]) -> String {
     let first = &languages[0];
     let mut out = String::from("/// The languages the app's own words are in (`ui/words/`): code, own name, and each word.\npub const LANGUAGES: &[Language] = &[\n");
     for language in languages {
-        let words: Vec<&str> = first.words.iter().map(|(name, _)| language.words.iter().find(|(known, _)| known == name).map_or("", |(_, words)| words.as_str())).collect();
+        let words: Vec<&str> = first.words.iter().map(|one| language.say(&one.key).unwrap_or_default()).collect();
         writeln!(out, "    Language {{ code: {:?}, name: {:?}, words: &{words:?} }},", language.code, language.name).unwrap();
     }
-    out.push_str("];\n\n/// Every word of the app's own, as `ui/words/` names it.\npub mod word {\n");
-    for (at, (name, words)) in first.words.iter().enumerate() {
-        writeln!(out, "    /// {words}\n    pub const {}: super::Word = super::Word({at});", constant(name)).unwrap();
+    let keys: Vec<&str> = first.words.iter().map(|one| one.key.as_str()).collect();
+    write!(out, "];\n\n/// The key of each word, in the same order.\nconst WORD_KEYS: &[&str] = &{keys:?};\n").unwrap();
+    out.push_str("\n/// Every word of the app's own, as `ui/words/` names it.\npub mod word {\n");
+    for (at, one) in first.words.iter().enumerate() {
+        writeln!(out, "    /// {}\n    pub const {}: super::Word = super::Word({at});", one.words, constant(&one.key)).unwrap();
     }
     out.push_str("}\n\n");
     out
@@ -914,7 +987,8 @@ pub fn record_problems(at: &str, object: &str, (id, values): &Shipped, objects: 
 /// Read the page `name` from its file. It may use every element, component
 /// and object in `ui`.
 pub fn page(file: &str, name: &str, text: &str, ui: &Ui) -> Result<Vec<Placed>, Vec<String>> {
-    let (outline, mut problems) = read(file, last(name), text);
+    let (mut outline, mut problems) = read(file, last(name), text);
+    worded(&mut outline, &ui.words, &mut problems);
     let mut page = Vec::new();
     let scope = Scope { contracts: &ui.contracts, components: &ui.components, objects: &ui.objects, given: Record::None, reply: false };
     for section in &outline.sections {
@@ -1100,10 +1174,13 @@ fn fills(line: &Line, held: &[&Line], contract: &Contract, scope: &Scope, proble
     let mut fields: Vec<Field> = Vec::new();
     for inner in held.iter().filter(|inner| inner.key == part) {
         let Some(words) = &inner.value else { continue };
-        match object.value(&named(words)) {
+        // The words a field shows name its value; pointed at by a key, the
+        // key does, so they may be in any language: `{model-form.name}`.
+        let named = inner.word.as_deref().map_or_else(|| named(words), |key| last_of(key).to_string());
+        match object.value(&named) {
             Some(value) if fields.iter().any(|field| field.value.name == value.name) => problems.add(inner.number, format!("`{words}` is here twice")),
             Some(value) => fields.push(field(words.clone(), value)),
-            None => problems.add(inner.number, format!("`{words}`: {} has no `{}` ({})", object.name, named(words), object.names())),
+            None => problems.add(inner.number, format!("`{words}`: {} has no `{named}` ({})", object.name, object.names())),
         }
     }
     if held.is_empty() {
@@ -1364,7 +1441,8 @@ fn called(line: &Line, scope: &Scope, problems: &mut Problems) -> Option<Called>
         problems.add(line.number, format!("`{}` needs a value", line.key));
         return None;
     };
-    if tool == REMOVE {
+    // (With something inside, it is the tool of that name: `kind`, `name`.)
+    if tool == REMOVE && line.inside.is_empty() {
         return removal(line, scope, problems);
     }
     Some(Called { tool, with: given(&line.inside, scope, problems), number: line.number })
@@ -1372,9 +1450,6 @@ fn called(line: &Line, scope: &Scope, problems: &mut Problems) -> Option<Called>
 
 /// `- call: remove`: the record the component shows is taken away.
 fn removal(line: &Line, scope: &Scope, problems: &mut Problems) -> Option<Called> {
-    if let Some(inner) = line.inside.first() {
-        problems.add(inner.number, "nothing sits inside `call: remove`: it removes the record shown");
-    }
     let object = match scope.given {
         Record::None => {
             problems.add(line.number, "`call: remove` removes the record a component shows, so it goes in a component");
@@ -1470,7 +1545,7 @@ pub fn frame_list(shows: &str, ui: &Ui) -> Result<Vec<Placed>, Vec<String>> {
     if !missing.is_empty() {
         return Err(missing);
     }
-    let line = Line { key: component.to_string(), value: Some(object.to_string()), number: 0, inside: Vec::new() };
+    let line = Line { key: component.to_string(), value: Some(object.to_string()), word: None, number: 0, inside: Vec::new() };
     let mut problems = Problems { file: "the frame", found: Vec::new() };
     let scope = Scope { contracts: &ui.contracts, components: &ui.components, objects: &ui.objects, given: Record::None, reply: false };
     let placed = elements(&[line], &format!("{FRAME}/{shows}"), "left", &scope, &mut problems);
@@ -1512,7 +1587,7 @@ pub fn listed(under: &str, component: &str, object: &str, ui: &Ui) -> Result<Vec
     if !missing.is_empty() {
         return Err(missing);
     }
-    let line = Line { key: component.to_string(), value: Some(object.to_string()), number: 0, inside: Vec::new() };
+    let line = Line { key: component.to_string(), value: Some(object.to_string()), word: None, number: 0, inside: Vec::new() };
     let mut problems = Problems { file: "the workspace", found: Vec::new() };
     let scope = Scope { contracts: &ui.contracts, components: &ui.components, objects: &ui.objects, given: Record::None, reply: false };
     let placed = elements(&[line], under, "content", &scope, &mut problems);
@@ -1912,8 +1987,8 @@ mod tests {
         assert_eq!(things.values[3].kind, ValueKind::OneOf("shelves".to_string()));
         assert!(ui.objects[1].live);
 
-        let wrong = |text: &str| object("o.md", "o", text).unwrap_err();
-        assert_eq!(wrong("O.\n## data\n- title: words\n"), ["o.md, line 3: `title`: write `- title: text`, `text, optional`, `folder, optional`, `list` or `one of some-object`"]);
+        let wrong = |text: &str| object("o.md", "o", text, &Words::default()).unwrap_err();
+        assert_eq!(wrong("O.\n## data\n- title: words\n"), ["o.md, line 3: `title`: write `- title: text`, `text, optional`, `lines, optional`, `folder, optional`, `list` or `one of some-object`"]);
         assert_eq!(wrong("O.\n"), ["o.md, line 1: it holds nothing: add `## data`"]);
         assert_eq!(wrong("O.\n## data\n- a: text\n  - size: 3\n"), ["o.md, line 4: inside `a` goes only `- hint: ...`, once"]);
         assert_eq!(wrong("O.\n## data\n- a: text\n## source\n- the-web\n"), ["o.md, line 4: `## source` says only `- app`, or `- app: one` when it has one record: the app fills it. Left out, it is what is saved"]);
@@ -1946,7 +2021,7 @@ mod tests {
 
     #[test]
     fn a_component_is_only_a_layout() {
-        let wrong = |text: &str| component("c.md", "c", text, &ui().contracts).unwrap_err();
+        let wrong = |text: &str| component("c.md", "c", text, &ui().contracts, &Words::default()).unwrap_err();
         assert_eq!(wrong("A.\n## object\n- things\n## layout\n- button: B\n"), ["c.md, line 2: `## object`: a component has only `## layout`; the page says what it shows"]);
         assert_eq!(wrong("A.\n"), ["c.md, line 1: it shows nothing: add `## layout`"]);
         assert_eq!(wrong("## layout\n- button: B\n"), ["c.md, line 1: say what it is, in words, first"]);
@@ -1972,7 +2047,7 @@ mod tests {
         let wrong = super::page("home.md", "home", "## content\n- wrong: things\n", &ui).unwrap_err();
         assert!(wrong[0].contains("{nope}: things has only "), "{wrong:?}");
         // And only words: an id is not yes or no.
-        let shut = component("c.md", "c", "A.\n## layout\n- card: A\n  - shut: {id}\n", &ui.contracts).unwrap_err();
+        let shut = component("c.md", "c", "A.\n## layout\n- card: A\n  - shut: {id}\n", &ui.contracts, &ui.words).unwrap_err();
         assert_eq!(shut, ["c.md, line 4: {id}: shut is not words"]);
     }
 
@@ -2089,14 +2164,26 @@ mod tests {
 
     #[test]
     fn every_language_says_the_same_things_and_fills_in_the_same_places() {
-        let read = |code: &str, text: &str| language(&format!("{code}.md"), code, text).unwrap();
+        let read = |code: &str, text: &str| language(&format!("{code}.md"), code, text).0;
         let english = read("en", "English\n\n## chat\n- send: Send\n- reading: Reading {name}\n");
         assert_eq!(english.name, "English");
         assert!(untranslated(&english, &read("es", "Español\n\n## chat\n- reading: Leyendo {name}\n- send: Enviar\n")).is_empty(), "in any order");
         assert_eq!(
             untranslated(&english, &read("es", "Español\n\n## chat\n- reading: Leyendo\n- stop: Parar\n")),
-            ["ui/words/es.md: `chat.stop` is not in ui/words/en.md", "ui/words/es.md: no `chat.send`", "ui/words/es.md: `chat.reading` fills in [], and ui/words/en.md [\"name\"]"]
+            ["ui/words/es.md, line 4: `chat.reading` fills in nothing; it must fill in {name}", "ui/words/es.md, line 5: `chat.stop`: no word of the app has this key", "ui/words/es.md: no `chat.send`"]
         );
+    }
+
+    #[test]
+    fn a_file_points_at_a_word_by_its_key_and_a_key_that_is_not_there_is_refused_with_its_line() {
+        let mut ui = ui();
+        ui.words = [("notes.title", "Notizen"), ("notes.text", "Wort"), ("notes.of", "Von {name}")].map(|(key, words)| (key.to_string(), words.to_string())).into();
+        assert_eq!(ui.add("", &[file("pages", "notes", "## content\n- button: {notes.title}\n")]), Vec::<String>::new());
+        assert_eq!(ui.pages.last().unwrap().placed[0].data, [("label".to_string(), "Notizen".to_string())]);
+        assert_eq!(ui.add("", &[file("pages", "more", "## content\n- button: A\n- button: {notes.titel}\n")]), ["pages/more.md, line 3: `{notes.titel}`: no word has this key in `ui/words/`"]);
+        // Words with a value inside are a record's in a component, and checked as if written there.
+        let component = |line: &str| component("c.md", "c", &format!("One.\n## layout\n- button: {line}\n"), &ui.contracts, &ui.words).unwrap().layout[0].data[0].1.clone();
+        assert_eq!([component("{notes.of}"), component("{name}"), component("{notes.text} more")], ["Von {name}", "{name}", "{notes.text} more"]);
     }
 
     #[test]

@@ -175,15 +175,6 @@ impl Transport for Http {
     }
 }
 
-/// The engine's loop asks through this transport: a server at an address,
-/// or a program, whichever the endpoint is. Nobody watches the answer grow.
-impl dry_core::engine::Inference for Http {
-    fn ask(&mut self, endpoint: &Endpoint, request: &Request) -> Result<(u16, String), String> {
-        let reply = self.send(endpoint, request, &mut |_| {})?;
-        Ok((reply.status, reply.body))
-    }
-}
-
 /// An HTTP client with no time limit on the answer (a model may think for a
 /// long time), that hands back every status as a reply instead of an error,
 /// and never follows a redirect: a 3xx comes back as a reply, and the engine

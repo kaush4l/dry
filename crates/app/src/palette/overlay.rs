@@ -18,7 +18,7 @@
 
 use std::rc::Rc;
 
-use dry_core::ui::{Call, Data, Element, Node, Ui};
+use dry_core::ui::{Call, Data, Element, Node, Ui, word};
 use dry_core::{Record, id as token};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -32,12 +32,6 @@ use super::{PALETTE, Step};
 use crate::bridge::{CurrentLook, hsla};
 use crate::components::Typed;
 use crate::view::Probe;
-
-/// What the box to type in says while it is empty.
-pub const HINT: &str = "Search and run";
-
-/// What the list says when nothing matches what is typed.
-const NOTHING_MATCHES: &str = "Nothing matches";
 
 /// What the palette lists now: the records of the object `palette`, and
 /// for each the elements its component makes of it. Made again whenever
@@ -103,7 +97,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
         return;
     }
     let back = window.focused(cx);
-    let query = cx.new(|cx| InputState::new(window, cx).placeholder(HINT));
+    let query = cx.new(|cx| InputState::new(window, cx).placeholder(crate::chat::ink::language(cx).say(word::PALETTE_HINT)));
     let palette = cx.new(|cx| {
         // What is typed changes the lines shown: the keys go to the first.
         let typed = cx.subscribe(&query, |open: &mut Open, _, event: &InputEvent, cx| {
@@ -233,7 +227,7 @@ impl Render for Open {
             });
             drawn.push(v_flex().w_full().min_w_0().children(made.collect::<Vec<_>>()));
         }
-        let nothing = shown.is_empty().then(|| div().p(inset).text_color(quiet).child(NOTHING_MATCHES));
+        let nothing = shown.is_empty().then(|| div().p(inset).text_color(quiet).child(crate::chat::ink::language(cx).say(word::PALETTE_NOTHING_MATCHES)));
         let beside = cx.listener(|_, _: &gpui::MouseDownEvent, window, cx| close(window, cx));
         let query = self.query.clone();
         let into_the_box = cx.listener(|open: &mut Open, _: &gpui::MouseDownEvent, window, cx| open.query.update(cx, |query, cx| query.focus(window, cx)));

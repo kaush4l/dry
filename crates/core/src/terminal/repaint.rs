@@ -36,12 +36,11 @@
 //!
 //! What bytes alone cannot bring back, so that nobody takes it for exact:
 //!
-//! - A code longer than 4 KB, cut in half. When the last write here
-//!   stopped inside a control code or a letter of several bytes, the
-//!   repaint ends with the bytes of that beginning (`unfinished.rs`), so
-//!   the watcher is in the middle of it too and reads its end rightly. Only
-//!   a string longer than that file keeps is not carried: its rest is then
-//!   read as letters, once.
+//! - A control sequence longer than 4 KB, cut in half. When the last write
+//!   here stopped inside a control code or a letter of several bytes, the
+//!   repaint ends with the bytes of that beginning (`parser.rs`), so the
+//!   watcher is in the middle of it too and reads its end rightly. Only the
+//!   numbers of a sequence past what that file keeps are not carried.
 //! - The letter `ESC [ b` repeats, once it is no longer on the screen (or
 //!   while the cursor rests past the edge of a line ending in another):
 //!   the watcher then repeats the last letter the repaint wrote.
@@ -97,7 +96,7 @@ impl Screen {
         // the watcher is in the middle of the same code, and reads its end
         // as the program's own screen will.
         let mut bytes = painter.out.into_bytes();
-        bytes.extend_from_slice(self.unfinished.bytes());
+        bytes.extend_from_slice(self.parser.unfinished());
         bytes
     }
 }

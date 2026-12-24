@@ -2,11 +2,14 @@
 //! `state/`). A name is a path: `themes/ocean/theme` is the file
 //! `themes/ocean/theme.md`, or `.toml`. A file's text becomes a tree by its
 //! format, and a tree becomes text the same way (the core's `from_text` and
-//! `to_text`), so a person can read and edit every document as it is.
+//! `to_text`), so a person can read and edit every document as it is. When
+//! a Markdown file is written again only the lines whose values changed
+//! are: the person's comments and the order stay. A TOML file is written whole.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use dry_core::{file_names, from_text, from_text_repeating, readable, to_text, to_text_repeating};
+use dry_core::{amended, file_names, from_text, from_text_repeating, readable, to_text, to_text_repeating};
 use serde_json::Value;
 
 use super::{Entry, Found, Store};
@@ -59,6 +62,10 @@ fn replace(file: &Path, bytes: &[u8], kind: Kind) -> Result<(), String> {
     let next = PathBuf::from(format!("{}.{}-{thread}.next", file.display(), std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
+    // (On Windows a file has the rights of its folder, and no number says them.)
+    #[cfg(not(unix))]
+    let _ = kind;
+    #[cfg(unix)]
     if kind == Kind::Private {
         // (`OpenOptionsExt::mode`: the file's Unix permissions as it is made.)
         use std::os::unix::fs::OpenOptionsExt;
@@ -137,8 +144,16 @@ impl Store for Files {
     fn write(&self, name: &str, format: Option<&str>, tree: &Value, defaults: &Value) -> Result<(), String> {
         let (folder, stem) = self.place(name);
         let kept = file_names(stem).find(|file| folder.join(file).is_file());
+        let before = kept.as_ref().and_then(|file| std::fs::read_to_string(folder.join(file)).ok());
         let file_name = kept.unwrap_or_else(|| format!("{stem}.{}", format.unwrap_or("md")));
-        let text = writer(name)(&file_name, tree, defaults)?;
+        let text = match before {
+            // The page's parts and the records show in the order they are kept in.
+            Some(before) => {
+                let is_page = name == crate::state::PAGE;
+                amended(&file_name, &before, tree, defaults, is_page, is_page || name.starts_with("data/"))?
+            }
+            None => writer(name)(&file_name, tree, defaults)?,
+        };
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         replace(&folder.join(&file_name), text.as_bytes(), Kind::Shared)
     }
@@ -214,12 +229,17 @@ impl Store for Files {
         files
     }
 
+    fn agents(&self) -> Result<Arc<dyn engine::Store>, String> {
+        Ok(crate::chat::ink::files_in(&self.root))
+    }
+
     fn state_folder(&self) -> Option<&Path> {
         Some(&self.root)
     }
 }
 
-#[cfg(test)]
+// (Links and permissions as a Mac and Linux have them.)
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
@@ -251,6 +271,19 @@ mod tests {
         let kept = String::from_utf8(store.read_bytes("versions.txt").unwrap().unwrap()).unwrap();
         assert!(kept.starts_with("writer ") && kept.contains(", time 49"), "one writer's last words whole: {kept}");
         assert_eq!(store.files(""), ["versions.txt"], "no new file left behind");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The person's preferences, with words of their own among the lines.
+    #[test]
+    fn a_preference_changed_leaves_the_persons_comments_and_order() {
+        let root = folder("comments");
+        let store = Files::new(&root);
+        let mine = "<!-- my look -->\n\n## look\n- font: Menlo\n<!-- dark at night -->\n- variation: dark\n";
+        store.write_bytes("preferences.md", mine.as_bytes()).unwrap();
+        crate::tools::call(&store, "set_preferences", serde_json::json!({ "variation": "light" })).unwrap();
+        let kept = String::from_utf8(store.read_bytes("preferences.md").unwrap().unwrap()).unwrap();
+        assert!(kept.starts_with(&mine.replace("variation: dark", "variation: light")), "{kept}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

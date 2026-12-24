@@ -16,10 +16,10 @@ runs, with the app's own tools. You have two tools.
    app-tools again with its name in `about` and read its arguments. Never
    guess a tool's name or an argument: a guess is refused.
 2. To change something that is there, or to make one like it, read one
-   first: share_theme gives a theme whole (one the app ships, such as
-   Terminal, shows the values a theme sets), share_ui a page, a
-   component, an object or a pet, and list_components what a page can
-   show. A shipped one cannot be changed: copy it under a new name and
+   first: read gives it as its text, by its address (theme/Terminal shows
+   the values a theme sets; page/home, component/project-card), list the
+   names of a kind, and list_components what a page can show. save keeps
+   one, set changes a single value. A shipped one cannot be changed: copy it under a new name and
    change the copy. Only three shipped pages can be changed under their
    own names: dashboard (the opening page: the state of everything),
    home (where the person works with an engine) and settings. They are

@@ -6,19 +6,23 @@
 //! off, or its default:
 //!
 //! ```text
-//! tools: files, terminal     from the app's toolbox; reply is always there
+//! tools: files, terminal     from the app's toolbox, or a single call, files.open; reply is always there
+//! without: files.write       what it has not, of all that the lines tools and artifacts give it
 //! skills: web-app            skills/{name}.md, listed, and opened when needed
 //! always: brief              the same, in every prompt
 //! artifacts: workspace       artifacts/{name}.md: tools, skills and a text that belong together
 //! phases: plan, build        phases/{name}.md, in order, each with a goal and a checklist
 //! ask: plan                  the phases that wait for the person's word before the next begins
 //! memory: on                 what it keeps between chats, in memory/ (the app gives the tool)
-//! folder: dev/builder        where its files and commands are, in the instance's home folder
+//! place: computer            the machine they are in: computer or sandbox; else what the app is set to
+//! folder: dev/builder        where its files and commands are, in that machine's home folder
 //! team: lead                 the agent that made it, to work for it
+//! team: may join             nobody made it, and the super agent may give it work
 //! ```
 //!
 //! Before each model call the prompt is counted against that model's window. When it is nearly full,
-//! older messages are summed up first (`compact.rs`).
+//! older messages are summed up first (`compact.rs`). The numbers of all that, and what the model is told
+//! on the way, are in `cycles/request.md` (`cycle.rs`).
 //!
 //! A request runs until it is answered. There is no limit on its steps unless `max_steps` sets one:
 //! the person can stop it.
@@ -33,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::Error;
 use crate::artifact::ArtifactSpec;
 use crate::compact::{self, Length};
+use crate::cycle::{Request, cycle, fill};
 use crate::element::Element;
 use crate::element::context::Context;
 use crate::element::history::History;
@@ -50,7 +55,7 @@ use crate::record::{Pointer, Record, pointer, written};
 use crate::response::{Answer, ResponseSpec};
 use crate::skill::Skill;
 use crate::store::{Kind, Store};
-use crate::tool::{Called, Live, Part, Said, Toolbox, artifacts, reply, reply_words, split_call};
+use crate::tool::{Called, Live, Part, Said, Toolbox, artifacts, flatten, means, only, reply, reply_words, split_call};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -69,6 +74,10 @@ impl FormatName {
     }
 }
 
+/// What `team` says of an agent that nobody made and that may be given work. It is no agent's name: one
+/// has no spaces.
+pub const MAY_JOIN: &str = "may join";
+
 /// `agents/{name}/agent.md`: metadata between `---` lines, then the instructions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,9 +85,14 @@ pub struct EngineSpec {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Names of tools or artifacts, from the app's toolbox. Reply is always there.
+    /// Names of tools or artifacts, from the app's toolbox, or of single calls: `files.open`. Reply is
+    /// always there.
     #[serde(default)]
     pub tools: Vec<String>,
+    /// The same names, for what it has not. This line only takes away, so whoever writes it can give
+    /// nothing with it.
+    #[serde(default)]
+    pub without: Vec<String>,
     /// Pointers: `skills/{name}.md`.
     #[serde(default)]
     pub skills: Vec<Skill>,
@@ -96,14 +110,17 @@ pub struct EngineSpec {
     pub ask: Vec<String>,
     #[serde(default, deserialize_with = "written::switch")]
     pub memory: bool,
-    /// The folder its files and commands are in, from the instance's home folder. `dev/{name}` when
+    /// The machine it works in: `computer` or `sandbox`. What the app is set to when nothing is said.
+    #[serde(default)]
+    pub place: Option<String>,
+    /// The folder its files and commands are in, from that machine's home folder. `dev/{name}` when
     /// nothing is said.
     #[serde(default)]
     pub folder: Option<String>,
     /// Nobody has looked yet whether that folder is free: it is looked at when it first works there.
     #[serde(default, deserialize_with = "written::switch")]
     pub new_folder: bool,
-    /// The agent that made this one for its team.
+    /// The agent that made this one for its team; or that it `may join` one.
     #[serde(default)]
     pub team: Option<String>,
     /// Its own model; the settings' when nothing is said.
@@ -131,7 +148,7 @@ fn one() -> u32 {
 impl Record for EngineSpec {
     const KIND: Kind = Kind::agents("agents").with_text("instructions");
     const DEFAULTS: &'static [(&'static str, &'static str)] = &[("response", "React")];
-    const LISTS: &'static [&'static str] = &["tools", "skills", "always", "artifacts", "phases", "ask"];
+    const LISTS: &'static [&'static str] = &["tools", "without", "skills", "always", "artifacts", "phases", "ask"];
 
     fn pointers() -> Vec<Pointer> {
         vec![pointer::<ResponseSpec>("response"), pointer::<Skill>("skills"), pointer::<Skill>("always"), pointer::<ArtifactSpec>("artifacts"), pointer::<Phase>("phases")]
@@ -155,9 +172,47 @@ impl EngineSpec {
         named
     }
 
-    /// Whether it has this tool or artifact of the toolbox, itself or by an artifact made from a file.
+    /// Whether it has this tool or artifact of the toolbox, or a call of it, itself or by an artifact
+    /// made from a file.
     pub fn has_tool(&self, name: &str) -> bool {
-        self.tools_from().iter().any(|(tool, _)| *tool == name)
+        let is_named = self.tools_from().iter().any(|(tool, _)| means(tool, name) || means(name, tool));
+        is_named && !self.without.iter().any(|gone| means(gone, name))
+    }
+
+    /// Whether it has all of this tool, so that it can give it to another: not when it has only some of
+    /// its calls, or is without one.
+    pub fn has_all(&self, name: &str) -> bool {
+        let is_named = self.tools_from().iter().any(|(tool, _)| means(tool, name));
+        is_named && !self.without.iter().any(|gone| means(gone, name) || means(name, gone))
+    }
+
+    /// The agent that made it, when one did.
+    pub fn maker(&self) -> Option<&str> {
+        self.team.as_deref().filter(|team| *team != MAY_JOIN)
+    }
+
+    /// The parts it may use, each with only the calls it has. A name that is nothing's is refused, in
+    /// `without` too: one misspelt there would leave it what somebody meant to take away.
+    pub fn parts(&self, toolbox: &Toolbox) -> Result<Vec<Part>, Error> {
+        let named = self.tools_from();
+        let mut whole: Vec<Part> = Vec::new();
+        for (name, file) in &named {
+            let first = name.split('.').next().unwrap_or(name);
+            let refused = || Error::file(file, format!("tools: no tool named {name}"));
+            if !whole.iter().any(|part| part.name() == first) {
+                whole.push(toolbox.part(first, self).ok_or_else(refused)?);
+            }
+            let is_there = *name == first || whole.iter().flat_map(|part| flatten(part, "")).any(|tool| means(name, &tool.name));
+            is_there.then_some(()).ok_or_else(refused)?;
+        }
+        let is_given = |call: &str| named.iter().any(|(name, _)| means(name, call));
+        let given: Vec<Part> = whole.iter().filter_map(|part| only(part, "", &is_given)).collect();
+        let calls: Vec<String> = given.iter().flat_map(|part| flatten(part, "")).map(|tool| tool.name).collect();
+        if let Some(unknown) = self.without.iter().find(|gone| !calls.iter().any(|call| means(gone, call))) {
+            return Err(Error::file(format!("{}.md", self.name), format!("without: {unknown} is no tool it has (it has: {})", calls.join(", "))));
+        }
+        let is_left = |call: &str| !self.without.iter().any(|gone| means(gone, call));
+        Ok(given.iter().filter_map(|part| only(part, "", &is_left)).collect())
     }
 
     /// Its own skills, then those of its artifacts.
@@ -192,16 +247,15 @@ pub struct Stop(Arc<Stopping>);
 #[derive(Debug, Default)]
 struct Stopping {
     is_set: AtomicBool,
-    /// Whoever waits for something that a stop cuts short: woken when it is set.
-    waiting: Mutex<Option<Waker>>,
+    /// Everyone who waits for something that a stop cuts short: all are woken when it is set.
+    waiting: Mutex<Vec<Waker>>,
 }
 
 impl Stop {
     pub fn now(&self) {
         self.0.is_set.store(true, Ordering::SeqCst);
-        if let Some(waiting) = self.0.waiting.lock().unwrap().take() {
-            waiting.wake();
-        }
+        let waiting = std::mem::take(&mut *self.0.waiting.lock().unwrap());
+        waiting.into_iter().for_each(Waker::wake);
     }
 
     pub fn is_set(&self) -> bool {
@@ -209,14 +263,19 @@ impl Stop {
     }
 
     /// What `work` gives, or nothing once this is set: then the work is let go of, or never begun.
-    async fn or_stopped<T>(&self, mut work: Asked<'_, T>) -> Option<T> {
+    pub async fn or_stopped<T>(&self, mut work: Asked<'_, T>) -> Option<T> {
         if self.is_set() {
             return None;
         }
         // poll_fn: asked again each time the work, or the stop, says there is something new.
         poll_fn(|cx| {
             // First the waker, then the look: a stop set in between still wakes it.
-            *self.0.waiting.lock().unwrap() = Some(cx.waker().clone());
+            {
+                let mut waiting = self.0.waiting.lock().unwrap();
+                if !waiting.iter().any(|one| one.will_wake(cx.waker())) {
+                    waiting.push(cx.waker().clone());
+                }
+            }
             // The work goes first: an agent of a team that works inside it sees the same stop, and
             // keeps that it was stopped before it is let go of.
             match work.as_mut().poll(cx) {
@@ -230,6 +289,10 @@ impl Stop {
 
 /// (what happened, its text): lets a caller see each step.
 pub type Watch = Box<dyn FnMut(&str, &str)>;
+
+/// Awaited before every prompt: whoever watches this engine from outside may say something in its chat,
+/// which is in that prompt then; an error ends the request with it.
+pub type Before = Box<dyn FnMut() -> Asked<'static, Result<(), Error>>>;
 
 pub struct ReactEngine {
     pub name: String,
@@ -245,7 +308,13 @@ pub struct ReactEngine {
     pub inference: Arc<dyn Inference>,
     pub retries: u32,
     pub max_steps: Option<u32>,
+    /// Its numbers and sentences, as they were when this request began.
+    pub cycle: Request,
+    /// Why the person's own file of them is not used.
+    pub refused: Option<Error>,
     pub watch: Watch,
+    /// None when nobody watches.
+    pub before: Option<Before>,
     pub stop: Stop,
     /// The last picture a tool gave in this request: the model sees it with every prompt after.
     pub picture: Option<Picture>,
@@ -265,21 +334,20 @@ struct Running {
     times: u32,
 }
 
-/// The times running a call may give the same result before the model is told so.
-const SAME: u32 = 3;
+/// How what the model is told of a call that only repeats itself begins, after the result itself. It is
+/// taken off again by who reads the calls, so it is no sentence of the cycle's file.
+pub const TOLD_SAME: &str = "\n(The same call gave this same result ";
 
 impl ReactEngine {
     /// For one request: the skeleton from the spec, the messages from the store, the tools from the app.
     pub fn new(spec: EngineSpec, inference: Arc<dyn Inference>, store: Arc<dyn Store>, toolbox: &Toolbox) -> Result<Self, Error> {
-        let mut parts: Vec<Part> = Vec::new();
-        for (name, file) in spec.tools_from() {
-            parts.push(toolbox.part(name, &spec).ok_or_else(|| Error::file(file, format!("tools: no tool named {name}")))?);
-        }
+        let mut parts = spec.parts(toolbox)?;
         if !spec.response.keys.iter().any(|(key, _)| key == "act") {
             return Err(Error::file(format!("{}.md", spec.response.name), "keys: a ReactEngine needs an act key"));
         }
         let skills = spec.every_skill();
-        let history = History::load(store, &spec.name)?;
+        let (cycle, refused) = cycle::<Request>(store.as_ref());
+        let history = History::load(store, &spec.name, &cycle)?;
         skills.replay(&history.messages);
         // The app may have a reply of its own, that says what one may hold and looks it over.
         parts.push(toolbox.part("reply", &spec).unwrap_or_else(|| reply::tool().into()));
@@ -306,7 +374,10 @@ impl ReactEngine {
             inference,
             retries: spec.retries,
             max_steps: spec.max_steps,
+            cycle,
+            refused,
             watch: Box::new(|_, _| {}),
+            before: None,
             stop: Stop::default(),
             picture: None,
             not_summed: None,
@@ -371,12 +442,12 @@ impl ReactEngine {
             return Ok(prompt);
         }
         let held = lives(&self.context.parts).flat_map(|live| live.held()).collect();
-        self.context.filled = Some(compact::filled(held));
+        self.context.filled = Some(compact::filled(&self.cycle, held));
         Ok(self.prompt().await)
     }
 
     fn is_nearly_full(&self) -> bool {
-        self.context.length.as_ref().is_some_and(Length::is_nearly_full)
+        self.context.length.as_ref().is_some_and(|length| length.is_nearly_full(self.cycle.shorten_at))
     }
 
     /// Sums older messages up into one, by a model call of its own: as many of the oldest as the model
@@ -387,10 +458,10 @@ impl ReactEngine {
         // In characters, as many to a token as this prompt has.
         let window = window * characters / tokens;
         let before = compact::last(&self.history.messages).map(|(summary, _)| summary.words.as_str());
-        let question = |covered: usize| compact::question(&self.quest.text, before, &self.history.older(covered));
-        let ends = compact::ends(&self.history.messages);
-        let Some(covered) = ends[..ends.partition_point(|end| compact::can_be_asked(&question(*end), window))].last().copied() else { return Ok(false) };
-        if !compact::is_worth(self.history.taken(covered), window) || !compact::is_worth_another(self.not_summed, covered) {
+        let question = |covered: usize| compact::question(&self.cycle, &self.quest.text, before, &self.history.older(covered));
+        let ends = compact::ends(&self.history.messages, self.cycle.keep_last);
+        let Some(covered) = ends[..ends.partition_point(|end| compact::can_be_asked(&self.cycle, &question(*end), window))].last().copied() else { return Ok(false) };
+        if !compact::is_worth(&self.cycle, self.history.taken(covered), window) || !compact::is_worth_another(&self.cycle, self.not_summed, covered) {
             return Ok(false);
         }
         let lines = self.history.older(covered);
@@ -433,6 +504,9 @@ impl ReactEngine {
     async fn ask(&mut self) -> Result<Answer, Error> {
         let mut failures = 0;
         loop {
+            if let Some(before) = &mut self.before {
+                self.stop.or_stopped(before()).await.ok_or(Error::ByPerson)??;
+            }
             let others = self.history.catch_up()?;
             self.skills.replay(&others);
             lives(&self.context.parts).for_each(|live| live.replay(&others));
@@ -454,7 +528,7 @@ impl ReactEngine {
                     }
                     (self.watch)("flow", &format!("parse failed: {error} → send it back ({failures} of {})", self.retries));
                     self.history.add(Role::Model, words)?;
-                    self.history.add(Role::Engine, format!("Your answer could not be read: {error}. Write the keys of the response format and nothing before or after them."))?;
+                    self.history.add(Role::Engine, fill(&self.cycle.unread, &[("{error}", &error.to_string())]))?;
                 }
             }
         }
@@ -478,7 +552,7 @@ impl ReactEngine {
             let answer = self.ask().await?;
             self.history.add(Role::Model, answer.write(self.response.format.as_ref()))?;
             if answer.get("act").is_empty() {
-                self.history.add(Role::Engine, "You called no tool. Call the next one, or reply(words) to answer the person.")?;
+                self.history.add(Role::Engine, self.cycle.no_tool.clone())?;
             }
             for call in answer.get("act").iter().flat_map(|written| self.tools.calls(written)).collect::<Vec<_>>() {
                 if self.stop.is_set() {
@@ -505,6 +579,7 @@ impl ReactEngine {
         running.begun = true;
         let found = self.tools.find(&name);
         let input = found.as_ref().map_or(given.clone(), |tool| tool.input(&given));
+        (self.watch)("call", &name);
         let came = match found {
             // Let go of, a command in the machine is ended there.
             Some(tool) if tool.is_half_named(&given) => Err(format!("this call has more in it than {}: end each call with its own ), and write the next after a comma", tool.args.join(", "))),
@@ -519,7 +594,7 @@ impl ReactEngine {
             words
         });
         let mut called = Called::new(&name, &input, came);
-        called.result += &running.again(called.write());
+        called.result += &running.again(called.write(), &self.cycle);
         self.history.add(Role::Tool, called.write())?;
         (self.watch)("tool", &called.brief());
         Ok(None)
@@ -529,11 +604,11 @@ impl ReactEngine {
     async fn reply(&mut self, given: &str, running: &mut Running) -> Result<Option<String>, Error> {
         let tool = self.tools.find("reply");
         let words = reply_words(&tool.as_ref().map_or(given.to_string(), |tool| tool.input(given)));
-        let undone = self.planner.as_ref().and_then(Planner::unfinished).filter(|_| running.begun && !running.held);
+        let undone = self.planner.as_ref().and_then(Planner::unfinished).filter(|_| self.cycle.hold_reply && running.begun && !running.held);
         if let Some(undone) = undone {
             running.held = true;
             (self.watch)("flow", &format!("reply held back: {undone}"));
-            self.history.add(Role::Tool, format!("reply → error, so the person was shown nothing: {undone}. Go on with the work; if you need the person's answer to go on, reply again."))?;
+            self.history.add(Role::Tool, format!("reply → error, so the person was shown nothing: {}", fill(&self.cycle.held_back, &[("{undone}", &undone)])))?;
             return Ok(None);
         }
         let read = match tool {
@@ -558,13 +633,13 @@ impl ReactEngine {
 
 impl Running {
     /// Counts a call with its result, and gives what the model is told when it only repeats itself.
-    fn again(&mut self, called: String) -> String {
+    fn again(&mut self, called: String, cycle: &Request) -> String {
         self.times = if called == self.last { self.times + 1 } else { 1 };
         self.last = called;
-        if self.times < SAME {
+        if self.times < cycle.same {
             return String::new();
         }
-        format!("\n(The same call gave this same result {} times running. Once more will not change it: try something else.)", self.times)
+        format!("{TOLD_SAME}{} times running. {})", self.times, cycle.same_again)
     }
 }
 

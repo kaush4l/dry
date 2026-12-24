@@ -50,20 +50,17 @@ mod sealed;
 pub mod served;
 mod shorten;
 mod tool;
-mod turn;
 pub mod wire;
 
 pub use artifact::{Artifact, ArtifactTool, Clock, Outside, Seen};
 pub use card::{Card, Takes};
 pub use endpoint::Endpoint;
 pub use file::Engine;
-pub use machine_tools::{ListFiles, RunCommand};
-pub use phase::Phase;
+pub use shorten::Limits;
 pub use remembering::{InMemory, MOST_ORIGINAL, Original, Originals, Remembering, RememberingMachine};
-pub use run::{Answer, Call, Heard, KeyAs, Notes, Raw, Request, Run, Step, Turn, Used, Want};
+pub use run::{Answer, Asking, Call, Heard, KeyAs, Notes, Raw, Request, Run, Step, Turn, Used, Want};
 pub use sealed::{Asked, Told, asked_bytes, step, step_bytes, step_seeing};
 pub use served::Server;
-pub use turn::{Broke, Inference, MOST_STEPS, Response, turn, turn_on, turn_seeing};
 pub use tool::{EditFile, Folder, MOST_BACK, MemoryFolder, ReadFile, Tool, Toolbox, WriteFile, cut_to_most, path_parts};
 
 use crate::machine::Mode;
@@ -228,8 +225,11 @@ impl Agent {
                         step.came_back = Some("The person said no to this call.".to_string());
                         step.failed = true;
                     }
-                    // Answered: what the host had the person shown is done with.
-                    next.asking = None;
+                    // After a yes the question stays until the call came
+                    // back: the host does what the person was shown.
+                    if !yes {
+                        next.asking = None;
+                    }
                 }
                 _ => return Err(not_waited_for(&waits, "a yes or no")),
             },
@@ -240,12 +240,15 @@ impl Agent {
                 if !matches!(waits, Waits::Tool(_)) {
                     return Err(not_waited_for(&waits, "a call to ask the person about"));
                 }
+                // (Asked again after a yes: it would do something else by now.)
+                let shown_before = run.asking.is_some();
                 let step = next.waiting_mut()?;
-                if step.allowed.is_some() {
+                if step.allowed.is_some() && !shown_before {
                     return Err("The person already answered about this call.".to_string());
                 }
+                step.allowed = None;
                 let id = step.call.id.clone();
-                next.asking = Some(Box::new(Call { id, ..*shown }));
+                next.asking = Some(Box::new(Asking { mark: shown.id, shown: Call { id, name: shown.name, with: shown.with } }));
             }
             Heard::CameBack { words, failed } => {
                 if !matches!(waits, Waits::Tool(_)) {
@@ -254,6 +257,7 @@ impl Agent {
                 let step = next.waiting_mut()?;
                 step.came_back = Some(words);
                 step.failed = failed;
+                next.asking = None;
             }
             Heard::Shorten => {
                 if run.waiting().is_some() && !run.stopped {
@@ -286,9 +290,9 @@ impl Agent {
             // A call the host said the person is asked about first
             // (`Heard::Asks`): the question is what the host had them shown.
             if step.allowed.is_none()
-                && let Some(shown) = run.asking.as_deref().filter(|shown| shown.id == step.call.id)
+                && let Some(asking) = run.asking.as_deref().filter(|asking| asking.shown.id == step.call.id)
             {
-                return Waits::Person(shown.clone());
+                return Waits::Person(asking.shown.clone());
             }
             // (`is_some_and`: there is a card, and it says the tool asks.)
             let tool_asks = self.card(&step.call.name).is_some_and(|card| card.asks);
@@ -495,7 +499,7 @@ fn waits_for_words(waits: &Waits) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::machine::{Ended, MemoryMachine, Mode};
+    use crate::machine::Mode;
     use serde_json::json;
 
     const HELPER: &str = "Helps with files.\n\n## tools\n- read\n- shell\n\n## instructions\nYou are the helper.\n";
@@ -730,128 +734,16 @@ mod tests {
         assert!(problem.starts_with("local: `telepathy` is not an API this app speaks"), "{problem}");
     }
 
-    /// Inference for the loop's tests: gives the replies it was made with, in
-    /// order, then says the server is gone.
-    struct Replies(Vec<Heard>);
-
-    impl Inference for Replies {
-        fn ask(&mut self, _endpoint: &Endpoint, _request: &Request) -> Result<(u16, String), String> {
-            if self.0.is_empty() {
-                return Err("The model's server could not be reached.".to_string());
-            }
-            match self.0.remove(0) {
-                Heard::Replied { status, body } => Ok((status, body)),
-                other => panic!("not a reply: {other:?}"),
-            }
-        }
-    }
-
-    fn notes() -> MemoryFolder {
-        MemoryFolder { files: [("notes.txt".to_string(), "hello\n".to_string())].into() }
-    }
-
     #[test]
-    fn a_turn_goes_from_the_persons_words_through_a_tool_to_the_answer() {
-        let (agent, tools, mut folder) = (agent(), Toolbox::of_files(), notes());
-        let mut inference = Replies(vec![reply("", &[("a", "read", "{\"path\":\"notes.txt\"}")]), reply("It says hello.", &[])]);
-        let (run, response) = turn(&agent, &Run::new("helper"), Heard::Said("Read the notes".into()), &mut inference, &tools, &mut folder).unwrap();
-        assert_eq!(response, Response::Said("It says hello.".into()));
-        assert!(results(&run)[0].contains("hello"), "{:?}", results(&run));
-        assert!(inference.0.is_empty(), "the model was asked twice: once before the tool, once after");
-        assert_eq!(agent.want(&run), Want::Nothing);
-    }
-
-    #[test]
-    fn a_turn_stops_at_a_question_and_goes_on_from_the_answer() {
-        let (agent, tools, mut folder) = (agent(), Toolbox::of_files(), notes());
-        let mut inference = Replies(vec![reply("", &[("a", "shell", "{\"command\":\"ls\"}")]), reply("Then I will not.", &[])]);
-        let (run, response) = turn(&agent, &Run::new("helper"), Heard::Said("List".into()), &mut inference, &tools, &mut folder).unwrap();
-        let Response::Asks(call) = response else { panic!("{response:?}") };
-        assert_eq!(call.name, "shell");
-        let (run, response) = turn(&agent, &run, Heard::Allowed(false), &mut inference, &tools, &mut folder).unwrap();
-        assert_eq!(response, Response::Said("Then I will not.".into()));
-        assert_eq!(results(&run), ["The person said no to this call."]);
-    }
-
-    #[test]
-    fn a_turn_that_breaks_keeps_the_run_as_far_as_it_got() {
-        let (agent, tools, mut folder) = (agent(), Toolbox::of_files(), notes());
-        let mut inference = Replies(vec![reply("", &[("a", "read", "{\"path\":\"notes.txt\"}")])]);
-        let broke = turn(&agent, &Run::new("helper"), Heard::Said("Read the notes".into()), &mut inference, &tools, &mut folder).unwrap_err();
-        assert_eq!(broke.why, "The model's server could not be reached.");
-        // The tool's result is kept: the model is what the run waits for.
-        assert!(results(&broke.run)[0].contains("hello"));
-        assert!(matches!(agent.want(&broke.run), Want::Model(_)));
-        // Nothing can be heard that the run does not wait for.
-        let refused = turn(&agent, &broke.run, Heard::Allowed(true), &mut inference, &tools, &mut folder).unwrap_err();
-        assert_eq!(refused.run, broke.run);
-    }
-
-    /// An agent that may read and run commands, for an instance in a mode:
-    /// its cards and its tools both come from the tool table.
-    fn agent_in(mode: Mode) -> (Agent, Toolbox) {
-        let engine = Engine::read("helper", "Helps with files.\n\n## tools\n- read\n- run-command\n\n## instructions\nYou are the helper.\n").unwrap();
-        let agent = Agent::new(engine, &declaration::cards(mode), wire::fixture::endpoint("chat")).unwrap();
-        (agent, declaration::toolbox(mode))
-    }
-
-    /// A machine holding `notes.txt`, whose shell counts a file's lines
-    /// (`wc -l notes.txt`) and keeps each command it was given.
-    fn machine(ran: std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> MemoryMachine {
-        MemoryMachine::holding(notes()).running(move |command, folder| {
-            ran.lock().unwrap().push(command.to_string());
-            match command.strip_prefix("wc -l ").map(|path| (path, folder.read(path))) {
-                Some((path, Ok(text))) => (format!("{} {path}\n", text.lines().count()), Ended::Code(0)),
-                _ => (format!("sh: {command}: not found\n"), Ended::Code(127)),
-            }
-        })
-    }
-
-    #[test]
-    fn a_command_on_the_persons_machine_waits_for_a_yes_and_then_its_output_reaches_the_model() {
-        let (agent, tools) = agent_in(Mode::Native);
-        let ran = std::sync::Arc::default();
-        let mut machine = machine(std::sync::Arc::clone(&ran));
-        let mut inference = Replies(vec![reply("", &[("a", "run-command", "{\"command\":\"wc -l notes.txt\"}")]), reply("It has one line.", &[])]);
-        let (run, response) = turn_on(&agent, &Run::new("helper"), Heard::Said("Count the lines".into()), &mut inference, &tools, &mut machine).unwrap();
-        let Response::Asks(call) = response else { panic!("{response:?}") };
-        assert_eq!((call.name.as_str(), call.with["command"].as_str()), ("run-command", Some("wc -l notes.txt")));
-        assert!(ran.lock().unwrap().is_empty(), "nothing runs before the person says yes");
-        assert_eq!(inference.0.len(), 1, "the model is not asked again while the person is");
-
-        let (run, response) = turn_on(&agent, &run, Heard::Allowed(true), &mut inference, &tools, &mut machine).unwrap();
-        assert_eq!(response, Response::Said("It has one line.".into()));
-        assert_eq!(*ran.lock().unwrap(), ["wc -l notes.txt"]);
-        assert_eq!(results(&run), ["1 notes.txt\n[exit 0]"]);
-        // The request the model answered last carried the command's output.
-        let Turn::Tool(step) = &run.turns[2] else { panic!("{:?}", run.turns) };
-        assert_eq!((step.allowed, step.failed), (Some(true), false));
-        assert_eq!(agent.want(&run), Want::Nothing);
-    }
-
-    #[test]
-    fn a_command_the_person_refuses_on_their_machine_never_runs() {
-        let (agent, tools) = agent_in(Mode::Native);
-        let ran = std::sync::Arc::default();
-        let mut machine = machine(std::sync::Arc::clone(&ran));
-        let mut inference = Replies(vec![reply("", &[("a", "run-command", "{\"command\":\"wc -l notes.txt\"}")]), reply("Then I will not.", &[])]);
-        let (run, _) = turn_on(&agent, &Run::new("helper"), Heard::Said("Count the lines".into()), &mut inference, &tools, &mut machine).unwrap();
-        let (run, response) = turn_on(&agent, &run, Heard::Allowed(false), &mut inference, &tools, &mut machine).unwrap();
-        assert_eq!(response, Response::Said("Then I will not.".into()));
-        assert_eq!(results(&run), ["The person said no to this call."]);
-        assert!(ran.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_command_in_a_kernel_of_its_own_runs_without_asking() {
-        let (agent, tools) = agent_in(Mode::Embedded);
-        let ran = std::sync::Arc::default();
-        let mut machine = machine(std::sync::Arc::clone(&ran));
-        let mut inference = Replies(vec![reply("", &[("a", "run-command", "{\"command\":\"wc -l notes.txt\"}")]), reply("It has one line.", &[])]);
-        let (run, response) = turn_on(&agent, &Run::new("helper"), Heard::Said("Count the lines".into()), &mut inference, &tools, &mut machine).unwrap();
-        assert_eq!(response, Response::Said("It has one line.".into()));
-        assert_eq!(results(&run), ["1 notes.txt\n[exit 0]"]);
-        assert_eq!(*ran.lock().unwrap(), ["wc -l notes.txt"]);
+    fn a_command_waits_for_a_yes_on_the_persons_machine_and_for_none_in_a_kernel_of_its_own() {
+        let engine = Engine::read("helper", "Helps with files.\n\n## tools\n- run-command\n\n## instructions\nYou are the helper.\n").unwrap();
+        let wants = |mode: Mode| {
+            let agent = Agent::new(engine.clone(), &declaration::cards(mode), wire::fixture::endpoint("chat")).unwrap();
+            let run = heard(&agent, vec![Heard::Said("Count the lines".into()), reply("", &[("a", "run-command", "{\"command\":\"wc -l notes.txt\"}")])]);
+            agent.want(&run)
+        };
+        assert!(matches!(wants(Mode::Native), Want::Person(call) if call.with["command"] == "wc -l notes.txt"));
+        assert!(matches!(wants(Mode::Embedded), Want::Tool(call) if call.with["command"] == "wc -l notes.txt"));
     }
 
     /// The wires pin the exact bytes of a prompt with no phase and no

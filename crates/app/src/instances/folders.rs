@@ -114,7 +114,8 @@ pub fn files_to_look_at(store: &dyn Store, instance: &Instance) -> Result<Option
     files_of(store, instance).map(Some)
 }
 
-#[cfg(test)]
+// (Links and permissions as a Mac and Linux have them.)
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;

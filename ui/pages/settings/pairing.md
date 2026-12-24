@@ -19,15 +19,9 @@ for them; "Attach" shows one of them here, to be typed into from here;
 
 ## right
 - far-server-card: far-server
-  - empty: Sessions on the server
-    - about: Pair with a server first, then ask it for its sessions. They run there, and show here once attached.
+  - empty: {settings-pairing.sessions-there}
+    - about: {settings-pairing.pair-first}
 - far-session: far-sessions
-  - empty: None listed
-    - about: The server's sessions are listed here once it was asked.
-- row
-  - button.quiet.small: Sessions on the server
-    - call: far-sessions
-  - button.quiet.small: + shell there
-    - call: start-session
-      - kind: shell
-      - mode: connect
+  - empty: {settings-pairing.none-listed}
+    - about: {settings-pairing.about-none-listed}
+- asking-there-card: asking-there

@@ -57,7 +57,7 @@ impl Folder {
     /// Run the program in this folder with these words, and wait for it:
     /// its exit code, and what it printed on stdout and stderr.
     fn dry(&self, words: &[&str]) -> (Option<i32>, String, String) {
-        let output = Command::new(DRY).args(words).current_dir(&self.path).stdin(Stdio::null()).output().unwrap();
+        let output = Command::new(DRY).envs(dry_agent::shell::of_a_test()).args(words).current_dir(&self.path).stdin(Stdio::null()).output().unwrap();
         (output.status.code(), String::from_utf8_lossy(&output.stdout).to_string(), String::from_utf8_lossy(&output.stderr).to_string())
     }
 }
@@ -66,7 +66,7 @@ impl Drop for Folder {
     fn drop(&mut self) {
         if let Some(pid) = self.host_pid() {
             // Asked first, so it closes what it runs; then ended whatever it said.
-            let _ = Command::new(DRY).arg("quit").current_dir(&self.path).stdin(Stdio::null()).output();
+            let _ = Command::new(DRY).envs(dry_agent::shell::of_a_test()).arg("quit").current_dir(&self.path).stdin(Stdio::null()).output();
             let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).stderr(Stdio::null()).status();
         }
         let _ = std::fs::remove_dir_all(&self.path);
@@ -87,7 +87,7 @@ impl Served {
     /// Start `dry mcp --in <folder>` from another folder, as an agent's
     /// program starts its servers from a folder of its own.
     fn start(folder: &Folder) -> Served {
-        let mut child = Command::new(DRY).args(["mcp", "--in", folder.path.to_str().unwrap()]).current_dir(std::env::temp_dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(DRY).envs(dry_agent::shell::of_a_test()).args(["mcp", "--in", folder.path.to_str().unwrap()]).current_dir(std::env::temp_dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let (input, output) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
         Served { child, input, output, next: 1, wrote: Vec::new() }
     }
@@ -159,12 +159,12 @@ fn an_agent_drives_a_real_shell_through_dry_mcp() {
     assert!(greeted["result"]["instructions"].as_str().unwrap().contains("start_session, then send the command, then wait"));
     served.tell(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string());
 
-    // The list is the contract: these eight, in this order, and nothing that changes what the person set up.
+    // The list is the contract: these eleven, in this order, and nothing that changes what the person set up.
     let listed = served.ask("tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["start_session", "list", "send", "key", "read", "wait", "stop", "start_instance"]);
-    for left_out in ["quit", "rm", "remove_session", "call", "serve", "pair", "pair_device", "forget_device", "save_model", "keep_model", "answer_instance", "allow_typing", "allow_starting", "allow_answering"] {
+    assert_eq!(names, ["start_session", "list", "send", "key", "read", "wait", "stop", "start_instance", "save", "set", "remove"]);
+    for left_out in ["quit", "rm", "remove_session", "call", "serve", "pair", "pair_device", "forget_device", "save_model", "keep_model", "answer_instance", "allow_typing", "allow_starting", "allow_answering", "set_agents_work"] {
         assert!(!names.contains(&left_out), "{left_out} is offered");
         assert!(served.ask("tools/call", json!({ "name": left_out, "arguments": {} }))["error"]["message"].as_str().unwrap().starts_with(&format!("Unknown tool: {left_out}.")));
     }
@@ -202,6 +202,19 @@ fn an_agent_drives_a_real_shell_through_dry_mcp() {
     assert!(!served.call("wait", json!({ "id": id, "until": "text", "text": "after-2", "seconds": 20 })).1);
     let (listed, failed) = served.call("list", json!({}));
     assert!(!failed && listed.lines().any(|line| line.starts_with("shell-1  shell  running")), "{listed}");
+
+    // What the app keeps: listed, read, and set where the person lets a model; what asks is not done, for nobody can be asked.
+    let (pages, failed) = served.call("list", json!({ "kind": "page" }));
+    assert!(!failed && pages.contains("dashboard, "), "{pages}");
+    assert!(served.call("read", json!({ "address": "page/home" })).0.contains("## content"));
+    assert_eq!(served.call("set", json!({ "address": "preference/saving", "value": "on" })).1, false);
+    assert_eq!(served.call("read", json!({ "address": "preference/saving" })), ("on".to_string(), false));
+    let page = json!({ "kind": "page", "name": "notes", "text": "## content\n- label: Notes\n" });
+    let (said, failed) = served.call("save", page.clone());
+    assert!(failed && said.contains("The person is asked before this (`change page`), and nobody can be asked here"), "{said}");
+    assert!(served.call("read", json!({ "address": "page/notes" })).1, "nothing was kept");
+    assert_eq!(folder.dry(&["call", "set_mark", "{\"tool\":\"change page\",\"mark\":\"freely\"}"]).0, Some(0));
+    assert_eq!(served.call("save", page), ("added page notes: it shows in the page list".to_string(), false));
 
     // What cannot be done is a failed result with the reason, and the server goes on.
     let (said, failed) = served.call("read", json!({ "id": "shell-9" }));

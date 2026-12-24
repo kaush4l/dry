@@ -38,6 +38,7 @@ use dry_core::engine::{Folder, path_parts};
 use std::fs;
 use std::io::ErrorKind;
 // (`MetadataExt`: adds `nlink`, the number of names a file has, on a Mac or Linux.)
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -60,18 +61,31 @@ pub struct DiskFolder {
 
 /// What a file or folder is on the disk, whatever path leads to it: its
 /// device's number and its own there.
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct OnDisk {
     device: u64,
     file: u64,
 }
 
+/// The same on Windows, where Rust's library gives no such numbers: the
+/// real path, links followed and letters as the disk has them.
+#[cfg(not(unix))]
+#[derive(Clone, Debug, PartialEq)]
+struct OnDisk(PathBuf);
+
 impl OnDisk {
     /// What is at this path, links followed; `None` when nothing is.
+    #[cfg(unix)]
     fn at(place: &Path) -> Option<OnDisk> {
         // (`.ok()?`: an `Err` ends the function here, with `None`.)
         let data = fs::metadata(place).ok()?;
         Some(OnDisk { device: data.dev(), file: data.ino() })
+    }
+
+    #[cfg(not(unix))]
+    fn at(place: &Path) -> Option<OnDisk> {
+        fs::canonicalize(place).ok().map(OnDisk)
     }
 }
 
@@ -224,10 +238,24 @@ fn not_a_plain_file(path: &str, place: &Path) -> Option<String> {
     if !data.is_file() {
         return Some(format!("{path} is not a plain file."));
     }
-    if data.nlink() > 1 {
+    if has_another_name(&data) {
         return Some(format!("{path}: is also a file elsewhere (a hard link); not touched."));
     }
     None
+}
+
+/// Whether a file has a second name somewhere (a hard link).
+#[cfg(unix)]
+fn has_another_name(data: &fs::Metadata) -> bool {
+    data.nlink() > 1
+}
+
+/// On Windows this cannot be asked with Rust's library, so there a hard
+/// link that leads out of the folder is not noticed. Only what can already
+/// make one inside the folder could use that: a command the person allowed.
+#[cfg(not(unix))]
+fn has_another_name(_data: &fs::Metadata) -> bool {
+    false
 }
 
 impl Folder for DiskFolder {

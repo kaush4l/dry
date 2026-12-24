@@ -7,20 +7,20 @@ such as claude or codex, that takes the prompt and writes the answer.
 ## content
 - breadcrumb
 - page-title
-- label: A model is reached at an address, or is a program on this computer
-- label.heading: By its address
+- label: {settings-models.about}
+- label.heading: {settings-models.by-address}
 - model-address-form: model-address
 - card
   - found-model: found-models
-    - empty: No server looked at yet
-- label.heading: Written out
+    - empty: {settings-models.none-looked}
+- label.heading: {settings-models.written-out}
 - model-form: model
-- label.heading: By a command
+- label.heading: {settings-models.by-command}
 - command-model-form: command-model
-- label.heading: Kept
+- label.heading: {settings-models.kept}
 - card
   - kept-model: models
-    - empty: No model kept yet
+    - empty: {settings-models.none-kept}
 
 ## right
 - app-card: app

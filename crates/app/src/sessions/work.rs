@@ -1,100 +1,175 @@
-//! work.rs: what an agent does in an instance, in its own folder: look at it, write or change a
-//! file, run a command, start one that goes on, and see the page that one serves.
+//! work.rs: what an agent does in its own folder: look at it, write or change a file, run a command,
+//! start one that goes on, and see the page that one serves. Where, is a `Place`.
 //!
 //! ```text
-//!   terminal.run(sh hello.sh) ─► in_use: the instance the server page has open, else the newest,
-//!                                 else a new one ─► running: its machine has booted
-//!                                 ─► host::in_instance ─► tools.js act() ─► "hello [exit 0]"
+//!   terminal.run(sh hello.sh) ─► does ─► Place::at_rest: can it be answered with nothing started? ─yes─► that
+//!                                          │ no
+//!                                          ▼
+//!                                        Place::ready ─► a yes, where the place wants one ─► Place::act ─► "hello [exit 0]"
+//!                                          │
+//!      Sandbox (sandbox.rs)  ◄─────────────┴─────────────►  ThisComputer (computer.rs)
+//!      a Linux machine: host::in_instance ─► tools.js act()     host::on_this_computer ─► Computer::act()
 //! ```
 //!
-//! It is the same machine the person types into on the server page, and an agent's folder is in the
-//! same home folder, so each sees the other's files. Nobody is asked first: a command there reaches
-//! its own machine and nothing of the person's (`Mode::Embedded`). A session that runs on the
-//! computer itself is never used here.
+//! Both take and answer the same JSON, so nothing but what comes before `act` differs. An agent works in
+//! the one its file or the person names (`chat::Machines`). Files written while the sandbox does not run
+//! wait for it (`waiting.rs`); the places an agent makes for itself are in `environments.rs`.
 
-use std::time::Duration;
+mod computer;
+pub mod environments;
+mod sandbox;
+mod waiting;
 
-use chat::{Answer, Target, Work};
-use dry_core::Preferences;
-use dry_core::machine::Mode;
+use std::collections::BTreeMap;
+
+use chat::{Answer, Machine, Target, Work};
 use gpui::{App, AsyncApp, Global};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Session, State, documents};
-use crate::store::Store;
-use crate::{state, tools};
+use crate::desk::Question;
+use computer::ThisComputer;
+pub use computer::{terminal_in_folder, told_whole};
+use sandbox::Sandbox;
+pub(super) use sandbox::picked;
 
-/// How often a starting instance is looked at, and how often at most: a minute and a half.
-const LOOK: Duration = Duration::from_millis(100);
-const MOST_LOOKS: usize = 900;
 /// How long a command may run, in seconds: a whole build, with its tests.
 const MOST_SECONDS: u32 = 600;
 
-/// What the machine's page says of one piece of work.
+/// Where agents work. There are two, and each is asked in the same words.
+trait Place {
+    /// What came of this work, when nothing has to be started for it; none when it does, or all is ready.
+    fn at_rest(&self, _: &Work, _: &mut App) -> Option<Result<String, String>> {
+        None
+    }
+
+    /// Get it ready, and give what its answers begin with: its name.
+    async fn ready(&mut self, cx: &mut AsyncApp) -> Result<String, String>;
+
+    /// What the person is to agree to before this work is done; none when it needs no yes.
+    fn question(&self, work: &Work, cx: &mut App) -> Result<Option<Question>, String>;
+
+    /// `act` in `unkernel/tools.js`: what is done and what it needs, and all that came of it.
+    async fn act(&self, what: &str, given: &Value) -> Result<String, String>;
+
+    /// This work was done there, and answered so.
+    fn did(&self, _: &Work, _: &str, _: &mut App) {}
+
+    /// Nobody waits for this work any more: end what of it goes on.
+    async fn let_go(&self, work: &Work) -> Result<(), String>;
+}
+
+/// What a place says of one piece of work.
 #[derive(Deserialize)]
 struct Came {
     words: String,
     failed: bool,
 }
 
-/// The instance an agent works in, from its first piece of work until its request has ended: the
-/// person may open another one meanwhile, and the agent stays where its files are.
+/// What stays the same from the first piece of work of a request until that one has ended. The person may
+/// open another instance meanwhile, and the agent stays where its files are.
 #[derive(Default)]
-struct InUse {
-    is_working: bool,
-    id: Option<String>,
+struct Held {
+    /// The folder worked in last, and the instance it is in, once one is.
+    place: Option<(String, String)>,
+    /// The person said yes to a command on this computer, for all of this request.
+    may_run: bool,
 }
+
+/// By the number of the request (`ink::begins`): each pane may have one, and none has another's place or yes.
+#[derive(Default)]
+struct InUse(BTreeMap<usize, Held>);
 impl Global for InUse {}
 
-/// An agent begins a request.
-pub fn begins(cx: &mut App) {
-    cx.set_global(InUse { is_working: true, id: None });
+/// Whose work it is. What the person said yes to for one request of a chat, by its number, is no yes to
+/// another, nor to a quest: a quest keeps its own (`chat::quest::asks`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    Chat(usize),
+    Quest,
 }
 
-/// Its request has ended.
-pub fn ends(cx: &mut App) {
-    cx.set_global(InUse::default());
+/// This request of an agent begins.
+pub fn begins(request: usize, cx: &mut App) {
+    cx.default_global::<InUse>().0.insert(request, Held::default());
 }
 
-/// The instance an agent works in now, if one does.
-#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
-pub fn of_the_agent(cx: &App) -> Option<String> {
-    cx.try_global::<InUse>().and_then(|in_use| in_use.id.clone())
+/// It has ended, and no other with it.
+pub fn ends(request: usize, cx: &mut App) {
+    cx.default_global::<InUse>().0.remove(&request);
 }
 
-/// How the instance the agents work in stands, for the page beside them.
+fn held(whose: Whose, cx: &App) -> Option<&Held> {
+    let Whose::Chat(request) = whose else { return None };
+    cx.try_global::<InUse>()?.0.get(&request)
+}
+
+/// Keep something of this request while it runs; of one that has ended, or of a quest, nothing is kept.
+fn keep(whose: Whose, cx: &mut App, change: impl FnOnce(&mut Held)) {
+    let Whose::Chat(request) = whose else { return };
+    if let Some(held) = cx.default_global::<InUse>().0.get_mut(&request) {
+        change(held);
+    }
+}
+
+/// The instance this request works in, once it does.
+fn instance_of(whose: Whose, cx: &App) -> Option<String> {
+    held(whose, cx)?.place.as_ref().map(|(_, id)| id.clone())
+}
+
+/// The instance that the last request at work in this folder is in.
+fn instance_with(folder: &str, cx: &App) -> Option<String> {
+    let mut places = cx.try_global::<InUse>()?.0.values().rev().filter_map(|held| held.place.as_ref());
+    places.find(|(used, _)| used == folder).map(|(_, id)| id.clone())
+}
+
+/// The instances that agents work in now.
+#[cfg(target_family = "wasm")]
+pub fn instances_in_use(cx: &App) -> Vec<String> {
+    cx.try_global::<InUse>().into_iter().flat_map(|in_use| in_use.0.values()).filter_map(|held| Some(held.place.as_ref()?.1.clone())).collect()
+}
+
+/// How the place an agent works in stands, for the page beside them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stands {
-    /// None was made yet.
+    /// No instance was made yet.
     None,
     Starting,
-    /// It runs: its id.
+    /// The instance runs: its id.
     Runs(String),
     /// Another tab of this browser runs it: its id.
     InAnotherTab(String),
     /// It does not run, and why when it could not start.
     Stopped(Option<String>),
+    /// It is this computer, which is always there.
+    Here,
+    /// There is no such place in this app, and why.
+    Nowhere(String),
 }
 
-pub fn stands(cx: &mut App) -> Stands {
-    let used = of_the_agent(cx);
-    let session = crate::with_store(cx, |store| used.and_then(|id| documents::read(store, &id).ok()).or_else(|| picked(store)));
-    let Ok(Some(session)) = session else { return Stands::None };
-    match &session.state {
-        State::Running => Stands::Runs(session.id),
-        State::Asked => Stands::Starting,
-        State::Failed(_) if super::is_in_another_tab(&session) => Stands::InAnotherTab(session.id),
-        State::Failed(why) => Stands::Stopped(Some(why.clone())),
-        State::Ended(_) | State::Closed => Stands::Stopped(None),
+impl Stands {
+    /// Work can be done there now.
+    pub fn is_there(&self) -> bool {
+        matches!(self, Stands::Runs(_) | Stands::Here)
     }
 }
 
-/// What the person does in the instance that runs, from the page beside the messages: `act` in
-/// `unkernel/tools.js`, and all it answered. It starts none.
-pub async fn act(what: &str, given: Value, cx: &mut AsyncApp) -> Result<Value, String> {
-    let Stands::Runs(id) = cx.update(stands) else { return Err("the instance does not run".to_string()) };
-    let answer = crate::host::in_instance(&id, what, &given.to_string()).await?;
+/// The one that the agent of this folder works in.
+pub fn stands(machine: Machine, folder: &str, cx: &mut App) -> Stands {
+    match machine {
+        Machine::Sandbox => sandbox::stands(folder, cx),
+        Machine::Computer => computer::stands(cx),
+    }
+}
+
+/// What the person does in an agent's folder, from the page beside the messages: nobody is asked, for it
+/// is they who do it. It starts no instance: while none runs they have the files that wait for it.
+pub async fn act(machine: Machine, folder: &str, what: &str, mut given: Value, cx: &mut AsyncApp) -> Result<Value, String> {
+    given["folder"] = json!(folder);
+    let answer = match machine {
+        Machine::Sandbox => sandbox::persons(folder, what, &given, cx).await?,
+        Machine::Computer => cx.update(|cx| ThisComputer::of(cx))?.act(what, &given).await?,
+    };
     let came: Value = serde_json::from_str(&answer).map_err(|problem| format!("its answer could not be read: {problem}"))?;
     match came["failed"].as_bool() {
         Some(true) => Err(came["words"].as_str().unwrap_or_default().to_string()),
@@ -103,149 +178,105 @@ pub async fn act(what: &str, given: Value, cx: &mut AsyncApp) -> Result<Value, S
 }
 
 const LET_GO: &str = "let go of: the person stopped the request";
+const REFUSED: &str = "The person said no to this command, so it was not run. Do not try it in other words: go on without it, or ask them what they want instead.";
 
-/// Do it, and give what came of it with the instance's name; of what the chat reads by itself, all
-/// the machine's page answered. Once the person stopped the request, a command is ended there.
-pub async fn does(work: &Work, answer: &mut Answer, cx: &mut AsyncApp) -> Result<String, String> {
-    let id = cx.update(in_use)?;
-    cx.update(|cx| {
-        if let Some(in_use) = cx.try_global::<InUse>().filter(|in_use| in_use.is_working).map(|_| InUse { is_working: true, id: Some(id.clone()) }) {
-            cx.set_global(in_use);
+/// Do what an agent asks in the place it works in, and give what came of it. `ask` shows the person a
+/// question and waits for their answer.
+pub async fn does(machine: Machine, work: &Work, whose: Whose, answer: &mut Answer, ask: impl AsyncFnOnce(Question, &mut AsyncApp) -> bool, cx: &mut AsyncApp) -> Result<String, String> {
+    match machine {
+        Machine::Sandbox => does_in(&mut Sandbox::of(work.folder(), whose), work, whose, answer, ask, cx).await,
+        Machine::Computer => {
+            let mut place = cx.update(|cx| ThisComputer::for_an_agent(work.folder(), whose, cx))?;
+            does_in(&mut place, work, whose, answer, ask, cx).await
         }
-    });
-    // Let go of while the machine starts, it never reaches the machine.
-    let Some(name) = answer.or_let_go(running(&id, cx)).await else { return Err(LET_GO.to_string()) };
-    let name = name?;
-    let (what, given) = asked(work);
-    let doing = given.to_string();
-    let Some(answered) = answer.or_let_go(crate::host::in_instance(&id, what, &doing)).await else {
-        if let Work::Run { by, .. } = work {
-            crate::host::in_instance(&id, "halt", &json!({ "by": by }).to_string()).await?;
+    }
+}
+
+/// The same in one place, with the place's name before what came; of what the chat reads by itself, all
+/// that was answered. Once the person stopped the request nothing more is begun, and a command is ended.
+async fn does_in(place: &mut impl Place, work: &Work, whose: Whose, answer: &mut Answer, ask: impl AsyncFnOnce(Question, &mut AsyncApp) -> bool, cx: &mut AsyncApp) -> Result<String, String> {
+    let let_go = || LET_GO.to_string();
+    if answer.is_let_go() {
+        return Err(let_go());
+    }
+    if let Some(came) = cx.update(|cx| place.at_rest(work, cx)) {
+        return came;
+    }
+    let name = answer.or_let_go(place.ready(cx)).await.ok_or_else(let_go)??;
+    if let Some(question) = cx.update(|cx| place.question(work, cx))? {
+        // (Only a yes goes on. That nobody waits any more is no yes.)
+        if !answer.or_let_go(ask(question, cx)).await.ok_or_else(let_go)? {
+            return Err(REFUSED.to_string());
         }
-        return Err(LET_GO.to_string());
+        cx.update(|cx| keep(whose, cx, |held| held.may_run = true));
+    }
+    let Some((what, given)) = asked(work)? else { return Ok(format!("{name}: it is ready")) };
+    let Some(answered) = answer.or_let_go(place.act(what, &given)).await else {
+        place.let_go(work).await?;
+        return Err(let_go());
     };
     let answered = answered?;
+    cx.update(|cx| place.did(work, &answered, cx));
     let came: Came = serde_json::from_str(&answered).map_err(|problem| format!("{name}: its answer could not be read: {problem}"))?;
     match (work, came.failed) {
         (_, true) => Err(format!("{name}: {}", came.words)),
-        (Work::Look { .. } | Work::Runs | Work::Preview { .. } | Work::Press { .. } | Work::Fill { .. }, false) => Ok(answered),
+        (Work::Look { .. } | Work::Runs { .. } | Work::Preview { .. } | Work::Press { .. } | Work::Fill { .. }, false) => Ok(answered),
         _ => Ok(format!("{name}: {}", came.words)),
     }
 }
 
-/// The work as `act` in `unkernel/tools.js` takes it.
-fn asked(work: &Work) -> (&'static str, Value) {
-    match work {
-        Work::Look { folder, expanded, open } => ("look", json!({ "folder": folder, "expanded": expanded, "open": open })),
+/// The work as `act` in `unkernel/tools.js` takes it; none when there is nothing to do once it is ready.
+fn asked(work: &Work) -> Result<Option<(&'static str, Value)>, String> {
+    Ok(Some(match work {
+        Work::Wake { .. } => return Ok(None),
+        // (A command of the code's own, which each machine has a shell for.)
+        Work::Copy { folder, .. } | Work::TakeIn { folder, .. } | Work::Compare { folder, .. } | Work::Room { folder } | Work::Remove { folder, .. } => ("run", json!({ "folder": folder, "command": chat::desk::with_copies(work).ok_or("no work with copies")??, "by": work.whose(), "seconds": MOST_SECONDS })),
+        Work::Look { folder, expanded, open, .. } => ("look", json!({ "folder": folder, "expanded": expanded, "open": open })),
         Work::Write { folder, path, text } => ("write", json!({ "folder": folder, "path": path, "text": text })),
         Work::Edit { folder, path, old, new } => ("edit", json!({ "folder": folder, "path": path, "old": old, "new": new })),
         Work::Run { folder, command, by } => ("run", json!({ "folder": folder, "command": command, "by": by, "seconds": MOST_SECONDS })),
-        Work::Start { folder, name, command } => ("start", json!({ "folder": folder, "name": name, "command": command })),
-        Work::Runs => ("runs", json!({})),
-        Work::Output { name } => ("output", json!({ "name": name })),
-        Work::Suspend { name } => ("suspend", json!({ "name": name })),
-        Work::Resume { name } => ("resume", json!({ "name": name })),
-        Work::Stop { name } => ("stop", json!({ "name": name })),
-        Work::Preview { port, path, width } => ("preview", json!({ "port": port, "path": path, "width": width, "picture": true })),
-        Work::Press { on: Target::Selector(selector) } => ("press", json!({ "selector": selector, "picture": true })),
-        Work::Press { on: Target::Words(words) } => ("press", json!({ "text": words, "picture": true })),
-        Work::Fill { on: Target::Selector(selector), text } => ("fill", json!({ "selector": selector, "text": text, "picture": true })),
-        Work::Fill { on: Target::Words(label), text } => ("fill", json!({ "label": label, "text": text, "picture": true })),
-    }
-}
-
-/// The id of the instance to work in, asked to start when it does not run.
-/// One that another tab runs is not taken from it: only the person does that.
-fn in_use(cx: &mut App) -> Result<String, String> {
-    let used = of_the_agent(cx);
-    let (call, id) = crate::with_store(cx, |store| -> Result<_, String> {
-        let used = used.and_then(|id| documents::read(store, &id).ok()).filter(|session| session.state.alive());
-        let call = match used.or_else(|| picked(store)) {
-            Some(session) if session.state.alive() => return Ok((None, session.id)),
-            Some(session) if super::is_in_another_tab(&session) => return Err(super::embedded::IN_ANOTHER_TAB.to_string()),
-            Some(session) => ("set_preferences".to_string(), json!({ "session": session.id })),
-            None => ("start_session".to_string(), json!({ "kind": "shell", "mode": "embedded" })),
-        };
-        tools::call(store, &call.0, call.1.clone())?;
-        // Either of the two makes it the open one.
-        let session = picked(store).ok_or("no instance was started")?;
-        Ok((Some(call), session.id))
-    })??;
-    if let Some(call) = call {
-        crate::show_change(&call, cx)?;
-    }
-    Ok(id)
-}
-
-/// The instance the server page has open, else the newest.
-pub(super) fn picked(store: &dyn Store) -> Option<Session> {
-    let open = state::read_or_new::<Preferences>(store, state::PREFERENCES).view.session;
-    let mut instances: Vec<Session> = documents::all(store, &mut Vec::new()).into_iter().filter(|session| session.mode == Mode::Embedded).collect();
-    let at = instances.iter().position(|session| Some(&session.id) == open.as_ref());
-    match at {
-        Some(at) => Some(instances.swap_remove(at)),
-        None => instances.into_iter().max_by_key(|session| session.number),
-    }
-}
-
-/// Wait until the machine of `id` has booted, and give the instance's name.
-async fn running(id: &str, cx: &mut AsyncApp) -> Result<String, String> {
-    for _ in 0..MOST_LOOKS {
-        let session = cx.update(|cx| crate::with_store(cx, |store| documents::read(store, id)))??;
-        match &session.state {
-            State::Running => return Ok(session.name()),
-            State::Asked => cx.background_executor().timer(LOOK).await,
-            State::Failed(why) if super::is_in_another_tab(&session) => return Err(why.clone()),
-            State::Failed(why) => return Err(format!("{} did not start: {why}", session.name())),
-            State::Ended(_) | State::Closed => return Err(format!("{} was stopped while it started", session.name())),
-        }
-    }
-    Err(format!("{id} did not start in {} seconds", MOST_LOOKS as u128 * LOOK.as_millis() / 1000))
+        Work::Piece { folder, path, at, most } => ("piece", json!({ "folder": folder, "path": path, "at": at, "most": most })),
+        Work::Start { folder, name, command, .. } => ("start", json!({ "folder": folder, "name": name, "command": command })),
+        Work::Runs { folder } => ("runs", json!({ "folder": folder })),
+        Work::Output { folder, name } => ("output", json!({ "folder": folder, "name": name })),
+        Work::Suspend { folder, name } => ("suspend", json!({ "folder": folder, "name": name })),
+        Work::Resume { folder, name } => ("resume", json!({ "folder": folder, "name": name })),
+        Work::Stop { folder, name } => ("stop", json!({ "folder": folder, "name": name })),
+        Work::Preview { folder, port, path, width } => ("preview", json!({ "folder": folder, "port": port, "path": path, "width": width, "picture": true })),
+        Work::Press { folder, on: Target::Selector(selector) } => ("press", json!({ "folder": folder, "selector": selector, "picture": true })),
+        Work::Press { folder, on: Target::Words(words) } => ("press", json!({ "folder": folder, "text": words, "picture": true })),
+        Work::Fill { folder, on: Target::Selector(selector), text } => ("fill", json!({ "folder": folder, "selector": selector, "text": text, "picture": true })),
+        Work::Fill { folder, on: Target::Words(label), text } => ("fill", json!({ "folder": folder, "label": label, "text": text, "picture": true })),
+    }))
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
-    use crate::store::Database;
-
-    fn session(store: &dyn Store, number: u32, mode: Mode) -> Session {
-        let session = Session { id: format!("shell-{number}"), number, kind: "shell".into(), mode, folder: "/home/user".into(), ran: true, state: State::Running };
-        documents::write(store, &session).unwrap();
-        session
-    }
 
     /// The names `act` in `unkernel/tools.js` reads: one misspelt here would be missing there.
     #[test]
     fn each_piece_of_work_is_asked_for_by_the_names_the_machines_page_reads() {
+        let asked = |work: &Work| super::asked(work).unwrap().unwrap();
         let folder = || "/home/user/dev/ada".to_string();
-        let look = Work::Look { folder: folder(), expanded: vec!["src".into()], open: vec!["a.py".into()] };
+        let look = Work::Look { folder: folder(), expanded: vec!["src".into()], open: vec!["a.py".into()], needs: None };
         assert_eq!(asked(&look), ("look", json!({ "folder": folder(), "expanded": ["src"], "open": ["a.py"] })));
         let edit = Work::Edit { folder: folder(), path: "a.py".into(), old: "1".into(), new: "2".into() };
         assert_eq!(asked(&edit), ("edit", json!({ "folder": folder(), "path": "a.py", "old": "1", "new": "2" })));
         let run = Work::Run { folder: folder(), command: "ls".into(), by: "ada".into() };
         assert_eq!(asked(&run), ("run", json!({ "folder": folder(), "command": "ls", "by": "ada", "seconds": 600 })));
-        let start = Work::Start { folder: folder(), name: "web".into(), command: "python3 a.py".into() };
+        // (What the code does with copies is a command of its own, in the same folder.)
+        let (what, given) = asked(&Work::Copy { folder: folder(), from: None, to: "a-1.2/0".into() });
+        assert_eq!((what, &given["folder"], &given["by"]), ("run", &json!(folder()), &json!("/home/user/dev/ada.copies/a-1.2/0")));
+        assert!(given["command"].as_str().unwrap().ends_with("sh '/home/user/dev/ada.copies/a-1.2/0' '/home/user/dev/ada'"), "{given}");
+        assert!(super::asked(&Work::Remove { folder: folder(), copy: "../bo".into() }).is_err());
+        let start = Work::Start { folder: folder(), name: "web".into(), command: "python3 a.py".into(), by: "ada".into() };
         assert_eq!(asked(&start), ("start", json!({ "folder": folder(), "name": "web", "command": "python3 a.py" })));
-        assert_eq!(asked(&Work::Suspend { name: "web".into() }), ("suspend", json!({ "name": "web" })));
-        let preview = Work::Preview { port: None, path: Some("/".into()), width: Some(390) };
-        assert_eq!(asked(&preview), ("preview", json!({ "port": null, "path": "/", "width": 390, "picture": true })));
-        assert_eq!(asked(&Work::Press { on: Target::Words("Add".into()) }), ("press", json!({ "text": "Add", "picture": true })));
-        let fill = Work::Fill { on: Target::Words("Name".into()), text: "Ada".into() };
-        assert_eq!(asked(&fill), ("fill", json!({ "label": "Name", "text": "Ada", "picture": true })));
-    }
-
-    /// The open one is used, else the newest; one that runs on the computer itself never is.
-    #[test]
-    fn the_agent_works_in_the_open_instance_and_never_on_the_computer_itself() {
-        let store = Database::in_memory();
-        let used = || picked(&store).map(|session| session.name());
-        session(&store, 1, Mode::Native);
-        tools::call(&store, "set_preferences", json!({ "session": "shell-1" })).unwrap();
-        assert_eq!(used(), None);
-        session(&store, 2, Mode::Embedded);
-        session(&store, 3, Mode::Embedded);
-        assert_eq!(used().as_deref(), Some("instance 3"));
-        tools::call(&store, "set_preferences", json!({ "session": "shell-2" })).unwrap();
-        assert_eq!(used().as_deref(), Some("instance 2"));
+        assert_eq!(asked(&Work::Suspend { folder: folder(), name: "web".into() }), ("suspend", json!({ "folder": folder(), "name": "web" })));
+        let preview = Work::Preview { folder: folder(), port: None, path: Some("/".into()), width: Some(390) };
+        assert_eq!(asked(&preview), ("preview", json!({ "folder": folder(), "port": null, "path": "/", "width": 390, "picture": true })));
+        assert_eq!(asked(&Work::Press { folder: folder(), on: Target::Words("Add".into()) }), ("press", json!({ "folder": folder(), "text": "Add", "picture": true })));
+        let fill = Work::Fill { folder: folder(), on: Target::Words("Name".into()), text: "Ada".into() };
+        assert_eq!(asked(&fill), ("fill", json!({ "folder": folder(), "label": "Name", "text": "Ada", "picture": true })));
     }
 }

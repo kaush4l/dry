@@ -1,9 +1,9 @@
 Keeps a program on this computer as a model to ask.
 
 ## layout
-- card: A command as a model
+- card: {command-model-form.title}
   - label: {about}
   - form
-    - field: Name
-    - field: Command
-    - button: Keep
+    - field: {command-model-form.name}
+    - field: {command-model-form.command}
+    - button: {command-model-form.keep}

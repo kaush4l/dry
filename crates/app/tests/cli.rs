@@ -97,7 +97,7 @@ impl Folder {
     /// nothing it printed.
     fn dry(&self, words: &[&str]) -> Said {
         let before = self.token();
-        let output = Command::new(DRY).args(words).current_dir(&self.path).stdin(Stdio::null()).output().unwrap();
+        let output = Command::new(DRY).envs(dry_agent::shell::of_a_test()).args(words).current_dir(&self.path).stdin(Stdio::null()).output().unwrap();
         let said = Said { code: output.status.code(), out: text(&output.stdout), err: text(&output.stderr) };
         for token in [before, self.token()].into_iter().flatten() {
             assert!(!said.out.contains(&token) && !said.err.contains(&token), "dry {words:?} printed the host's token");
@@ -107,7 +107,7 @@ impl Folder {
 
     /// Start the program in this folder, its stdout to be read as it comes.
     fn following(&self, words: &[&str]) -> Following {
-        let mut child = Command::new(DRY).args(words).current_dir(&self.path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut child = Command::new(DRY).envs(dry_agent::shell::of_a_test()).args(words).current_dir(&self.path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         let read = Arc::new(Mutex::new(Vec::new()));
         let (mut from, into) = (child.stdout.take().unwrap(), Arc::clone(&read));
         // A thread of its own reads what the program writes, until it ends.
@@ -142,7 +142,7 @@ impl Drop for Folder {
             return;
         };
         // Asked first, so it closes its shells; then ended whatever it said.
-        let _ = Command::new(DRY).arg("quit").current_dir(&self.path).stdin(Stdio::null()).output();
+        let _ = Command::new(DRY).envs(dry_agent::shell::of_a_test()).arg("quit").current_dir(&self.path).stdin(Stdio::null()).output();
         let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).stderr(Stdio::null()).status();
         let _ = std::fs::remove_dir_all(&self.path);
     }

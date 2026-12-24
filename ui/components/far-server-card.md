@@ -3,5 +3,5 @@ sessions: how many it has, and what this device may do there, or why it
 could not be asked.
 
 ## layout
-- card: Sessions on the server
+- card: {settings-pairing.sessions-there}
   - label: {state}

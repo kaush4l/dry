@@ -85,7 +85,7 @@ fn trial() {
     // The model on this machine, unless the trial's own settings name another.
     let settings = Some(chat::settings(&files).unwrap()).filter(Settings::is_connected);
     let settings = settings.unwrap_or(Settings { base: BASE.into(), model: MODEL.into(), reasoning: "low".into(), temperature: "0.2".into(), ..Settings::default() });
-    let model = chat::inference_of(&files, &settings, &agent).unwrap();
+    let model = chat::inference_of(&files, &chat::Choices::only(settings), &agent).unwrap();
     let window = value("window:").map(|window| window.parse().unwrap());
     let model = Arc::new(Watched { model, window, answers: out.join("answers.txt") });
     let machine = StandIn::with_browser(&name);

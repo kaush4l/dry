@@ -42,8 +42,9 @@ pub enum Call {
     /// Open a terminal for `id` in its Linux machine, booted now when it
     /// has none: a login shell, at this size. A machine booted now is
     /// equipped as `machine` says: with a network or none, and the disk it
-    /// keeps its changes on.
-    Open { id: String, opening: u64, columns: u16, lines: u16, machine: Equipped },
+    /// keeps its changes on. `profile` is what the shell reads as it
+    /// starts (`prompt.rs`).
+    Open { id: String, opening: u64, columns: u16, lines: u16, machine: Equipped, profile: String },
     /// What was typed, for the shell of `id`, in order.
     Type { id: String, bytes: Vec<u8> },
     /// The window has room for this many columns and lines now.
@@ -113,7 +114,7 @@ impl Call {
     // is quoted and escaped, so nothing in an id or a command is read as code.)
     pub fn script(&self) -> String {
         match self {
-            Call::Open { id, opening, columns, lines, machine } => format!("dryHost.open({},{opening},{columns},{lines},{},{})", json!(id), machine.network, json!(machine.disk)),
+            Call::Open { id, opening, columns, lines, machine, profile } => format!("dryHost.open({},{opening},{columns},{lines},{},{},{})", json!(id), machine.network, json!(machine.disk), json!(profile)),
             Call::Type { id, bytes } => format!("dryHost.type({},{})", json!(id), json!(STANDARD.encode(bytes))),
             Call::Resize { id, columns, lines } => format!("dryHost.resize({},{columns},{lines})", json!(id)),
             Call::Stop { id } => format!("dryHost.stop({})", json!(id)),
@@ -263,9 +264,9 @@ mod tests {
 
     #[test]
     fn each_call_is_one_line_of_javascript_and_no_text_in_it_is_read_as_code() {
-        assert_eq!(Call::Open { id: "shell-1".into(), opening: 4, columns: 80, lines: 24, machine: Equipped::default() }.script(), r#"dryHost.open("shell-1",4,80,24,false,"")"#);
+        assert_eq!(Call::Open { id: "shell-1".into(), opening: 4, columns: 80, lines: 24, machine: Equipped::default(), profile: "PS1='\\w'\n".into() }.script(), r#"dryHost.open("shell-1",4,80,24,false,"","PS1='\\w'\n")"#);
         let equipped = Equipped { network: true, disk: "dry-shell-1-\"x".into() };
-        assert_eq!(Call::Open { id: "shell-1".into(), opening: 5, columns: 80, lines: 24, machine: equipped }.script(), r#"dryHost.open("shell-1",5,80,24,true,"dry-shell-1-\"x")"#);
+        assert_eq!(Call::Open { id: "shell-1".into(), opening: 5, columns: 80, lines: 24, machine: equipped, profile: String::new() }.script(), r#"dryHost.open("shell-1",5,80,24,true,"dry-shell-1-\"x","")"#);
         assert_eq!(Call::Type { id: "shell-1".into(), bytes: b"ls\r".to_vec() }.script(), r#"dryHost.type("shell-1","bHMN")"#);
         assert_eq!(Call::Resize { id: "shell-1".into(), columns: 100, lines: 30 }.script(), r#"dryHost.resize("shell-1",100,30)"#);
         assert_eq!(Call::Stop { id: "shell-1".into() }.script(), r#"dryHost.stop("shell-1")"#);
@@ -278,7 +279,7 @@ mod tests {
 
     #[test]
     fn only_what_needs_a_machine_makes_the_page() {
-        assert!(Call::Open { id: "a".into(), opening: 1, columns: 80, lines: 24, machine: Equipped::default() }.needs_a_machine());
+        assert!(Call::Open { id: "a".into(), opening: 1, columns: 80, lines: 24, machine: Equipped::default(), profile: String::new() }.needs_a_machine());
         for what in ["equip", "disks", "forget"] {
             assert!(Call::Ask { asked: 1, what, given: Vec::new() }.needs_a_machine(), "{what}");
         }

@@ -13,6 +13,7 @@ use gpui_component::{h_flex, v_flex};
 
 use super::Page;
 use super::ink::{Ink, first_line};
+use crate::text::InStyle as _;
 
 /// A tool's message, short: the call's name, what it was given and what came of it, a line each.
 #[derive(Debug, PartialEq)]
@@ -38,7 +39,7 @@ pub fn drawn(at: usize, message: &chat::Shown, whole: bool, ink: &Ink, cx: &mut 
         .min_w_0()
         .gap(ink.gap[0])
         .rounded(ink.round)
-        .text_xs()
+        .in_style(&ink.note)
         .text_color(ink.soft)
         .cursor_pointer()
         .hover(|line| line.bg(ink.hover))
@@ -49,7 +50,7 @@ pub fn drawn(at: usize, message: &chat::Shown, whole: bool, ink: &Ink, cx: &mut 
         (Role::Engine, _) => line.text_color(ink.attention).child(rest(first_line(&message.words))),
         (_, Some(step)) => {
             let colour = if step.came.starts_with("error") { ink.warn } else { ink.accent };
-            line.child(div().flex_none().font_family(ink.mono.clone()).text_color(colour).child(step.name)).child(rest(format!("{} → {}", step.given, step.came)))
+            line.child(div().flex_none().in_style(&ink.note_code).text_color(colour).child(step.name)).child(rest(format!("{} → {}", step.given, step.came)))
         }
         (_, None) => line.child(rest(first_line(&message.words))),
     };

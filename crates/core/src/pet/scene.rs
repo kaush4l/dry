@@ -9,12 +9,14 @@
 
 use super::hooks::Hooks;
 use super::reacting::Reacting;
-use super::{Draw, Inputs};
+use super::{Draw, Inputs, Pointer, SAVING};
 use crate::{Event, Weight};
 
 /// How many pictures a second: enough for the fastest layer to pass
 /// smoothly cell by cell.
 const PICTURES: f64 = 24.0;
+/// While power is saved, it stops after this many seconds at the most.
+const SAVING_RESTS: f64 = 15.0;
 /// How many of its pictures a moving drawing shows a second.
 const STEPS: f64 = 6.0;
 /// How long a puff lives (seconds), and how fast it rises and falls behind
@@ -281,6 +283,13 @@ impl Ride {
         None
     }
 
+    /// Whether the pointer going to `to` is anything to it: while power is
+    /// saved, only over the lane, or leaving it.
+    pub fn minds(&self, to: Pointer) -> bool {
+        let is_near = |pointer: Pointer| is_near(pointer, self.sees.height);
+        !self.sees.saving || is_near(to) || self.sees.pointer.is_some_and(is_near)
+    }
+
     /// Go on to `t`, then see `new`. `time` is the time of day's place, of
     /// `times`.
     pub fn see(&mut self, scene: &Scene, time: usize, times: usize, new: Inputs, t: f64) {
@@ -288,14 +297,15 @@ impl Ride {
         let dt = (t - self.at).clamp(0.0, 0.25);
         self.at = t;
         let old = std::mem::replace(&mut self.sees, new);
-        if new.pointer != old.pointer {
-            self.heard = t;
-        }
         if new.reactions != old.reactions {
             self.react = Reacting::new(scene.hooks.clone());
         }
-        // Over the lane is near it.
-        let is_near = |sees: &Inputs| sees.pointer.is_some_and(|pointer| pointer.inside && (0.0..=sees.height).contains(&pointer.y));
+        let is_near = |sees: &Inputs| sees.pointer.is_some_and(|pointer| is_near(pointer, sees.height));
+        // While power is saved, the pointer at work on the page above does
+        // not keep it going.
+        if new.pointer != old.pointer && (!new.saving || is_near(&new)) {
+            self.heard = t;
+        }
         if is_near(&new) != is_near(&old) {
             self.hear(if is_near(&new) { Event::PointerNear } else { Event::PointerAway }, t);
         }
@@ -310,8 +320,9 @@ impl Ride {
         }
 
         let pace = self.react(scene, times, scene.cells(&new), t);
+        let rests_after = if new.saving { scene.rests_after.min(SAVING_RESTS) } else { scene.rests_after };
         // `go` sets off one at rest; the other paces change one under way.
-        let goes = !new.still && !self.stopped && (t - self.heard < scene.rests_after || pace == Some(1.0));
+        let goes = !new.still && !self.stopped && (t - self.heard < rests_after || pace == Some(1.0));
         let wanted = if goes { pace.unwrap_or(1.0) } else { 0.0 };
         self.goes = wanted > 0.0;
         self.pace += (wanted - self.pace) * (1.0 - (-dt / EASE).exp());
@@ -369,9 +380,10 @@ impl Ride {
     /// minute, for the time of day.
     pub fn next(&self, t: f64) -> f64 {
         let moves = self.goes || self.pace > 0.0 || !self.puffs.is_empty();
-        let next = t + if moves { 1.0 / PICTURES } else { 60.0 };
+        let soon = if self.sees.saving { SAVING } else { 1.0 / PICTURES };
+        let next = t + if moves { soon } else { 60.0 };
         // (Due already: at the next picture.)
-        self.react.due().map_or(next, |due| next.min(due.max(t + 1.0 / PICTURES)))
+        self.react.due().map_or(next, |due| next.min(due.max(t + soon)))
     }
 
     /// The lane at `t`, in the time of day `time`.
@@ -434,6 +446,11 @@ impl Ride {
     }
 }
 
+/// Whether the pointer is over a lane this tall.
+fn is_near(pointer: Pointer, height: f32) -> bool {
+    pointer.inside && (0.0..=height).contains(&pointer.y)
+}
+
 /// Whether `layer` shows in the time of day `time`.
 fn shows(layer: &Layer, time: usize) -> bool {
     layer.only.as_ref().is_none_or(|only| only.contains(&time))
@@ -441,7 +458,7 @@ fn shows(layer: &Layer, time: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Alive, Pet, Pointer, Reactions};
+    use super::super::{Alive, Pet, Reactions};
     use super::*;
     use std::sync::Arc;
 
@@ -449,7 +466,7 @@ mod tests {
     /// train at the left that smokes, a tree every 10.
     const SMALL: &str = "Small.\n## place\n- height: 20\n- cell: 2\n- ground: 2\n## times\n- day: 6\n- night: 18\n## colours\n- sky: #FFFFFF\n- red: #FF0000\n- gold: #FFFF00\n- grey: #888888\n## pens\n- r: red\n- g: gold\n- c: grey\n## layers\n- sky\n  - is: fill\n  - colours: sky\n- sun\n  - is: thing\n  - draws: sun\n  - across: 100\n  - up: 5\n- trees\n  - is: row\n  - draws: tree\n  - every: 10\n  - even: yes\n  - speed: 5\n- train\n  - is: thing\n  - draws: car, engine\n  - puffs: smoke\n  - every: 1\n## behaviour\n- rests-after: 60\n- click\n  - sun: next-time\n  - train: smoke\n## drawings\n### sun\n```\ngg\n```\n### tree\n```\ng\n```\n### car\n```\nrrr\n```\n### engine\n```\n.*\nrr\n```\n### smoke\n```\nc\n```\n";
 
-    const SEES: Inputs = Inputs { width: 80.0, height: 20.0, still: false, hour: 12.0, pointer: None, reactions: Reactions::All };
+    const SEES: Inputs = Inputs { width: 80.0, height: 20.0, still: false, saving: false, hour: 12.0, pointer: None, reactions: Reactions::All };
 
     fn alive() -> Alive {
         Alive::new(Arc::new(Pet::read("small.md", SMALL).unwrap_or_else(|problems| panic!("{}", problems.join("\n")))), SEES, 0.0)

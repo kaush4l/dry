@@ -129,9 +129,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("dry-quit-none-{}", std::process::id()));
         assert_eq!(ask(&folder, Duration::ZERO), Outcome::NoHost);
         // Left by a process that is gone.
-        let mut ended = std::process::Command::new("true").spawn().unwrap();
-        let pid = ended.id();
-        ended.wait().unwrap();
+        let pid = local::one_that_ended();
         let left = Reached { pid, port: 9, pin: dry_core::remote::Pin([1; 32]).to_link(), token: "0".repeat(64) };
         local::write(&folder, &left).unwrap();
         assert_eq!(ask(&folder, Duration::ZERO), Outcome::LeftBehind(pid, "That process is gone.".to_string()));

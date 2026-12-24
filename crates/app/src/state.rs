@@ -23,12 +23,14 @@
 use std::path::Path;
 
 use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 
 use std::sync::Arc;
 
+use dry_core::models::Role;
 use dry_core::pet::{self, Pet, Reactions};
 use dry_core::ui::{Data, File, Place, Source, Ui};
-use dry_core::{Document, Look, Page, PictureName, Preferences, Records, Theme, id, plain};
+use dry_core::{Arranged, Document, Look, LowPower, Page, PictureName, Preferences, Records, Theme, id, plain};
 
 use crate::instances::Whole;
 use crate::instances::kept::Kept;
@@ -37,6 +39,7 @@ use crate::live::{self, Now};
 use crate::network::Network;
 use crate::components;
 use crate::store::Store;
+use crate::tools::may::Marks;
 #[cfg(not(target_family = "wasm"))]
 use crate::store::{Files, Database};
 
@@ -79,6 +82,8 @@ pub const DATABASE: &str = "state.redb";
 /// The names documents are kept as.
 pub const PREFERENCES: &str = "preferences";
 pub const PAGE: &str = "page";
+/// Where the window is, and how large its panes are.
+pub const ARRANGED: &str = "window";
 pub const THEMES: &str = "themes";
 pub const THEME: &str = "theme";
 
@@ -102,6 +107,24 @@ pub fn ui_file(folder: &str, name: &str) -> String {
 /// Where a change to the saved `name` in `folder` waits to be confirmed.
 pub fn pending_file(folder: &str, name: &str) -> String {
     format!("{folder}/{name}/pending.md")
+}
+
+/// Something saved that has a change waiting: its kind, its name, and the
+/// text it is to have (none: the change takes it away).
+pub type Pending = (&'static str, String, String);
+
+/// What tells one change that waits from another in its place, so that a
+/// press on a notice keeps or drops the one it was shown for: its text, as
+/// a number.
+pub fn change_id(text: &str) -> String {
+    let mut hasher = std::hash::DefaultHasher::new();
+    text.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn pending(store: &dyn Store) -> Vec<Pending> {
+    let waits = |folder: &str, name: &str| store.read_bytes(&pending_file(folder, name)).ok().flatten().map(|text| String::from_utf8_lossy(&text).into_owned());
+    SAVED.into_iter().flat_map(|(folder, one)| store.names(folder).into_iter().filter_map(move |name| waits(folder, &name).map(|text| (one, name, text)))).collect()
 }
 
 /// The text kept as `file`, or `None` when none is.
@@ -132,9 +155,10 @@ pub fn saved_files(store: &dyn Store, notes: &mut Vec<String>) -> Vec<File> {
 
 /// Everything the app can show: what ships, and what is saved in `store`,
 /// read again each time, so a file added or changed by hand shows at the
-/// next refresh. What cannot be used is said in `notes`.
+/// next refresh. What cannot be used is said in `notes`. Its words are in
+/// the language picked, the person's own first (`words.rs`).
 pub fn ui(store: &dyn Store, notes: &mut Vec<String>) -> Ui {
-    let (ui, problems) = Ui::with(&saved_files(store, notes));
+    let (ui, problems) = Ui::with(&saved_files(store, notes), crate::words::spoken(store));
     notes.extend(problems);
     ui
 }
@@ -181,8 +205,8 @@ pub struct Loaded {
     pub data: Data,
     /// Every object, component and page there is.
     pub ui: Ui,
-    /// The saved pages with a change waiting to be confirmed.
-    pub pending: Vec<String>,
+    /// What has a change waiting to be confirmed: its kind, and its name.
+    pub pending: Vec<Pending>,
     /// The page the preferences pick; `None` when they pick none, or one
     /// the app does not have (a note says why).
     pub shown: Option<Arc<Source>>,
@@ -194,6 +218,8 @@ pub struct Loaded {
     pub pet: Option<Arc<Pet>>,
     /// What the pet may react to.
     pub reactions: Reactions,
+    /// When what moves is drawn less often.
+    pub low_power: LowPower,
     /// The instances whose steps this app runs, oldest first: those kept
     /// in its own store, whichever set the pages show (a far server's while
     /// connected). In a browser page `reload` hands them to the page's
@@ -216,6 +242,14 @@ pub struct Loaded {
     /// The workspace: its panes and tabs as kept, without what is gone,
     /// and what each pane's shown tab is drawn from.
     pub workspace: crate::workspace::shown::Read,
+    /// Where the window is, and the panes' sizes the person gave them.
+    pub arranged: Arranged,
+    /// How the app hears and speaks.
+    pub voice: dry_core::voice::Settings,
+    /// Which tools an agent may call, as the person has it.
+    pub marks: Marks,
+    /// Who hears, speaks and thinks, and every other there is.
+    pub models: crate::models::Current,
     /// What could not be used, and why, one line each.
     pub notes: Vec<String>,
 }
@@ -243,14 +277,18 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
     let preferences: Preferences = read_or_new(store, PREFERENCES);
     // The engine the home page shows, and the model each instance asks.
     let home_engine = crate::board::home_engine(store, &preferences);
-    let (look, problems) = themes.with_preferences(&preferences, fonts);
+    let (mut look, problems) = themes.with_preferences(&preferences, fonts);
+    look.language = crate::words::over(store, look.language, &mut notes);
     let page: Page = read_or_new(store, PAGE);
-    notes.extend(preferences.notes);
+    let arranged: Arranged = read_or_new(store, ARRANGED);
+    notes.extend(arranged.notes.iter().map(|note| format!("{ARRANGED}: {note}")));
+    notes.extend(preferences.notes.iter().cloned());
     notes.extend(problems);
+    notes.extend(look.missing_fonts());
     notes.extend(page.notes.iter().cloned());
     notes.extend(components::problems(&page));
     let ui = ui(store, &mut notes);
-    let pending: Vec<String> = store.names("pages").into_iter().filter(|name| matches!(read_text(store, &pending_file("pages", name)), Ok(Some(_)))).collect();
+    let pending = pending(store);
     let shown = preferences.view.page.as_deref().and_then(|name| ui.page(name).cloned().map_err(|problem| notes.push(problem)).ok());
     let opens = shown.as_ref().map_or(crate::pages::OPENING, |page| &page.name);
     let pets = pet_names(store);
@@ -264,6 +302,14 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
     };
     let reactions = preferences.view.reactions.as_deref().map(Reactions::named).transpose();
     let reactions = reactions.map_err(|problem| notes.push(problem)).ok().flatten().unwrap_or_default();
+    let (voice, problems) = dry_core::voice::Settings::read(&preferences.voice, look.language.code);
+    notes.extend(problems);
+    // Who hears, speaks and thinks, and what is set of each: the voice in force is the speaker's.
+    let models = crate::models::Current::read(store, &preferences, &voice.language, &mut notes);
+    let voice = dry_core::models::in_force(voice, &models.values(), models.picked(Role::Listen), models.picked(Role::Speak));
+    let speaks_as_the_app = preferences.voice.language.as_deref().is_none_or(|language| language == dry_core::voice::BY_LANGUAGE);
+    let low_power = preferences.view.saving.as_deref().map(LowPower::named).transpose();
+    let low_power = low_power.map_err(|problem| notes.push(problem)).ok().flatten().unwrap_or_default();
     let background = match look.picture(id::PICTURE_BACKGROUND) {
         None => None,
         Some(name) => picture(store, &look.current().name, name).map_err(|problem| notes.push(problem)).ok(),
@@ -288,16 +334,24 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
         None => (None, None),
     };
     let may_start = steered.may_start();
+    let marks = Marks::read(store);
+    notes.extend(marks.notes());
+    let agents_work = crate::place::wish(store).map_err(|problem| notes.push(problem)).unwrap_or_default();
     let sessions = crate::sessions::shown::Shown::read(store, preferences.view.session.as_deref(), &mut notes);
+    let quests = crate::quests::read(store, &models, look.language, &mut notes);
+    // (Read whichever page is picked: it may be the one asked for at the start, or a tab of the workspace.)
+    let parts = crate::parts::Shown::of(store, &crate::parts::Opened::read(store), look.language);
     // The keys in force: a file of the person's that cannot be used is said.
     let keys = crate::keys::in_force(store, &look.current().name, &mut notes);
+    // The prompt is read when a terminal opens; what is wrong with it is said here.
+    crate::prompt::in_use(store, &mut notes);
     // The workspace's layout, and the records of what its panes show:
     // of the instances shown, where they run.
     let on = match &network.link.link {
         dry_core::instances::Link::Here => crate::instances::shown::On::ThisMachine,
         _ => crate::instances::shown::On::Server(if network.link.name.is_empty() { "the server" } else { &network.link.name }),
     };
-    let workspace = crate::workspace::shown::read(crate::workspace::shown::From { store, steered, ui: &ui, shown: &shown_instances, on, wholes: &instances, cards: &cards }, &mut notes);
+    let workspace = crate::workspace::shown::read(crate::workspace::shown::From { store, steered, ui: &ui, shown: &shown_instances, on, wholes: &instances, cards: &cards, language: look.language }, &mut notes);
     // Last, so what could not be used above is among the notices.
     let now = Now {
         ui: &ui,
@@ -306,13 +360,15 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
         pet: named,
         pets: &pets,
         reactions,
+        low_power,
         pending: &pending,
         notes: &[],
         instances: &shown_instances,
         opened,
         answered_by: &answered_by,
         known_here: known_here.as_ref(),
-        models: &crate::instances::models::names(store),
+        models: &crate::instances::models::to_ask(store),
+        new_asks: &crate::instances::models::the_apps(store),
         may_start,
         network,
         kept: &store.all(),
@@ -321,12 +377,22 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
         sessions: &sessions,
         keys: &keys,
         workspace: &workspace.layout,
+        // A far server starts its own engines, not those kept here.
+        engines: &crate::instances::engines(steered.kept_here().then_some(store)),
         engine: &home_engine,
         asks: &instances.iter().map(|whole| (whole.instance.id.clone(), whole.instance.model.clone())).collect::<Vec<_>>(),
+        agents_work: &agents_work,
+        marks: &marks,
+        voice: &voice,
+        voices: &crate::voice::names_of(models.picked(Role::Speak), &voice.language, voice.voice.as_deref().unwrap_or_default()),
+        who: &models,
+        speaks_as_the_app,
+        quests: &quests,
+        parts: &parts,
     };
     let data = shown_data(store, now, &mut notes);
     let rang = sessions.rang;
-    Loaded { look, page, data, ui, pending, shown, background, pet, reactions, instances, cards, looking, rang, keys, workspace, notes }
+    Loaded { look, page, data, ui, pending, shown, background, pet, reactions, low_power, instances, cards, looking, rang, keys, workspace, arranged, voice, marks, models, notes }
 }
 
 /// Every instance `steered`, oldest first, with its run, as a page shows it.
@@ -468,29 +534,36 @@ pub fn read_theme(store: &dyn Store, folder: &str) -> Option<(Theme, Option<Stri
     Some((theme, format))
 }
 
-/// What is kept as it is, never read as a document: the instances and their
-/// runs, the endpoint files, what this app holds as a server and as a
-/// client, the terminal sessions, the person's own keys, and their own list
-/// of the hosts a Linux machine may fetch from (`machines/hosts.md`). A
-/// store keeps each under the same name, as a folder does.
+/// What is in the state's folder and is not the app's state: the files of
+/// the instances' own work, the chat's data (it stays in that folder, in the
+/// store that `chat/store.md` names), the web build that is served, what the
+/// host running now says of itself, and the database. All else is copied.
 #[cfg(not(target_family = "wasm"))]
-const KEPT_WHOLE: [&str; 9] = ["instances/", "models/", "server/", "client/", "instance-versions.txt", "sessions/", "session-numbers.txt", crate::keys::FILE, "machines/"];
+const NOT_STATE: [&str; 7] = ["folders/", "chat/", "web/", "host.json", "host.log", "running.lock", DATABASE];
 
-/// Of `KEPT_WHOLE`, what others on this machine may not read: keys, tokens.
+/// Of what is copied as it is, what others on this machine may not read: keys, tokens.
 #[cfg(not(target_family = "wasm"))]
 const PRIVATE: [&str; 2] = ["server/", "client/"];
 
 /// Copy everything from one store into another: the preferences, the
-/// page, the records, each theme and its pictures, then what is kept whole
-/// (`KEPT_WHOLE`), so the other store holds the same names. Stops at the first document holding anything this
+/// page, the records, each theme and its pictures, what is saved of the UI,
+/// then all else the store has, as it is and under the same name, so the
+/// other store holds the same. What is new is copied without being named
+/// here; what is not state is (`NOT_STATE`). Stops at the first document holding anything this
 /// app cannot read, so a copy never loses part of one; those before it are
 /// copied. Says how many were. The desktop's `--copy-to`.
 #[cfg(not(target_family = "wasm"))]
 pub fn copy(from: &dyn Store, to: &dyn Store) -> Result<usize, String> {
-    let mut copied = copy_one::<Preferences>(from, to, PREFERENCES)? + copy_one::<Page>(from, to, PAGE)?;
-    copied += copy_one::<crate::workspace::written::Written>(from, to, crate::workspace::written::NAME)?;
-    for place in ui(from, &mut Vec::new()).places() {
-        copied += copy_one::<Records>(from, to, &data_name(place))?;
+    let written = crate::workspace::written::NAME;
+    let mut copied = copy_one::<Preferences>(from, to, PREFERENCES)? + copy_one::<Page>(from, to, PAGE)? + copy_one::<Arranged>(from, to, ARRANGED)?;
+    copied += copy_one::<crate::workspace::written::Written>(from, to, written)?;
+    let every = from.all();
+    // (A file's name says its format too: `data/projects.md`.)
+    let document = |name: &str| if dry_core::readable(name).is_ok() { name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_string() } else { name.to_string() };
+    let mut records: Vec<String> = every.iter().map(|entry| document(&entry.name)).filter(|name| name.starts_with("data/")).collect();
+    records.dedup();
+    for name in &records {
+        copied += copy_one::<Records>(from, to, name)?;
     }
     for folder in from.names(THEMES) {
         copied += copy_one::<Theme>(from, to, &theme_name(&folder))?;
@@ -505,12 +578,15 @@ pub fn copy(from: &dyn Store, to: &dyn Store) -> Result<usize, String> {
             }
         }
     }
-    for entry in from.all() {
-        if !KEPT_WHOLE.iter().any(|whole| entry.name.starts_with(whole)) {
+    let is_copied = |name: &str| [PREFERENCES, PAGE, ARRANGED, written].contains(&&*document(name)) || SAVED.iter().map(|(folder, _)| *folder).chain([THEMES, "data"]).any(|folder| name.starts_with(&format!("{folder}/")));
+    for entry in every {
+        // (`.next`: a file whose writing was cut off.)
+        if NOT_STATE.iter().any(|other| entry.name.starts_with(other)) || is_copied(&entry.name) || entry.name.ends_with(".next") {
             continue;
         }
         let Some(bytes) = from.read_bytes(&entry.name)? else { continue };
-        match PRIVATE.iter().any(|private| entry.name.starts_with(private)) {
+        // (`before/`: what files of the person's held before an instance changed them.)
+        match PRIVATE.iter().any(|private| entry.name.starts_with(private)) || entry.name.contains("/before/") {
             true => to.write_private(&entry.name, &bytes)?,
             false => to.write_bytes(&entry.name, &bytes)?,
         }
@@ -568,7 +644,7 @@ mod tests {
         let loaded = load(store, &["Menlo".to_string()]);
         let look = &loaded.look;
         let page: Vec<&str> = loaded.page.components.iter().map(|placed| placed.data("text")).collect();
-        format!("{} {} {} {page:?} {:?}", look.current().name, look.variation_name(), look.font, loaded.notes)
+        format!("{} {} {} {page:?} {:?}", look.current().name, look.variation_name(), look.font(), loaded.notes)
     }
 
     #[test]
@@ -609,6 +685,7 @@ mod tests {
     /// The instances, the endpoint files and what the server and client hold
     /// are copied as they are, under the same names: a database is laid out
     /// as the folder is.
+    #[cfg(unix)]
     #[test]
     fn what_is_kept_whole_is_copied_under_the_same_names() {
         use std::os::unix::fs::PermissionsExt;
@@ -634,11 +711,63 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(copy(&database, &files).unwrap(), whole.len());
         let (again, back) = (names(&files), files.read_bytes("instances/helper-1/before/1.txt"));
-        let key_mode = std::fs::metadata(root.join("server/key.der")).unwrap().permissions().mode() & 0o777;
+        let mode = |name: &str| std::fs::metadata(root.join(name)).unwrap().permissions().mode() & 0o777;
+        let modes = (mode("server/key.der"), mode("instances/helper-1/before/1.txt"));
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(again, whole.map(|(name, _)| name));
         assert_eq!(back, Ok(Some(b"was".to_vec())));
-        assert_eq!(key_mode, 0o600, "a key copied out of a database is still private");
+        assert_eq!(modes, (0o600, 0o600), "a key copied out of a database is still private");
+    }
+
+    /// Everything the state keeps is there after a copy, whichever way: each
+    /// document says the same, each file has the same bytes, one that no
+    /// code names yet too. What is no state stays where it is.
+    #[test]
+    fn everything_the_state_keeps_survives_a_copy() {
+        let root = std::env::temp_dir().join(format!("dry-everything-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (files, database, again) = (Files::new(&root.join("one")), Database::in_memory(), Files::new(&root.join("two")));
+        fill(&files);
+        write(&files, ARRANGED, None, &Arranged::default()).unwrap();
+        write(&files, crate::workspace::written::NAME, None, &crate::workspace::written::Written { layout: crate::workspace::sample(2), notes: Vec::new() }).unwrap();
+        // Records of an object that is there, and of one that was taken away.
+        for place in ["data/projects", "data/gone"] {
+            let one = dry_core::Record { id: "one".to_string(), values: vec![("title".to_string(), "Boat".to_string())] };
+            write(&files, place, None, &Records { records: vec![one], notes: Vec::new() }).unwrap();
+        }
+        for (folder, _) in SAVED {
+            files.write_bytes(&ui_file(folder, "mine"), b"as it is").unwrap();
+            files.write_bytes(&pending_file(folder, "mine"), b"as it may be").unwrap();
+        }
+        for name in [
+            "agents-files.json", crate::place::WISH, "client/server.json", "engines/adder.md", "environments.json", "instance-versions.txt", "instances/helper-1/before/1.txt", "instances/helper-1/run.json",
+            crate::keys::FILE, "machines/hosts.md", "models/local.md", crate::prompt::FILE, "quest-instances.json", "server/key.der", "session-numbers.txt", "sessions/shell-2/session.json", "of-tomorrow/new.json", "words/es.md",
+        ] {
+            files.write_bytes(name, name.as_bytes()).unwrap();
+        }
+        let kept = |store: &dyn Store| -> Vec<(String, Vec<u8>)> { store.all().into_iter().map(|entry| (entry.name.clone(), store.read_bytes(&entry.name).unwrap().unwrap_or_default())).collect() };
+        let before = kept(&files);
+        for name in NOT_STATE {
+            files.write_bytes(&if name.ends_with('/') { format!("{name}one.txt") } else { name.to_string() }, b"no state").unwrap();
+        }
+        assert_eq!(copy(&files, &database).unwrap(), before.len());
+        assert_eq!(copy(&database, &again).unwrap(), before.len());
+        // (The database keeps no format, so the theme comes back as Markdown.)
+        let names = |kept: &[(String, Vec<u8>)]| kept.iter().map(|(name, _)| name.replace(".toml", ".md")).collect::<Vec<_>>();
+        let after = kept(&again);
+        assert_eq!(names(&after), names(&before));
+        for ((name, was), (_, is)) in before.iter().zip(&after).filter(|((name, _), _)| !name.ends_with(".toml")) {
+            assert_eq!(String::from_utf8_lossy(is), String::from_utf8_lossy(was), "{name}");
+        }
+        assert_eq!(read_theme(&again, "ocean").unwrap().0, read_theme(&files, "ocean").unwrap().0);
+        // Over files that are there already, records take the order they are copied in.
+        let record = |id: &str| dry_core::Record { id: id.to_string(), values: vec![("title".to_string(), id.to_string())] };
+        for (store, order) in [(&files as &dyn Store, ["a", "b"]), (&database, ["b", "a"])] {
+            write(store, "data/projects", None, &Records { records: order.map(record).to_vec(), notes: Vec::new() }).unwrap();
+        }
+        copy(&database, &files).unwrap();
+        assert_eq!(read_or_new::<Records>(&files, "data/projects").records, ["b", "a"].map(record));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A page that has a component more than once, kinds interleaved, keeps

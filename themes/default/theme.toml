@@ -8,6 +8,10 @@
 # - a colour: "#RRGGBB", or "#RRGGBBAA" when not fully opaque;
 # - a size: a number, 0 or more (px, unless its line in [about] says
 #   another measure);
+# - a scale: a number of times and an x, "1.6x", from 0.5x to 10x;
+# - a weight, how bold: thin, light, regular, medium, semibold, bold or black;
+# - a font: its family's name, which begins with a capital letter here, or
+#   "same", the font of all text;
 # - a picture: the name of a file in the theme's own folder, without its
 #   extension, or "none". This theme names none: it is every theme's
 #   fallback, and a picture is only looked up in the shown theme's folder.
@@ -66,8 +70,31 @@ space-gap-lg = "Space between children of a large surface (px)"
 radius-sm = "Corners of a small surface (px)"
 radius-md = "Corners of a medium surface (px)"
 radius-lg = "Corners of a large surface (px)"
-font-size-body = "Size of all text the app writes, unless an element sizes it (px)"
+font-size-body = "Size of all text the app writes; every scale below is times this (px)"
 font-size-code = "Size of code and other fixed-width text (px)"
+font-family-body = "Font of all text the app writes: its family's name, until the person picks one"
+font-family-title = "Font of the names of pages and of their parts; same is the font of all text"
+font-family-code = "Font of code and terminals: one whose letters are all as wide"
+font-scale-small = "Size of quieter words, such as what a row is about (times all text's)"
+font-scale-note = "Size of the smallest words: hints and notes (times all text's)"
+font-scale-label = "Size of a card's title, and of a name over a few lines or in a tile (times all text's)"
+font-scale-heading = "Size of a heading over cards (times all text's)"
+font-scale-section = "Size of the name of a page's part (times all text's)"
+font-scale-title = "Size of a page's name (times all text's)"
+font-scale-stat = "Size of a number in a tile (times all text's)"
+font-scale-figure = "Size of a number on its own, or of the one sentence of a page (times all text's)"
+font-scale-clock = "Size of the clock's hour (times all text's)"
+font-weight-body = "How bold all text is, unless it is one of those below"
+font-weight-label = "How bold a card's title is, and a name over a few lines or in a tile"
+font-weight-heading = "How bold a heading over cards is"
+font-weight-section = "How bold the name of a page's part is"
+font-weight-title = "How bold a page's name is"
+font-weight-stat = "How bold a number in a tile is"
+font-weight-figure = "How bold a number on its own is"
+font-weight-clock = "How bold the clock's hour is"
+line-height-body = "A line's height in all text (times its letters' size)"
+line-height-title = "A line's height in a page's name (times its letters' size)"
+line-height-clock = "A line's height in the clock's hour (times its letters' size)"
 glass-blur = "How soft glass is: the blur, in hundredths of the picture's width"
 picture-background = "The picture behind everything: a picture's name, or none"
 
@@ -124,6 +151,29 @@ radius-md = 12
 radius-lg = 18
 font-size-body = 16
 font-size-code = 13
+font-family-body = "Amarante"
+font-family-title = "same"
+font-family-code = "JetBrains Mono"
+font-scale-small = "0.875x"
+font-scale-note = "0.75x"
+font-scale-label = "0.875x"
+font-scale-heading = "1x"
+font-scale-section = "1.25x"
+font-scale-title = "1.6x"
+font-scale-stat = "1.8x"
+font-scale-figure = "1.6x"
+font-scale-clock = "4x"
+font-weight-body = "regular"
+font-weight-label = "semibold"
+font-weight-heading = "semibold"
+font-weight-section = "bold"
+font-weight-title = "bold"
+font-weight-stat = "bold"
+font-weight-figure = "bold"
+font-weight-clock = "bold"
+line-height-body = "1.618034x"
+line-height-title = "1.25x"
+line-height-clock = "1.1x"
 glass-blur = 2.5
 picture-background = "none"
 
@@ -180,5 +230,28 @@ radius-md = 12
 radius-lg = 18
 font-size-body = 16
 font-size-code = 13
+font-family-body = "Amarante"
+font-family-title = "same"
+font-family-code = "JetBrains Mono"
+font-scale-small = "0.875x"
+font-scale-note = "0.75x"
+font-scale-label = "0.875x"
+font-scale-heading = "1x"
+font-scale-section = "1.25x"
+font-scale-title = "1.6x"
+font-scale-stat = "1.8x"
+font-scale-figure = "1.6x"
+font-scale-clock = "4x"
+font-weight-body = "regular"
+font-weight-label = "semibold"
+font-weight-heading = "semibold"
+font-weight-section = "bold"
+font-weight-title = "bold"
+font-weight-stat = "bold"
+font-weight-figure = "bold"
+font-weight-clock = "bold"
+line-height-body = "1.618034x"
+line-height-title = "1.25x"
+line-height-clock = "1.1x"
 glass-blur = 2.5
 picture-background = "none"

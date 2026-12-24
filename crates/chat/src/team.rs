@@ -89,13 +89,19 @@ fn value_of(written: &Written, key: &str) -> Option<String> {
 pub(crate) fn as_it_works(files: &Arc<dyn Store>, name: &str, asked: &mut Vec<String>) -> Result<EngineSpec, Error> {
     let mut spec = agents::agent(files, name)?;
     asked.push(name.to_string());
-    let Some(maker) = spec.team.clone().filter(|maker| !asked.contains(maker)) else { return Ok(spec) };
+    let Some(maker) = spec.maker().map(str::to_string).filter(|maker| !asked.contains(maker)) else { return Ok(spec) };
     // One whose maker is gone, or cannot be read, is an agent on its own.
     let Ok(maker) = as_it_works(files, &maker, asked) else { return Ok(spec) };
-    (spec.folder, spec.new_folder) = (Some(folder::name_of(&maker)), maker.new_folder);
-    spec.tools.retain(|tool| maker.has_tool(tool));
-    spec.artifacts.retain(|artifact| maker.artifacts.iter().any(|given| given.name == artifact.name));
+    // A place of its own, which its file could name, would be another machine than its maker was given.
+    (spec.place, spec.folder, spec.new_folder) = (maker.place.clone(), Some(folder::name_of(&maker)), maker.new_folder);
+    spec.tools.retain(|tool| maker.has_all(tool));
+    spec.artifacts.retain(|artifact| gives(&maker, &artifact.name));
     Ok(spec)
+}
+
+/// Whether this maker has the whole of an artifact made from a file, and so may give it.
+fn gives(maker: &EngineSpec, artifact: &str) -> bool {
+    maker.artifacts.iter().any(|given| given.name == artifact && given.tools.iter().all(|tool| maker.has_all(tool)))
 }
 
 /// The tools of the agent of this spec.
@@ -171,9 +177,9 @@ impl Maker {
         let (mut tools, mut artifacts) = (Vec::new(), Vec::new());
         // A model may write them as a list: `["files", "terminal"]`.
         for name in names.split([',', ' ', '\n', '[', ']', '"', '\'']).map(str::trim).filter(|name| !name.is_empty()) {
-            if self.spec.artifacts.iter().any(|artifact| artifact.name == name) {
+            if gives(&self.spec, name) {
                 artifacts.push(name);
-            } else if self.spec.has_tool(name) {
+            } else if self.spec.has_all(name) {
                 tools.push(name);
             } else {
                 let own = self.spec.artifacts.iter().map(|artifact| &artifact.name).chain(&self.spec.tools).chain(self.spec.artifacts.iter().flat_map(|artifact| &artifact.tools));
@@ -358,6 +364,21 @@ mod tests {
         // Two that each say the other made them, by hand: each is read once.
         agents::set(&files, "lead", "team", "lead-tester").unwrap();
         assert!(as_it_works(&files, "lead", &mut Vec::new()).is_ok());
+        machine.end();
+    }
+
+    #[test]
+    fn a_maker_with_some_calls_of_a_tool_gives_no_more_than_those() {
+        let (files, machine) = (store(), StandIn::new("team-some"));
+        agents::set(&files, "lead", "without", "files.write").unwrap();
+        let answers = ["think [x]\nact [team.make(a, writes, workspace, Help.), team.make(b, writes, files, Help.), team.make(c, reads, files.open, Help.), team.make(d, runs, terminal, Help.), reply(ok)]", "think [x]\nact [reply(ok)]"];
+        say(&files, &machine, "lead", "go", &answers).reply.unwrap();
+        assert_eq!(team(&files, "lead").unwrap().into_iter().map(|member| member.name).collect::<Vec<_>>(), ["lead-c", "lead-d"]);
+        // Nor does one keep what its maker had when it made it.
+        agents::set(&files, "lead-c", "tools", "files, files.open").unwrap();
+        agents::set(&files, "lead-c", "artifacts", "workspace").unwrap();
+        let works = as_it_works(&files, "lead-c", &mut Vec::new()).unwrap();
+        assert_eq!((works.tools, works.artifacts.len()), (vec!["files.open".to_string()], 0));
         machine.end();
     }
 

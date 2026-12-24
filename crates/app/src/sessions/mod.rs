@@ -225,7 +225,7 @@ pub fn one_from_before(store: &dyn Store) -> String {
 /// folder: one named here is refused.
 pub fn start_in(store: &dyn Store, kind: &str, mode: Option<&str>, folder: Option<&str>) -> Result<Session, String> {
     if let Some(why) = host::CANNOT_OPEN_TERMINAL {
-        return Err(why.to_string());
+        return Err(crate::words::spoken(store).say(why).to_string());
     }
     let mode = mode_named(mode)?;
     if mode == Mode::Connect {
@@ -359,6 +359,7 @@ pub fn is_in_another_tab(session: &Session) -> bool {
 // in whether a session can be started at all.
 #[cfg(test)]
 mod tests {
+    use dry_core::ui::LANGUAGES;
     use super::documents::all;
     use super::*;
     use crate::store::Database;
@@ -371,6 +372,7 @@ mod tests {
         match host::CANNOT_OPEN_TERMINAL {
             // A phone: one sentence, and nothing kept.
             Some(why) => {
+                let why = LANGUAGES[0].say(why);
                 assert_eq!(started, Err(why.to_string()));
                 assert!(why.starts_with("A terminal of the machine runs on a computer"), "{why}");
                 assert!(all(&store, &mut Vec::new()).is_empty());
@@ -383,7 +385,7 @@ mod tests {
             }
         }
         // A page offers a kind's button only where it can be started.
-        assert_eq!(shown::kinds().is_empty(), host::CANNOT_OPEN_TERMINAL.is_some());
+        assert_eq!(shown::kinds(&LANGUAGES[0]).is_empty(), host::CANNOT_OPEN_TERMINAL.is_some());
     }
 
     #[cfg_attr(not(target_family = "wasm"), test)]
@@ -432,7 +434,7 @@ mod tests {
             // A browser has one instance: started again, it is that one, and no other is offered.
             assert_eq!(start(&store, "shell", None).unwrap().id, started.id);
             assert_eq!(all(&store, &mut Vec::new()).len(), 1);
-            assert!(shown::offered(&shown::Shown::read(&store, None, &mut Vec::new())).is_empty());
+            assert!(shown::offered(&shown::Shown::read(&store, None, &mut Vec::new()), &LANGUAGES[0]).is_empty());
         }
 
         #[wasm_bindgen_test]
@@ -442,7 +444,7 @@ mod tests {
             assert!(refused.starts_with("claude: only the shell runs in a browser page yet."), "{refused}");
             assert!(start(&store, "codex", None).is_err());
             assert!(all(&store, &mut Vec::new()).is_empty(), "nothing is kept of a refusal");
-            let offered: Vec<String> = shown::kinds().into_iter().map(|kind| kind.id).collect();
+            let offered: Vec<String> = shown::kinds(&LANGUAGES[0]).into_iter().map(|kind| kind.id).collect();
             assert_eq!(offered, [INSTANCE]);
         }
     }

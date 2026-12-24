@@ -50,7 +50,9 @@ a person at work: the page list leaves it out, and it is opened by its name
     - about: and its quieter words
   - label.heading: A heading
   - label.figure: 42
+  - label.quiet: Said softly
   - label.code: - [x] Kept as it was written
+  - label.line: npm test: 12 passed, 0 failed, in 3 files
   - link: The component library
     - address: https://github.com/longbridge/gpui-component
 - card: status-line
@@ -70,6 +72,29 @@ a person at work: the page list leaves it out, and it is opened by its name
   - status-line: claude 5
     - about: Ended with exit code 1
     - state: ended
+  - status-line.heading: A tea timer
+    - about: tester tries it · 1 min
+    - state: working
+- card: flow
+  - flow.small: good: made
+  - flow.large: good
+    - on: yes
+    - label: The timer
+  - flow.large: waits
+    - label: Green at the end
+- card: loops
+  - loops
+    - card.picked
+      - status-line.heading: The open one
+        - state: working
+    - card.tile
+      - status-line.heading: Another
+        - state: waiting
+      - card.noted
+        - label: A remark
+    - card.asking
+      - status-line.heading: One that asks
+        - state: needs-you
 - card: tile, grid
   - grid
     - tile: helper 1
@@ -158,6 +183,8 @@ a person at work: the page list leaves it out, and it is opened by its name
     - label: It was hidden.
 - card: chat
   - chat
+- card: quest-box
+  - quest-box
 - card: agents
   - agents
 - card: image
@@ -218,6 +245,7 @@ a person at work: the page list leaves it out, and it is opened by its name
     - option: Large
 - card: input, select
   - input: Type here
+  - input.lines: Many lines, each with its number
   - select
     - option: Default
     - option: Cat
@@ -246,6 +274,8 @@ a person at work: the page list leaves it out, and it is opened by its name
   - folder-picker: ~/notes
 - card: wallpaper
   - wallpaper
+- card: models
+  - models
 - card: changed-lines
   - changed-lines: + One line added
 - card: terminal

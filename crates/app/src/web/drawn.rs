@@ -156,6 +156,33 @@ async fn every_page_is_drawn_in_a_browser() {
     super::kernels::keep(Vec::new());
 }
 
+/// The page follows the room the browser gives it: a window made narrow, a
+/// phone turned sideways and back. (The page's own height and width stand for the
+/// browser's window: GPUI looks at its canvas, which fills the body.)
+#[wasm_bindgen_test]
+async fn the_page_is_as_large_as_the_browser_makes_it() {
+    let (app, window) = the_app().await;
+    let body = web_sys::window().and_then(|window| window.document()).and_then(|document| document.body()).expect("a page");
+    let style = Reflect::get(&body, &"style".into()).expect("the page's style");
+    let drawn = || {
+        app.update(|cx| {
+            let viewport = window.update(cx, |_, window, _| window.viewport_size()).expect("the window is open");
+            (f32::from(viewport.width).round(), f32::from(viewport.height).round())
+        })
+    };
+    let before = drawn();
+    for (across, down) in [(844., 390.), (390., 844.)] {
+        for (side, length) in [("width", across), ("height", down)] {
+            Reflect::set(&style, &side.into(), &format!("{length}px").into()).expect("a size");
+        }
+        let follows = until(|| (drawn() == (across, down)).then_some(())).await;
+        assert!(follows.is_some(), "the page is {:?}, where the browser gives it {across} by {down}", drawn());
+    }
+    Reflect::set(&style, &"width".into(), &"".into()).expect("a size");
+    Reflect::set(&style, &"height".into(), &"100%".into()).expect("a size");
+    assert!(until(|| (drawn() == before).then_some(())).await.is_some(), "as it was found");
+}
+
 /// The command palette, by the keyboard, in a browser: its chord opens
 /// it, letters typed go into its box and filter its lines, Enter runs the
 /// first, and the page shown is the one that line names. Each key goes
@@ -386,8 +413,8 @@ fn the_frame_lists_the_session(cx: &gpui::App, session: &str, page: &str) {
 
     let running = cx.global::<crate::frame::CurrentRunning>();
     assert_eq!((running.lines.len(), running.need_you), (1, 0), "{page}");
-    assert_eq!(crate::running::heading(running.need_you), "Running");
-    let Element::StatusLine { name, about, state, open, call } = &running.lines[0].element else { panic!("{page}: {:?}", running.lines[0]) };
+    assert_eq!(crate::running::heading(running.need_you, &dry_core::ui::LANGUAGES[0]), "Running");
+    let Element::StatusLine { name, about, state, open, call, .. } = &running.lines[0].element else { panic!("{page}: {:?}", running.lines[0]) };
     assert_eq!((&**name, about.as_deref(), &**state), (session.replace("shell-", "instance ").as_str(), Some("Starting its Linux machine"), "working"), "{page}");
     assert_eq!(open.is_some(), page == "server" || page == "workspace", "{page}");
     let call = call.as_ref().expect("a press opens it");
@@ -408,7 +435,7 @@ fn tiles_and_empties(cx: &gpui::App) -> (Vec<(String, String)>, Vec<String>) {
             match &node.element {
                 Element::Tile { name, about, .. } => tiles.push((name.to_string(), about.as_deref().unwrap_or_default().to_string())),
                 Element::Empty { title, .. } => empty.push(title.to_string()),
-                Element::Grid { holds } | Element::Row { holds } | Element::Card { holds, .. } => found(holds, tiles, empty),
+                Element::Grid { holds } | Element::Row { holds } | Element::Card { holds, .. } | Element::Collapsible { holds, .. } => found(holds, tiles, empty),
                 Element::Columns { holds } => holds.iter().for_each(|part| found(&part.holds, tiles, empty)),
                 _ => {}
             }
@@ -449,7 +476,7 @@ fn the_dashboard_shows_how_everything_stands(cx: &gpui::App, session: &str) {
 }
 
 /// What the home page just drawn is: one engine's page. The engine it
-/// shows by its name, a tile for each engine the app carries (a press on
+/// shows by its name, behind "more" a tile for each engine the app carries (a press on
 /// which shows that one), the box that starts a run with its first words,
 /// and, with no run yet, words that say so; and a page list that does not
 /// lead to the gallery.
@@ -482,7 +509,7 @@ fn the_sessions_page_is_a_browsers(cx: &gpui::App, session: &str) {
     let data = &loaded.data;
     let words = |object: &str, value: &str| data.records(object).iter().map(|record| record.words(value).to_string()).collect::<Vec<String>>();
     assert!(words("session-kinds", "name").is_empty(), "a browser has one instance, and it is there");
-    assert_eq!(words("session-place", "here"), [crate::host::WHERE_A_SESSION_RUNS]);
+    assert_eq!(words("session-place", "here"), [dry_core::ui::LANGUAGES[0].say(crate::host::WHERE_A_SESSION_RUNS)]);
     assert_eq!((words("sessions", "mode"), words("sessions", "state")), (vec!["In this page".to_string()], vec!["Starting its Linux machine".to_string()]));
     assert_eq!(words("sessions", "uses"), ["Its Linux machine: 41 MB in use, of at most 2048 MB"]);
     assert_eq!(words("session", "about"), ["a Linux shell inside this page, in /home/user"]);

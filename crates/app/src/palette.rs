@@ -26,7 +26,8 @@
 pub mod overlay;
 
 use dry_core::Record;
-use dry_core::ui::keys::InForce;
+use dry_core::ui::keys::{self, Does, InForce};
+use dry_core::ui::{Language, Word, word};
 use serde_json::{Map, Value};
 
 /// The palette's name: its object, its list in the frame (`FRAME_LISTS`),
@@ -76,6 +77,8 @@ pub struct Sources<'a> {
     /// The keys in force, and whether `cmd` is the Command key here.
     pub keys: &'a [InForce],
     pub mac: bool,
+    /// What the lines speak.
+    pub language: &'static Language,
 }
 
 /// Every page a person is shown the way to, as the palette lists them: its
@@ -100,58 +103,61 @@ fn with(given: &[(&str, &str)]) -> Map<String, Value> {
 
 /// One thing a line tells a tool: the line's own name among the lines,
 /// its words, the tool, and what it is called with.
-type Told = (&'static str, &'static str, &'static str, &'static [(&'static str, &'static str)]);
+type Told = (&'static str, Word, &'static str, &'static [(&'static str, &'static str)]);
 
 /// What the workspace's panes can be told with one press, as the palette
 /// lists it: a line's own name, its words, the tool and what it is called
 /// with. Each is there whether or not a chord is bound to it, and a chord
 /// that makes the same call shows on its line (`with_keys`).
 const WORKSPACE: [Told; 11] = [
-    ("split-right", "Split right", "split_pane", &[("way", "right")]),
-    ("split-down", "Split down", "split_pane", &[("way", "down")]),
-    ("close-tab", "Close tab", "close_tab", &[]),
-    ("next-tab", "Next tab", "show_tab", &[("to", "next")]),
-    ("previous-tab", "Previous tab", "show_tab", &[("to", "previous")]),
-    ("next-pane", "Next pane", "focus_pane", &[("to", "next")]),
-    ("previous-pane", "Previous pane", "focus_pane", &[("to", "previous")]),
-    ("move-tab", "Move tab to the next pane", "move_tab", &[("to", "next")]),
-    ("grow", "Give this pane more room", "resize_pane", &[("by", "5")]),
-    ("shrink", "Give this pane less room", "resize_pane", &[("by", "-5")]),
-    ("only", "Only this pane", "only_this_pane", &[]),
+    ("split-right", word::PALETTE_SPLIT_RIGHT, "split_pane", &[("way", "right")]),
+    ("split-down", word::PALETTE_SPLIT_DOWN, "split_pane", &[("way", "down")]),
+    ("close-tab", word::PALETTE_CLOSE_TAB, "close_tab", &[]),
+    ("next-tab", word::PALETTE_NEXT_TAB, "show_tab", &[("to", "next")]),
+    ("previous-tab", word::PALETTE_PREVIOUS_TAB, "show_tab", &[("to", "previous")]),
+    ("next-pane", word::PALETTE_NEXT_PANE, "focus_pane", &[("to", "next")]),
+    ("previous-pane", word::PALETTE_PREVIOUS_PANE, "focus_pane", &[("to", "previous")]),
+    ("move-tab", word::PALETTE_MOVE_TAB, "move_tab", &[("to", "next")]),
+    ("grow", word::PALETTE_GROW, "resize_pane", &[("by", "5")]),
+    ("shrink", word::PALETTE_SHRINK, "resize_pane", &[("by", "-5")]),
+    ("only", word::PALETTE_ONLY, "only_this_pane", &[]),
 ];
 
 /// Every line, in the order the palette shows them while nothing is typed.
 pub fn lines(from: &Sources) -> Vec<Line> {
-    let line = |id: String, name: String, kind: &str, tool: &str, given: &[(&str, &str)]| Line { id, name, kind: kind.to_string(), keys: None, state: None, tool: tool.to_string(), with: with(given) };
+    let language = from.language;
+    let line = |id: String, name: String, kind: Word, tool: &str, given: &[(&str, &str)]| Line { id, name, kind: language.say(kind).to_string(), keys: None, state: None, tool: tool.to_string(), with: with(given) };
     let mut lines: Vec<Line> = Vec::new();
     for (name, title) in from.pages {
-        lines.push(line(format!("page-{}", name.replace('/', "-")), title.clone(), "page", "set_preferences", &[("page", name)]));
+        lines.push(line(format!("page-{}", name.replace('/', "-")), title.clone(), word::PALETTE_PAGE, "set_preferences", &[("page", name)]));
     }
     for one in from.running {
-        let kind = if from.instances.contains(&one.id) { "instance" } else { "session" };
+        let kind = if from.instances.contains(&one.id) { word::PALETTE_INSTANCE } else { word::PALETTE_SESSION };
         let mut opens = line(format!("open-{}", one.id), one.words("name").to_string(), kind, "open_running", &[("id", &one.id)]);
         opens.state = one.some("state").map(|state| state.to_string());
         lines.push(opens);
     }
-    lines.push(line("next-waiting".to_string(), "Next that needs you".to_string(), "go", "open_next_waiting", &[]));
+    lines.push(line("next-waiting".to_string(), language.say(word::PALETTE_NEXT_WAITING).to_string(), word::PALETTE_GO, "open_next_waiting", &[]));
     for (id, name, tool, given) in WORKSPACE {
-        lines.push(line(format!("workspace-{id}"), name.to_string(), "workspace", tool, given));
+        lines.push(line(format!("workspace-{id}"), language.say(name).to_string(), word::PALETTE_WORKSPACE, tool, given));
     }
     for kind in from.kinds {
-        lines.push(line(format!("start-{}", kind.id), format!("New {}", kind.words("name")), "start a session", "start_session", &[("kind", &kind.words("kind")), ("mode", &kind.words("mode"))]));
+        lines.push(line(format!("start-{}", kind.id), language.fill(word::PALETTE_NEW, &[("name", &kind.words("name"))]), word::PALETTE_START_SESSION, "start_session", &[("kind", &kind.words("kind")), ("mode", &kind.words("mode"))]));
     }
     for engine in from.engines {
-        lines.push(line(format!("start-engine-{}", engine.id), format!("New {}", engine.words("name")), "start an instance", "start_instance", &[("engine", &engine.id), ("open", crate::pages::HOME)]));
+        // (Pressed, it is refused with what is wrong.)
+        let kind = if engine.words("about").starts_with(language.say(word::HOME_ENGINE_UNREAD)) { word::PALETTE_ENGINE_UNREAD } else { word::PALETTE_START_INSTANCE };
+        lines.push(line(format!("start-engine-{}", engine.id), language.fill(word::PALETTE_NEW, &[("name", &engine.words("name"))]), kind, "start_instance", &[("engine", &engine.id), ("open", crate::pages::HOME)]));
     }
     // Each pinned page can be put back as the app ships it.
     for (name, title) in from.pages.iter().filter(|(name, _)| crate::pages::pinned(name)) {
-        lines.push(line(format!("reset-{name}"), format!("Put {title} back as shipped"), "page", "reset_page", &[("page", name)]));
+        lines.push(line(format!("reset-{name}"), language.fill(word::PALETTE_RESET, &[("title", title)]), word::PALETTE_PAGE, "reset_page", &[("page", name)]));
     }
     // What the open instance's panel and the open session's line offer
     // now: each button there is, by the words it has while it can be used.
     for (panel, kind, buttons) in [
-        (from.instance, "the open instance", &[("stop", "stop_instance"), ("retry", "retry_instance"), ("shorten", "shorten_instance")][..]),
-        (from.session, "the open session", &[("stop", "stop_session")][..]),
+        (from.instance, word::PALETTE_OPEN_INSTANCE, &[("stop", "stop_instance"), ("retry", "retry_instance"), ("shorten", "shorten_instance")][..]),
+        (from.session, word::PALETTE_OPEN_SESSION, &[("stop", "stop_session")][..]),
     ] {
         let Some(panel) = panel else { continue };
         for (button, tool) in buttons {
@@ -161,12 +167,31 @@ pub fn lines(from: &Sources) -> Vec<Line> {
         }
     }
     for name in from.variations {
-        lines.push(line(format!("variation-{name}"), titled(name), "variation", "set_preferences", &[("variation", name)]));
+        lines.push(line(format!("variation-{name}"), crate::frame::said(name, language).map_or_else(|| titled(name), String::from), word::PALETTE_VARIATION, "set_preferences", &[("variation", name)]));
     }
     for name in from.themes {
-        lines.push(line(format!("theme-{}", dry_core::plain(name)), name.clone(), "theme", "set_preferences", &[("theme", name)]));
+        lines.push(line(format!("theme-{}", dry_core::plain(name)), name.clone(), word::PALETTE_THEME, "set_preferences", &[("theme", name)]));
     }
-    with_keys(lines, from.keys, from.mac)
+    with_keys(lines, from.keys, from.pages, from.mac, language)
+}
+
+/// What a binding does, in the words a line that makes the same call has. None for a call no line makes.
+pub fn told(does: &Does, pages: &[(String, String)], language: &Language) -> Option<String> {
+    let given: Vec<(&str, &str)> = does.with.iter().map(|(name, words)| (name.as_str(), words.as_str())).collect();
+    let tool = keys::as_called(&does.tool);
+    if let Some((_, name, ..)) = WORKSPACE.iter().find(|(_, _, told, with)| *told == tool && *with == given) {
+        return Some(language.say(*name).to_string());
+    }
+    match (&*tool, given.as_slice()) {
+        ("open_palette", []) => Some(language.say(word::KEYS_PALETTE).to_string()),
+        ("open_next_waiting", []) => Some(language.say(word::PALETTE_NEXT_WAITING).to_string()),
+        ("set_preferences", [("page", page)]) => {
+            let title = pages.iter().find(|(name, _)| name == page).map(|(_, title)| title.as_str());
+            title.map(|title| language.fill(word::KEYS_OPENS, &[("name", title)]))
+        }
+        ("start_session", [("kind", name)]) | ("start_instance", [("engine", name), ..]) => Some(language.fill(word::PALETTE_NEW, &[("name", name)])),
+        _ => None,
+    }
 }
 
 /// `lines` with the keys in force on them. A binding that makes a line's
@@ -174,7 +199,7 @@ pub fn lines(from: &Sources) -> Vec<Line> {
 /// with some of what the line gives (a chord that starts a shell is the
 /// line that starts one where sessions run here). A binding that is no line's becomes a line
 /// of its own, after the rest, so every key in force is found here.
-fn with_keys(mut lines: Vec<Line>, bound: &[InForce], mac: bool) -> Vec<Line> {
+fn with_keys(mut lines: Vec<Line>, bound: &[InForce], pages: &[(String, String)], mac: bool, language: &Language) -> Vec<Line> {
     for binding in bound {
         let call = binding.does.call();
         let given: Map<String, Value> = call.with.iter().map(|(name, given)| (name.to_string(), words(given))).collect();
@@ -191,8 +216,8 @@ fn with_keys(mut lines: Vec<Line>, bound: &[InForce], mac: bool) -> Vec<Line> {
             Some(line) => line.keys = Some(shown),
             None => lines.push(Line {
                 id: format!("key-{}", binding.chord.written()),
-                name: titled(&crate::keys::does(&binding.does).replace('-', " ")),
-                kind: "key".to_string(),
+                name: told(&binding.does, pages, language).unwrap_or_else(|| titled(&crate::keys::does(&binding.does).replace('-', " "))),
+                kind: language.say(word::PALETTE_KEY).to_string(),
                 keys: Some(shown),
                 state: None,
                 tool: call.tool.to_string(),
@@ -379,6 +404,7 @@ mod tests {
             session: Some(&session),
             keys,
             mac: true,
+            language: &dry_core::ui::LANGUAGES[0],
         })
     }
 
@@ -432,7 +458,7 @@ mod tests {
 
     #[test]
     fn nothing_open_and_nothing_to_start_lists_no_line_for_them() {
-        let none = lines(&Sources { pages: &[], running: &[], instances: &[], kinds: &[], engines: &[], variations: &[], themes: &[], instance: None, session: None, keys: &[], mac: true });
+        let none = lines(&Sources { pages: &[], running: &[], instances: &[], kinds: &[], engines: &[], variations: &[], themes: &[], instance: None, session: None, keys: &[], mac: true, language: &dry_core::ui::LANGUAGES[0] });
         // What goes to the next thing that needs the person, and what the
         // workspace's panes can be told: those are always there.
         assert_eq!(said(&none)[0], "Next that needs you (go): open_next_waiting");
@@ -440,7 +466,7 @@ mod tests {
         assert!(none[1..].iter().all(|line| line.kind == "workspace"), "{:?}", said(&none));
         // A panel whose buttons are blank offers nothing.
         let idle = record("helper-1", &[("name", "helper 1"), ("stop", ""), ("retry", " ")]);
-        let quiet = lines(&Sources { pages: &[], running: &[], instances: &[], kinds: &[], engines: &[], variations: &[], themes: &[], instance: Some(&idle), session: None, keys: &[], mac: true });
+        let quiet = lines(&Sources { pages: &[], running: &[], instances: &[], kinds: &[], engines: &[], variations: &[], themes: &[], instance: Some(&idle), session: None, keys: &[], mac: true, language: &dry_core::ui::LANGUAGES[0] });
         assert_eq!(quiet.len(), none.len());
     }
 
@@ -462,10 +488,10 @@ mod tests {
             ]
         );
         let own: Vec<String> = said(&lines).into_iter().filter(|line| line.contains("(key)")).collect();
-        assert_eq!(own, ["Open palette (key) [cmd-k]: open_palette", r#"Set preferences page: gallery (key) [cmd-9]: set_preferences {"page":"gallery"}"#]);
+        assert_eq!(own, ["Open the palette (key) [cmd-k]: open_palette", r#"Set preferences page: gallery (key) [cmd-9]: set_preferences {"page":"gallery"}"#]);
         // Off a Mac the same keys read with ctrl.
         let pages = [("home".to_string(), "Home".to_string())];
-        let elsewhere = super::lines(&Sources { pages: &pages, running: &[], instances: &[], kinds: &[], engines: &[], variations: &[], themes: &[], instance: None, session: None, keys: &keys, mac: false });
+        let elsewhere = super::lines(&Sources { pages: &pages, running: &[], instances: &[], kinds: &[], engines: &[], variations: &[], themes: &[], instance: None, session: None, keys: &keys, mac: false, language: &dry_core::ui::LANGUAGES[0] });
         assert_eq!(elsewhere[0].keys.as_deref(), Some("ctrl-1"));
         // Two chords for one call: the line has the first, and the second is
         // a line of its own, never the next line that only starts the same.
@@ -502,7 +528,7 @@ mod tests {
         // In the page list's order, then a line for each pinned page that puts it back as shipped.
         assert_eq!(
             named("page"),
-            ["Dashboard", "Home", "Chat", "Agents", "Instance", "Server", "Workspace", "Settings", "Settings / Keys", "Settings / Models", "Settings / Pairing", "Settings / State", "Put Dashboard back as shipped", "Put Home back as shipped", "Put Settings back as shipped"]
+            ["Dashboard", "Home", "Chat", "Super agent", "Agents", "Instance", "Server", "Workspace", "Settings", "Settings / Every part", "Settings / Keys", "Settings / Models", "Settings / Pairing", "Settings / Permissions", "Settings / State", "Put Dashboard back as shipped", "Put Home back as shipped", "Put Settings back as shipped"]
         );
         assert!(!lines.iter().any(|line| line.words("name").contains("Gallery")), "the gallery is opened by its name alone");
         assert_eq!(named("start an instance"), ["New helper", "New builder", "New designer"]);
@@ -516,7 +542,7 @@ mod tests {
         let keyed: Vec<(String, String)> = lines.iter().filter_map(|line| Some((line.words("name").to_string(), line.some("keys")?.to_string()))).collect();
         assert_eq!(keyed.len(), loaded.keys.len(), "{keyed:?}");
         let held = if crate::keys::on_a_mac() { "cmd" } else { "ctrl" };
-        for (name, key) in [("Dashboard", "1"), ("Chat", "2"), ("Agents", "3"), ("Settings", "5"), ("Next that needs you", "j"), ("Open palette", "k"), ("New shell", "shift-s"), ("New helper", "shift-e")] {
+        for (name, key) in [("Dashboard", "1"), ("Chat", "2"), ("Super agent", "3"), ("Agents", "4"), ("Settings", "6"), ("Next that needs you", "j"), ("Open the palette", "k"), ("New shell", "shift-s"), ("New helper", "shift-e")] {
             assert!(keyed.contains(&(name.to_string(), format!("{held}-{key}"))), "{name}: {keyed:?}");
         }
         // The lines the frame lays out are the records, a line each from the component.
@@ -570,7 +596,7 @@ mod tests {
             let said = press(&store, id);
             match id.as_str() {
                 // The instance is asking its model: nothing needs the person.
-                "next-waiting" => assert_eq!(said, Err(crate::running::NOTHING_NEEDS_YOU.to_string())),
+                "next-waiting" => assert_eq!(said, Err("Nothing needs you now.".to_string())),
                 // With no window there is none to open it in: it says what it lists.
                 "key-cmd-k" => assert!(said.unwrap().lines().count() >= ids.len()),
                 // The workspace has one pane with one tab, the session's:

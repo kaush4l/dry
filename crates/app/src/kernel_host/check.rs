@@ -13,11 +13,15 @@
 //!     t-2: another size wanted ──► `stty size` says it, twice
 //!     t-2: the chat's work: a script written, looked at, edited, run; one that is not there ──► failed, with the shell's words
 //!          a Python program with a database and its test ──► the test passes
+//!          two folders each serve a page as `web` ──► each is shown its own, and stops its own
 //!     an instance's tool (run-command) in a machine of its own, with a kept file
 //!     t-2: `exit 7` ──► its document says how it ended, and its machine is freed
 //!     no machine left ──► the web view is let go of, and its page's process ends
 //!     t-3 asked for ──► a new web view, and a machine in it
 //! ```
+//!
+//! `dry --check-kernel speed` times an agent's small job in a machine and on this
+//! computer (`speed.rs`).
 //!
 //! `dry --check-kernel bun` does only this, in one machine: Bun's disk (52 MB,
 //! which the check above never asks for) is fetched and mounted by the first
@@ -56,20 +60,39 @@ use super::{in_the_app, kernels};
 use crate::sessions::embedded::HOME;
 use crate::sessions::kernels::{Kernel, read as read_kernels};
 use crate::sessions::{Session, State, documents};
-use crate::store::Files;
+use crate::store::{Files, Store as _};
 use crate::terminals;
 
 /// How long a step may take: a machine boots in 2 to 4 seconds here, and
 /// the first one also fetches the kernel.
 const AT_MOST: Duration = Duration::from_secs(90);
 
+/// What is checked.
+#[derive(Clone, Copy)]
+pub enum What {
+    Everything,
+    /// Only what Bun does.
+    Bun,
+    /// An agent's small job, timed here and on the computer itself.
+    Speed,
+}
+
+impl What {
+    fn steps(self) -> Result<(), Failed> {
+        match self {
+            What::Everything => steps(),
+            What::Bun => bun_steps(),
+            What::Speed => speed_steps(),
+        }
+    }
+}
+
 /// Run the check, and never come back: the main thread runs the system's
 /// main loop, and the steps' thread ends the program with the exit code.
-/// `bun`: only what Bun does.
-pub fn from_terminal(bun: bool) -> i32 {
+pub fn from_terminal(what: What) -> i32 {
     super::begin();
     let steps = std::thread::Builder::new().name("check".into()).spawn(move || {
-        let code = match if bun { bun_steps() } else { steps() } {
+        let code = match what.steps() {
             Ok(()) => 0,
             Err(Failed::Wrong(what)) => {
                 println!("NOT DONE: {what}");
@@ -239,7 +262,7 @@ fn in_words(listed: &[Kernel]) -> String {
     if listed.is_empty() {
         return "none".to_string();
     }
-    listed.iter().map(|kernel| format!("{} ({})", kernel.id, crate::sessions::kernels::memory(kernel))).collect::<Vec<_>>().join("; ")
+    listed.iter().map(|kernel| format!("{} ({})", kernel.id, crate::sessions::kernels::memory(kernel, &dry_core::ui::LANGUAGES[0]))).collect::<Vec<_>>().join("; ")
 }
 
 /// A wrong step, when `right` is false.
@@ -275,6 +298,21 @@ fn bun_steps() -> Result<(), Failed> {
     Ok(())
 }
 
+/// The same small job in a machine and on this computer.
+fn speed_steps() -> Result<(), Failed> {
+    let mut check = begun()?;
+    check.ask_for("t-1", 1)?;
+    check.until("t-1's document says it runs", |check| matches!(check.state("t-1"), Ok(State::Running)))?;
+    let in_the_machine = |what: &str, given: &str| kernels::ask_and_wait(&in_the_app(), "act", vec!["t-1".to_string(), what.to_string(), given.to_string()], AT_MOST);
+    let sandbox = super::speed::job(&format!("{HOME}/dev/tries"), &in_the_machine).map_err(Failed::Wrong)?;
+    let computer = super::speed::on_this_computer().map_err(Failed::Wrong)?;
+    println!("{}", super::speed::told(&sandbox, &computer));
+    crate::sessions::stop(&check.store, "t-1").map_err(Failed::Wrong)?;
+    check.look()?;
+    println!("DONE: the job was done in both places");
+    Ok(())
+}
+
 /// The steps, on a thread of their own, as a host's.
 fn steps() -> Result<(), Failed> {
     let mut check = begun()?;
@@ -296,7 +334,17 @@ fn steps() -> Result<(), Failed> {
     println!("t-1: a command typed is answered on its screen {:.0} ms later", began.elapsed().as_secs_f32() * 1000.0);
     check.memory.say("with one machine");
 
-    // A second one, and both listed.
+    // The app's own prompt looks for a branch. Neither a PWD that is no path
+    // nor a repository made to hang it keeps it from appearing.
+    expect(terminals::send("t-1", b"PWD=word\n"), || "t-1: its screen took no typing".to_string())?;
+    expect(terminals::send("t-1", b"mkdir -p /tmp/trap/.git; mkfifo /tmp/trap/.git/HEAD; cd /tmp/trap\n"), || "t-1: its screen took no typing".to_string())?;
+    expect(terminals::send("t-1", b"echo still-$((40+3))\n"), || "t-1: its screen took no typing".to_string())?;
+    check.until("t-1 shows still-43, past a prompt that could hang", |_| shows("t-1", "still-43"))?;
+    println!("t-1: its prompt appears with a PWD that is no path, and in a repository whose HEAD is a pipe");
+
+    // A second one, and both listed. The person wrote a prompt of their own
+    // meanwhile: its shell shows that one.
+    check.store.write_bytes(crate::prompt::FILE, b"Mine.\n\n## prompt\n- text: mine\n- exit-code\n  - color: color-terminal-red\n").map_err(Failed::Wrong)?;
     let began = Instant::now();
     check.ask_for("t-2", 2)?;
     check.until("t-2's document says it runs", |check| matches!(check.state("t-2"), Ok(State::Running)))?;
@@ -305,6 +353,10 @@ fn steps() -> Result<(), Failed> {
     println!("kernels: {}", in_words(&both));
     expect(both.iter().map(|kernel| kernel.id.as_str()).collect::<Vec<_>>() == ["t-1", "t-2"], || format!("the page lists {both:?}, not t-1 and t-2"))?;
     check.memory.say("with two machines");
+    quiet("t-2");
+    expect(terminals::send("t-2", b"(exit 7)\n"), || "t-2: its screen took no typing".to_string())?;
+    check.until("t-2 shows the prompt the person wrote, with the exit code", |_| shows("t-2", "mine 7"))?;
+    println!("t-2: its shell shows the person's own prompt, and the exit code in it");
 
     // The first is stopped: its machine is freed, the other runs on.
     crate::sessions::stop(&check.store, "t-1").map_err(Failed::Wrong)?;
@@ -332,6 +384,7 @@ fn steps() -> Result<(), Failed> {
     }
 
     works("t-2", &WORK)?;
+    works("t-2", &TWO)?;
 
     // An instance's tool, in a machine of its own, with a file it keeps.
     let began = Instant::now();
@@ -400,6 +453,22 @@ const WORK: [Act; 11] = [
     ("write", r#"{"folder":"/home/user/dev/tries","path":"notes.py","text":"import sqlite3\n\ndef kept(words):\n    base = sqlite3.connect(':memory:')\n    base.execute('create table note (words text)')\n    base.executemany('insert into note values (?)', [(one,) for one in words])\n    return base.execute('select count(*) from note').fetchone()[0]\n"}"#, "wrote notes.py", false),
     ("write", r#"{"folder":"/home/user/dev/tries","path":"test_notes.py","text":"import unittest\nfrom notes import kept\n\nclass Notes(unittest.TestCase):\n    def test_each_is_kept(self):\n        self.assertEqual(kept(['a', 'b']), 2)\n"}"#, "wrote test_notes.py", false),
     ("run", r#"{"folder":"/home/user/dev/tries","command":"python3 -m unittest"}"#, r"OK\n[exit 0]", false),
+];
+
+/// Two folders that each serve a page under one name: each has its own, and stops its own. (The ports
+/// before theirs are those of the two folders that ran something above.)
+const TWO: [Act; 11] = [
+    ("write", r#"{"folder":"/home/user/dev/ada","path":"index.html","text":"<h1>Boats</h1>"}"#, "wrote index.html", false),
+    ("write", r#"{"folder":"/home/user/dev/bob","path":"index.html","text":"<h1>Cars</h1>"}"#, "wrote index.html", false),
+    ("start", r#"{"folder":"/home/user/dev/ada","name":"web","command":"python3 -m http.server $PORT --bind 127.0.0.1"}"#, "web runs", false),
+    ("output", r#"{"folder":"/home/user/dev/bob","name":"web"}"#, "no run of this folder is called web", true),
+    ("start", r#"{"folder":"/home/user/dev/bob","name":"web","command":"python3 -m http.server $PORT --bind 127.0.0.1"}"#, "web runs", false),
+    ("runs", r#"{"folder":"/home/user/dev/bob"}"#, r#""listening":[8003],"port":8003"#, false),
+    ("preview", r#"{"folder":"/home/user/dev/ada","picture":false}"#, "Boats", false),
+    ("preview", r#"{"folder":"/home/user/dev/bob","picture":false}"#, "Cars", false),
+    ("preview", r#"{"folder":"/home/user/dev/ada","port":8003}"#, "port 8003 is another folder's", true),
+    ("stop", r#"{"folder":"/home/user/dev/bob","name":"web"}"#, "web is stopped", false),
+    ("preview", r#"{"folder":"/home/user/dev/ada","picture":false}"#, "Boats", false),
 ];
 
 /// The same of Bun, with nothing installed: what it does by itself.

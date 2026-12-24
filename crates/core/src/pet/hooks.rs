@@ -18,6 +18,7 @@
 //! `T` is what the kind of pet can do: a cat's acts, a scene's.
 
 use crate::Event;
+use crate::ui::{Word, word};
 
 /// The longest a pose is held, in seconds: a request nobody ends must not
 /// keep a pet looking up for ever.
@@ -34,10 +35,10 @@ pub enum Reactions {
 
 impl Reactions {
     /// Each with its name, and what it means.
-    pub const ALL: [(&str, Reactions, &str); 3] = [
-        ("all", Reactions::All, "to everything its file has a hook for"),
-        ("few", Reactions::Few, "only to what matters: the agent waits, answered or failed"),
-        ("none", Reactions::None, "to nothing; it lives by itself"),
+    pub const ALL: [(&str, Reactions, Word); 3] = [
+        ("all", Reactions::All, word::PICKS_REACT_ALL),
+        ("few", Reactions::Few, word::PICKS_REACT_FEW),
+        ("none", Reactions::None, word::PICKS_REACT_NONE),
     ];
 
     /// The one of this name, or what there is.

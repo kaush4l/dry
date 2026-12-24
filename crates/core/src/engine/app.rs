@@ -332,10 +332,19 @@ mod tests {
         let Want::Tool(again) = agent.want(&yes) else { panic!("{:?}", agent.want(&yes)) };
         assert_eq!((again.name.as_str(), &again.with), ("app-call", &call));
         assert_eq!(yes.waiting().map(|step| step.allowed), Some(Some(true)));
-        assert!(yes.asking.is_none());
-        assert_eq!(agent.hear(&yes, Heard::Asks(Box::new(shown.clone()))).unwrap_err(), "The person already answered about this call.");
+        // By now it would do something else: they are asked again, and the first yes is no yes to that.
+        let other = Call { with: json!({ "changes": ["themes/forest/theme: changed"] }), ..shown.clone() };
+        let anew = agent.hear(&yes, Heard::Asks(Box::new(other.clone()))).unwrap();
+        assert!(matches!(agent.want(&anew), Want::Person(question) if question.with == other.with));
+        assert!(agent.hear(&anew, Heard::CameBack { words: "made".into(), failed: false }).is_err());
+        // One that was allowed without the host's asking is not asked about after.
+        let mut old = yes.clone();
+        old.asking = None;
+        assert_eq!(agent.hear(&old, Heard::Asks(Box::new(shown.clone()))).unwrap_err(), "The person already answered about this call.");
+        assert!(yes.clone().reopened().asking.is_none());
         let done = agent.hear(&yes, Heard::CameBack { words: "Forest: made".into(), failed: false }).unwrap();
         assert_eq!(results(&done), ["Forest: made"]);
+        assert!(done.asking.is_none());
 
         // A no is the refusal the model reads, and nothing waits for the host.
         let no = agent.hear(&asking, Heard::Allowed(false)).unwrap();

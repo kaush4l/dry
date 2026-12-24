@@ -1,0 +1,10 @@
+{
+  "goog:chromeOptions": {
+    "args": [
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+      "--disable-audio-output",
+      "--autoplay-policy=no-user-gesture-required"
+    ]
+  }
+}

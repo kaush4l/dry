@@ -25,11 +25,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::document::read_struct;
+use crate::models::ModelPicks;
 use crate::pet::{DEFAULT_PET, Reactions};
-use crate::{DEFAULT_FONT, DEFAULT_NAME, Document, VARIATIONS};
+use crate::voice::VoicePicks;
+use crate::{DEFAULT_FONT, DEFAULT_NAME, Document, LowPower, VARIATIONS};
 
 /// What the preferences set.
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Preferences {
     /// What the app shows: the section `view`.
     #[serde(default)]
@@ -37,6 +39,17 @@ pub struct Preferences {
     /// What the app looks like: the section `look`.
     #[serde(default)]
     pub look: Picks,
+    /// How the app hears and speaks: the section `voice`.
+    #[serde(default, skip_serializing_if = "VoicePicks::is_empty")]
+    pub voice: VoicePicks,
+    /// Who does the work for each role, by the name of a model: the section
+    /// `models` (`- speak: kokoro`).
+    #[serde(default, skip_serializing_if = "ModelPicks::is_empty")]
+    pub models: ModelPicks,
+    /// What the person set of a model, each kept for the next time it is
+    /// picked: the section `parameters` (`- kokoro_speed: 1.25`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parameters: BTreeMap<String, String>,
     /// The person's own values, on top of whichever theme is picked: a
     /// token's name and its value, in the light variations (the section
     /// `light`) and in the dark ones (`dark`). A theme's own variation
@@ -45,6 +58,11 @@ pub struct Preferences {
     pub light: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dark: BTreeMap<String, String>,
+    /// The tools of the app an agent may call more or less freely than as
+    /// shipped, each with the person's word for it: the section `marks`.
+    /// What the words mean is the app's (`tools/may.rs`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub marks: BTreeMap<String, String>,
     /// What the source held that is not a preference, one line each.
     #[serde(skip)]
     pub notes: Vec<String>,
@@ -64,7 +82,7 @@ impl Preferences {
 
 /// The look's picks, by name. `None`: left as built in.
 /// What the app shows.
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct View {
     /// The page: one of the app's pages' names, e.g. "gallery".
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,6 +93,9 @@ pub struct View {
     /// What the pet reacts to: "all", "few" or "none".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reactions: Option<String>,
+    /// When what moves is drawn less often: "system", "on" or "off".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saving: Option<String>,
     /// The instance the instance page shows: its id, e.g. "helper-1".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instance: Option<String>,
@@ -88,7 +109,7 @@ pub struct View {
     pub engine: Option<String>,
 }
 
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Picks {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -114,7 +135,7 @@ impl Document for Preferences {
 
     /// The built-in picks: a file shows each one it leaves unset.
     fn defaults(&self) -> Value {
-        json!({ "view": { "page": crate::ui::PINNED[0], "pet": DEFAULT_PET, "reactions": Reactions::default().name() }, "look": { "theme": DEFAULT_NAME, "variation": VARIATIONS[0], "font": DEFAULT_FONT, "language": crate::ui::LANGUAGES[0].name } })
+        json!({ "view": { "page": crate::ui::PINNED[0], "pet": DEFAULT_PET, "reactions": Reactions::default().name(), "saving": LowPower::default().name() }, "look": { "theme": DEFAULT_NAME, "variation": VARIATIONS[0], "font": DEFAULT_FONT, "language": crate::ui::LANGUAGES[0].name } })
     }
 
     fn notes(&mut self) -> &mut Vec<String> {
@@ -168,6 +189,16 @@ mod tests {
         let text = preferences.to_file("preferences.md").unwrap();
         assert_eq!(Preferences::from_file("preferences.md", &text).unwrap(), preferences);
         assert!(!text.contains("## light"), "a variation with none of its own is not written: {text}");
+    }
+
+    #[test]
+    fn the_marks_are_kept_by_tool_and_left_out_while_there_are_none() {
+        let preferences = Preferences::from_file("preferences.md", "## marks\n- save_theme: freely\n").unwrap();
+        assert_eq!(preferences.marks.get("save_theme").map(String::as_str), Some("freely"));
+        assert!(preferences.notes.is_empty(), "{:?}", preferences.notes);
+        let text = preferences.to_file("preferences.md").unwrap();
+        assert_eq!(Preferences::from_file("preferences.md", &text).unwrap(), preferences);
+        assert!(!Preferences::default().to_file("preferences.md").unwrap().contains("marks"));
     }
 
     #[test]

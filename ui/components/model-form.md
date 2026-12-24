@@ -3,11 +3,11 @@ the model's name there, and how many tokens it holds. An instance that failed fo
 with Try again.
 
 ## layout
-- card: A model to ask
+- card: {model-form.title}
   - label: {about}
   - form
-    - field: Name
-    - field: Address
-    - field: Model
-    - field: Holds
-    - button: Keep
+    - field: {model-form.name}
+    - field: {model-form.address}
+    - field: {model-form.model}
+    - field: {model-form.holds}
+    - button: {model-form.keep}

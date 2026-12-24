@@ -23,7 +23,8 @@ pub fn apply(cx: &mut App) {
     let colors: Vec<(Setter, Hsla)> = BRIDGE.iter().map(|&(set, token)| (set, hsla(look.color(token)))).collect();
     // The library's controls follow our corners; their padding stays the library's.
     let (radius, radius_lg) = (px(look.size(id::RADIUS_SM)), px(look.size(id::RADIUS_MD)));
-    let font = look.font.clone();
+    let font = look.font();
+    let fixed = look.family(id::FONT_FAMILY_CODE);
     // Every text's size, app-wide: the library sizes its elements from these.
     let (text, code) = (px(look.size(id::FONT_SIZE_BODY)), px(look.size(id::FONT_SIZE_CODE)));
 
@@ -37,10 +38,10 @@ pub fn apply(cx: &mut App) {
         theme.radius_lg = radius_lg;
         theme.font_family = font.into();
         // Fixed-width text (changed lines, code, a terminal) is drawn in
-        // the font the app carries. The library's own choice is a font of
-        // the machine (Menlo on a Mac), and a browser page has none: there
-        // GPUI finds no font at all, and the page ends.
-        theme.mono_font_family = crate::fonts::FIXED_FAMILY.into();
+        // the theme's font for it, or the one the app carries. The library's
+        // own choice is a font of the machine (Menlo on a Mac), and a browser
+        // page has none: there GPUI finds no font at all, and the page ends.
+        theme.mono_font_family = fixed.into();
         theme.font_size = text;
         theme.mono_font_size = code;
     });

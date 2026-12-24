@@ -23,22 +23,39 @@ use gpui_component::v_flex;
 
 use crate::components::Typed;
 use crate::elements;
+use crate::tools::may::{self, Marks};
+use crate::tools::model::on_a_reply;
 
 /// Hears what a button said, with what the person set in its place.
 pub type OnSay = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
-/// Read what a model wrote: plain words are always right. `Err`: it shows
-/// elements and has mistakes, each a sentence the model can act on.
+/// Read what a model wrote, to draw it: plain words are always right. `Err`: it shows
+/// elements and has mistakes, each a sentence the model can act on. A button for a tool the
+/// person closed since is drawn as it was, and says so when it is pressed (`may_press`).
 pub fn read(text: &str) -> Result<Reply, Vec<String>> {
+    read_by(text, &Marks::default())
+}
+
+/// The same, of what a model writes now: judged by the marks as the person has them.
+pub fn read_new(text: &str) -> Result<Reply, Vec<String>> {
+    read_by(text, &may::in_force())
+}
+
+/// Whether a press on a reply's button may still make this call.
+pub fn may_press(call: &dry_core::ui::Call) -> Result<(), String> {
+    on_a_reply(&may::in_force(), call)
+}
+
+fn read_by(text: &str, marks: &Marks) -> Result<Reply, Vec<String>> {
     let reply = Reply::read(text)?;
-    let problems: Vec<String> = reply.calls().iter().filter_map(|call| crate::tools::model::on_a_reply(call).err()).map(|why| format!("the reply: {why}")).collect();
+    let problems: Vec<String> = reply.calls().iter().filter_map(|call| on_a_reply(marks, call).err()).map(|why| format!("the reply: {why}")).collect();
     if problems.is_empty() { Ok(reply) } else { Err(problems) }
 }
 
 /// The chat's `reply` tool: it tells the model what a reply may hold, and gives the mistakes in
 /// one back to it, so the person only sees a reply that can be drawn.
 pub fn tool() -> Tool {
-    let call = at_once(|words| read(words).map(|_| words.to_string()).map_err(|problems| problems.join(" ")));
+    let call = at_once(|words| read_new(words).map(|_| words.to_string()).map_err(|problems| problems.join(" ")));
     Tool { name: "reply".into(), description: format!("Answers the person, and ends the task. {} The skill reply-elements has all the other elements: choices, inputs, tabs, pictures.", brief()), args: vec!["words".into()], call }
 }
 
@@ -109,11 +126,22 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn no_button_calls_a_tool_of_the_persons() {
-        use crate::tools::may::{self, May};
-        for tool in crate::tools::list().iter().map(|tool| tool.name).filter(|name| may::of(name) == May::Person) {
+        use crate::tools::may::May;
+        for tool in crate::tools::list().iter().map(|tool| tool.name).filter(|name| may::shipped(name) == May::Person) {
             let problems = button(tool, "").unwrap_err();
             assert!(problems[0].contains("the person's own"), "{tool}: {problems:?}");
         }
+    }
+
+    #[test]
+    fn a_button_for_what_the_person_closed_is_refused_to_the_model_and_still_drawn() {
+        use crate::store::Store as _;
+        let store = crate::store::Database::in_memory();
+        store.write(crate::state::PREFERENCES, None, &serde_json::json!({ "marks": { "set_preferences": "never", "save_data": "freely" } }), &serde_json::Value::Null).unwrap();
+        let marks = Marks::read(&store);
+        let text = "Here.\n- button: Dark\n  - call: set-preferences\n    - variation: dark\n";
+        assert!(read_by(text, &marks).unwrap_err()[0].contains("the person's own"));
+        assert!(read(text).is_ok());
     }
 
     #[test]

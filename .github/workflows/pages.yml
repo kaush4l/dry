@@ -29,22 +29,23 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TRUNK_VERSION: v0.21.14
+  RUST_VERSION: 1.100.1
+  TRUNK_VERSION: v0.22.3
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
 
       - name: Rust for wasm
         run: |
-          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
-          rustup default stable
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_VERSION"
           rustc --version
 
       - name: Cache cargo
-        uses: actions/cache@v4.2.3
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -72,9 +73,14 @@ jobs:
       - name: List the build
         run: bash scripts/web-list.sh dist
 
-      - uses: actions/configure-pages@v5.0.0
+      # Fails the build when a page or what its machine fetches has grown past
+      # what scripts/size.sh allows.
+      - name: Size of the build
+        run: bash scripts/size.sh web
 
-      - uses: actions/upload-pages-artifact@v3.0.1
+      - uses: actions/configure-pages@v6.0.0
+
+      - uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: dist
 
@@ -86,4 +92,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4.0.5
+        uses: actions/deploy-pages@v5.0.1

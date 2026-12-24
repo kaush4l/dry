@@ -54,14 +54,18 @@
 //! (Java: `KEPT` is a static synchronized registry of `Program`s, each
 //! with its own lock; `Drop` is `close()`.)
 
+use crate::shell::shell;
 use crate::stop::Stop;
 use crate::terminal::pass_on_only_the_plain_variables;
 use dry_core::machine::piped::{already_runs, has_ended, no_such, start_refused};
 use dry_core::machine::{Answer, Ask, Ended, PipedProgram};
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+#[cfg(unix)]
+use std::process::Command;
+use std::process::{Child, ChildStdin, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -202,8 +206,8 @@ struct Program {
 
 impl Program {
     fn start(session: &str, folder: &Path, name: &str, command: &str, passes: &[String]) -> Result<Program, String> {
-        let mut shell = Command::new("sh");
-        shell.arg("-c").arg(command).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut shell = shell(command).map_err(|why| format!("{name}: not started: {why}"))?;
+        shell.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         pass_on_only_the_plain_variables(&mut shell);
         // The variables named for it, as this program has them. No value is
         // ever in the ask: it is read here, and goes nowhere but to the program.
@@ -213,6 +217,8 @@ impl Program {
             }
         }
         // A group of its own, so ending it reaches everything it started.
+        // (Windows has no such groups, and no program gets this far there.)
+        #[cfg(unix)]
         shell.process_group(0);
         let mut child = shell.spawn().map_err(|problem| format!("{name}: the shell did not start: {problem}."))?;
         let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
@@ -331,13 +337,15 @@ impl Program {
         std::thread::sleep(TO_END_BY_ITSELF);
         // The group is killed whether or not the program itself has ended
         // in that moment: what it started may still run, and until it is
-        // waited for below its process id is still its own. (`--`: what
-        // follows is no flag; a negative number names a group.) The answer
-        // is let go: a group with nothing left in it is no problem.
-        let group = format!("-{}", self.process);
-        let _ = Command::new("kill").args(["-KILL", "--", &group]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        // waited for below its process id is still its own. The answer is
+        // let go: a group with nothing left in it is no problem.
+        // (`--`: what follows is no flag; a negative number names a group.)
+        #[cfg(unix)]
+        let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", self.process)]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         let mut ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
         let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        #[cfg(not(unix))]
+        let _ = child.kill();
         if ended.is_none()
             && let Ok(status) = child.wait()
         {

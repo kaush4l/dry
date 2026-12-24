@@ -20,12 +20,17 @@
 //!
 //! Once a signal is waited for, the system no longer ends the program for
 //! it: from then on stopping is the program's own to do, in `told`.
+//!
+//! Windows has no such signals but Ctrl-C, so there that is the one waited for.
 
 use actix_web::rt::System;
+#[cfg(unix)]
 use actix_web::rt::signal::unix::{SignalKind, signal};
+#[cfg(unix)]
 use futures_util::future::{Either, select};
+#[cfg(unix)]
 use std::pin::pin;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Sender, channel};
 use std::thread;
 
 /// What the terminal going away (a hang-up) means for the program.
@@ -50,28 +55,9 @@ pub fn on_stop_signal(hangup: Hangup, told: impl FnOnce() + Send + 'static) -> R
     let waiting = move || {
         // (An actix "system" is an event loop; this one only waits for signals.)
         System::new().block_on(async move {
-            let failed = |problem: std::io::Error| format!("The stop signals cannot be waited for: {problem}");
-            let all = (signal(SignalKind::interrupt()), signal(SignalKind::terminate()), signal(SignalKind::hangup()));
-            let (mut interrupt, mut terminate, mut hangs_up) = match all {
-                (Ok(interrupt), Ok(terminate), Ok(hangs_up)) => (interrupt, terminate, hangs_up),
-                (Err(problem), _, _) | (_, Err(problem), _) | (_, _, Err(problem)) => {
-                    let _ = ready.send(Err(failed(problem)));
-                    return;
-                }
-            };
-            let _ = ready.send(Ok(()));
-            loop {
-                // (`select`: wait for whichever comes first. `pin!`: keeps
-                // each wait in place while both are looked at.)
-                let (interrupted, terminated, hung_up) = (pin!(interrupt.recv()), pin!(terminate.recv()), pin!(hangs_up.recv()));
-                match select(select(interrupted, terminated), hung_up).await {
-                    // A hang-up passed over: wait again. The system no
-                    // longer ends the program for it, which is the point.
-                    Either::Right(_) if hangup == Hangup::PassedOver => {}
-                    _ => break,
-                }
+            if asked_to_stop(hangup, ready).await {
+                told();
             }
-            told();
         });
     };
     thread::Builder::new().name("dry-signals".to_string()).spawn(waiting).map_err(|problem| format!("The thread that waits for stop signals could not start: {problem}"))?;
@@ -79,4 +65,37 @@ pub fn on_stop_signal(hangup: Hangup, told: impl FnOnce() + Send + 'static) -> R
         Ok(ready) => ready,
         Err(_) => Err("The thread that waits for stop signals ended before it waited.".to_string()),
     }
+}
+
+/// Wait until the system asks the program to stop; false when that cannot
+/// be waited for. `ready` is told which, before the wait begins.
+#[cfg(unix)]
+async fn asked_to_stop(hangup: Hangup, ready: Sender<Result<(), String>>) -> bool {
+    let failed = |problem: std::io::Error| format!("The stop signals cannot be waited for: {problem}");
+    let all = (signal(SignalKind::interrupt()), signal(SignalKind::terminate()), signal(SignalKind::hangup()));
+    let (mut interrupt, mut terminate, mut hangs_up) = match all {
+        (Ok(interrupt), Ok(terminate), Ok(hangs_up)) => (interrupt, terminate, hangs_up),
+        (Err(problem), _, _) | (_, Err(problem), _) | (_, _, Err(problem)) => {
+            let _ = ready.send(Err(failed(problem)));
+            return false;
+        }
+    };
+    let _ = ready.send(Ok(()));
+    loop {
+        // (`select`: wait for whichever comes first. `pin!`: keeps each
+        // wait in place while both are looked at.)
+        let (interrupted, terminated, hung_up) = (pin!(interrupt.recv()), pin!(terminate.recv()), pin!(hangs_up.recv()));
+        match select(select(interrupted, terminated), hung_up).await {
+            // A hang-up passed over: wait again. The system no longer ends
+            // the program for it, which is the point.
+            Either::Right(_) if hangup == Hangup::PassedOver => {}
+            _ => return true,
+        }
+    }
+}
+
+#[cfg(not(unix))]
+async fn asked_to_stop(_hangup: Hangup, ready: Sender<Result<(), String>>) -> bool {
+    let _ = ready.send(Ok(()));
+    actix_web::rt::signal::ctrl_c().await.is_ok()
 }

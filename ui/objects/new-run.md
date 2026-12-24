@@ -6,7 +6,7 @@ tool `start-run`.
 ## data
 - about: text
 - words: text, optional
-  - hint: What it should do
+  - hint: {hints.new-run}
 
 ## source
 - app: one

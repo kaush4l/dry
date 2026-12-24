@@ -1,8 +1,9 @@
 //! The fonts the app draws with: Amarante and JetBrains Mono, which the app
 //! carries in itself (so they are there on every machine, and in a browser
 //! page, which has no fonts of its own), and every font installed on the
-//! machine. JetBrains Mono is the fixed-width one, for a terminal. Which one the text is drawn in is a preference, `font`, checked
-//! against `installed` (core's `Look::with_preferences`).
+//! machine. JetBrains Mono is the fixed-width one, for code
+//! and a terminal. Which one text is drawn in is the theme's (`font-family-…`), and
+//! over it a preference, `font`; both are checked against `installed` (core's `Look`).
 
 use std::borrow::Cow;
 
@@ -52,12 +53,12 @@ pub fn load(cx: &mut App) {
 }
 
 /// Every font family the app can draw with, by name: each one installed
-/// now, and the built-in one. Asked of the OS each time (about 10 ms, for
+/// now, and the two the app carries. Asked of the OS each time (about 10 ms, for
 /// 180 families), so a font installed while the app runs is there at the
 /// next reload.
 pub fn installed() -> Vec<String> {
     let mut families = listed();
-    families.push(DEFAULT_FONT.to_string());
+    families.extend([DEFAULT_FONT, FIXED_FAMILY].map(String::from));
     families
 }
 
@@ -85,6 +86,8 @@ mod tests {
     fn the_file_the_app_carries_is_the_built_in_font() {
         let font = font_kit::font::Font::from_bytes(std::sync::Arc::new(BUILT_IN.to_vec()), 0).unwrap();
         assert_eq!(font.family_name(), DEFAULT_FONT);
-        assert!(installed().iter().any(|family| family == DEFAULT_FONT));
+        let look = dry_core::Look::new(vec![dry_core::Theme::default_theme()]);
+        assert_eq!((look.font().as_str(), look.family(dry_core::id::FONT_FAMILY_CODE).as_str()), (DEFAULT_FONT, FIXED_FAMILY));
+        assert!([DEFAULT_FONT, FIXED_FAMILY].iter().all(|carried| installed().iter().any(|family| family == carried)));
     }
 }

@@ -256,6 +256,11 @@ impl Store for Sqlite {
         self.change(kind.name, name, Change::Remove { table: kind.name.to_string(), name: name.to_string(), all: kind.shape == Shape::Agents })
     }
 
+    fn remove_record(&self, kind: Kind, name: &str) -> Result<(), Error> {
+        checked_name(name)?;
+        self.change(kind.name, name, Change::Remove { table: kind.name.to_string(), name: name.to_string(), all: false })
+    }
+
     fn note(&self, agent: &str, note: Note) -> Result<String, Error> {
         checked_name(agent)?;
         let asked = "SELECT text FROM notes WHERE agent = ?1 AND note = ?2";

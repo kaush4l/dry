@@ -2,15 +2,15 @@ The app as it runs: its look, and how much it keeps. It changes when the
 app does.
 
 ## layout
-- card.outlined: The app
+- card.outlined: {app-card.title}
   - description-list
-    - entry: Theme
+    - entry: {app-card.theme}
       - label: {theme}
-    - entry: Variation
+    - entry: {app-card.variation}
       - label: {variation}
-    - entry: Font
+    - entry: {app-card.font}
       - label: {font}
-    - entry: Pet
+    - entry: {app-card.pet}
       - label: {pet}
-    - entry: Projects
+    - entry: {app-card.projects}
       - label: {projects}

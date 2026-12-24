@@ -6,7 +6,13 @@ name = "chat"
 version = "0.1.0"
 edition = "2024"
 
+# For tests of the app (crates/app/src/desk/trial.rs): an app behind the desk that does an agent's work
+# in a temporary folder of this computer.
+[features]
+stand-in = ["dep:pollster"]
+
 [dependencies]
+pollster = { version = "1", optional = true }
 engine = { path = "../engine" }
 # A tool that asks the app waits for its answer, on another thread or in the page. Already in
 # Cargo.lock through GPUI, at this version.
@@ -19,7 +25,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 web-sys = { version = "=0.3.107", features = ["Window", "Storage"] }
 
 [dev-dependencies]
-pollster = "0.4"
+pollster = "1"
 
 # Tests that run in a real browser: cargo test -p chat --test browser --target wasm32-unknown-unknown
 [target.'cfg(target_family = "wasm")'.dev-dependencies]

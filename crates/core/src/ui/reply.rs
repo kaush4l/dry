@@ -121,6 +121,17 @@ impl Reply {
         &self.text
     }
 
+    /// Its words, for whoever says them aloud: what the model wrote around
+    /// the elements, and what the ones that only tell say. A control's
+    /// label is for the eye.
+    pub fn spoken(&self) -> String {
+        let said = self.pieces.iter().map(|piece| match piece {
+            Piece::Words(words) => words.clone(),
+            Piece::Element(at) => words_in(&self.placed[*at]).join("\n\n"),
+        });
+        said.collect::<Vec<_>>().join("\n\n")
+    }
+
     /// Whether it is only words.
     pub fn is_plain(&self) -> bool {
         self.placed.is_empty()
@@ -157,6 +168,13 @@ impl Reply {
         });
         Filled { shown: shown.collect(), controls: controls.collect() }
     }
+}
+
+/// What an element, and those inside it, tell in words.
+fn words_in(placed: &Placed) -> Vec<String> {
+    let is_words = ["label", "alert", "card"].contains(&placed.element.as_str()) && placed.look.as_deref() != Some("code");
+    let own = placed.data.iter().filter(|_| is_words).map(|(_, words)| words.clone());
+    own.chain(placed.elements.iter().flat_map(words_in)).chain(placed.parts.iter().flat_map(|part| &part.elements).flat_map(words_in)).collect()
 }
 
 /// What a line of a reply is.
@@ -331,7 +349,7 @@ fn called_by_its_words(line: &mut outline::Line) {
     }
     let value = given.map(|at| line.inside.remove(at)).and_then(|inner| inner.value).unwrap_or(first.to_string());
     if let Some(words) = line.value.replace(value) {
-        line.inside.push(outline::Line { key: "label".to_string(), value: Some(words), number: line.number, inside: Vec::new() });
+        line.inside.push(outline::Line { key: "label".to_string(), value: Some(words), word: None, number: line.number, inside: Vec::new() });
     }
 }
 
@@ -866,7 +884,7 @@ mod tests {
     #[test]
     fn a_page_has_nobody_to_say_things_to() {
         let page = crate::ui::File { folder: "pages".into(), name: "a".into(), text: "## content\n- button: Hi\n  - say: Hi\n".into() };
-        assert!(crate::ui::Ui::with(&[page]).1[0].contains("a page has nobody to say it to"));
+        assert!(crate::ui::Ui::with(&[page], &crate::ui::LANGUAGES[0]).1[0].contains("a page has nobody to say it to"));
     }
 
     /// Short, all of it from the files, and what it shows is right.

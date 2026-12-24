@@ -18,11 +18,11 @@
 //! | `screen.rs`     | `Screen`: the grid, what a host and a drawer read, resizing |
 //! | `scrollback.rs` | the lines that left the top of the screen |
 //! | `edit.rs`       | what changes the grid: printing, moving, erasing, scrolling |
-//! | `codes.rs`      | which control code means which change (the parser is `vte`) |
+//! | `parser.rs`     | where each letter and control code starts and ends |
+//! | `codes.rs`      | which control code means which change |
 //! | `sgr.rs`        | the colour and weight codes (`ESC [ ... m`) |
 //! | `keys.rs`       | a key or a paste, as the bytes a program expects |
 //! | `repaint.rs`    | a screen written back as bytes, for one who starts watching late |
-//! | `unfinished.rs` | the bytes of a code the program has begun and not finished |
 //! | `session.rs`    | tests only: a whole session, and bytes that mean nothing |
 //!
 //! It follows xterm where programs depend on it (a full line wraps only
@@ -33,8 +33,8 @@ mod cell;
 mod codes;
 mod edit;
 pub mod keys;
+mod parser;
 mod repaint;
-mod unfinished;
 mod screen;
 mod scrollback;
 #[cfg(test)]

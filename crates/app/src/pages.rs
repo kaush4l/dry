@@ -10,8 +10,8 @@
 //! |---|---|
 //! | the app opens on the dashboard at every start, unless `--page` or the address asks for another | `forget_remembered`, called at the start (`main`, `web::start`) |
 //! | the list shows the dashboard first, home second, settings last | `in_order` |
-//! | a pinned page is never taken away, and a change that breaks it is never kept | `stays`, asked by `save_ui` and `confirm_ui` (tools.rs) |
-//! | a pinned page's own content is put back as shipped | `reset`, the tool `reset_page` |
+//! | a pinned page is never taken away, and a change that breaks it is never kept | `stays`, asked by the kind `page` (`kinds/ui.rs`) |
+//! | a pinned page's own content is put back as shipped | removing it, as any thing is removed (`kinds/ui.rs`) |
 //!
 //! The page shown is still a preference, kept as a press leaves it, so a
 //! press, a key, a tool and a model all open a page the same way
@@ -58,7 +58,7 @@ fn rank(name: &str) -> usize {
 }
 
 /// The places a person goes to most, in the order the list has them, before the others the app ships.
-const PLACES: [&str; 2] = ["chat", "agents"];
+const PLACES: [&str; 3] = ["chat", "super-agent", "agents"];
 
 /// Every page a person is shown the way to (`frame::listed`), in the page
 /// list's order: the dashboard, home, the other pages the app ships, those
@@ -105,7 +105,7 @@ pub fn forget_remembered(store: &dyn Store) -> Result<bool, String> {
 /// Why the pinned page `name` cannot be taken away, in the words a tool
 /// answers with.
 pub fn stays(name: &str) -> String {
-    format!("{name}: a pinned page ({}), so it is never taken away or renamed, and stays in the page list. What it shows can be changed; reset_page puts it back as shipped.", PINNED.join(", "))
+    format!("{name}: a pinned page ({}), so it is never taken away or renamed, and stays in the page list. What it shows can be changed; remove puts it back as shipped, which only the person does.", PINNED.join(", "))
 }
 
 /// The text of the pinned page `name` as the app ships it.
@@ -113,19 +113,12 @@ pub fn shipped(name: &str) -> Option<&'static str> {
     pinned(name).then(|| dry_core::ui::shipped_text("pages", name)).flatten()
 }
 
-/// Put the pinned page `page` back as the app ships it: the person's own
-/// content for it is forgotten, and so is a change to it that waited. Says
-/// what was done; refused for a page that is not pinned, since only those
-/// have a shipped one under their own.
-pub fn reset(store: &dyn Store, page: &str) -> Result<String, String> {
-    if !pinned(page) {
-        return Err(format!("{page}: not a pinned page ({}). Only those have a shipped page to go back to; one you saved is changed or taken away with save_ui.", PINNED.join(", ")));
+/// Whether `page` is one with a shipped page under the person's own, or why not.
+pub fn has_a_shipped_one(page: &str) -> Result<(), String> {
+    match pinned(page) {
+        true => Ok(()),
+        false => Err(format!("{page}: not a pinned page ({}). Only those have a shipped page to go back to; one you saved is changed with save, or taken away with remove.", PINNED.join(", "))),
     }
-    let (own, pending) = (state::ui_file("pages", page), state::pending_file("pages", page));
-    let had = state::read_text(store, &own)?.is_some() || state::read_text(store, &pending)?.is_some();
-    store.remove_bytes(&own)?;
-    store.remove_bytes(&pending)?;
-    Ok(if had { format!("{page}: as shipped again") } else { format!("{page}: already as shipped") })
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -156,7 +149,7 @@ mod tests {
     /// were, settings last with the pages under it; the gallery not at all.
     #[test]
     fn the_page_list_is_the_dashboard_home_the_others_and_settings_last() {
-        assert_eq!(names(Ui::shipped()), ["dashboard", "home", "chat", "agents", "instance", "server", "workspace", "settings", "settings/keys", "settings/models", "settings/pairing", "settings/state"]);
+        assert_eq!(names(Ui::shipped()), ["dashboard", "home", "chat", "super-agent", "agents", "instance", "server", "workspace", "settings", "settings/every-part", "settings/keys", "settings/models", "settings/pairing", "settings/permissions", "settings/state"]);
     }
 
     /// A page saved while the app runs goes before settings, after the
@@ -165,9 +158,9 @@ mod tests {
     #[test]
     fn a_saved_page_goes_before_settings_and_a_pinned_page_keeps_its_place() {
         let file = |name: &str| File { folder: "pages".to_string(), name: name.to_string(), text: "## content\n- label: Mine\n".to_string() };
-        let (ui, problems) = Ui::with(&[file("aaa"), file("notes"), file("dashboard"), file("settings")]);
+        let (ui, problems) = Ui::with(&[file("aaa"), file("notes"), file("dashboard"), file("settings")], &dry_core::ui::LANGUAGES[0]);
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(names(&ui), ["dashboard", "home", "chat", "agents", "instance", "server", "workspace", "aaa", "notes", "settings", "settings/keys", "settings/models", "settings/pairing", "settings/state"]);
+        assert_eq!(names(&ui), ["dashboard", "home", "chat", "super-agent", "agents", "instance", "server", "workspace", "aaa", "notes", "settings", "settings/every-part", "settings/keys", "settings/models", "settings/pairing", "settings/permissions", "settings/state"]);
     }
 
     /// The page the app opens on, by what it is started with. No page
@@ -198,7 +191,7 @@ mod tests {
         crate::tools::call(&store, "set_preferences", serde_json::json!({ "page": "settings" })).unwrap();
         assert_eq!(opens(Some("home")), "home");
         // A page that names one the app does not have any more: the dashboard.
-        let (ui, _) = Ui::with(&[File { folder: "pages".to_string(), name: "gone".to_string(), text: "## content\n- label: A\n".to_string() }]);
+        let (ui, _) = Ui::with(&[File { folder: "pages".to_string(), name: "gone".to_string(), text: "## content\n- label: A\n".to_string() }], &dry_core::ui::LANGUAGES[0]);
         assert_eq!(&*shown(Ui::shipped(), Some(ui.page("gone").unwrap().clone()), None).name, "gone", "asked for by name, it is shown as it was read");
         assert_eq!(&*shown(Ui::shipped(), None, None).name, "dashboard");
     }

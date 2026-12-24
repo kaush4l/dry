@@ -89,6 +89,29 @@ fn the_same_call_with_the_same_result_is_told_so_at_the_third_time() {
     assert_eq!(told, [false, false, true, false]);
 }
 
+/// Whoever watches from outside speaks in the chat before a prompt, and ends the request with an error.
+#[test]
+fn what_is_said_before_a_prompt_is_in_it_and_an_error_there_ends_the_request() {
+    let files = files("---\ntools: echo\n---\nHelp.\n");
+    let mut engine = engine(&files, &["think [a]\nact [echo(a)]", "think [a]\nact [echo(b)]"]);
+    let (store, asked) = (engine.history.store.clone(), std::rc::Rc::new(std::cell::Cell::new(0)));
+    let prompts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (seen, counts) = (prompts.clone(), asked.clone());
+    engine = engine.watching(move |what, text| if what == "prompt" { seen.borrow_mut().push(text.to_string()) });
+    engine.before = Some(Box::new(move || {
+        counts.set(counts.get() + 1);
+        let said = match counts.get() {
+            2 => store.append("helper", &[engine::Message::now(Role::Engine, "Look at b.")]),
+            3 => Err(engine::Error::Stopped("enough".into())),
+            _ => Ok(()),
+        };
+        Box::pin(async move { said })
+    }));
+    assert_eq!(pollster::block_on(engine.run("hi")), Err(engine::Error::Stopped("enough".into())));
+    let prompts = prompts.borrow();
+    assert_eq!((prompts.len(), prompts[0].contains("Look at b."), prompts[1].contains("[engine] Look at b.")), (2, false, true));
+}
+
 #[test]
 fn a_long_message_is_shortened_in_the_prompt_once_it_is_old_and_kept_whole_in_the_file() {
     let files = files("---\ntools: echo\n---\nHelp.\n");
@@ -102,6 +125,26 @@ fn a_long_message_is_shortened_in_the_prompt_once_it_is_old_and_kept_whole_in_th
     let shown = engine.write();
     assert!(!shown.contains(&long) && shown.contains("begins xx") && shown.contains(" characters left out here …]"), "{shown}");
     assert!(files.read("agents/helper/history.jsonl").unwrap().unwrap().contains(&long));
+}
+
+/// Several wait at once, each woken for itself: whoever only wakes the last would leave the others waiting.
+#[test]
+fn a_stop_wakes_all_who_wait() {
+    struct Wakes(std::sync::atomic::AtomicUsize);
+    impl std::task::Wake for Wakes {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let (stop, woken) = (Stop::default(), [(); 3].map(|()| Arc::new(Wakes(Default::default()))));
+    let mut waits: Vec<_> = woken.iter().map(|_| Box::pin(stop.or_stopped(Box::pin(std::future::pending::<()>())))).collect();
+    for _ in 0..2 {
+        for (one, wakes) in waits.iter_mut().zip(&woken) {
+            assert!(one.as_mut().poll(&mut std::task::Context::from_waker(&wakes.clone().into())).is_pending());
+        }
+    }
+    stop.now();
+    assert_eq!(woken.each_ref().map(|wakes| wakes.0.load(std::sync::atomic::Ordering::Relaxed)), [1, 1, 1]);
 }
 
 /// A server that takes the question and never answers, asked as the app asks its model.
@@ -252,7 +295,7 @@ fn a_chat_longer_than_the_model_can_read_is_summed_up_in_rounds_it_can_read() {
     pollster::block_on(engine.run("Go on.")).unwrap_err();
     let asked = asked.lock().unwrap().clone();
     assert!(asked.len() > 1 && asked.iter().all(|question| question.split_whitespace().count() < window), "{} rounds", asked.len());
-    assert!(!engine.context.length.clone().unwrap().is_nearly_full());
+    assert!(!engine.context.length.clone().unwrap().is_nearly_full(80));
 }
 
 #[test]

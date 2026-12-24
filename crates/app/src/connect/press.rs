@@ -16,16 +16,16 @@
 //! `looked`); `live::save` hands that on to the tool. So the decision reads
 //! the object as well as the tool's name.
 
-use dry_core::ui::{Call, Given};
+use dry_core::ui::{Call, Given, Word, word};
 
 /// What the connection card says while a press waits on another machine.
-pub const CONNECTING: &str = "Connecting…";
-pub const LOOKING: &str = "Looking at the server…";
-pub const PAIRING: &str = "Pairing…";
-pub const ASKING: &str = "Asking the server…";
-pub const ATTACHING: &str = "Attaching…";
-pub const OPENING_THERE: &str = "Opening it on the server…";
-pub const STOPPING_THERE: &str = "Stopping it on the server…";
+pub const CONNECTING: Word = word::PAIRING_CONNECTING;
+pub const LOOKING: Word = word::PAIRING_LOOKING;
+pub const PAIRING: Word = word::PAIRING_PAIRING;
+pub const ASKING: Word = word::PAIRING_ASKING;
+pub const ATTACHING: Word = word::PAIRING_ATTACHING;
+pub const OPENING_THERE: Word = word::PAIRING_OPENING_THERE;
+pub const STOPPING_THERE: Word = word::PAIRING_STOPPING_THERE;
 
 /// Whether a press talks to another machine while it runs, and if so what
 /// the connection card says meanwhile; `None` for every other press. The
@@ -40,7 +40,7 @@ pub const STOPPING_THERE: &str = "Stopping it on the server…";
 /// So are the presses of the connect mode: listing a server's sessions,
 /// attaching to one, opening one there, and stopping one that runs there
 /// (a session is known to run there by its id: `sessions::far`).
-pub fn over_the_network(call: &Call) -> Option<&'static str> {
+pub fn over_the_network(call: &Call) -> Option<Word> {
     match call.tool.replace('-', "_").as_str() {
         "connect_by_link" => return Some(CONNECTING),
         "look_at_server" => return Some(LOOKING),
@@ -109,6 +109,7 @@ mod tests {
             pet: "cat",
             pets: &["cat".to_string()],
             reactions: dry_core::pet::Reactions::All,
+            low_power: dry_core::LowPower::System,
             pending: &[],
             notes: &[],
             instances: &[shown::sample()],
@@ -116,6 +117,7 @@ mod tests {
             answered_by: &BTreeMap::new(),
             known_here: None,
             models: &[],
+            new_asks: "local",
             may_start: true,
             network: &network::sample(),
             kept: &[],
@@ -124,18 +126,27 @@ mod tests {
             sessions: &crate::sessions::shown::sample(),
             keys: &[],
             workspace: &crate::workspace::Layout::default(),
+            engines: &crate::instances::engines(None),
             engine: "helper",
             asks: &[],
+            agents_work: &crate::place::Wish::default(),
+            marks: &crate::tools::may::Marks::default(),
+            voice: &dry_core::voice::Settings::default(),
+            voices: &[],
+            who: &crate::models::Current::default(),
+            speaks_as_the_app: true,
+            quests: &crate::quests::shown::Shown::default(),
+            parts: &crate::parts::Shown::default(),
         };
         let data = crate::state::shown_data(&store, now, &mut Vec::new());
-        let mut found: Vec<(String, &str)> = Vec::new();
+        let mut found: Vec<(String, Word)> = Vec::new();
         for (id, call) in ui.presses(&data) {
             if let Some(says) = over_the_network(&call) {
                 found.push((id, says));
             }
         }
         // In the page's order: the looked card stands above the connect card.
-        let says: Vec<&str> = found.iter().map(|(_, says)| *says).collect();
+        let says: Vec<Word> = found.iter().map(|(_, says)| *says).collect();
         assert_eq!(says, [PAIRING, CONNECTING, LOOKING, ASKING, OPENING_THERE], "{found:?}");
         // A tool named by a page or by an agent is sent there too.
         for (tool, says) in [("connect_by_link", CONNECTING), ("look-at-server", LOOKING), ("pair_with_server", PAIRING), ("far-sessions", ASKING), ("attach_session", ATTACHING)] {

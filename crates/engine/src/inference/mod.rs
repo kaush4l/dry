@@ -8,6 +8,7 @@
 //! http.rs       one request on a computer          page.rs   the same from a browser page
 //! key.rs        the key, never shown               address.rs   where a key may go
 //! trouble.rs    why there is no answer, by what a person can do about it
+//! line.rs       who is answered next, when more ask than the server answers at once
 //! scripted.rs   stands in for a model, in the tests
 //! ```
 
@@ -15,6 +16,7 @@ pub mod address;
 #[cfg(not(target_family = "wasm"))]
 mod http;
 pub mod key;
+pub mod line;
 pub mod local;
 #[cfg(target_family = "wasm")]
 pub mod page;
@@ -42,6 +44,8 @@ struct Exchange {
     body: Option<Value>,
     /// To be taken out of anything the server or the system says.
     key: Key,
+    /// Its place at the server, given back when this goes. None for what is answered without the model.
+    _turn: Option<line::Turn>,
 }
 
 /// What came back, whatever its status.

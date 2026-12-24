@@ -35,17 +35,25 @@ pub mod mac_keys;
 // A test only: the app started in the test's page, and every page drawn.
 #[cfg(test)]
 mod drawn;
+#[cfg(test)]
+mod voice_tests;
+#[cfg(test)]
+mod permissions_tests;
+pub mod battery;
 pub mod canvas;
 mod fetch;
 pub use fetch::picture;
 pub mod kernel;
 pub mod kernels;
+pub mod listener;
 mod opfs;
+pub mod permissions;
 pub mod picked;
 pub mod preview;
 pub mod running;
 pub mod sealed_in_page;
 pub mod sessions;
+pub mod speaker;
 pub mod worker;
 
 use std::rc::Rc;
@@ -109,7 +117,9 @@ pub async fn start(page: Option<String>) -> Result<Dry, JsValue> {
         // written as closed before the reload below starts anything.
         sessions::begin(cx);
         running::begin(cx);
+        crate::voice::begin(cx);
         hear_the_other_tabs(cx);
+        work_on_the_quests(cx);
         let dry = Dry { app: cx.to_async() };
         if let Err(problem) = resolve.call1(&JsValue::UNDEFINED, &JsValue::from(dry)) {
             console::error_2(&JsValue::from_str("the page was not given dry:"), &problem);
@@ -117,6 +127,17 @@ pub async fn start(page: Option<String>) -> Result<Dry, JsValue> {
     });
     let dry = JsFuture::from(ready.promise()).await?;
     Dry::try_from_js_value(dry)
+}
+
+/// One tab does the super agent's work, for as long as it is open; then the next one does.
+fn work_on_the_quests(cx: &mut App) {
+    crate::quests::elsewhere();
+    crate::quests::hear(cx);
+    let app = cx.to_async();
+    spawn_local(engine::store::sqlite::shared::in_turn("quests", async move {
+        app.update(crate::quests::begin);
+        std::future::pending::<()>().await;
+    }));
 }
 
 /// Another tab wrote to the chats' database: whoever shows an agent reads
@@ -212,7 +233,7 @@ pub fn press(call: Call, kept: Typed, back: bool, arguments: Value, window: &Win
         let _ = app.update(|cx| {
             window.update(cx, |_, window, cx| match answer {
                 Ok(_) => sent(&call, &kept, window, cx),
-                Err(why) => refused(&why.as_string().unwrap_or_else(|| format!("{why:?}")), back.then_some((&call, &kept)), window, cx),
+                Err(why) => refused(&why.as_string().unwrap_or_else(|| format!("{why:?}")), &call, &kept, back, window, cx),
             })
         });
     });
@@ -353,6 +374,20 @@ async fn set_aside(file: &str, bytes: &[u8], problem: &str) -> Opened {
 /// An empty store: the app's defaults, nothing chosen yet.
 fn fresh() -> Saved {
     Saved::new(Database::in_memory())
+}
+
+/// Whether this browser keeps a document in `file` of its storage: written
+/// as the app writes its own state, and read by a state opened anew, as
+/// after a reload (`targets.rs`).
+#[cfg(test)]
+pub async fn keeps_a_document(file: &str) -> Result<(), String> {
+    let opened = open_state(file).await;
+    if !opened.keep {
+        return Err(opened.notes.join(" "));
+    }
+    crate::targets::keep(&opened.store)?;
+    save(&opened.store, file).await?;
+    crate::targets::is_kept(&open_state(file).await.store)
 }
 
 // Tests in a real browser (headless Chrome, `cargo test-browser`). All share

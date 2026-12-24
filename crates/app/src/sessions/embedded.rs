@@ -58,7 +58,6 @@ pub fn can_run(kind: &SessionKind) -> Result<(), String> {
 /// The folder an embedded session starts in: always its machine's home.
 /// One written by the person is refused: their folders are not in the
 /// machine, and a path inside it cannot be checked before it runs.
-#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 pub fn folder(typed: Option<&str>) -> Result<String, String> {
     match typed.map(str::trim).filter(|typed| !typed.is_empty()) {
         None => Ok(HOME.to_string()),
@@ -119,7 +118,6 @@ pub fn ended(how: &str, number: i32) -> State {
 
 /// How a session of a page stands while another tab of the same browser
 /// runs its machine: one disk is written by one machine at a time.
-#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 pub const IN_ANOTHER_TAB: &str = "Another tab of this browser runs the instance, and only one tab can.";
 
 /// What a session's document says when its machine did not start, from

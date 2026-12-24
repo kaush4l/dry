@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use dry_core::ui::word;
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, App, AppContext as _, Bounds, Entity, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px};
+use gpui::{AnyElement, App, AppContext as _, Bounds, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 
@@ -14,6 +14,7 @@ use super::layout::{Arrow, Spot, Way, lay};
 use crate::chat::ink::Ink;
 use crate::components::Typed;
 use crate::elements::width_of;
+use crate::text::{InStyle as _, TextStyle};
 
 pub struct Card {
     pub title: String,
@@ -35,8 +36,6 @@ pub struct Drawing {
     pub marked: Option<usize>,
 }
 
-const TITLE: f32 = 14.;
-const WORDS: f32 = 12.;
 /// A line of words' height, in its letters' size.
 const HIGH: f32 = 1.4;
 const INSET: (f32, f32) = (12., 8.);
@@ -53,6 +52,13 @@ struct Sight {
     zoom: Option<f32>,
 }
 
+/// How large a card's title and the words are, at no zoom, in px.
+#[derive(Clone, Copy)]
+struct Sizes {
+    title: f32,
+    words: f32,
+}
+
 /// A card or an arrow's words with its lines broken, at the size they are drawn at.
 struct Set {
     title: Vec<String>,
@@ -62,12 +68,13 @@ struct Set {
 }
 
 pub fn draw(id: &str, drawing: &Drawing, kept: &mut Typed, ink: &Ink, window: &mut Window, cx: &mut App) -> AnyElement {
+    let sizes = Sizes { title: ink.label.size.map_or(0., f32::from), words: ink.note.size.map_or(0., f32::from) };
     let sight: Entity<Sight> = kept.get_or_make(&format!("{id}, its sight"), || cx.new(|_| Sight::default()));
-    let cards: Vec<Set> = drawing.cards.iter().map(|card| set_card(card, window, cx)).collect();
-    let words: Vec<Set> = drawing.lines.iter().map(|line| set_words(line, window, cx)).collect();
-    let sizes: Vec<(f32, f32)> = cards.iter().map(|card| card.size).collect();
+    let cards: Vec<Set> = drawing.cards.iter().map(|card| set_card(card, sizes, window, cx)).collect();
+    let words: Vec<Set> = drawing.lines.iter().map(|line| set_words(line, sizes.words, window, cx)).collect();
+    let boxes: Vec<(f32, f32)> = cards.iter().map(|card| card.size).collect();
     let arrows: Vec<Arrow> = drawing.lines.iter().zip(&words).map(|(line, words)| Arrow { from: line.from, to: line.to, words: words.size }).collect();
-    let laid = Rc::new(lay(&sizes, &arrows));
+    let laid = Rc::new(lay(&boxes, &arrows));
     // Room at the edges, so no line's thickness is cut.
     let (width, height) = (laid.width + 4., laid.height + 4.);
     let place = sight.read(cx).width;
@@ -88,12 +95,13 @@ pub fn draw(id: &str, drawing: &Drawing, kept: &mut Typed, ink: &Ink, window: &m
             }
         }
     });
+    let (title, note) = (ink.label.times(zoom, HIGH), ink.note.times(zoom, HIGH));
     let boxes = cards.iter().zip(&laid.boxes).enumerate().map(|(at, (card, spot))| {
         let is_at_an_end = ends.contains(&at) || (marked.is_some() && drawing.cards[at].lines.iter().any(|(number, _)| Some(number.as_str()) == marked.map(|marked| marked.to_string()).as_deref()));
-        at_its_spot(spot, zoom).rounded(px(8. * zoom)).border_1().border_color(if is_at_an_end { ink.accent } else { ink.line }).bg(if is_at_an_end { ink.picked } else { ink.surface }).justify_center().when(card.lines.is_empty(), |one| one.items_center()).px(px(INSET.0 * zoom)).children(card.title.iter().map(|line| words_line(line, TITLE * zoom).font_weight(FontWeight::SEMIBOLD))).children(card.lines.iter().map(|(name, what)| h_flex().child(words_line(name, WORDS * zoom)).child(words_line(what, WORDS * zoom).text_color(ink.soft))))
+        at_its_spot(spot, zoom).rounded(px(8. * zoom)).border_1().border_color(if is_at_an_end { ink.accent } else { ink.line }).bg(if is_at_an_end { ink.picked } else { ink.surface }).justify_center().when(card.lines.is_empty(), |one| one.items_center()).px(px(INSET.0 * zoom)).children(card.title.iter().map(|line| words_line(line, &title))).children(card.lines.iter().map(|(name, what)| h_flex().child(words_line(name, &note)).child(words_line(what, &note).text_color(ink.soft))))
     });
     let told = words.iter().zip(&laid.arrows).zip(&drawing.lines).filter(|((words, _), _)| !words.title.is_empty()).map(|((words, way), line)| {
-        at_its_spot(&way.words, zoom).items_center().bg(ink.back).text_color(if is_marked(line) { ink.accent } else { ink.ink }).children(words.title.iter().map(|line| words_line(line, WORDS * zoom)))
+        at_its_spot(&way.words, zoom).items_center().bg(ink.back).text_color(if is_marked(line) { ink.accent } else { ink.ink }).children(words.title.iter().map(|line| words_line(line, &note)))
     });
     let page = div().relative().flex_none().w(px(width * zoom)).h(px(height * zoom)).child(lines.absolute().inset_0()).children(boxes).children(told);
     let measured = sight.clone();
@@ -125,16 +133,16 @@ fn at_its_spot(spot: &Spot, zoom: f32) -> gpui::Div {
     v_flex().absolute().left(px((spot.x + 2.) * zoom)).top(px((spot.y + 2.) * zoom)).w(px(spot.width * zoom)).h(px(spot.height * zoom))
 }
 
-fn words_line(words: &str, size: f32) -> gpui::Div {
-    div().flex_none().text_size(px(size)).line_height(px(size * HIGH)).whitespace_nowrap().child(words.to_string())
+fn words_line(words: &str, style: &TextStyle) -> gpui::Div {
+    div().flex_none().in_style(style).whitespace_nowrap().child(words.to_string())
 }
 
-fn set_card(card: &Card, window: &Window, cx: &App) -> Set {
-    let (title, mut wide) = broken(&card.title, WIDEST_CARD, TITLE * 1.06, window, cx);
+fn set_card(card: &Card, sizes: Sizes, window: &Window, cx: &App) -> Set {
+    let (title, mut wide) = broken(&card.title, WIDEST_CARD, sizes.title * 1.06, window, cx);
     let mut lines = Vec::new();
     for (name, what) in &card.lines {
         let whole = if what.is_empty() { name.clone() } else { format!("{name}  {what}") };
-        let (broken, this) = broken(&whole, WIDEST_CARD, WORDS, window, cx);
+        let (broken, this) = broken(&whole, WIDEST_CARD, sizes.words, window, cx);
         wide = wide.max(this);
         lines.extend(broken.into_iter().enumerate().map(|(at, line)| match line.strip_prefix(name.as_str()).filter(|_| at == 0) {
             // (A space at a line's end is not drawn, so the gap stands before what follows.)
@@ -142,14 +150,14 @@ fn set_card(card: &Card, window: &Window, cx: &App) -> Set {
             None => (String::new(), line),
         }));
     }
-    let high = title.len() as f32 * TITLE * HIGH + lines.len() as f32 * WORDS * HIGH;
+    let high = (title.len() as f32 * sizes.title + lines.len() as f32 * sizes.words) * HIGH;
     Set { title, lines, size: ((wide + 2. * INSET.0 + 4.).max(84.), high + 2. * INSET.1) }
 }
 
-fn set_words(line: &Line, window: &Window, cx: &App) -> Set {
+fn set_words(line: &Line, size: f32, window: &Window, cx: &App) -> Set {
     let words = [line.number.map(|number| number.to_string()).unwrap_or_default(), line.words.clone()].iter().filter(|part| !part.is_empty()).cloned().collect::<Vec<_>>().join(". ");
-    let (title, wide) = broken(&words, WIDEST_WORDS, WORDS, window, cx);
-    let size = if words.is_empty() { (10., 0.) } else { (wide + 8., title.len() as f32 * WORDS * HIGH) };
+    let (title, wide) = broken(&words, WIDEST_WORDS, size, window, cx);
+    let size = if words.is_empty() { (10., 0.) } else { (wide + 8., title.len() as f32 * size * HIGH) };
     Set { title: if words.is_empty() { Vec::new() } else { title }, lines: Vec::new(), size }
 }
 

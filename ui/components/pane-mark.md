@@ -5,7 +5,7 @@ the one shown, is marked as a picked page is. A press gives that pane
 the focus, and so shows it.
 
 ## layout
-- status-line: Pane {name}
+- status-line: {pane-mark.name}
   - state: {state}
   - open: {focused}
   - call: focus-pane

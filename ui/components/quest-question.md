@@ -1,0 +1,72 @@
+What only the person can answer, for one quest: the quest, what is asked,
+the exact command or change, and a button for each answer, the advised one
+filled. Under them, why it is needed and what each leads to. Only one stands
+there whole; each other one is a line, which opens its quest.
+
+## layout
+- card.asking
+  - status-line.heading: {title}
+    - state: needs-you
+    - call: open-quest
+      - quest: {quest}
+      - depth: nutshell
+  - label.heading: {asks}
+  - label.code: {thing}
+  - row
+    - button.primary.small: {advised-1}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 1
+    - button.quiet.small: {answer-1}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 1
+    - button.primary.small: {advised-2}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 2
+    - button.quiet.small: {answer-2}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 2
+    - button.primary.small: {advised-3}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 3
+    - button.quiet.small: {answer-3}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 3
+    - button.primary.small: {advised-4}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 4
+    - button.quiet.small: {answer-4}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 4
+    - button.primary.small: {go-on}
+      - call: go-on-with-quest
+        - quest: {quest}
+    - button.quiet.small: {forget}
+      - call: forget-quest
+        - quest: {quest}
+  - label.quiet: {where}
+  - label.quiet: {meanwhile}
+  - collapsible: {why-title}
+    - label: {why}
+    - label: {leads}
+- status-line: {line}
+  - about: {line-asks}
+  - state: needs-you
+  - call: open-quest
+    - quest: {quest}
+    - depth: nutshell

@@ -74,9 +74,10 @@ use crate::{StateSource, reload, report, terminals};
 #[wasm_bindgen]
 extern "C" {
     /// Open a terminal for `id` in its kernel, booted now when there is
-    /// none. The promise is done when its shell runs.
+    /// none. The promise is done when its shell runs. `profile` is what the
+    /// shell reads as it starts (`prompt.rs`).
     #[wasm_bindgen(js_namespace = dryKernel, js_name = open, catch)]
-    fn open_in_kernel(id: &str, columns: u16, lines: u16, wrote: &Closure<dyn FnMut(Uint8Array)>, ended: &Closure<dyn FnMut(String, i32)>, folder: Option<String>) -> Result<Promise, JsValue>;
+    fn open_in_kernel(id: &str, columns: u16, lines: u16, wrote: &Closure<dyn FnMut(Uint8Array)>, ended: &Closure<dyn FnMut(String, i32)>, folder: Option<String>, profile: &str) -> Result<Promise, JsValue>;
     /// Close one terminal; its kernel runs on.
     #[wasm_bindgen(js_namespace = dryKernel, js_name = close, catch)]
     fn close_in_page(id: &str) -> Result<Promise, JsValue>;
@@ -257,8 +258,10 @@ pub struct Embedded {
     /// More terminals in the kernels that run, one for each agent whose
     /// folder was opened in one (`terminal_in`): `shell-1@ada`.
     beside: Vec<Running>,
-    /// The session an agent works in now: no other takes its place.
-    agent_in: Option<String>,
+    /// What a shell reads as it starts: the prompt, as last read from the state.
+    profile: String,
+    /// The sessions agents work in now: no other takes the place of one.
+    agents_in: Vec<String>,
 }
 
 /// Whether a terminal is one more of a session's kernel, not the session's own.
@@ -322,6 +325,7 @@ impl Embedded {
         let mut kept = kept.to_vec();
         let mut done = Done::default();
         self.keep_up_disks(store, &kept);
+        self.profile = crate::prompt::profile(store);
         // What the page said since the last look goes into the documents
         // first: a kernel that is up runs its session, and one that did
         // not start failed it.
@@ -409,7 +413,7 @@ impl Embedded {
         let Some(session) = kept.iter().find(|session| session.id == id) else { return Ok(()) };
         // A browser runs one instance: opening another ends the one that
         // runs, unless an agent works in that one.
-        if let Some(busy) = self.agent_in.clone().filter(|busy| busy != id && self.running.iter().any(|running| running.terminal.id == *busy)) {
+        if let Some(busy) = self.agents_in.iter().find(|busy| *busy != id && self.running.iter().any(|running| running.terminal.id == **busy)).cloned() {
             let name = kept.iter().find(|session| session.id == busy).map_or(busy, Session::name);
             return keep(store, kept, id, |session| session.state = State::Failed(format!("an agent works in {name} now. Stop the agent, or open this one when it is done")));
         }
@@ -439,7 +443,7 @@ impl Embedded {
             self.disks.insert(id.to_string(), disk);
             Ok(())
         });
-        match fits.and_then(|()| open(id, None, wake)) {
+        match fits.and_then(|()| open(id, None, &self.profile, wake)) {
             Ok(running) => {
                 self.running.push(running);
                 if !self.screens.iter().any(|screen| screen == id) {
@@ -486,7 +490,7 @@ impl Embedded {
                 });
             }
         }
-        self.beside.push(open(name, Some(folder.to_string()), wake)?);
+        self.beside.push(open(name, Some(folder.to_string()), &self.profile, wake)?);
         Ok(())
     }
 
@@ -546,8 +550,9 @@ fn keep(store: &dyn Store, kept: &[Session], id: &str, change: impl FnOnce(&mut 
 /// The terminal is as large as the window last had room for, when a
 /// screen of this id was shown before; else 80 by 24, and the element's
 /// first drawing says what fits.
-/// `folder`: the one its shell starts in; none, the home folder.
-fn open(id: &str, folder: Option<String>, wake: &Wake) -> Result<Running, String> {
+/// `folder`: the one its shell starts in; none, the home folder. `profile`:
+/// what the shell reads as it starts, the prompt.
+fn open(id: &str, folder: Option<String>, profile: &str, wake: &Wake) -> Result<Running, String> {
     let (columns, lines) = terminals::wanted(id).unwrap_or(FIRST_SIZE);
     let terminal = Rc::new(Terminal { id: id.to_string(), told: Cell::new((columns, lines)), open: Cell::new(false), finished: RefCell::new(None), gone: Cell::new(false) });
     // (`move`: each function takes its own handle on the terminal and the wake.)
@@ -572,7 +577,7 @@ fn open(id: &str, folder: Option<String>, wake: &Wake) -> Result<Running, String
     };
     let began_in = folder.clone().unwrap_or_default();
     // Thrown at once only when the page has no `dryKernel` to call.
-    let opening = open_in_kernel(id, cells(columns), cells(lines), &wrote, &ended, folder).map_err(|_| embedded::NO_KERNEL.to_string())?;
+    let opening = open_in_kernel(id, cells(columns), cells(lines), &wrote, &ended, folder, profile).map_err(|_| embedded::NO_KERNEL.to_string())?;
     terminals::open(id, columns, lines);
     OWNED.with(|owned| owned.borrow_mut().insert(id.to_string(), Rc::clone(&terminal)));
     let (waited, wake) = (Rc::clone(&terminal), Rc::clone(wake));
@@ -683,9 +688,9 @@ pub fn keep_up(cx: &mut App, store: &dyn Store) {
         return;
     }
     let kept = documents::all(store, &mut Vec::new());
-    let agent_in = crate::sessions::work::of_the_agent(cx);
+    let agents_in = crate::sessions::work::instances_in_use(cx);
     let sessions = cx.global_mut::<Sessions>();
-    sessions.embedded.agent_in = agent_in;
+    sessions.embedded.agents_in = agents_in;
     let wake = Rc::clone(&sessions.wake);
     let done = sessions.embedded.keep_up(store, &kept, &wake);
     for problem in &done.problems {
@@ -718,9 +723,12 @@ mod tests {
         const later = () => new Promise((done) => setTimeout(done, 0));
         const all = new Map(); // id → what the app gave to open(), and what it did since
         const log = [];        // every call, in order
+        const profiles = new Map(); // id → what its shell was to read as it starts
+        export function kernel_profile(id) { return profiles.get(id) ?? ""; }
         export function install_fake_kernel() {
             globalThis.dryKernel = {
-                async open(id, columns, rows, wrote, ended) {
+                async open(id, columns, rows, wrote, ended, folder, profile) {
+                    profiles.set(id, profile);
                     log.push(["open", id, columns, rows]);
                     await later();
                     if (id.startsWith("broken")) throw new Error("the kernel could not be fetched.");
@@ -776,6 +784,7 @@ mod tests {
         fn kernel_typed(id: &str) -> String;
         fn kernel_sizes(id: &str) -> String;
         fn kernel_calls(id: &str) -> String;
+        fn kernel_profile(id: &str) -> String;
         fn disk_is_elsewhere(yes: bool);
         fn kernel_has(id: &str) -> bool;
         fn wait_a_moment(milliseconds: i32) -> Promise;
@@ -847,6 +856,23 @@ mod tests {
             moment().await;
         }
         panic!("never: {what}");
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_shell_is_given_the_prompt_as_it_is_when_its_terminal_opens() {
+        let mut page = Page::new(5900);
+        page.call("start_session", json!({ "kind": "shell" })).unwrap();
+        page.keep_up();
+        assert_eq!(kernel_profile("shell-5901"), crate::prompt::profile(&page.store));
+        assert!(kernel_profile("shell-5901").contains("⇒"));
+        page.call("save_prompt", json!({ "text": "Mine.\n\n## prompt\n- text: mine\n" })).unwrap();
+        page.embedded.terminal_beside("shell-5901@ada", "/home/user/ada", &page.wake).unwrap();
+        page.keep_up();
+        page.embedded.terminal_beside("shell-5901@bob", "/home/user/bob", &page.wake).unwrap();
+        assert!(kernel_profile("shell-5901@bob").ends_with("PS1='mine '\nexport PS1\n"));
+        until("its kernel is up", || kernel_has("shell-5901")).await;
+        page.embedded.stop("shell-5901");
+        moment().await;
     }
 
     #[wasm_bindgen_test]
@@ -1175,7 +1201,7 @@ mod tests {
         let uses = app.update(|cx| {
             let StateSource::Kept(store) = cx.global::<StateSource>();
             let shown = crate::sessions::shown::Shown::read(store.as_ref(), None, &mut Vec::new());
-            crate::sessions::shown::lines(&shown).into_iter().find(|line| line.id == id).map(|line| line.words("uses").to_string())
+            crate::sessions::shown::lines(&shown, &dry_core::ui::LANGUAGES[0]).into_iter().find(|line| line.id == id).map(|line| line.words("uses").to_string())
         });
         assert_eq!(uses.as_deref(), Some("Its Linux machine: 41 MB in use, of at most 2048 MB"));
         // The dashboard lists them too, so it asks as well: on it, what is
@@ -1216,7 +1242,7 @@ mod tests {
         let id = page.running().await;
         // An instance's kernel, made by its first command: here by hand.
         let (wrote, ended) = (Closure::<dyn FnMut(Uint8Array)>::new(|_: Uint8Array| ()), Closure::<dyn FnMut(String, i32)>::new(|_: String, _: i32| ()));
-        let _ = JsFuture::from(open_in_kernel("helper-2101", 80, 24, &wrote, &ended, None).unwrap()).await;
+        let _ = JsFuture::from(open_in_kernel("helper-2101", 80, 24, &wrote, &ended, None, "").unwrap()).await;
         let asked = kernels::ask().await.unwrap();
         let mine: Vec<&crate::sessions::kernels::Kernel> = asked.iter().filter(|kernel| [id.as_str(), "helper-2101"].contains(&kernel.id.as_str())).collect();
         assert_eq!(mine.len(), 2, "{asked:?}");
@@ -1224,11 +1250,11 @@ mod tests {
         kernels::keep(asked);
         // As the server page lists them: whose each is, and what it uses.
         let shown = crate::sessions::shown::Shown::read(&page.store, None, &mut Vec::new());
-        let lines = crate::sessions::shown::kernels(&shown);
+        let lines = crate::sessions::shown::kernels(&shown, &dry_core::ui::LANGUAGES[0]);
         let said = |id: &str| lines.iter().find(|line| line.id == id).map(|line| line.words("belongs").to_string());
         assert_eq!(said(&id), Some(format!("The Linux machine of the session instance {}", &id["shell-".len()..])));
         assert_eq!(said("helper-2101"), Some("The Linux machine of the instance helper-2101".to_string()));
-        let line = crate::sessions::shown::lines(&shown).into_iter().find(|line| line.id == id).unwrap();
+        let line = crate::sessions::shown::lines(&shown, &dry_core::ui::LANGUAGES[0]).into_iter().find(|line| line.id == id).unwrap();
         assert_eq!((line.words("mode").to_string(), line.words("uses").to_string()), ("In this page".to_string(), "Its Linux machine: 41 MB in use, of at most 2048 MB".to_string()));
 
         // An instance's is stopped in the page, and leaves the list at once.

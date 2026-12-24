@@ -5,6 +5,7 @@
 //! Markdown   files a person reads and edits       (markdown.rs)
 //! Sqlite     tables in one database file          (sqlite.rs)
 //! Layered    one place over another, read first   (layered.rs)
+//! Trial      over another, and never writes to it  (trial.rs)
 //! ```
 //!
 //! Reading a record as its type (defaults, lists, pointers, checks) is above all of them, the same
@@ -20,6 +21,7 @@
 pub mod layered;
 pub mod markdown;
 pub mod sqlite;
+pub mod trial;
 
 use std::collections::BTreeSet;
 
@@ -93,11 +95,25 @@ impl Written {
         self.keys.iter().find(|written| written.key == key).map_or(&self.place, |written| &written.place)
     }
 
+    /// Where one more key would be written: in a file, on the first line under its keys.
+    fn place_of_new(&self) -> String {
+        let mut next: Option<(&str, usize)> = None;
+        for (file, line) in self.keys.iter().filter_map(|written| written.place.rsplit_once(':')) {
+            let Ok(line) = line.parse::<usize>() else { break };
+            // (The text of the record stands further down, under the line that ends the keys.)
+            if next.is_some_and(|(_, next)| next != line) {
+                break;
+            }
+            next = Some((file, line + 1));
+        }
+        next.map_or_else(|| self.place.clone(), |(file, line)| format!("{file}:{line}"))
+    }
+
     /// The record with this key written so; with no value, without the key.
     pub fn with(mut self, key: &str, value: &str) -> Written {
         match self.keys.iter_mut().find(|written| written.key == key) {
             Some(written) => written.value = value.to_string(),
-            None => self.keys.push(Key { key: key.to_string(), value: value.to_string(), place: self.place.clone() }),
+            None => self.keys.push(Key { key: key.to_string(), value: value.to_string(), place: self.place_of_new() }),
         }
         self.keys.retain(|written| !written.value.is_empty());
         self
@@ -126,6 +142,12 @@ pub trait Store: Send + Sync {
     fn write(&self, kind: Kind, name: &str, values: &[(String, String)]) -> Result<(), Error>;
     /// Removes a record; an agent's notes and messages go with it. One not there is removed already.
     fn remove(&self, kind: Kind, name: &str) -> Result<(), Error>;
+    /// Removes the record alone: what an agent noted, and what was said to it, stays.
+    fn remove_record(&self, kind: Kind, name: &str) -> Result<(), Error>;
+    /// What is there of this name with nothing kept over it: what ships. None in a place that ships nothing.
+    fn shipped(&self, _kind: Kind, _name: &str) -> Result<Option<Written>, Error> {
+        Ok(None)
+    }
 
     /// What an agent noted; empty when nothing.
     fn note(&self, agent: &str, note: Note) -> Result<String, Error>;

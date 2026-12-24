@@ -11,9 +11,9 @@ same line, then a grid of tiles, all of one size, as many in a line as
 fit. Every tile is the one component `thing-tile`, so all of them are
 restyled in `ui/components/thing-tile.md`.
 
-To change the dashboard, change this file (`save-ui` with the kind `page`
-and the name `dashboard`; `reset-page` puts it back as shipped). A section
-is three lines: its heading, `- grid`, and the tiles of one object inside,
+To change the dashboard, change this file (`save` with the kind `page` and
+the name `dashboard`; `remove` puts it back as shipped). A section is
+three lines: its heading, `- grid`, and the tiles of one object inside,
 with what to say when there are none. Move the three lines to move the
 section, take them away to remove it, write three more to add one: every
 object of tiles has the same values (`run-tiles`, `session-tiles`,
@@ -26,28 +26,31 @@ object of tiles has the same values (`run-tiles`, `session-tiles`,
     - clock
     - grid
       - stat-tile: summary
-    - label.heading: Needs you
+    - label.heading: {dashboard.needs-you}
     - grid
       - thing-tile: waiting
-        - empty: Nothing that runs needs you
-    - notice-card: notices
+        - empty: {dashboard.nothing-needs-you}
+    - waiting-card: notices
   - column: wide
     - sessions-heading: counts
     - grid
       - thing-tile: session-tiles
-        - empty: None yet
-          - button.small: Open the server
+        - empty: {dashboard.no-sessions}
+          - button.small: {dashboard.open-server}
             - call: set-preferences
               - page: server
-    - label.heading: This app
+    - label.heading: {dashboard.this-app}
     - grid
       - thing-tile: app-tiles
-    - label.heading: Projects
-      - about: What you are building, in one place
+    - label.heading: {dashboard.projects}
+      - about: {dashboard.about-projects}
     - grid
       - project-card: projects
-        - empty: No projects yet
-          - about: Add the first one below.
-    - dialog: Add a project
+        - empty: {dashboard.no-projects}
+          - about: {dashboard.add-below}
+    - dialog: {dashboard.add-project}
       - form: projects
-        - button: Add
+        - field: {project-card.title}
+        - field: {project-card.about}
+        - field: {project-card.uses}
+        - button: {dashboard.add}

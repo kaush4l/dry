@@ -11,8 +11,11 @@
 //! | `disk.rs` | the files the engine may touch | `Folder` (core) | `DiskFolder` | `MemoryFolder` (core) |
 //! | `terminal.rs` | runs a command in the folder | `Tool` (core) | `Terminal`, `run_in` | |
 //! | `machine.rs` | this computer, as the tools reach it: the folder's files, and a command | `Machine` (core) | `NativeMachine` | `MemoryMachine` (core) |
+//! | `computer/` | what an agent does on this computer: its folder's files, its commands, what goes on, and what a server of its says | | `Computer` | |
 //! | `ptys.rs` | the terminals that stay open, for the whole program: a shell or an agent's own program in a real terminal | | `Ptys`, `ptys::answer` | `Scripted` (core) |
+//! | `pty.rs` | makes one such terminal and starts a program in it: the calls to the system | | `pty::open` | |
 //! | `piped.rs` | the programs that stay with plain pipes, for the whole program: an MCP server | | `piped::answer` | `piped::Scripted` (core) |
+//! | `shell.rs` | `sh -c` for one line, or why this system starts none | | `shell`, `CANNOT_START` | |
 //! | `toolbox.rs` | the tools this host offers | | `toolbox` | |
 //! | `stop.rs` | the person's stop, seen across threads; one per job | | `Stop` | |
 //! | `saved.rs` | where the run is kept | `Keeper` | `InFile` | `Refusing` |
@@ -36,6 +39,9 @@
 pub mod approver;
 pub mod arguments;
 pub mod clock;
+// (`unix`: a Mac and Linux. On Windows a command and all it started are ended another way.)
+#[cfg(unix)]
+pub mod computer;
 pub mod disk;
 pub mod front;
 pub mod host;
@@ -43,7 +49,9 @@ pub mod machine;
 pub mod piped;
 pub mod program;
 pub mod progress;
+mod pty;
 pub mod ptys;
+pub mod shell;
 pub mod stepper;
 pub mod saved;
 pub mod sealed;

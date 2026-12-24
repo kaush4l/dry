@@ -19,7 +19,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # ring, as everywhere in dry (the root Cargo.toml says why): rustls is named only to hand ureq ring.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 # The agents' data as tables in one file (src/store/sqlite.rs). bundled: SQLite's own C code is
 # compiled in, so every machine has the same SQLite and none needs one installed.
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
@@ -37,7 +37,7 @@ rusqlite = { version = "=0.44.0", default-features = false, features = ["ffi-sql
 sqlite-wasm-rs = { version = "=0.7.1", default-features = false, features = ["wasm-bindgen"] }
 
 [dev-dependencies]
-pollster = "0.4"
+pollster = "1"
 
 # Tests that run in a real browser: cargo test -p engine --test shared --target wasm32-unknown-unknown
 [target.'cfg(target_family = "wasm")'.dev-dependencies]

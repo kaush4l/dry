@@ -1,0 +1,57 @@
+# An experiment: hearing and speaking with models of our own (docs/models.md, step 1). A workspace of its
+# own, so the app's build and its Cargo.lock never see it.
+[workspace]
+
+[package]
+name = "models"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+# cdylib: the page's worker loads it as one .wasm file. rlib: the program and the tests use it.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Runs an ONNX file on the processor. Written in Rust, no C. MIT or Apache-2.0.
+# random: Kokoro's graph makes a little noise of its own (RandomUniformLike), and does not load without it.
+rten = { version = "=0.28.0", features = ["random"] }
+rten-tensor = "=0.28.0"
+# Reads vocab.json. The app has it already.
+serde_json = "1"
+# Text to the signs Kokoro learned from: the joining for English, all of it for Spanish. Apache-2.0.
+# No default features: those bring dictionaries we do not want, the one made with espeak-ng among them.
+uccharan = { version = "=1.2.2", default-features = false }
+# Guesses an English word the dictionary lacks. MIT.
+tinyg2p = { version = "=0.2.0", features = ["models"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# The app's own version, which matches the installed wasm-bindgen.
+wasm-bindgen = "=0.2.130"
+
+# The libraries fast also in a test, as in the app.
+[profile.dev.package."*"]
+opt-level = 3
+
+# As the app is released, so the weights in the report are the app's.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# RTen itself for speed also in the release: built small, it speaks four times slower. See the README.
+[profile.release.package.rten]
+opt-level = 3
+[profile.release.package.rten-base]
+opt-level = 3
+[profile.release.package.rten-gemm]
+opt-level = 3
+[profile.release.package.rten-parallel]
+opt-level = 3
+[profile.release.package.rten-simd]
+opt-level = 3
+[profile.release.package.rten-tensor]
+opt-level = 3
+[profile.release.package.rten-vecmath]
+opt-level = 3

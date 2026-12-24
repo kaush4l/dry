@@ -34,20 +34,21 @@
 
 use std::rc::Rc;
 
-use dry_core::ui::{Call, Data, Element, Given, Node, Ui};
+use dry_core::ui::{Call, Data, Element, Given, Node, Ui, word};
 use dry_core::{Record, Region, id as token};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, AvailableSpace, Bounds, Context, Div, DragMoveEvent, Entity, Global, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, px, relative, size,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, point, px, relative, size,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{InteractiveElementExt as _, h_flex, v_flex};
 
 use super::boxes::{self, DividerBox, Measure, PaneBox, Rect, Seen};
 use super::shown::{self, Held as Records, Read};
 use super::{Kind, Layout, Pane, Thing, Way, moves};
 use crate::bridge::{CurrentLook, hsla};
 use crate::components::Typed;
+use crate::panes::{Touch, fingers};
 use crate::view::Probe;
 
 /// The narrowest a tab is squeezed to before the strip scrolls, and the
@@ -220,7 +221,7 @@ fn inert(mut node: Node) -> Node {
 /// A fixed workspace with nothing behind it, for the gallery: a sample
 /// terminal beside an empty pane, a second tab behind the first. Its
 /// tabs and buttons are drawn as the real ones are, and do nothing.
-fn sample(ui: &Ui, keys: &[dry_core::ui::keys::InForce]) -> Drawn {
+fn sample(ui: &Ui, keys: &[dry_core::ui::keys::InForce], language: &dry_core::ui::Language) -> Drawn {
     let record = |id: &str, values: &[(&str, &str)]| Record { id: id.to_string(), values: values.iter().map(|(name, words)| (name.to_string(), words.to_string())).collect() };
     let thing = |written: &str| Thing::read(written).expect("a sample tab is written right");
     let layout = Layout {
@@ -234,7 +235,7 @@ fn sample(ui: &Ui, keys: &[dry_core::ui::keys::InForce]) -> Drawn {
     let mut data = Data::new(ui, |_| Vec::new());
     data.replace("pane-tabs", shown::tabs(&layout, &running, ui));
     data.replace("panes", shown::panes(&layout, &running, ui));
-    data.replace("pane-empty", shown::empty(keys, crate::keys::on_a_mac()));
+    data.replace("pane-empty", shown::empty(keys, crate::keys::on_a_mac(), language));
     data.replace("session-kinds", vec![record("shell", &[("name", "shell"), ("kind", "shell"), ("mode", "native"), ("about", "A shell."), ("runs", "your login shell")])]);
     let mut drawn = Drawn::of(ui, &data, &Read { layout, held: Vec::new() });
     for pane in drawn.panes.iter_mut() {
@@ -253,6 +254,8 @@ struct Kept {
     /// A divider being dragged: its number, and by how many hundredths of
     /// its split it has been moved so far.
     dragged: Option<(usize, f32)>,
+    /// It is a finger that drags it.
+    is_touched: bool,
     /// A drag let go, until the state is read again (which the tool it
     /// was sent to does): what was drawn when it was let go, and the
     /// move. Drawn meanwhile as it was let go, so the divider does not
@@ -341,7 +344,7 @@ fn focus_call(number: usize) -> Call {
 /// gives it, and is never lower than a terminal that fills is.
 pub fn draw(id: &str, sample_asked: bool, kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     if cx.has_global::<Inside>() {
-        return div().child("The workspace is not shown inside one of its own panes.").into_any_element();
+        return div().child(crate::chat::ink::language(cx).say(word::WORKSPACE_NOT_INSIDE)).into_any_element();
     }
     let held: Entity<Kept> = kept.get_or_make(&format!("{id}, what it keeps"), || cx.new(|_| Kept::default()));
     let drawn = match sample_asked {
@@ -355,13 +358,13 @@ pub fn draw(id: &str, sample_asked: bool, kept: &mut Typed, window: &mut Window,
     if sent.as_ref().is_some_and(|(before, _, _)| !Rc::ptr_eq(before, &drawn)) {
         held.update(cx, |held, _| held.sent = None);
     }
-    if let Some((number, by)) = dragged.filter(|_| !cx.has_active_drag()) {
+    if let Some((number, by)) = dragged.filter(|_| !cx.has_active_drag() && !held.read(cx).is_touched) {
         // Only a move that moved it is sent: one let go where it began,
         // or past where a pane gets no smaller, changes nothing.
         let moved = moves::resize(&drawn.layout, by, Some(number)).is_ok();
         held.update(cx, |held, _| (held.dragged, held.sent) = (None, moved.then(|| (drawn.clone(), number, by))));
         if moved {
-            let call = Call { tool: "resize_pane".into(), with: [("divider".into(), Given::Words(number.to_string().into())), ("by".into(), Given::Words(format!("{by:.2}").into()))].into() };
+            let call = moves_by(number, by);
             let keeps = kept.clone();
             window.defer(cx, move |window, cx| crate::press(call, &keeps, window, cx));
         }
@@ -391,7 +394,7 @@ fn sample_once(held: &Entity<Kept>, cx: &mut App) -> Option<Rc<Drawn>> {
     }
     let ui = cx.try_global::<crate::view::CurrentUi>()?.ui.clone();
     let keys = cx.try_global::<crate::keys::CurrentKeys>().map(|keys| keys.0.clone()).unwrap_or_else(|| Rc::from([]));
-    let made = Rc::new(sample(&ui, &keys));
+    let made = Rc::new(sample(&ui, &keys, crate::chat::ink::language(cx)));
     held.update(cx, |held, _| held.sample = Some(made.clone()));
     Some(made)
 }
@@ -436,8 +439,24 @@ fn lay_out(drawn: &Drawn, held: &Entity<Kept>, at: &At, kept: &mut Typed, window
             let drawn_panes: Vec<AnyElement> = panes.iter().map(|pane| pane_drawn(drawn, pane, &layout, at, &paints, kept, window, cx)).collect();
             // The dividers of the layout as kept say where a drag began.
             let kept_dividers = boxes::side_by_side(&drawn.layout, room, &at.measure).1;
-            let handles = dividers.iter().map(|divider| divider_drawn(divider, kept_dividers.iter().find(|kept| kept.number == divider.number), moved.map(|(number, _)| number), at.sample, &paints));
-            root.children(drawn_panes).children(handles.collect::<Vec<_>>())
+            let handles = dividers.iter().map(|divider| {
+                let kept_one = kept_dividers.iter().find(|kept| kept.number == divider.number).filter(|_| !at.sample);
+                let band = divider_drawn(divider, kept_one, moved.map(|(number, _)| number), &paints);
+                let Some(kept_one) = kept_one else { return band.into_any_element() };
+                let (seen, keeps) = (Seen { room, measure: at.measure, folded: at.folded }, kept.clone());
+                // As a double click on every other edge: the size it began with.
+                let middle = moves::to_the_middle(&drawn.layout, divider.number).map(|by| boxes::held_back(&drawn.layout, by, Some(divider.number), Some(&seen)));
+                let number = divider.number;
+                band.on_double_click(move |_, window, cx| {
+                    if let Some(by) = middle {
+                        crate::press(moves_by(number, by), &keeps, window, cx);
+                    }
+                })
+                .child(for_fingers(kept_one, held, &drawn.layout, seen))
+                .into_any_element()
+            });
+            let handles: Vec<AnyElement> = handles.collect();
+            root.children(drawn_panes).children(handles)
         }
         boxes::Shown::Alone { pane, marks } => {
             let marks = marks.map(|row| marks_drawn(drawn, row, at, &paints, kept, window, cx));
@@ -607,7 +626,7 @@ fn marks_drawn(drawn: &Drawn, row: Rect, at: &At, paints: &Paints, kept: &mut Ty
 /// is what parts the panes), a line in the accent under the pointer and
 /// while it is dragged, and the pointer's own sign that it can be moved.
 /// `kept`: its box in the layout as kept, where a drag begins.
-fn divider_drawn(divider: &DividerBox, kept: Option<&DividerBox>, dragged: Option<usize>, sample: bool, paints: &Paints) -> AnyElement {
+fn divider_drawn(divider: &DividerBox, kept: Option<&DividerBox>, dragged: Option<usize>, paints: &Paints) -> Stateful<Div> {
     let group = SharedString::from(format!("divider-{}", divider.number));
     let accent = paints.accent;
     let held = dragged == Some(divider.number);
@@ -618,14 +637,43 @@ fn divider_drawn(divider: &DividerBox, kept: Option<&DividerBox>, dragged: Optio
         Way::Column => band.cursor_row_resize().child(line.h(px(DIVIDER_LINE)).w_full()),
     };
     // The sample's divider shows where the pointer is, and moves nothing.
-    let drag = kept.filter(|_| !sample).map(|kept| {
+    let drag = kept.map(|kept| {
         let at = match kept.way {
             Way::Row => kept.band.x + kept.band.w / 2.,
             Way::Column => kept.band.y + kept.band.h / 2.,
         };
         Drag { number: kept.number, way: kept.way, at, shared: kept.shared }
     });
-    band.when_some(drag, |band, drag| band.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))).into_any_element()
+    band.when_some(drag, |band, drag| band.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone())))
+}
+
+/// The press that moves a divider: the tool's, by hundredths.
+fn moves_by(number: usize, by: f32) -> Call {
+    Call { tool: "resize_pane".into(), with: [("divider".into(), Given::Words(number.to_string().into())), ("by".into(), Given::Words(format!("{by:.2}").into()))].into() }
+}
+
+/// How near a divider a finger takes hold of it, on either side, in px.
+const FINGER: Pixels = px(8.);
+
+/// The same divider under a finger: it is drawn where the finger has it,
+/// and kept when that lets go, as the pointer's drag is.
+fn for_fingers(divider: &DividerBox, held: &Entity<Kept>, layout: &Layout, seen: Seen) -> impl IntoElement + use<> {
+    let (number, way, shared) = (divider.number, divider.way, divider.shared);
+    let (held, layout) = (held.clone(), layout.clone());
+    fingers(format!("divider {number}").into(), || 0., |band| band.extend(gpui::Edges::all(FINGER)), move |touch, _, cx| {
+        let dragged = match touch {
+            Touch::Moved { by, .. } if shared > 0. => {
+                let along = f32::from(if way == Way::Row { by.x } else { by.y });
+                Some((Some((number, boxes::held_back(&layout, along / shared * 100., Some(number), Some(&seen)))), true))
+            }
+            Touch::Moved { .. } => None,
+            Touch::Ended => Some((held.read(cx).dragged, false)),
+            Touch::Cancelled => Some((None, false)),
+        };
+        if let Some(dragged) = dragged {
+            held.update(cx, |held, _| (held.dragged, held.is_touched) = dragged);
+        }
+    })
 }
 
 /// What `dry --check` found wrong with the workspace it just drew, from
@@ -705,19 +753,20 @@ pub fn told(drawn: &Drawn) -> usize {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    use dry_core::ui::LANGUAGES;
     use super::*;
 
     /// The sample state `dry --check` draws with, filled as a reload fills it.
     fn drawn(panes: usize) -> Drawn {
         let ui = Ui::shipped();
         let (shown, kept) = crate::running::sample(12);
-        let read = shown::sample(panes, &shown);
-        let running = crate::running::records(&shown, crate::instances::shown::On::ThisMachine, &kept, Some("helper-1"));
+        let read = shown::sample(panes, &shown, &LANGUAGES[0]);
+        let running = crate::running::records(&shown, crate::instances::shown::On::ThisMachine, &kept, Some("helper-1"), &LANGUAGES[0]);
         let mut data = Data::new(ui, |_| Vec::new());
         data.replace("pane-tabs", shown::tabs(&read.layout, &running, ui));
         data.replace("panes", shown::panes(&read.layout, &running, ui));
-        data.replace("pane-empty", shown::empty(&[], true));
-        data.replace("session-kinds", crate::sessions::shown::kinds());
+        data.replace("pane-empty", shown::empty(&[], true, &LANGUAGES[0]));
+        data.replace("session-kinds", crate::sessions::shown::kinds(&LANGUAGES[0]));
         Drawn::of(ui, &data, &read)
     }
 
@@ -764,7 +813,7 @@ mod tests {
         // An empty pane: its words, and a button for each kind to start.
         let Content::Empty { says, starts } = &drawn.panes[3].content else { panic!("{:?}", drawn.panes[3].content) };
         assert!(matches!(&says[0].element, Element::Empty { title, .. } if &**title == "Nothing is open here"));
-        assert_eq!(starts.len(), crate::sessions::shown::kinds().len());
+        assert_eq!(starts.len(), crate::sessions::shown::kinds(&LANGUAGES[0]).len());
         assert!(calls(starts).iter().all(|call| call.starts_with("start_session")));
     }
 
@@ -790,7 +839,7 @@ mod tests {
 
     #[test]
     fn the_gallerys_sample_is_drawn_as_a_real_one_and_does_nothing_when_pressed() {
-        let sample = sample(Ui::shipped(), &[]);
+        let sample = sample(Ui::shipped(), &[], &LANGUAGES[0]);
         assert_eq!(super::super::said(&sample.layout), "row(60 *[session:sample-pane] instance:sample-helper | 40 -)");
         assert_eq!(sample.terminals(), [(0, "sample-pane")]);
         let all: Vec<Node> = sample.panes.iter().flat_map(|pane| pane.tabs.iter().flatten().cloned()).chain(sample.marks.clone()).collect();

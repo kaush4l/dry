@@ -8,10 +8,13 @@
 #                                   the way a web server sends it (gzip -9)
 #   dist/unkernel/                  what the first command in a kernel can
 #                                   make the browser fetch, at most: every
-#                                   file there, each packed with gzip -9
+#                                   file there but Bun's disk, each packed
+#                                   with gzip -9
+#   dist/unkernel/…/instance-bun.*  Bun's disk, which is fetched only when a
+#                                   command first uses Bun (unkernel/bun.mjs)
 #
-# Each of the four must pack to 20 MiB or less. One line each, with PASS or
-# FAIL; any FAIL, or anything not built, ends with exit code 1.
+# Each must pack to 20 MiB or less, and Bun's disk to 60. One line each, with
+# PASS or FAIL; any FAIL, or anything not built, ends with exit code 1.
 #
 #   scripts/size.sh                     the programs and the browser build
 #   scripts/size.sh native              only the programs
@@ -24,6 +27,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # The most a packed download may be, in bytes: 20 MiB.
 most=$((20 * 1024 * 1024))
+# And Bun's disk: the program alone packs to about 50.
+most_bun=$((60 * 1024 * 1024))
 native="$root/target/release"
 dist="$root/dist"
 build=no
@@ -59,10 +64,10 @@ gzipped() { gzip -9 -c "$1" | wc -c | tr -d ' '; }
 
 failed=0
 
-# One line of the table: a name, bytes as built, bytes packed.
+# One line of the table: a name, bytes as built, bytes packed, the most they may be.
 line() {
   local verdict=PASS
-  if [ "$3" -gt "$most" ]; then
+  if [ "$3" -gt "${4:-$most}" ]; then
     verdict=FAIL
     failed=1
   fi
@@ -85,9 +90,10 @@ program() {
 }
 
 # Files of the browser build, named on standard input: all of them as
-# built, and the sum of each packed alone (a server sends them one by one).
+# built, and the sum of each packed alone (a server sends them one by one),
+# against the most given after the name.
 files() {
-  local name="$1" raw=0 packed=0 file
+  local name="$1" at_most="${2:-$most}" raw=0 packed=0 file
   while IFS= read -r file; do
     raw=$((raw + $(size_of "$file")))
     packed=$((packed + $(gzipped "$file")))
@@ -95,11 +101,11 @@ files() {
   if [ "$raw" -eq 0 ]; then
     missing "$name" "trunk build --release"
   else
-    line "$name" "$raw" "$packed"
+    line "$name" "$raw" "$packed" "$at_most"
   fi
 }
 
-printf '%-34s %14s %14s   %s\n' "" "as built" "packed" "20 MiB at most"
+printf '%-34s %14s %14s   %s\n' "" "as built" "packed" "20 MiB at most, Bun 60"
 for part in $parts; do
   case "$part" in
     native)
@@ -110,7 +116,8 @@ for part in $parts; do
       # Process substitution, not a pipe: a pipe would run `files` in a
       # shell of its own, and a FAIL there would be forgotten.
       files "browser first load, gzip -9" < <([ -d "$dist" ] && find "$dist" -type f -not -path "$dist/unkernel/*" | sort)
-      files "kernel at first use, gzip -9" < <([ -d "$dist/unkernel" ] && find "$dist/unkernel" -type f | sort)
+      files "kernel at first use, gzip -9" < <([ -d "$dist/unkernel" ] && find "$dist/unkernel" -type f -not -name 'instance-bun.*' | sort)
+      files "Bun at its first use, gzip -9" "$most_bun" < <([ -d "$dist/unkernel" ] && find "$dist/unkernel" -type f -name 'instance-bun.*' | sort)
       ;;
   esac
 done

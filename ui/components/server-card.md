@@ -4,7 +4,7 @@ paired devices may start instances and answer their questions, and what
 they may do with the sessions here: see them, type into them, open them.
 
 ## layout
-- card: Server
+- card: {server-card.title}
   - label: {state}
   - row
     - button.primary.small: {start}

@@ -32,15 +32,28 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub servers: BTreeMap<String, bool>,
     /// What the person is shown about the call that waits, when the host
-    /// said it must be asked about first (`Heard::Asks`), until they
-    /// answer: its id is that call's. The host says so for a call of one
+    /// said it must be asked about first (`Heard::Asks`), until they say
+    /// no or, after their yes, the call came back: its id is that call's. The host says so for a call of one
     /// of the app's own tools that the app marks as asking (`app.rs`):
     /// which tool that is, and what it would change, only the app knows.
     // (Left out of the JSON while there is none: a run with no such
     // question is kept exactly as before there were any. `Box`: a run is
     // passed about by value, and most never have one.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asking: Option<Box<Call>>,
+    pub asking: Option<Box<Asking>>,
+}
+
+/// A question the host had the person shown (`Heard::Asks`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Asking {
+    /// What they are shown, under the id of the call it is about.
+    // (`flatten`: in JSON it stands as before there was a mark.)
+    #[serde(flatten)]
+    pub shown: Call,
+    /// The host's mark of all the call would do, of which they may be shown the first lines only: with it
+    /// the host tells, after a yes, whether the call would still do that. Empty in a run kept before there was one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mark: String,
 }
 
 /// One thing that happened in a run.
@@ -192,8 +205,8 @@ pub enum Heard {
     /// what it would change). The run then waits for the person, as for a
     /// tool whose card asks; after a yes the same call waits for the host
     /// again, allowed. Only a host can know this of a call of one of the
-    /// app's own tools (`app.rs`). The id given here is not used: the
-    /// question goes under the id of the call it is about.
+    /// app's own tools (`app.rs`). The question goes under the id of
+    /// the call it is about; the id given here is the host's own mark of all the call would do (`Asking`).
     // (`Box`: so what a host hands about stays small.)
     Asks(Box<Call>),
     /// The person asked to shorten the run, whether or not it is long.
@@ -329,11 +342,13 @@ impl Run {
     pub fn reopened(mut self) -> Run {
         for turn in &mut self.turns {
             if let Turn::Tool(step) = turn
-                && (step.allowed == Some(true) || (step.allowed.is_none() && super::app::is_one(&step.call.name) && self.asking.as_ref().is_none_or(|shown| shown.id != step.call.id)))
+                && (step.allowed == Some(true) || (step.allowed.is_none() && super::app::is_one(&step.call.name) && self.asking.as_ref().is_none_or(|asking| asking.shown.id != step.call.id)))
                 && step.came_back.is_none()
             {
                 step.came_back = Some("Stopped before it answered. It may have run.".to_string());
                 step.failed = true;
+                // (A question about a call that still waits is of one nobody answered yet.)
+                self.asking = None;
             }
         }
         self

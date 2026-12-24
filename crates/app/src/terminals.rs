@@ -379,15 +379,11 @@ pub fn end(id: &str) {
 }
 
 /// Whether the terminal's program has ended. False when there is none.
-// (`allow(dead_code)`: asked by the tests only. The element reads an end
-// with the screen, in one `read`; a session's end is in its document.)
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn ended(id: &str) -> bool {
     terminals().get(id).is_some_and(Terminal::ended)
 }
 
 /// Take the terminal away: nothing shows under `id` any more.
-#[cfg_attr(target_os = "ios", allow(dead_code))]
 pub fn close(id: &str) {
     terminals().remove(id);
     LEFT_FOR_AN_OWNER.notify_all();

@@ -34,6 +34,7 @@
 
 use dry_core::Record;
 use dry_core::instances::{Doing, Shown as Instance};
+use dry_core::ui::{Language, word};
 
 use crate::instances::shown::{self as instances, On};
 use crate::sessions::shown as sessions;
@@ -123,9 +124,6 @@ pub fn session_state(stands: &Stands, rang: bool) -> State {
     }
 }
 
-/// What a session that rang says, in place of "Running".
-const RANG: &str = "Rang the bell: it may wait for you";
-
 /// The number an id ends in: 12 for `helper-12`, 0 when it ends in none.
 fn number_in(id: &str) -> u32 {
     id.rsplit('-').next().and_then(|last| last.parse().ok()).unwrap_or(0)
@@ -133,12 +131,12 @@ fn number_in(id: &str) -> u32 {
 
 /// An instance as the list shows it. `on` says whose it is: this
 /// machine's, or a far server's, which is then where it runs.
-pub fn of_instance(shown: &Instance, on: On) -> Running {
+pub fn of_instance(shown: &Instance, on: On, language: &Language) -> Running {
     let card = &shown.instance;
     let place = match on {
-        On::Server(name) => format!("On {name}"),
+        On::Server(name) => language.fill(word::RUNNING_ON, &[("name", name)]),
         // Every instance kept here was started by this host, in its mode.
-        On::ThisMachine => sessions::mode(crate::host::MODE).to_string(),
+        On::ThisMachine => language.say(sessions::mode(crate::host::MODE)).to_string(),
     };
     Running {
         id: card.id.clone(),
@@ -146,7 +144,7 @@ pub fn of_instance(shown: &Instance, on: On) -> Running {
         what: card.engine.clone(),
         place,
         state: instance_state(&card.doing),
-        doing: instances::doing(shown),
+        doing: instances::doing(shown, language),
         page: INSTANCE_PAGE,
         changed: Some(card.version),
         number: number_in(&card.id),
@@ -155,15 +153,15 @@ pub fn of_instance(shown: &Instance, on: On) -> Running {
 
 /// A session as the list shows it. `rang`: its program rang the bell
 /// since the person last looked at its terminal or typed into it.
-pub fn of_session(session: &Session, rang: bool) -> Running {
+pub fn of_session(session: &Session, rang: bool, language: &Language) -> Running {
     let state = session_state(&session.state, rang);
     Running {
         id: session.id.clone(),
         name: session.name(),
         what: session.kind.clone(),
-        place: sessions::mode(session.mode).to_string(),
+        place: language.say(sessions::mode(session.mode)).to_string(),
         state,
-        doing: if state == State::NeedsYou { RANG.to_string() } else { sessions::stands(session) },
+        doing: if state == State::NeedsYou { language.say(word::RUNNING_RANG).to_string() } else { sessions::stands(session, language) },
         page: SESSIONS_PAGE,
         changed: None,
         number: session.number,
@@ -188,16 +186,13 @@ pub fn need_you(records: &[Record]) -> usize {
 
 /// The words above the list: how many need the person, when any does;
 /// else only what the list is.
-pub fn heading(need_you: usize) -> String {
+pub fn heading(need_you: usize, language: &Language) -> String {
     match need_you {
-        0 => "Running".to_string(),
-        1 => "1 needs you".to_string(),
-        many => format!("{many} need you"),
+        0 => language.say(word::RUNNING_HEADING).to_string(),
+        1 => language.say(word::RUNNING_ONE_NEEDS_YOU).to_string(),
+        many => language.fill(word::RUNNING_NEED_YOU, &[("count", &many.to_string())]),
     }
 }
-
-/// What going to the next thing that needs the person says when nothing does.
-pub const NOTHING_NEEDS_YOU: &str = "Nothing needs you now.";
 
 /// The id of the next thing that needs the person, of the records of
 /// `running`, which are in the list's order; `None` when nothing does.
@@ -214,8 +209,8 @@ pub fn next_waiting(running: &[Record], page: &str) -> Option<String> {
 
 /// The words of the one line that stands for every ended thing, in a
 /// folded column: how many there are.
-pub fn ended_words(ended: usize) -> String {
-    format!("{ended} ended")
+pub fn ended_words(ended: usize, language: &Language) -> String {
+    language.fill(word::RUNNING_ENDED, &[("count", &ended.to_string())])
 }
 
 /// The object `running`: every instance shown and every session kept, in
@@ -223,9 +218,9 @@ pub fn ended_words(ended: usize) -> String {
 /// has open says so by that page's name (`open`: `instance`, `sessions`),
 /// so whoever draws the list marks it only while that page is the one
 /// shown (`frame::CurrentRunning`): one line at most, and none elsewhere.
-pub fn records(shown: &[Instance], on: On, kept: &sessions::Shown, opened: Option<&str>) -> Vec<Record> {
-    let of_instances = shown.iter().map(|one| of_instance(one, on));
-    let of_sessions = kept.sessions.iter().map(|session| of_session(session, kept.rang.contains(&session.id)));
+pub fn records(shown: &[Instance], on: On, kept: &sessions::Shown, opened: Option<&str>, language: &Language) -> Vec<Record> {
+    let of_instances = shown.iter().map(|one| of_instance(one, on, language));
+    let of_sessions = kept.sessions.iter().map(|session| of_session(session, kept.rang.contains(&session.id), language));
     let record = |one: Running| {
         let open = match one.page {
             INSTANCE_PAGE => opened == Some(one.id.as_str()),
@@ -295,11 +290,12 @@ pub fn sample(things: usize) -> (Vec<Instance>, sessions::Shown) {
     // The second session rang its bell.
     let rang: Vec<String> = kept.iter().filter(|session| session.id == "claude-2").map(|session| session.id.clone()).collect();
     let open = kept.first().map(|session| session.id.clone());
-    (shown, sessions::Shown { sessions: kept, open, kernels: Vec::new(), rang })
+    (shown, sessions::Shown { sessions: kept, open, kernels: Vec::new(), rang, networked: Vec::new() })
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    use dry_core::ui::LANGUAGES;
     use super::*;
     use dry_core::machine::{Ended, Mode};
 
@@ -326,7 +322,7 @@ mod tests {
 
     #[test]
     fn an_instance_that_asks_for_a_yes_or_no_needs_you() {
-        let asking = of_instance(&instances::sample(), On::ThisMachine);
+        let asking = of_instance(&instances::sample(), On::ThisMachine, &LANGUAGES[0]);
         assert_eq!((asking.state, asking.doing.as_str()), (State::NeedsYou, "Waiting for your yes or no to terminal"));
         assert_eq!(instance_state(&Doing::Asking), State::NeedsYou);
     }
@@ -334,13 +330,13 @@ mod tests {
     #[test]
     fn an_instance_whose_model_is_asked_or_whose_tool_runs_is_working() {
         assert_eq!(instance_state(&Doing::Thinking), State::Working);
-        let running = of_instance(&instance("helper-2", Doing::Working { tool: "read".into() }, 4), On::ThisMachine);
+        let running = of_instance(&instance("helper-2", Doing::Working { tool: "read".into() }, 4), On::ThisMachine, &LANGUAGES[0]);
         assert_eq!((running.state, running.doing.as_str()), (State::Working, "Running read"));
     }
 
     #[test]
     fn an_instance_done_with_its_turn_is_waiting() {
-        let waits = of_instance(&instance("helper-2", Doing::Waiting, 4), On::ThisMachine);
+        let waits = of_instance(&instance("helper-2", Doing::Waiting, 4), On::ThisMachine, &LANGUAGES[0]);
         // Done with its turn: it is not counted as needing the person, so
         // its words do not say it waits for them.
         assert_eq!((waits.state, waits.doing.as_str()), (State::Waiting, "Done; say more to go on"));
@@ -348,23 +344,23 @@ mod tests {
 
     #[test]
     fn an_instance_whose_step_failed_is_failed_and_says_why() {
-        let failed = of_instance(&instance("helper-2", Doing::Failed { why: "The model server answered 503: busy".into() }, 4), On::ThisMachine);
+        let failed = of_instance(&instance("helper-2", Doing::Failed { why: "The model server answered 503: busy".into() }, 4), On::ThisMachine, &LANGUAGES[0]);
         assert_eq!((failed.state, failed.doing.as_str()), (State::Failed, "Failed: The model server answered 503: busy"));
     }
 
     #[test]
     fn an_instance_that_was_stopped_is_ended() {
-        let stopped = of_instance(&instance("helper-2", Doing::Stopped, 4), On::ThisMachine);
+        let stopped = of_instance(&instance("helper-2", Doing::Stopped, 4), On::ThisMachine, &LANGUAGES[0]);
         assert_eq!((stopped.state, stopped.doing.as_str()), (State::Ended, "Stopped"));
     }
 
     #[test]
     fn an_instance_says_what_it_is_where_it_runs_and_which_page_opens_it() {
-        let here = of_instance(&instance("builder-12", Doing::Waiting, 7), On::ThisMachine);
+        let here = of_instance(&instance("builder-12", Doing::Waiting, 7), On::ThisMachine, &LANGUAGES[0]);
         assert_eq!((here.id.as_str(), here.name.as_str(), here.what.as_str(), here.page), ("builder-12", "builder 12", "helper", INSTANCE_PAGE));
         assert_eq!((here.place.as_str(), here.changed, here.number), ("On this computer", Some(7), 12));
         // A far server's runs there, whatever this device is.
-        assert_eq!(of_instance(&instance("helper-1", Doing::Waiting, 1), On::Server("Studio")).place, "On Studio");
+        assert_eq!(of_instance(&instance("helper-1", Doing::Waiting, 1), On::Server("Studio"), &LANGUAGES[0]).place, "On Studio");
         assert_eq!((number_in("helper"), number_in("a-b-3"), number_in("x-")), (0, 3, 0));
     }
 
@@ -372,17 +368,17 @@ mod tests {
 
     #[test]
     fn a_session_whose_program_rang_the_bell_needs_you_until_it_is_seen() {
-        let rang = of_session(&session("claude", 2, Stands::Running), true);
+        let rang = of_session(&session("claude", 2, Stands::Running), true, &LANGUAGES[0]);
         assert_eq!((rang.state, rang.doing.as_str()), (State::NeedsYou, "Rang the bell: it may wait for you"));
         // Seen, or never rung: it only runs.
-        assert_eq!(of_session(&session("claude", 2, Stands::Running), false).state, State::Working);
+        assert_eq!(of_session(&session("claude", 2, Stands::Running), false, &LANGUAGES[0]).state, State::Working);
     }
 
     #[test]
     fn a_session_whose_program_runs_or_is_being_started_is_working() {
-        let running = of_session(&session("shell", 1, Stands::Running), false);
+        let running = of_session(&session("shell", 1, Stands::Running), false, &LANGUAGES[0]);
         assert_eq!((running.state, running.doing.as_str()), (State::Working, "Running"));
-        let asked = of_session(&session("shell", 1, Stands::Asked), false);
+        let asked = of_session(&session("shell", 1, Stands::Asked), false, &LANGUAGES[0]);
         assert_eq!((asked.state, asked.doing.as_str()), (State::Working, "Starting"));
         // Not started yet, it has no program to have rung: a bell from a
         // run before does not count.
@@ -391,13 +387,13 @@ mod tests {
 
     #[test]
     fn a_session_that_could_not_start_is_failed_and_says_why() {
-        let failed = of_session(&session("codex", 3, Stands::Failed("there is no folder there.".into())), false);
+        let failed = of_session(&session("codex", 3, Stands::Failed("there is no folder there.".into())), false, &LANGUAGES[0]);
         assert_eq!((failed.state, failed.doing.as_str()), (State::Failed, "Could not start: there is no folder there."));
     }
 
     #[test]
     fn a_session_whose_program_ended_is_ended_with_its_code_whatever_it_rang() {
-        let ended = of_session(&session("claude", 2, Stands::Ended(Ended::Code(1))), true);
+        let ended = of_session(&session("claude", 2, Stands::Ended(Ended::Code(1))), true, &LANGUAGES[0]);
         assert_eq!((ended.state, ended.doing.as_str()), (State::Ended, "Ended with exit code 1"));
         for over in [Stands::Ended(Ended::Code(0)), Stands::Ended(Ended::Signal), Stands::Ended(Ended::Stopped), Stands::Closed] {
             assert_eq!(session_state(&over, true), State::Ended, "{over:?}");
@@ -415,10 +411,10 @@ mod tests {
     fn a_session_says_what_it_is_where_it_runs_and_which_page_opens_it() {
         let mut in_a_machine = session("shell", 4, Stands::Running);
         in_a_machine.mode = Mode::Embedded;
-        let shown = of_session(&in_a_machine, false);
+        let shown = of_session(&in_a_machine, false, &LANGUAGES[0]);
         assert_eq!((shown.id.as_str(), shown.name.as_str(), shown.what.as_str(), shown.page), ("shell-4", "instance 4", "shell", SESSIONS_PAGE));
         assert_eq!((shown.place.as_str(), shown.changed, shown.number), ("In a Linux machine", None, 4));
-        assert_eq!(of_session(&session("shell", 1, Stands::Running), false).place, "On this computer");
+        assert_eq!(of_session(&session("shell", 1, Stands::Running), false, &LANGUAGES[0]).place, "On this computer");
     }
 
     // ---- the order, and the count ----
@@ -426,11 +422,11 @@ mod tests {
     #[test]
     fn what_needs_you_comes_first_then_working_waiting_failed_ended() {
         let things = vec![
-            of_session(&session("shell", 1, Stands::Closed), false),
-            of_instance(&instance("helper-2", Doing::Failed { why: "no".into() }, 2), On::ThisMachine),
-            of_instance(&instance("helper-3", Doing::Waiting, 3), On::ThisMachine),
-            of_session(&session("shell", 4, Stands::Running), false),
-            of_session(&session("claude", 5, Stands::Running), true),
+            of_session(&session("shell", 1, Stands::Closed), false, &LANGUAGES[0]),
+            of_instance(&instance("helper-2", Doing::Failed { why: "no".into() }, 2), On::ThisMachine, &LANGUAGES[0]),
+            of_instance(&instance("helper-3", Doing::Waiting, 3), On::ThisMachine, &LANGUAGES[0]),
+            of_session(&session("shell", 4, Stands::Running), false, &LANGUAGES[0]),
+            of_session(&session("claude", 5, Stands::Running), true, &LANGUAGES[0]),
         ];
         let ordered: Vec<(String, State)> = in_order(things).into_iter().map(|one| (one.id, one.state)).collect();
         assert_eq!(
@@ -448,12 +444,12 @@ mod tests {
     #[test]
     fn within_one_state_the_last_changed_is_first_where_known_and_the_rest_follow_by_number() {
         let things = vec![
-            of_session(&session("shell", 10, Stands::Running), false),
-            of_session(&session("claude", 2, Stands::Running), false),
-            of_instance(&instance("helper-1", Doing::Thinking, 5), On::ThisMachine),
-            of_instance(&instance("helper-7", Doing::Thinking, 9), On::ThisMachine),
+            of_session(&session("shell", 10, Stands::Running), false, &LANGUAGES[0]),
+            of_session(&session("claude", 2, Stands::Running), false, &LANGUAGES[0]),
+            of_instance(&instance("helper-1", Doing::Thinking, 5), On::ThisMachine, &LANGUAGES[0]),
+            of_instance(&instance("helper-7", Doing::Thinking, 9), On::ThisMachine, &LANGUAGES[0]),
             // The same number as a session's: the id settles it.
-            of_session(&session("codex", 2, Stands::Asked), false),
+            of_session(&session("codex", 2, Stands::Asked), false, &LANGUAGES[0]),
         ];
         let ids: Vec<String> = in_order(things.clone()).into_iter().map(|one| one.id).collect();
         // The instance changed last (9, then 5), then the sessions: 2, 2, 10.
@@ -466,7 +462,7 @@ mod tests {
 
     #[test]
     fn the_heading_counts_those_that_need_you_and_only_names_the_list_when_none_does() {
-        assert_eq!([heading(0), heading(1), heading(2), heading(12)], ["Running", "1 needs you", "2 need you", "12 need you"]);
+        assert_eq!([heading(0, &LANGUAGES[0]), heading(1, &LANGUAGES[0]), heading(2, &LANGUAGES[0]), heading(12, &LANGUAGES[0])], ["Running", "1 needs you", "2 need you", "12 need you"]);
         let record = |state: &str| Record { id: state.to_string(), values: vec![("state".to_string(), state.to_string())] };
         assert_eq!(need_you(&[record("needs-you"), record("working"), record("needs-you"), record("ended")]), 2);
         assert_eq!(need_you(&[]), 0);
@@ -477,7 +473,7 @@ mod tests {
     #[test]
     fn every_instance_and_session_is_a_record_in_order_with_its_words() {
         let (shown, kept) = sample(12);
-        let records = records(&shown, On::ThisMachine, &kept, Some("helper-1"));
+        let records = records(&shown, On::ThisMachine, &kept, Some("helper-1"), &LANGUAGES[0]);
         let said: Vec<(&str, &str)> = records.iter().map(|record| (record.id.as_str(), words(record, "state"))).collect();
         assert_eq!(
             said,
@@ -507,7 +503,7 @@ mod tests {
     fn the_open_instance_and_the_open_session_each_name_the_page_that_has_them_open() {
         let (shown, kept) = sample(12);
         let open = |opened: Option<&str>| -> Vec<(String, String)> {
-            let records = records(&shown, On::ThisMachine, &kept, opened);
+            let records = records(&shown, On::ThisMachine, &kept, opened, &LANGUAGES[0]);
             records.iter().filter(|record| !words(record, "open").is_empty()).map(|record| (record.id.clone(), words(record, "open").to_string())).collect()
         };
         assert_eq!(open(Some("helper-1")), [("helper-1".to_string(), "instance".to_string()), ("shell-1".to_string(), "server".to_string())]);
@@ -589,7 +585,7 @@ mod tests {
         let none = [listed("shell-1", "working", "sessions"), listed("helper-2", "waiting", ""), listed("claude-3", "ended", "")];
         assert_eq!(next_waiting(&none, "sessions"), None);
         assert_eq!(next_waiting(&[], "home"), None);
-        assert_eq!(ended_words(3), "3 ended");
+        assert_eq!(ended_words(3, &LANGUAGES[0]), "3 ended");
     }
 
     /// The tool, on a real state: two instances that each wait for a yes or
@@ -608,7 +604,7 @@ mod tests {
             let preferences: dry_core::Preferences = state::read_or_new(&store, state::PREFERENCES);
             (preferences.view.page.unwrap_or_default(), preferences.view.instance.unwrap_or_default())
         };
-        assert_eq!(tools::call(&store, "open_next_waiting", json!({})), Err(NOTHING_NEEDS_YOU.to_string()));
+        assert_eq!(tools::call(&store, "open_next_waiting", json!({})), Err("Nothing needs you now.".to_string()));
         assert_eq!(shows(), (String::new(), String::new()), "nothing was opened");
 
         store.write_bytes("models/local.md", b"Here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:8873/v1\n- model: small\n").unwrap();
@@ -641,11 +637,12 @@ mod tests {
         let panes = crate::workspace::act::layout(&store, &kept::kept::Kept::new(&store));
         assert_eq!(crate::workspace::said(&panes), format!("*[instance:{}] instance:{}", waiting[0], waiting[1]));
         // Answered, it needs nobody: the other is the one left.
-        tools::call(&store, "answer_instance", json!({ "id": waiting[0], "answer": "no", "call": "a" })).unwrap();
+        let no = |id: &str| tools::call(&store, "answer_instance", json!({ "id": id, "answer": "no", "call": kept::read(&store, id).unwrap().shown().instance.asks.unwrap().id })).unwrap();
+        no(&waiting[0]);
         assert_eq!(go(), Ok(true));
         assert_eq!(shows().1, waiting[1]);
-        tools::call(&store, "answer_instance", json!({ "id": waiting[1], "answer": "no", "call": "a" })).unwrap();
-        assert_eq!(tools::call(&store, "open_next_waiting", json!({})), Err(NOTHING_NEEDS_YOU.to_string()));
+        no(&waiting[1]);
+        assert_eq!(tools::call(&store, "open_next_waiting", json!({})), Err("Nothing needs you now.".to_string()));
         assert_eq!(shows().1, waiting[1], "and nothing changed");
     }
 

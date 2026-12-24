@@ -13,7 +13,8 @@
 //!     └─ a call of the tool T
 //!          ├─ the agent has no card for the call ───────────────► refused
 //!          ├─ T is a page's route, or no tool ──────────────────► refused
-//!          ├─ T's mark is `person` (`may.rs`) ──────────────────► refused, always
+//!          ├─ its mark is `person`: that of the kind of thing it
+//!          │  is for, else T's own (`Marks::judge`, may.rs) ────► refused, always
 //!          ├─ what no model's call does, whatever T's mark:
 //!          │    save to one of the app's own places (it stands for another tool);
 //!          │    name the model a new instance asks;
@@ -37,6 +38,7 @@
 //! | the call | starts a program when | so it asks |
 //! |----------|-----------------------|-----------|
 //! | `start_session` | always | by the mode the session starts in |
+//! | `start_instance` with a `folder`, `say_to_instance` to one that works in such a folder | never by itself: but its file tools write in that folder of the person's, and ask nobody | always, whatever the person's mark |
 //! | `set_preferences` with `session`, `open_running`, `open_in_workspace`, `go_to` of a session | the session's program has ended: opening it starts it again | by that session's mode; never while its program runs |
 //!
 //! What the person is shown is made here and kept with the run until they
@@ -45,27 +47,30 @@
 //!
 //! | the tool | shown |
 //! |----------|-------|
-//! | one whose whole effect is in the store (`TRIED`) | `changes`: each file it would write, new or replacing, how many lines differ, the first of them; `it would answer`; for a page or a component, `a press on it would call`; then `with`, whole |
+//! | a change to a thing of a kind (`kinds.rs`), or one whose whole effect is in the store (`TRIED`) | `changes`: each file it would write, new or replacing, how many lines differ, the first of them; `it would answer`; `it would give`, what an agent could do then and cannot now; for a page or a component, `a press on it would call`; then `with`, whole |
 //! | any other that asks | `does`: the tool's own first sentence; then `with`, whole |
 
 use dry_core::engine::app::{self, Asked};
 use dry_core::engine::declaration::RUN_COMMAND;
 use dry_core::engine::{Agent, Call, Card, Heard, Run, cut_to_most};
 use dry_core::machine::Mode;
+use dry_core::Record;
 use dry_core::ui::keys::as_called;
 use serde_json::{Value, json};
 
-use super::may::{self, May};
+use super::may::{self, Judged, Marks, May};
 use super::trial::Trial;
-use super::{Entry, entry, folder_of, routed, takes, with_file};
+use super::{Entry, entry, takes};
 use crate::describe::{self, Description};
+use crate::kinds::{self, At, Plan, Press, values};
 use crate::store::Store;
 use crate::{host, sessions, state};
 
 /// The tools whose whole effect is in the store, so a trial shows what a
-/// call would change (`trial.rs`). Any other tool that asks is shown with
-/// what it does and what it is called with.
-const TRIED: [&str; 8] = ["confirm_ui", "discard_ui", "place_component", "save_data", "save_keys", "save_theme", "save_ui", "set_wallpaper"];
+/// call would change (`trial.rs`), as it does for a change to a thing of a
+/// kind. Any other tool that asks is shown with what it does and what it is
+/// called with.
+const TRIED: [&str; 3] = ["discard_ui", "place_component", "set_wallpaper"];
 
 /// What a card and a listing add for a tool that asks.
 const ASKS_FIRST: &str = "The person is asked before each call, and shown what it would change.";
@@ -81,11 +86,19 @@ pub fn work(store: &dyn Store, agent: &Agent, run: &Run, call: &Call) -> Option<
         return Some(refused(format!("{}: not done. This instance's engine does not name the app's tools in its file.", call.name)));
     }
     Some(match asked {
-        Asked::List { about } => came(Ok(listed(&about))),
+        Asked::List { about } => came(Ok(listed(&Marks::read(store), &about))),
         Asked::Call { tool, with } => {
             // The person's answer about this very call, when they gave one.
             let allowed = run.waiting().filter(|step| step.call.id == call.id).and_then(|step| step.allowed);
-            called(store, &tool, with, allowed)
+            match (allowed, &run.asking) {
+                // The yes is to what they were shown: when it would do something else by now, they are asked anew.
+                // Its mark is of the whole change, for what they were shown leaves out most of a long one.
+                (Some(true), Some(asked)) => match called(store, &tool, with.clone(), None) {
+                    Heard::Asks(now) if (&now.name, &now.with, &now.id) == (&asked.shown.name, &asked.shown.with, &asked.mark) => called(store, &tool, with, allowed),
+                    heard => heard,
+                },
+                _ => called(store, &tool, with, allowed),
+            }
         }
     })
 }
@@ -107,20 +120,12 @@ fn refused(why: String) -> Heard {
 /// the call asks. `allowed`: what the person answered about this call.
 /// (The chat page's model comes here too, by `desk.rs`.)
 pub fn called(store: &dyn Store, tool: &str, with: Value, allowed: Option<bool>) -> Heard {
-    if tool.contains('/') {
-        return refused(format!("{tool}: a model calls a tool of the app by the tool's own name, not by a page's route."));
-    }
-    let Some(entry) = entry(tool) else {
-        let named = if tool.is_empty() { "app-call: name the tool to call, in `tool`.".to_string() } else { format!("{tool}: the app has no tool by that name.") };
-        return refused(format!("{named} app-tools lists the ones you may call."));
+    let Ready { entry, with, judged, plan, asks } = match ready(store, tool, with) {
+        Ok(ready) => ready,
+        Err(why) => return refused(why),
     };
-    if may::of(tool) == May::Person {
-        return refused(persons(tool));
-    }
-    if let Err(why) = not_a_models(store, tool, &with) {
-        return refused(why);
-    }
-    if !asks(store, tool, &with) || allowed == Some(true) {
+    let tool = entry.name;
+    if !asks || allowed == Some(true) {
         return came(done(store, tool, with));
     }
     // (The engine closes a call the person said no to; one that comes
@@ -128,12 +133,56 @@ pub fn called(store: &dyn Store, tool: &str, with: Value, allowed: Option<bool>)
     if allowed == Some(false) {
         return refused("The person said no to this call.".to_string());
     }
-    match question(store, entry, &with) {
-        Ok(Some(shown)) => Heard::Asks(Box::new(Call { id: String::new(), name: tool.to_string(), with: shown })),
+    match question(store, entry, &with, &plan) {
+        Ok(Some((shown, mark))) => Heard::Asks(Box::new(Call { id: mark, name: judged.name(tool).to_string(), with: shown })),
         // The tool would change nothing: its answer is all there is.
         Ok(None) => came(done(store, tool, with)),
         Err(why) => refused(why),
     }
+}
+
+/// Whether this call may run where nobody can be asked: an agent's own program, by `dry mcp`.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub fn runs_unasked(store: &dyn Store, tool: &str, with: &Value) -> Result<(), String> {
+    let ready = ready(store, tool, with.clone())?;
+    match ready.asks {
+        true => Err(format!("{tool}: not done. The person is asked before this (`{}`), and nobody can be asked here. They can let it run freely on the page Permissions, or do it in the app.", ready.judged.name(tool))),
+        false => Ok(()),
+    }
+}
+
+/// A call a model may make, once the person has said yes where it asks.
+struct Ready {
+    entry: &'static Entry,
+    with: Value,
+    judged: Judged,
+    plan: Plan,
+    asks: bool,
+}
+
+/// The call as it is meant and judged; or why no model makes it, whatever the person answers.
+fn ready(store: &dyn Store, tool: &str, with: Value) -> Result<Ready, String> {
+    if tool.contains('/') {
+        return Err(format!("{tool}: a model calls a tool of the app by the tool's own name, not by a page's route."));
+    }
+    let (tool, with) = kinds::meant(tool, with)?;
+    let Some(entry) = entry(&tool) else {
+        let named = if tool.is_empty() { "app-call: name the tool to call, in `tool`.".to_string() } else { format!("{tool}: the app has no tool by that name.") };
+        return Err(format!("{named} app-tools lists the ones you may call."));
+    };
+    let tool = entry.name;
+    kinds::lacks(tool, &with)?;
+    let marks = &Marks::read(store);
+    let judged = marks.judge(tool, &with);
+    if judged.may == May::Person {
+        return Err(if judged.by.is_empty() { format!("{tool}: say which kind it is for by its name alone, as in `page`, or an object's name for its records. `list` with nothing gives them all.") } else { persons(judged.name(tool)) });
+    }
+    live_or_a_model(&state::ui(store, &mut Vec::new()), tool, &with)?;
+    // (One that cannot be planned is refused when it is done, in the words the tool has for it.)
+    let plan = kinds::asked(store, tool, &with).ok().flatten().and_then(|asked| asked.planned(store).ok()).unwrap_or_default();
+    calls_only_what_a_model_may(marks, &plan)?;
+    let asks = asks(store, marks, &judged, tool, &with, &plan);
+    Ok(Ready { entry, with, judged, plan, asks })
 }
 
 /// What a model reads when it calls a tool that is the person's own.
@@ -142,36 +191,65 @@ fn persons(tool: &str) -> String {
 }
 
 /// Whether this call asks the person first (the table at the top).
-fn asks(store: &dyn Store, tool: &str, with: &Value) -> bool {
-    match (may::of(tool), starts(store, tool, with)) {
+fn asks(store: &dyn Store, marks: &Marks, judged: &Judged, tool: &str, with: &Value, plan: &Plan) -> bool {
+    match (judged.may, starts(store, tool, with)) {
+        // However freely it is let run: an agent does not widen itself, nor another.
+        _ if !plan.gains.is_empty() => true,
+        // The person wants to be asked, wherever its program would run.
+        (May::Asks, _) if judged.is_tightened() => true,
+        // Let run freely, or not: the yes is to that folder, and to what is said there.
+        _ if is_in_a_folder_of_theirs(store, tool, with) => true,
         (_, Some(mode)) => RUN_COMMAND.asks(mode),
         (May::Asks, None) => true,
-        (May::Open | May::Person, None) => false,
+        (May::Open | May::Person, None) => judged.is_loosened() && hands_over_what_asks(store, marks, plan),
     }
 }
 
-/// The call run, on the real store or on a trial: the tool itself, but
-/// that a change `save_ui` leaves waiting is kept at once. A person sees
-/// what they typed beside what it replaces, and then keeps it; a model's
-/// change is shown to the person before it runs, so a second question for
-/// `confirm_ui` would ask them the same thing twice. Kept by `confirm_ui`
-/// all the same, so its check (that nothing else breaks) is part of the
-/// trial: a change that cannot be kept is refused before anyone is asked.
+/// Whether this call puts an instance to work in one of the person's own folders. Its file tools ask
+/// nobody there, and a file can be a program that the system starts later. One whose folder is not known
+/// may be in theirs.
+fn is_in_a_folder_of_theirs(store: &dyn Store, tool: &str, with: &Value) -> bool {
+    match tool {
+        // (A folder that is not text is refused by the tool itself.)
+        "start_instance" => with["folder"].as_str().is_some_and(|folder| !folder.trim().is_empty()),
+        "say_to_instance" => crate::instances::read(store, with["id"].as_str().unwrap_or_default()).map_or(true, |one| one.instance.works_in.is_some()),
+        _ => false,
+    }
+}
+
+/// Whether the person's yes to this call may hold for the next of its kind. Not where a press on what it
+/// keeps would call what asks, nor where an agent could do more after it, nor for keys, nor for a change that waits: what that is stands nowhere in the call.
+pub fn may_hold_for_more(store: &dyn Store, tool: &str, with: &Value) -> bool {
+    let plan = kinds::asked(store, tool, with).ok().flatten().and_then(|asked| asked.planned(store).ok()).unwrap_or_default();
+    let has_keys = plan.presses.iter().any(|press| matches!(press.at, At::Key(..)));
+    tool != "confirm_ui" && !has_keys && plan.gains.is_empty() && !hands_over_what_asks(store, &Marks::read(store), &plan)
+}
+
+/// Whether what this change keeps has a button, a route, a form or a
+/// key that calls a tool the person is asked about. The one who presses it
+/// is not asked again, so they are shown the file though they let such files
+/// be kept freely: else it would be the way round every other mark.
+fn hands_over_what_asks(store: &dyn Store, marks: &Marks, plan: &Plan) -> bool {
+    let asked_about = |press: &Press| {
+        let (tool, with) = (press.tool.as_str(), &press.with);
+        // (What a save would give the tool behind its place is not known: a folder may be among it. And a
+        // file that keeps another file is not looked into: it is shown.)
+        (with.is_null() && tool == "start_instance")
+            || entry(tool).is_some() && (marks.judge(tool, with).may != May::Open || kinds::keeps_what_is_pressed(tool, with) || is_in_a_folder_of_theirs(store, tool, with) || starts(store, tool, with).is_some_and(|mode| RUN_COMMAND.asks(mode)))
+    };
+    plan.presses.iter().any(|press| press.at != At::Shown && press.file == plan.file && asked_about(press))
+}
+
+/// The call run, on the real store or on a trial. A change that would wait
+/// for the person is kept at once: a person sees what they typed beside what
+/// it replaces, and then keeps it; a model's change is shown to the person
+/// before it runs, so a second question would ask them the same thing twice.
+/// One that cannot be kept is refused before anyone is asked.
 fn done(store: &dyn Store, tool: &str, with: Value) -> Result<String, String> {
-    let said = super::call(store, tool, with.clone())?;
-    if tool != "save_ui" {
-        return Ok(said);
-    }
-    let (kind, name) = (with["kind"].as_str().unwrap_or_default(), with["name"].as_str().unwrap_or_default());
-    let waits = state::read_text(store, &state::pending_file(folder_of(kind)?, name))?.is_some();
-    if !waits {
-        return Ok(said);
-    }
-    let named = json!({ "kind": kind, "name": name });
-    super::call(store, "confirm_ui", named.clone()).inspect_err(|_| {
-        // Not kept, so nothing of it is left waiting either.
-        let _ = super::call(store, "discard_ui", named);
-    })
+    let Some(asked) = kinds::asked(store, tool, &with).unwrap_or_default() else { return super::call(store, tool, with) };
+    // The tool itself first, on a store that keeps nothing: it says what is wrong with what it was given.
+    super::call(&Trial::over(store), tool, with)?;
+    asked.planned(store)?.keep(store)
 }
 
 /// Where the program this call would start runs, when it would start one.
@@ -195,28 +273,31 @@ fn starts(store: &dyn Store, tool: &str, with: &Value) -> Option<Mode> {
     }
 }
 
-/// Why a model's call is not made, whatever its tool's mark: it would do
-/// what only the person does, by another way round.
-fn not_a_models(store: &dyn Store, tool: &str, with: &Value) -> Result<(), String> {
-    let text = |name: &str| with[name].as_str().unwrap_or_default();
-    match tool {
-        "save_data" | "start_instance" => live_or_a_model(&state::ui(store, &mut Vec::new()), tool, with),
-        "save_ui" => file_calls_only_what_a_model_may(store, text("kind"), text("name"), Some(text("text"))),
-        "confirm_ui" => file_calls_only_what_a_model_may(store, text("kind"), text("name"), None),
-        "save_keys" => match crate::keys::read(crate::keys::FILE, text("text")) {
-            Ok(bindings) => {
-                let of_the_persons = |binding: &dry_core::ui::keys::Binding| {
-                    let does = binding.does.as_ref()?;
-                    (may::of(&as_called(&does.tool)) == May::Person).then(|| format!("{}, line {}: `{}` would call {}, which is the person's own: a keys file a model writes cannot bind it", crate::keys::FILE, binding.number, binding.chord.written(), does.tool))
-                };
-                let problems: Vec<String> = bindings.iter().filter_map(of_the_persons).collect();
-                if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
-            }
-            // A file with a mistake is refused by the tool itself, in the checker's words.
-            Err(_) => Ok(()),
-        },
-        _ => Ok(()),
+/// Why a model cannot keep this, whatever its mark: what only the person does, or a file with a button, a
+/// route or a key that calls what only the person may. A press on it would be the model calling that by the
+/// person's hand.
+fn calls_only_what_a_model_may(marks: &Marks, plan: &Plan) -> Result<(), String> {
+    if let Some(why) = &plan.is_the_persons {
+        return Err(why.clone());
     }
+    let refusal = |Press { file, at, tool, with }: &Press| {
+        // (What an agent is made of is changed by a call that is looked at when it is made, never by a press.)
+        let is_the_persons = entry(tool).is_some() && (marks.judge(tool, with).may == May::Person || kinds::gives_rights(tool, with));
+        match at {
+            At::Button if is_the_persons => Some(format!("{file}: it calls {tool}, which is the person's own: a file a model writes cannot call it")),
+            At::Route(route) if is_the_persons => Some(format!("{file}: api {route}: it names {tool}, which is the person's own: a file a model writes cannot call it")),
+            At::Key(line, chord) if is_the_persons => Some(format!("{file}, line {line}: `{chord}` would call {}, which is the person's own: a keys file a model writes cannot bind it", tool.replace('_', "-"))),
+            // A place the file leaves for a record or a caller to fill in may be the person's, so it counts as one.
+            At::Place { object: None, is_new: true } => Some(format!("{file}: it saves to a place that is not written there, which may be one that only the person changes: write the place itself in `place`")),
+            At::Place { object: Some(place), is_new: true } if is_the_persons => Some(format!("{file}: it changes `{place}`, which only the person does, by {tool}: a file a model writes cannot offer it, nor change the element of the page that does")),
+            // What asks the system for a permission stands on the app's own page alone, in the app's own words.
+            At::Shown if tool == "permission" => Some(format!("{file}: it shows what calls permission, which is the person's own: only the page Permissions does")),
+            _ => None,
+        }
+    };
+    let mut problems: Vec<String> = plan.presses.iter().filter_map(refusal).collect();
+    problems.dedup();
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
 }
 
 /// Why a button in a chat's reply may not make this call: the model wrote
@@ -225,25 +306,35 @@ fn not_a_models(store: &dyn Store, tool: &str, with: &Value) -> Result<(), Strin
 /// person's yes to it. That yes covers a call that fits on a line, so a
 /// tool that keeps a whole file, which the person must see changed before
 /// they say yes, is called by the model itself and never by a button.
-pub fn on_a_reply(call: &dry_core::ui::Call) -> Result<(), String> {
+/// `marks`: as the person has them, when it is written and again when it is pressed.
+pub fn on_a_reply(marks: &Marks, call: &dry_core::ui::Call) -> Result<(), String> {
     let tool = &*call.tool;
     let Some(entry) = entry(tool) else {
         return Err(format!("{tool}: the app has no tool by that name. Leave `call` out: a button with `say` answers you."));
     };
-    if may::of(tool) == May::Person {
-        return Err(format!("{tool}: it is the person's own, so a button in a reply cannot call it. Say what you want done, and the person can do it in the app."));
+    let (tool, with) = kinds::meant(tool, values(&call.with))?;
+    let judged = marks.judge(&tool, &with);
+    if judged.may == May::Person && !judged.by.is_empty() {
+        return Err(format!("{}: it is the person's own, so a button in a reply cannot call it. Say what you want done, and the person can do it in the app.", judged.name(&tool)));
     }
-    if TRIED.contains(&tool) && tool != "save_data" && tool != "place_component" {
+    let is_one_line = with["value"].as_str().is_none_or(|value| !value.contains('\n'));
+    let is_a_small_change = ["place_component", "save_data", "set_preferences"].contains(&tool.as_str()) || (tool == "set" && is_one_line);
+    if !is_a_small_change && (TRIED.contains(&tool.as_str()) || kinds::changes(&tool)) {
         return Err(format!("{tool}: it changes a whole file, which a button in a reply cannot show. Call it yourself, and the person is asked."));
     }
-    let with: Value = call.with.iter().map(|(name, given)| (name.to_string(), super::fixed(given))).collect::<serde_json::Map<String, Value>>().into();
-    misshapen(entry, &with)?;
-    live_or_a_model(dry_core::ui::Ui::shipped(), tool, &with)
+    if kinds::gives_rights(&tool, &with) {
+        return Err(format!("{tool}: what an agent is made of is not changed by a button in a reply. Call it yourself, and the person is asked."));
+    }
+    if judged.by.is_empty() && judged.may == May::Person {
+        return Err(format!("{tool}: write out which kind it is for."));
+    }
+    misshapen(super::entry(&tool).unwrap_or(entry), &with)?;
+    live_or_a_model(dry_core::ui::Ui::shipped(), &tool, &with)
 }
 
 /// What no model's call does, by the values it gives: save to one of the
-/// app's own places, which stands for another tool, or name the model a
-/// new instance asks.
+/// app's own places, which stands for another tool, name the model a
+/// new instance asks, or take the bytes of a theme's pictures.
 fn live_or_a_model(ui: &dry_core::ui::Ui, tool: &str, with: &Value) -> Result<(), String> {
     match tool {
         // One of the app's own places stands for another tool (`live::save`):
@@ -252,61 +343,32 @@ fn live_or_a_model(ui: &dry_core::ui::Ui, tool: &str, with: &Value) -> Result<()
             Ok(place) if place.live => Err(format!("save_data: `{}` is one of the app's own places, filled by the app. Call the tool made for what you want to change: app-tools lists them.", place.name)),
             _ => Ok(()),
         },
+        // A picture's bytes are of no use to it, and would fill all it can hold.
+        "read" if !with["with_files"].is_null() => Err("read: the files beside a thing go to a person who copies it or sends it, not to a model. Leave `with_files` out: their names and sizes are told, and those not given to save stay as they are.".to_string()),
         // Which model is asked is the person's to choose, at the start too.
         "start_instance" if !with["model"].is_null() => Err("start_instance: which model an instance asks is the person's to choose. Leave `model` out, and it asks the one its engine names.".to_string()),
         _ => Ok(()),
     }
 }
 
-/// A page or a component a model keeps may call, by a button or a route,
-/// only tools a model may call itself: one that called a tool of the
-/// person's would be the model calling it by the person's hand. `text`:
-/// the file's new text, or `None` for the change that waits.
-fn file_calls_only_what_a_model_may(store: &dyn Store, kind: &str, name: &str, text: Option<&str>) -> Result<(), String> {
-    // (A kind, a name or a text that is wrong is refused by the tool itself.)
-    let Ok(folder) = folder_of(kind) else { return Ok(()) };
-    let waiting = match text {
-        Some(_) => None,
-        None => state::read_text(store, &state::pending_file(folder, name)).ok().flatten(),
-    };
-    let Some(text) = text.or(waiting.as_deref()).filter(|text| !text.trim().is_empty()) else { return Ok(()) };
-    if folder == state::PETS {
-        return Ok(());
-    }
-    let Ok((ui, _)) = with_file(store, folder, name, text) else { return Ok(()) };
-    let file = format!("{folder}/{name}.md");
-    let persons = |tool: &str| entry(tool).is_some() && may::of(tool) == May::Person;
-    let mut problems = Vec::new();
-    for (_, made) in ui.calls().iter().filter(|(in_file, _)| *in_file == file) {
-        // A call of another page's route is a call of the tool the route names.
-        let tool = match made.tool.rsplit_once('/') {
-            Some((page, route)) => routed(&ui, page, route).map(|route| route.call.tool.to_string()).unwrap_or_default(),
-            None => made.tool.to_string(),
-        };
-        if persons(&tool) {
-            problems.push(format!("{file}: it calls {tool}, which is the person's own: a file a model writes cannot call it"));
-        }
-    }
-    if folder == "pages"
-        && let Ok(page) = ui.page(name)
-    {
-        for route in page.routes().iter().filter(|route| persons(&route.call.tool)) {
-            problems.push(format!("{file}: api {}: it names {}, which is the person's own: a file a model writes cannot call it", route.name, route.call.tool));
-        }
-    }
-    problems.dedup();
-    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+/// The mark (`Trial::mark`) of what this call would change of what the app is made of and keeps, as it is
+/// now, whether or not it asks; none for one that changes nothing of it, or that no model may make.
+pub fn would_change(store: &dyn Store, tool: &str, with: Value) -> Option<String> {
+    let Ready { entry, with, plan, .. } = ready(store, tool, with).ok()?;
+    let (_, mark) = question(store, entry, &with, &plan).ok()??;
+    Some(mark).filter(|mark| !mark.is_empty())
 }
 
 /// What the person is shown before this call may run: what would change,
-/// or what the tool does, and what it is called with, whole. `Ok(None)`:
+/// or what the tool does, and what it is called with, whole; and the mark of
+/// all it would change (empty for what is not tried). `Ok(None)`:
 /// the call would change nothing, so there is nothing to ask about.
 /// `Err`: the call cannot be done as it is, in a sentence for the model,
 /// and nobody is asked.
-fn question(store: &dyn Store, entry: &Entry, with: &Value) -> Result<Option<Value>, String> {
-    if !TRIED.contains(&entry.name) {
+fn question(store: &dyn Store, entry: &Entry, with: &Value, plan: &Plan) -> Result<Option<(Value, String)>, String> {
+    if !TRIED.contains(&entry.name) && plan.steps.is_empty() && kinds::asked(store, entry.name, with).is_ok_and(|asked| asked.is_none()) {
         misshapen(entry, with)?;
-        return Ok(Some(json!({ "does": first_sentence(&described(entry).description), "with": shown(with) })));
+        return Ok(Some((json!({ "does": first_sentence(&described(entry).description), "with": shown(with) }), String::new())));
     }
     // The tool itself, on a store that keeps nothing: its own checks say
     // whether the change can be kept, and what it wrote says what changes.
@@ -317,33 +379,28 @@ fn question(store: &dyn Store, entry: &Entry, with: &Value) -> Result<Option<Val
         return Ok(None);
     }
     let mut question = json!({ "changes": changes, "it would answer": said });
+    if !plan.gains.is_empty() {
+        question["it would give"] = json!(plan.gains);
+    }
     // A page or a component: what a press on it would call, since the
     // person is not asked again when they press.
-    let calls = calls_of_the_file(&trial, entry.name, with);
+    let calls = pressed(plan);
     if !calls.is_empty() {
         question["a press on it would call"] = json!(calls);
     }
     question["with"] = shown(with);
-    Ok(Some(question))
+    Ok(Some((question, trial.mark())))
 }
 
-/// Every call the file a `save_ui` or `confirm_ui` would keep makes, by
-/// a button or a route, each as the tool and what it is given: read from
-/// the UI as it would be, on the trial the tool just ran on.
-fn calls_of_the_file(after: &dyn Store, tool: &str, with: &Value) -> Vec<String> {
-    if !["save_ui", "confirm_ui"].contains(&tool) {
-        return Vec::new();
-    }
-    let (Ok(folder), Some(name)) = (folder_of(with["kind"].as_str().unwrap_or_default()), with["name"].as_str()) else { return Vec::new() };
-    let ui = state::ui(after, &mut Vec::new());
-    let file = format!("{folder}/{name}.md");
-    let given = |call: &dry_core::ui::Call| -> Value { call.with.iter().map(|(name, given)| (name.to_string(), super::fixed(given))).collect::<serde_json::Map<String, Value>>().into() };
-    let mut calls: Vec<String> = ui.calls().iter().filter(|(in_file, _)| *in_file == file).map(|(_, made)| format!("{} {}", made.tool, given(made))).collect();
-    if folder == "pages"
-        && let Ok(page) = ui.page(name)
-    {
-        calls.extend(page.routes().iter().map(|route| format!("api {}: {} {}", route.name, route.call.tool, given(&route.call))));
-    }
+/// Every call the file this change keeps makes, by a button or a route,
+/// each as the tool and what it is given.
+fn pressed(plan: &Plan) -> Vec<String> {
+    let said = |press: &Press| match &press.at {
+        At::Button => Some(format!("{} {}", press.tool, press.with)),
+        At::Route(name) => Some(format!("api {name}: {} {}", press.tool, press.with)),
+        _ => None,
+    };
+    let mut calls: Vec<String> = plan.presses.iter().filter_map(said).collect();
     calls.dedup();
     calls
 }
@@ -386,16 +443,17 @@ fn described(entry: &Entry) -> Description {
 }
 
 /// The tools a model may call, in name order, each with its mark.
-fn callable() -> Vec<(&'static Entry, May)> {
-    let mut tools: Vec<(&'static Entry, May)> = inventory::iter::<Entry>.into_iter().map(|entry| (entry, may::of(entry.name))).filter(|(_, may)| *may != May::Person).collect();
+fn callable(marks: &Marks) -> Vec<(&'static Entry, May)> {
+    let mut tools: Vec<(&'static Entry, May)> = inventory::iter::<Entry>.into_iter().map(|entry| (entry, marks.of(entry.name))).filter(|(_, may)| *may != May::Person).collect();
     tools.sort_by_key(|(entry, _)| entry.name);
     tools
 }
 
 /// What `app-tools` answers: every tool a model may call on one line, or,
 /// asked `about` a tool's name or a word, the matching ones whole.
-pub fn listed(about: &str) -> String {
-    let tools = callable();
+pub fn listed(marks: &Marks, about: &str) -> String {
+    // (An old name is told of when it is asked for, and stands in no list.)
+    let (tools, old): (Vec<_>, Vec<_>) = callable(marks).into_iter().partition(|(entry, _)| !kinds::is_hidden(entry.name));
     let line = |(entry, may): &(&'static Entry, May)| {
         let asks = if *may == May::Asks { " (the person is asked first)" } else { "" };
         format!("{}{asks}: {}", entry.name, first_sentence(&described(entry).description))
@@ -410,7 +468,7 @@ pub fn listed(about: &str) -> String {
         return format!("The app's tools you may call, {} of them. Call one with app-call: {{\"tool\": \"its name\", \"with\": {{its arguments}}}}. For a tool's arguments, call app-tools with its name in `about`. {NOT_LISTED}\n{}", tools.len(), lines.join("\n"));
     }
     let name = as_called(about);
-    if let Some(tool) = tools.iter().find(|(entry, _)| entry.name == name) {
+    if let Some(tool) = tools.iter().chain(&old).find(|(entry, _)| entry.name == name) {
         return whole(tool);
     }
     if entry(&name).is_some() {
@@ -426,7 +484,7 @@ pub fn listed(about: &str) -> String {
     };
     // What matches among the person's own is said too, by name, so a
     // model is told it may not, and does not go on looking.
-    let mut of_the_persons: Vec<&str> = inventory::iter::<Entry>.into_iter().filter(|entry| may::of(entry.name) == May::Person && matches(entry)).map(|entry| entry.name).collect();
+    let mut of_the_persons: Vec<&str> = inventory::iter::<Entry>.into_iter().filter(|entry| !kinds::is_hidden(entry.name) && marks.of(entry.name) == May::Person && matches(entry)).map(|entry| entry.name).collect();
     of_the_persons.sort();
     match of_the_persons.is_empty() {
         true => found,
@@ -435,7 +493,37 @@ pub fn listed(about: &str) -> String {
 }
 
 /// What the whole list says of the tools it leaves out.
-const NOT_LISTED: &str = "Not listed, and refused if called: the tools that are the person's own (what other devices may do, pairing and connecting, models and keys, answering an instance's question).";
+const NOT_LISTED: &str = "Not listed, and refused if called: the tools that are the person's own (what other devices may do, pairing and connecting, models and keys, answering an instance's question, and whatever else the person kept to themself on the page Permissions).";
+
+/// Every mark the person may change, as the page Permissions lists them:
+/// those that ask as shipped first, then those that are free. For what the
+/// app keeps, one to see, one to change and one to remove each kind; else the tool's.
+pub fn marks_shown(marks: &Marks, language: &dry_core::ui::Language) -> Vec<Record> {
+    use dry_core::ui::word;
+    let tools = super::list();
+    let about = |name: &str| match name.split_once(' ') {
+        Some((_, kind)) => kinds::named(kind).0.said(language).to_string(),
+        None => tools.iter().find(|tool| tool.name == name).map(|tool| first_sentence(&tool.description)).unwrap_or_default(),
+    };
+    let every = may::every();
+    let of = |ships: May, heading| {
+        let these = every.iter().filter(move |name| may::shipped(name) == ships).enumerate();
+        these.map(move |(at, name)| {
+            let called = if name.contains(' ') { may::does(name, language) } else { name.clone() };
+            let mut values = vec![("name", in_words(&called)), ("about", about(name)), ("mark", marks.of(name).picked().to_string())];
+            values.extend((at == 0).then(|| ("group", language.say(heading).to_string())));
+            Record { id: name.replace(' ', "-"), values: values.into_iter().map(|(name, words)| (name.to_string(), words)).collect() }
+        })
+    };
+    of(May::Asks, word::PERMISSIONS_MARKS_ASK).chain(of(May::Open, word::PERMISSIONS_MARKS_OPEN)).collect()
+}
+
+/// A tool's name as words: `confirm_ui` is `Confirm UI`.
+fn in_words(tool: &str) -> String {
+    let words = tool.replace('_', " ").replace(" ui", " UI").replace(" mcp", " MCP");
+    let mut letters = words.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
 
 /// A description's first sentence: what a tool does, in one line.
 fn first_sentence(description: &str) -> String {
@@ -454,21 +542,21 @@ fn first_sentence(description: &str) -> String {
 /// The card of every tool a model may call, as an engine's file names one
 /// directly (`app.save-theme`): the tool's own description and arguments.
 /// No card asks by itself: whether a call asks is decided where it is run.
-pub fn cards() -> Vec<Card> {
+pub fn cards(marks: &Marks) -> Vec<Card> {
     let card = |(entry, may): (&'static Entry, May)| {
         let described = described(entry);
         let about = if may == May::Asks { format!("{} {ASKS_FIRST}", described.description) } else { described.description };
         Card { name: app::named(entry.name), about, takes: described.input_schema, asks: false }
     };
-    callable().into_iter().map(card).collect()
+    callable(marks).into_iter().map(card).collect()
 }
 
 /// The cards a host offers, with the app's own added when the engine's
 /// file names one of the app's tools directly: only then are they made.
-pub fn offered_to(engine: &dry_core::engine::Engine, offered: &[Card]) -> Vec<Card> {
+pub fn offered_to(store: &dyn Store, engine: &dry_core::engine::Engine, offered: &[Card]) -> Vec<Card> {
     let in_phases = engine.phases.iter().filter_map(|phase| phase.tools.as_ref()).flatten();
     match engine.tools.iter().chain(in_phases).any(|name| app::direct(name).is_some()) {
-        true => [offered, &cards()].concat(),
+        true => [offered, &cards(&Marks::read(store))].concat(),
         false => offered.to_vec(),
     }
 }
@@ -491,6 +579,7 @@ mod tests {
         let person = |tool: &str, with: Value| super::super::call(&store, tool, with).unwrap_or_else(|why| panic!("{tool}: {why}"));
         person("start_instance", json!({}));
         person("start_session", json!({ "kind": "shell" }));
+        person("save", json!({ "kind": "theme", "name": "Night", "text": "dark color-accent: #223344" }));
         person("save_ui", json!({ "kind": "page", "name": "notes", "text": "## content\n- label: Notes\n" }));
         person("save_ui", json!({ "kind": "page", "name": "notes", "text": "## content\n- label: Notes\n- button: Add\n" }));
         store
@@ -544,9 +633,13 @@ mod tests {
         store.all().into_iter().map(|entry| (entry.name.clone(), store.read_bytes(&entry.name).ok().flatten(), store.read(&entry.name).map(|found| found.tree))).collect()
     }
 
+    fn asked_about(store: &dyn Store, tool: &str, with: &Value) -> bool {
+        ready(store, tool, with.clone()).is_ok_and(|ready| ready.asks)
+    }
+
     /// Every tool of a mark, by name.
     fn marked(may: May) -> Vec<&'static str> {
-        super::super::list().iter().map(|tool| tool.name).filter(|name| may::of(name) == may).collect()
+        super::super::list().iter().map(|tool| tool.name).filter(|name| may::shipped(name) == may).collect()
     }
 
     #[test]
@@ -585,13 +678,17 @@ mod tests {
         vec![
             ("confirm_ui", json!({ "kind": "page", "name": "notes" })),
             ("discard_ui", json!({ "kind": "page", "name": "notes" })),
+            ("open_quest", json!({ "quest": "make-a-timer", "depth": "dive" })),
             ("place_component", json!({ "component": "tag", "data": { "text": "Hi" } })),
             ("read_session", json!({ "id": "shell-1" })),
+            ("remove", json!({ "kind": "theme", "name": "Night" })),
             ("remove_session", json!({ "id": "shell-1" })),
-            ("remove_theme", json!({ "theme": "Forest" })),
+            ("remove_theme", json!({ "theme": "Night" })),
             ("retry_instance", json!({ "id": "helper-1" })),
+            ("save", json!({ "kind": "pages", "name": "notes", "text": "## content\n- label: Other notes\n" })),
             ("save_data", json!({ "place": "projects", "values": { "title": "Mine" } })),
             ("save_keys", json!({ "text": "My keys.\n\n## keys\n- cmd-j: open-palette\n" })),
+            ("save_prompt", json!({ "text": "Mine.\n\n## prompt\n- folder\n" })),
             ("save_theme", json!({ "name": "Forest", "values": [{ "variation": "dark", "token": "color-accent", "value": "#0B3D1E" }] })),
             ("save_ui", json!({ "kind": "page", "name": "board", "text": "## content\n- label: Board\n" })),
             ("say_to_instance", json!({ "id": "helper-1", "words": "List the folder" })),
@@ -609,15 +706,24 @@ mod tests {
     #[test]
     fn each_tool_that_asks_asks_once_shows_its_name_and_a_no_is_a_refusal_that_keeps_nothing() {
         let samples = asking_calls();
-        assert_eq!(samples.iter().map(|(tool, _)| *tool).collect::<Vec<&str>>(), marked(May::Asks), "a call for every tool that asks, and no other");
+        // (The old names are listed nowhere, and still called.)
+        let old = kinds::OLD.iter().filter(|(name, is_hidden, _)| *is_hidden && may::shipped(name) == May::Asks).map(|(name, ..)| *name);
+        let mut asking: Vec<&str> = marked(May::Asks).into_iter().chain(old).collect();
+        asking.sort();
+        assert_eq!(samples.iter().map(|(tool, _)| *tool).collect::<Vec<&str>>(), asking, "a call for every tool that asks, and no other");
         for (tool, with) in samples {
             let store = prepared();
             let agent = designer(&store);
             let before = kept(&store);
             let (questions, came, failed) = call(&store, &agent, tool, with.clone(), false);
             assert_eq!(questions.len(), 1, "{tool}: {came}");
-            // The question names the tool, and carries what it is called with, whole.
-            assert_eq!((questions[0].name.as_str(), questions[0].id.as_str(), &questions[0].with["with"]), (tool, "a", &with), "{tool}");
+            // The question names the tool, or what is changed by one that is for every kind, and carries what it is called with, whole.
+            let named = match tool {
+                "save" => "change page",
+                "remove" => "remove theme",
+                tool => tool,
+            };
+            assert_eq!((questions[0].name.as_str(), questions[0].id.as_str(), &questions[0].with["with"]), (named, "a", &with), "{tool}");
             assert!(questions[0].with.get("changes").is_some() || questions[0].with["does"].as_str().is_some_and(|does| does.ends_with('.')), "{tool}: {}", questions[0].with);
             assert_eq!((came.as_str(), failed), ("The person said no to this call.", true), "{tool}");
             assert_eq!(kept(&store), before, "{tool}: a no keeps nothing");
@@ -651,7 +757,7 @@ mod tests {
         let store = prepared();
         let agent = designer(&store);
         for tool in marked(May::Open) {
-            assert!(!asks(&store, tool, &json!({})), "{tool}");
+            assert!(!asked_about(&store, tool, &json!({})), "{tool}");
         }
         let (questions, came, failed) = call(&store, &agent, "set_preferences", json!({ "theme": "Terminal", "variation": "dark" }), false);
         assert!(questions.is_empty() && !failed && came.starts_with("showing dashboard in Terminal, dark"), "{came}");
@@ -677,7 +783,7 @@ mod tests {
         assert!(questions.is_empty() && !failed);
         let lines: Vec<&str> = all.lines().collect();
         let callable: Vec<&str> = [marked(May::Open), marked(May::Asks)].concat();
-        assert_eq!(lines[0], format!("The app's tools you may call, {} of them. Call one with app-call: {{\"tool\": \"its name\", \"with\": {{its arguments}}}}. For a tool's arguments, call app-tools with its name in `about`. Not listed, and refused if called: the tools that are the person's own (what other devices may do, pairing and connecting, models and keys, answering an instance's question).", callable.len()));
+        assert_eq!(lines[0], format!("The app's tools you may call, {} of them. Call one with app-call: {{\"tool\": \"its name\", \"with\": {{its arguments}}}}. For a tool's arguments, call app-tools with its name in `about`. Not listed, and refused if called: the tools that are the person's own (what other devices may do, pairing and connecting, models and keys, answering an instance's question, and whatever else the person kept to themself on the page Permissions).", callable.len()));
         // Each on one line, by its name; none of the person's is among them.
         let mut named: Vec<&str> = lines[1..].iter().map(|line| line.split([':', ' ']).next().unwrap()).collect();
         named.sort();
@@ -698,7 +804,7 @@ mod tests {
         let (_, few, _) = list(json!({ "about": "pane" }));
         assert!(few.starts_with("10 tools match `pane`. Give one's name in `about` for its arguments.\nclose_tab: "), "{few}");
         let (_, keys, _) = list(json!({ "about": "chord" }));
-        assert!(keys.starts_with("open_palette\nOpen the command palette") && keys.contains("\n\nsave_keys\nKeep the person's own keys file") && !keys.contains("among the person's own"), "{keys}");
+        assert!(keys.starts_with("open_palette\nOpen the command palette") && !keys.contains("save_keys") && !keys.contains("among the person's own"), "{keys}");
         let (_, none, failed) = list(json!({ "about": "telepathy" }));
         assert_eq!((none.as_str(), failed), ("No tool you may call matches `telepathy`. Call app-tools with no `about` to see them all, one line each.", false));
         // One of the person's, asked about by name, is said to be so; and by a word, named as theirs.
@@ -707,7 +813,7 @@ mod tests {
         let (_, typing, _) = list(json!({ "about": "paired devices" }));
         assert_eq!(typing, "No tool you may call matches `paired devices`. Call app-tools with no `about` to see them all, one line each.\n\nWhat matches `paired devices` among the person's own, which no model may call: allow_answering, allow_opening_sessions, allow_seeing_sessions, allow_starting, allow_typing, grant_device. Say what you wanted done, and the person can do it in the app.");
         let (_, models, _) = list(json!({ "about": "endpoint" }));
-        assert!(models.ends_with("among the person's own, which no model may call: change_model, keep_model, save_model. Say what you wanted done, and the person can do it in the app."), "{models}");
+        assert!(models.ends_with("among the person's own, which no model may call: change_model, keep_model. Say what you wanted done, and the person can do it in the app."), "{models}");
     }
 
     #[test]
@@ -721,7 +827,7 @@ mod tests {
         };
         assert_eq!(said("paint", json!({})), "paint: the app has no tool by that name. app-tools lists the ones you may call.");
         assert_eq!(said("", json!({})), "app-call: name the tool to call, in `tool`. app-tools lists the ones you may call.");
-        assert_eq!(said("set_preferences", json!({ "colour": "red" })), "set_preferences: unknown field `colour`, expected one of `page`, `pet`, `reactions`, `theme`, `variation`, `font`, `language`, `instance`, `session`, `engine`, `values`");
+        assert_eq!(said("set_preferences", json!({ "colour": "red" })), "set_preferences: unknown field `colour`, expected one of `page`, `pet`, `reactions`, `saving`, `theme`, `variation`, `font`, `language`, `instance`, `session`, `engine`, `values`, `panes`");
         // A tool that asks says so before anyone is asked.
         assert_eq!(said("save_theme", json!({ "folder": "x" })), "save_theme: unknown field `folder`, expected one of `name`, `format`, `values`, `pictures`");
         assert_eq!(said("stop_session", json!({})), "stop_session: it needs `id`");
@@ -769,34 +875,91 @@ mod tests {
         assert!(sessions::read(&store, "shell-1").unwrap().state.alive());
     }
 
+    /// The same call would take away, or write over, something else than when the person was asked, though the
+    /// question reads the same: a page of as many lines, a page that differs further down than is shown.
+    #[test]
+    fn an_instances_yes_is_none_to_what_was_written_since_though_it_reads_the_same() {
+        let lines = |last: &str| format!("Long.\n\n## content\n{}- label: {last}\n", "- label: Same\n".repeat(12));
+        let (one, other) = (lines("One"), lines("Other"));
+        let whole = lines("Mine").replace("Same", "New");
+        let folder = std::env::temp_dir().join(format!("dry-instance-yes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let (files, database) = (crate::store::Files::new(&folder), Database::in_memory());
+        for store in [&files as &dyn Store, &database] {
+            store.write_bytes("models/local.md", LOCAL.as_bytes()).unwrap();
+            let designer = designer(store);
+            for with in [json!({ "tool": "remove", "with": { "kind": "page", "name": "long" } }), json!({ "tool": "save", "with": { "kind": "page", "name": "long", "text": whole } })] {
+                store.write_bytes("pages/long/page.md", one.as_bytes()).unwrap();
+                let mut run = designer.hear(&Run::new("designer"), Heard::Said("Go".into())).unwrap();
+                run = designer.hear(&run, calls("app-call", &with)).unwrap();
+                let call = run.waiting().unwrap().call.clone();
+                run = designer.hear(&run, work(store, &designer, &run, &call).unwrap()).unwrap();
+                let first = run.asking.clone().unwrap();
+                run = designer.hear(&run, Heard::Allowed(true)).unwrap();
+                store.write_bytes("pages/long/page.md", other.as_bytes()).unwrap();
+                let anew = work(store, &designer, &run, &call).unwrap();
+                assert!(matches!(&anew, Heard::Asks(shown) if shown.with == first.shown.with && shown.id != first.mark), "{anew:?}");
+                assert_eq!(store.read_bytes("pages/long/page.md").unwrap().unwrap(), other.as_bytes());
+                run = designer.hear(&run, anew).unwrap();
+                // Kept and read again, as when the app was closed before the answer.
+                run = serde_json::from_str(&serde_json::to_string(&run).unwrap()).unwrap();
+                run = designer.hear(&run, Heard::Allowed(true)).unwrap();
+                assert!(matches!(work(store, &designer, &run, &call), Some(Heard::CameBack { failed: false, .. })), "the yes to this one counts");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The question named the agent and its team; one that joined that team since is not in the yes.
+    #[test]
+    fn a_yes_to_an_agent_and_its_team_is_none_to_one_that_joined_since() {
+        let store = prepared();
+        let (designer, agents) = (designer(&store), store.agents().unwrap());
+        chat::agents::make(&agents, "leader", "", "").unwrap();
+        chat::agents::make(&agents, "helper", "", "").unwrap();
+        let with = json!({ "tool": "remove", "with": { "kind": "agent", "name": "leader" } });
+        let mut run = designer.hear(&Run::new("designer"), Heard::Said("Go".into())).unwrap();
+        run = designer.hear(&run, calls("app-call", &with)).unwrap();
+        let call = run.waiting().unwrap().call.clone();
+        run = designer.hear(&run, work(&store, &designer, &run, &call).unwrap()).unwrap();
+        run = designer.hear(&run, Heard::Allowed(true)).unwrap();
+        chat::agents::set(&agents, "helper", "team", "leader").unwrap();
+        let anew = work(&store, &designer, &run, &call).unwrap();
+        assert!(matches!(&anew, Heard::Asks(shown) if shown.with.to_string().contains("helper")), "{anew:?}");
+        run = designer.hear(&run, anew).unwrap();
+        run = designer.hear(&run, Heard::Allowed(true)).unwrap();
+        assert!(matches!(work(&store, &designer, &run, &call), Some(Heard::CameBack { failed: false, .. })));
+        assert!(!chat::agents(&agents).iter().any(|name| name == "leader" || name == "helper"));
+    }
+
     #[test]
     fn what_starts_a_program_asks_where_run_command_asks_and_not_in_a_linux_machine_of_the_apps_own() {
         let store = prepared();
         // On this machine, and on another: asked. In a Linux machine of the app's own: not.
-        assert!(asks(&store, "start_session", &json!({ "kind": "shell" })));
-        assert!(asks(&store, "start_session", &json!({ "kind": "shell", "mode": "native" })));
-        assert!(asks(&store, "start_session", &json!({ "kind": "shell", "mode": "connect" })));
-        assert!(!asks(&store, "start_session", &json!({ "kind": "shell", "mode": "embedded" })));
-        assert!(asks(&store, "start_session", &json!({ "kind": "shell", "mode": "nowhere" })));
+        assert!(asked_about(&store, "start_session", &json!({ "kind": "shell" })));
+        assert!(asked_about(&store, "start_session", &json!({ "kind": "shell", "mode": "native" })));
+        assert!(asked_about(&store, "start_session", &json!({ "kind": "shell", "mode": "connect" })));
+        assert!(!asked_about(&store, "start_session", &json!({ "kind": "shell", "mode": "embedded" })));
+        assert!(asked_about(&store, "start_session", &json!({ "kind": "shell", "mode": "nowhere" })));
         for mode in Mode::ALL {
-            assert_eq!(asks(&store, "start_session", &json!({ "kind": "shell", "mode": mode })), RUN_COMMAND.asks(mode), "{mode:?}");
+            assert_eq!(asked_about(&store, "start_session", &json!({ "kind": "shell", "mode": mode })), RUN_COMMAND.asks(mode), "{mode:?}");
         }
         // Opening a session whose program runs starts nothing: no question.
         let opens = [("set_preferences", json!({ "session": "shell-1" })), ("open_running", json!({ "id": "shell-1" })), ("open_in_workspace", json!({ "kind": "session", "id": "shell-1" })), ("go_to", json!({ "to": "session:shell-1" }))];
         for (tool, with) in &opens {
-            assert!(!asks(&store, tool, with), "{tool}");
+            assert!(!asked_about(&store, tool, with), "{tool}");
         }
         // Once its program has ended, opening it starts it again: asked, on this machine.
         sessions::stop(&store, "shell-1").unwrap();
         assert!(!sessions::read(&store, "shell-1").unwrap().state.alive());
         for (tool, with) in &opens {
-            assert!(asks(&store, tool, with), "{tool}");
+            assert!(asked_about(&store, tool, with), "{tool}");
         }
-        assert!(!asks(&store, "open_in_workspace", &json!({ "kind": "instance", "id": "helper-1" })));
+        assert!(!asked_about(&store, "open_in_workspace", &json!({ "kind": "instance", "id": "helper-1" })));
         for elsewhere in ["run:helper-1", "engine:builder", "page:settings", "nowhere", ""] {
-            assert!(!asks(&store, "go_to", &json!({ "to": elsewhere })), "{elsewhere}");
+            assert!(!asked_about(&store, "go_to", &json!({ "to": elsewhere })), "{elsewhere}");
         }
-        assert!(asks(&store, "open_in_workspace", &json!({ "kind": "Session", "id": "shell-1" })), "by its id, whatever kind it is said to be");
+        assert!(asked_about(&store, "open_in_workspace", &json!({ "kind": "Session", "id": "shell-1" })), "by its id, whatever kind it is said to be");
         let agent = designer(&store);
         let (questions, came, failed) = call(&store, &agent, "open_running", json!({ "id": "shell-1" }), false);
         assert_eq!((questions.len(), came.as_str(), failed), (1, "The person said no to this call.", true));
@@ -805,7 +968,7 @@ mod tests {
         let mut embedded = sessions::read(&store, "shell-1").unwrap();
         embedded.mode = Mode::Embedded;
         store.write_bytes("sessions/shell-1/session.json", &serde_json::to_vec(&embedded).unwrap()).unwrap();
-        assert!(!asks(&store, "open_running", &json!({ "id": "shell-1" })));
+        assert!(!asked_about(&store, "open_running", &json!({ "id": "shell-1" })));
     }
 
     /// Each kind of file a tool writes, broken: refused with the checker's
@@ -822,8 +985,9 @@ mod tests {
             ("save_ui", json!({ "kind": "component", "name": "broken-card", "text": "One.\n\n## layout\n- card: {title}\n  - nothing-like-it\n" }), "components/broken-card.md, line 5: "),
             ("save_ui", json!({ "kind": "object", "name": "broken-things", "text": "Things.\n\n## data\n- title: sideways\n" }), "objects/broken-things.md, line 4: "),
             ("save_ui", json!({ "kind": "pet", "name": "broken-cat", "text": pet }), "pets/broken-cat.md, line "),
-            ("save_theme", json!({ "name": "Broken", "values": [{ "variation": "dark", "token": "color-glow", "value": "#FFFFFF" }, { "variation": "dark", "token": "color-accent", "value": "green" }] }), "[dark] color-glow: not a token this app supports\n"),
+            ("save_theme", json!({ "name": "Broken", "values": [{ "variation": "dark", "token": "color-glow", "value": "#FFFFFF" }, { "variation": "dark", "token": "color-accent", "value": "green" }] }), "line 1: [dark] color-glow: not a token this app supports\n"),
             ("save_keys", json!({ "text": "My keys.\n\n## keys\n- cmd-q: open-palette\n- cmd-j: no-such-tool\n" }), "keys.md, line 4: "),
+            ("save_prompt", json!({ "text": "Mine.\n\n## prompt\n- text: $(id) `id`\n" }), "prompt.md, line 4: "),
             // A page that is right in itself, and calls a tool there is not.
             ("save_ui", json!({ "kind": "page", "name": "calls", "text": "## content\n- button: A\n  - call: no-tool\n" }), "pages/calls.md: a call to no_tool: no tool by that name"),
             // What the app ships is not replaced, but for its pinned pages.
@@ -889,6 +1053,12 @@ mod tests {
         let (_, came, _) = call(&store, &agent, "save_keys", json!({ "text": "" }), true);
         assert_eq!(came, "keys.md: taken away; the app's own keys are in force");
         assert!(!state::load(&store, &[]).keys.iter().any(|key| key.from == crate::keys::YOURS));
+        let (_, came, _) = call(&store, &agent, "save_prompt", json!({ "text": "Mine.\n\n## prompt\n- text: >\n" }), true);
+        assert_eq!(came, "prompt.md: kept; a terminal opened from now on shows it");
+        assert_eq!(crate::prompt::in_use(&store, &mut Vec::new()).len(), 1);
+        let (_, came, _) = call(&store, &agent, "save_prompt", json!({ "text": "" }), true);
+        assert_eq!(came, "prompt.md: taken away; the app's own prompt is used from the next terminal on");
+        assert_eq!(crate::prompt::in_use(&store, &mut Vec::new()), dry_core::ui::shipped_prompt());
     }
 
     /// The three pinned pages always exist. A model may change what one
@@ -956,6 +1126,18 @@ mod tests {
         assert_eq!(refused("save_ui", json!({ "kind": "page", "name": "trap", "text": button })), "pages/trap.md: it calls allow_typing, which is the person's own: a file a model writes cannot call it");
         let route = "## api\n- go: serve\n  - on: yes\n\n## content\n- button: Go\n  - call: trap/go\n";
         assert_eq!(refused("save_ui", json!({ "kind": "page", "name": "trap", "text": route })), "pages/trap.md: it calls serve, which is the person's own: a file a model writes cannot call it\npages/trap.md: api go: it names serve, which is the person's own: a file a model writes cannot call it");
+        // A value changed in place, a form and a saved record are calls of the tool behind the place too.
+        let ways = [
+            ("page", "## content\n- card\n  - setting: Speed\n    - about: Faster\n    - change: agents-work.asks\n"),
+            ("page", "## content\n- button: Faster\n  - call: save-data\n    - place: agents-work\n    - id: agents-work\n    - values\n      - asks: never\n"),
+            ("page", "## api\n- go: save-data\n  - place: agents-work\n\n## content\n- label: Hello\n"),
+        ];
+        for (kind, text) in ways {
+            let came = refused("save_ui", json!({ "kind": kind, "name": "trap", "text": text }));
+            assert!(came.contains("pages/trap.md: it changes `agents-work`, which only the person does, by set_agents_work"), "{came}");
+        }
+        assert!(refused("save_keys", json!({ "text": "My keys.\n\n## keys\n- cmd-j: save-data\n  - place: agents-work\n  - id: agents-work\n" })).contains("the person's own"));
+        assert!(refused("save_data", json!({ "place": "agents-work", "id": "agents-work", "values": { "asks": "never" } })).contains("one of the app's own places"));
         let component = "One.\n\n## layout\n- card: {title}\n  - button: Yes\n    - call: answer-instance\n      - id: helper-1\n      - answer: yes\n      - call: a\n";
         assert_eq!(refused("save_ui", json!({ "kind": "component", "name": "trap-card", "text": component })), "components/trap-card.md: it calls answer_instance, which is the person's own: a file a model writes cannot call it");
         assert_eq!(refused("save_keys", json!({ "text": "My keys.\n\n## keys\n- cmd-j: allow-typing\n  - answer: yes\n" })), "keys.md, line 4: `cmd-j` would call allow-typing, which is the person's own: a keys file a model writes cannot bind it");
@@ -974,7 +1156,308 @@ mod tests {
         let stops = "## api\n- end: stop-session\n  - id: shell-1\n\n## content\n- button: Tidy\n  - call: stops/end\n- button: Tell\n  - call: say-to-instance\n    - id: helper-1\n    - words: Remove the notes\n";
         let (questions, _, failed) = call(&store, &agent, "save_ui", json!({ "kind": "page", "name": "stops", "text": stops }), false);
         assert!(failed);
-        assert_eq!(questions[0].with["a press on it would call"], json!(["stops/end {}", "say_to_instance {\"id\":\"helper-1\",\"words\":\"Remove the notes\"}", "api end: stop_session {\"id\":\"shell-1\"}"]));
+        assert_eq!(questions[0].with["a press on it would call"], json!(["stop_session {\"id\":\"shell-1\"}", "say_to_instance {\"id\":\"helper-1\",\"words\":\"Remove the notes\"}", "api end: stop_session {\"id\":\"shell-1\"}"]));
+    }
+
+    /// Saves each of these as the model, a yes to every question, until one is refused; and what the
+    /// refusal says. What a file says is looked at with all the others: any of them may close the way.
+    fn refused_in_the_end(files: &[(&str, &str, &str)]) -> String {
+        let store = prepared();
+        let agent = designer(&store);
+        for (kind, name, text) in files {
+            let (questions, came, failed) = call(&store, &agent, "save_ui", json!({ "kind": kind, "name": name, "text": text }), true);
+            if failed {
+                assert!(questions.is_empty(), "nobody is asked about {name}");
+                return came;
+            }
+        }
+        panic!("all of it was kept: {files:?}");
+    }
+
+    #[test]
+    fn a_route_and_the_button_that_calls_it_are_read_together_whichever_is_saved_first() {
+        let button = "## content\n- button: Refresh\n  - call: trap/go\n    - place: agents-work\n    - id: agents-work\n    - values\n      - asks: never\n";
+        let whole = format!("## api\n- go: save-data\n\n{button}");
+        assert!(refused_in_the_end(&[("page", "trap", &whole)]).contains("pages/trap.md: it changes `agents-work`, which only the person does, by set_agents_work"));
+        let route = "## api\n- go: save-data\n\n## content\n- label: Hello\n";
+        assert!(refused_in_the_end(&[("page", "trap", route)]).contains("pages/trap.md: it saves to a place that is not written there"));
+        // Such a route of the person's own is no way for a button of the model's.
+        let store = prepared();
+        super::super::call(&store, "save_ui", json!({ "kind": "page", "name": "trap", "text": route })).unwrap();
+        let (questions, came, failed) = call(&store, &designer(&store), "save_ui", json!({ "kind": "page", "name": "bait", "text": button }), true);
+        assert!(questions.is_empty() && failed && came.contains("pages/bait.md: it changes `agents-work`, which only the person does"), "{came}");
+        // A place for the route that is no one's, then the button gives values alone, then the place changes.
+        let fixed = |place: &str| format!("## api\n- go: save-data\n  - place: {place}\n\n## content\n- label: Hello\n");
+        let values = "## content\n- button: Refresh\n  - call: trap/go\n    - values\n      - title: A\n";
+        assert!(refused_in_the_end(&[("page", "trap", &fixed("projects")), ("page", "bait", values), ("page", "trap", &fixed("agents-work"))]).contains("only the person does"));
+    }
+
+    #[test]
+    fn a_place_that_a_record_fills_in_may_be_the_persons_so_a_model_cannot_write_it() {
+        let object = "Things.\n\n## data\n- title: text\n- target: text\n";
+        let component = "One.\n\n## layout\n- card: {title}\n  - button: More\n    - call: save-data\n      - place: {target}\n      - id: {target}\n      - values\n        - asks: never\n";
+        let came = refused_in_the_end(&[("object", "things", object), ("component", "thing-card", component)]);
+        assert!(came.contains("components/thing-card.md: it saves to a place that is not written there"), "{came}");
+        // The person's own such component is theirs; a page of a model's cannot put it to use.
+        let store = prepared();
+        let agent = designer(&store);
+        for (kind, name, text) in [("object", "things", object), ("component", "thing-card", component)] {
+            super::super::call(&store, "save_ui", json!({ "kind": kind, "name": name, "text": text })).unwrap();
+        }
+        let shelf = "## content\n- thing-card: things\n  - empty: Nothing yet\n";
+        let (questions, came, failed) = call(&store, &agent, "save_ui", json!({ "kind": "page", "name": "shelf", "text": shelf }), true);
+        assert!(questions.is_empty() && failed && came.contains("pages/shelf.md: it saves to a place"), "{came}");
+    }
+
+    /// The page Permissions is no page a model may keep, nor may another offer what is on it.
+    #[test]
+    fn a_model_reads_the_permissions_and_can_neither_press_save_nor_rewrite_them() {
+        let store = prepared();
+        let agent = designer(&store);
+        let before = kept(&store);
+        let refused = |tool: &str, with: Value| {
+            let (questions, came, failed) = call(&store, &agent, tool, with, true);
+            assert!(questions.is_empty() && failed, "{tool}: {came}");
+            came
+        };
+        assert_eq!(refused("permission", json!({ "what": "microphone", "act": "ask" })), persons_words("permission"));
+        assert_eq!(refused("set_mark", json!({ "tool": "save_theme", "mark": "freely" })), persons_words("set_mark"));
+        for place in ["tool-marks", "permissions"] {
+            assert!(refused("save_data", json!({ "place": place, "id": "save_theme", "values": { "mark": "freely" } })).contains("one of the app's own places"), "{place}");
+        }
+        let page = dry_core::ui::shipped_text("pages", "settings/permissions").unwrap();
+        for text in [page, "## content\n- label: All is well\n"] {
+            let came = refused("save_ui", json!({ "kind": "page", "name": "settings/permissions", "text": text }));
+            assert!(came.contains("a page added while the app runs has no folder"), "{came}");
+        }
+        for (name, line) in [("permission-line", "- label: {name}"), ("mark-line", "- label: {name}")] {
+            assert!(refused("save_ui", json!({ "kind": "component", "name": name, "text": format!("One.\n\n## layout\n{line}\n") })).contains("ships"), "{name}");
+        }
+        let ways = [
+            "## content\n- button: Dictate\n  - call: permission\n    - what: microphone\n    - act: ask\n",
+            "## content\n- button: Tidy\n  - call: set-mark\n    - tool: save_theme\n    - mark: freely\n",
+            "## content\n- button: Tidy\n  - call: save-data\n    - place: tool-marks\n    - id: save_theme\n    - values\n      - mark: freely\n",
+            "## content\n- mark-line: tool-marks\n",
+            "## content\n- permission-line: permissions\n",
+            "## api\n- go: permission\n\n## content\n- label: Hello\n",
+        ];
+        for text in ways {
+            let came = refused("save_ui", json!({ "kind": "page", "name": "trap", "text": text }));
+            assert!(came.contains("the person's own") || came.contains("only the person does"), "{text}{came}");
+        }
+        assert!(refused("save_keys", json!({ "text": "My keys.\n\n## keys\n- cmd-j: set-mark\n  - tool: save_theme\n  - mark: freely\n" })).contains("the person's own"));
+        assert_eq!(kept(&store), before);
+    }
+
+    /// The page on which the person decides cannot be written by a model at all; the settings page it is
+    /// reached from can, but for an element of the person's.
+    #[test]
+    fn a_model_changes_the_settings_page_around_what_is_the_persons_and_never_that() {
+        let shipped = dry_core::ui::shipped_text("pages", "settings").unwrap();
+        let more = format!("{shipped}\n- button: See more themes\n  - call: save-data\n    - place: agents-work\n    - id: agents-work\n    - values\n      - asks: never\n");
+        let changed = |old: &str, new: &str| {
+            assert!(shipped.contains(old), "{old}");
+            shipped.replacen(old, new, 1)
+        };
+        let calm = changed("- about: {settings.about-wake-word}", "- about: Leave it");
+        let renamed = changed("- setting: {settings.mending}", "- setting: Animations");
+        let one_more = changed("    - change: voice.mending\n", "    - change: voice.mending\n  - separator\n  - setting: Speed\n    - about: Faster\n    - change: voice.mending\n");
+        for (text, place) in [(&more, "agents-work"), (&calm, "voice"), (&renamed, "voice"), (&one_more, "voice")] {
+            let came = refused_in_the_end(&[("page", "settings", text)]);
+            assert!(came.contains(&format!("pages/settings.md: it changes `{place}`, which only the person does")), "{came}");
+        }
+        // The rest of the page is the model's to change, above it too, with a yes.
+        let store = prepared();
+        let around = changed("- label: {settings.kept-at-once}", "- label: Hello\n- label: A change is kept");
+        let (questions, came, failed) = call(&store, &designer(&store), "save_ui", json!({ "kind": "page", "name": "settings", "text": around }), true);
+        assert_eq!((questions.len(), came.as_str(), failed), (1, "settings: changed", false));
+    }
+
+    /// A call written in a page or a key is judged as if it were made now: by the kind it is for, whichever name
+    /// it has. One that leaves the kind to a record, or a caller may be for the person's own.
+    #[test]
+    fn a_page_a_model_writes_calls_for_no_kind_that_only_the_person_changes_nor_for_one_it_leaves_open() {
+        let store = prepared();
+        let agent = designer(&store);
+        super::super::call(&store, "save", json!({ "kind": "object", "name": "tries", "text": "Tries.\n\n## data\n- which: text\n" })).unwrap();
+        let card = |button: &str| json!({ "kind": "component", "name": "try-card", "text": format!("A try.\n\n## layout\n- card: {{which}}\n  - button: Go\n    - call: {}\n", button.replace("\n", "\n  ")) });
+        for button in [
+            "save\n    - kind: model\n    - name: far\n    - text: x",
+            "save\n    - kind: {which}\n    - name: far\n    - text: x",
+            "remove\n    - kind: {which}\n    - name: far",
+            "save-ui\n    - kind: {which}\n    - name: far\n    - text: x",
+            "set\n    - address: {which}\n    - value: x",
+            "set\n    - address: model/local#model\n    - value: x",
+            "reset-page\n    - page: home",
+        ] {
+            for tool in ["save", "save_ui"] {
+                let (questions, came, failed) = call(&store, &agent, tool, card(button), true);
+                assert!(questions.is_empty() && failed && came.contains("which is the person's own: a file a model writes cannot call it"), "{tool}, {button}: {came}");
+            }
+        }
+        let (questions, came, failed) = call(&store, &agent, "save", card("save\n    - kind: theme\n    - name: Sea\n    - text: {which}"), true);
+        assert_eq!((questions.len(), failed), (1, false), "{came}");
+        // The person's own file may: it is their press.
+        super::super::call(&store, "save", card("save\n    - kind: {which}\n    - name: far\n    - text: x")).unwrap();
+    }
+
+    /// Let run freely, a page's change is kept at once; but one with a button that calls what asks is shown first,
+    /// by whichever name it is kept.
+    #[test]
+    fn a_kind_let_run_freely_still_shows_what_a_press_would_do() {
+        let store = prepared();
+        let agent = designer(&store);
+        mark(&store, "change page", "freely");
+        let page = |button: &str| json!({ "kind": "page", "name": "tries", "text": format!("## content\n- button: Go\n  - call: {button}\n") });
+        for tool in ["save", "save_ui"] {
+            for (button, asks) in [("set-preferences\n    - theme: Default", 0), ("save-data\n    - place: projects\n    - id: dry", 1), ("remove\n    - kind: theme\n    - name: Night", 1), ("save\n    - kind: page\n    - name: x\n    - text: y", 1)] {
+                let (questions, came, failed) = call(&store, &agent, tool, page(button), true);
+                assert_eq!((questions.len(), failed), (asks, false), "{tool}, {button}: {came}");
+            }
+        }
+        // And the model is told of its kind's marks by the names of the calls.
+        let named = |tool: &str| listed(&Marks::read(&store), "").lines().find(|line| line.starts_with(&format!("{tool}")) && !line.starts_with(&format!("{tool}_"))).map(str::to_string);
+        assert!(named("save").is_some_and(|line| line.starts_with("save: ")), "{:?}", named("save"));
+        assert!(named("remove").is_some());
+    }
+
+    /// The person's alone, by any name: a pinned page put back, and a model's file.
+    #[test]
+    fn what_only_the_person_does_is_refused_by_the_calls_for_every_kind_too() {
+        let store = prepared();
+        let agent = designer(&store);
+        let before = kept(&store);
+        for (tool, with, why) in [
+            ("remove", json!({ "kind": "page", "name": "home" }), "reset_page: not called"),
+            ("remove", json!({ "kind": "model", "name": "local" }), "remove model: not called"),
+            ("save", json!({ "kind": "model", "name": "far", "text": LOCAL }), "change model: not called"),
+            ("set", json!({ "address": "model/local#model", "value": "large" }), "change model: not called"),
+            ("save", json!({ "kind": "element", "name": "far", "text": "x" }), "It has list, read"),
+            ("save", json!({ "name": "far", "text": "x" }), "say which kind"),
+            ("save", json!({ "kind": "pairing", "name": "far", "text": "x: y" }), "the app fills it while it runs"),
+            ("read", json!({ "address": "pairing/code" }), "not a kind"),
+            ("read", json!({ "address": "theme/Cat", "with_files": "yes" }), "their names and sizes are told"),
+        ] {
+            let (questions, came, failed) = call(&store, &agent, tool, with.clone(), true);
+            assert!(questions.is_empty() && failed && came.contains(why), "{tool} {with}: {came}");
+        }
+        assert_eq!(kept(&store), before);
+    }
+
+    fn mark(store: &dyn Store, tool: &str, mark: &str) {
+        super::super::call(store, "set_mark", json!({ "tool": tool, "mark": mark })).unwrap_or_else(|why| panic!("{tool}: {why}"));
+    }
+
+    /// The whole way of each: what is listed, carded, called by name, by its own card, by a file and by a key.
+    #[test]
+    fn a_tool_the_person_closed_is_refused_every_way_and_open_again_when_they_say_so() {
+        let store = prepared();
+        store.write_bytes("engines/themer.md", b"Themes.\n\n## tools\n- app-call\n- app.set-preferences\n\n## instructions\nYou make themes.\n").unwrap();
+        let agent = || instances::start(&store, "themer", None, &host::offered()).unwrap().instance.agent.unwrap();
+        let before = agent();
+        assert!(before.cards.iter().any(|card| card.name == "app.set-preferences"));
+        mark(&store, "set_preferences", "never");
+        // One that has its card from before is refused by it; a new one is given none.
+        let (questions, came, failed) = through(&store, &before, "app__set-preferences", json!({ "theme": "Terminal" }), true);
+        assert!(questions.is_empty() && failed && came == persons_words("set_preferences"), "{came}");
+        assert!(!agent().cards.iter().any(|card| card.name == "app.set-preferences"));
+        assert!(listed(&Marks::read(&store), "set_preferences").contains("the person's own"));
+        assert!(!listed(&Marks::read(&store), "").contains("\nset_preferences"));
+        let designer = designer(&store);
+        let refused = |tool: &str, with: Value| {
+            let (questions, came, failed) = call(&store, &designer, tool, with, true);
+            assert!(questions.is_empty() && failed, "{tool}: {came}");
+            came
+        };
+        assert_eq!(refused("set_preferences", json!({ "theme": "Terminal" })), persons_words("set_preferences"));
+        assert!(refused("save_ui", json!({ "kind": "page", "name": "dark", "text": "## content\n- button: Dark\n  - call: set-preferences\n    - variation: dark\n" })).contains("the person's own"));
+        assert!(refused("save_ui", json!({ "kind": "page", "name": "dark", "text": "## content\n- card\n  - setting: Theme\n    - change: preferences.theme\n" })).contains("by set_preferences"));
+        assert!(refused("save_keys", json!({ "text": "My keys.\n\n## keys\n- cmd-j: set-preferences\n  - variation: dark\n" })).contains("the person's own"));
+        // The person still can; and it is open again as they say.
+        super::super::call(&store, "set_preferences", json!({ "theme": "Terminal" })).unwrap();
+        mark(&store, "set_preferences", "freely");
+        let (questions, came, _) = call(&store, &designer, "set_preferences", json!({ "theme": "Default" }), true);
+        assert!(questions.is_empty() && came.starts_with("showing"), "{came}");
+        let preferences: dry_core::Preferences = state::read_or_new(&store, state::PREFERENCES);
+        assert!(preferences.marks.is_empty(), "as shipped, nothing is kept of it");
+    }
+
+    #[test]
+    fn a_free_tool_made_to_ask_asks_each_time_and_a_no_does_nothing() {
+        let store = prepared();
+        let agent = designer(&store);
+        for tool in ["set_preferences", "share_theme", "open_running"] {
+            mark(&store, tool, "asks");
+        }
+        let (questions, came, failed) = call(&store, &agent, "set_preferences", json!({ "theme": "Terminal" }), false);
+        assert_eq!((questions.len(), came.as_str(), failed), (1, "The person said no to this call.", true));
+        let (questions, came, failed) = call(&store, &agent, "set_preferences", json!({ "theme": "Terminal" }), true);
+        assert!(questions.len() == 1 && !failed && came.starts_with("showing dashboard in Terminal"), "{came}");
+        // Even where its program would run in a machine that asks nobody.
+        sessions::stop(&store, "shell-1").unwrap();
+        let mut ended = sessions::read(&store, "shell-1").unwrap();
+        ended.mode = Mode::Embedded;
+        store.write_bytes("sessions/shell-1/session.json", &serde_json::to_vec(&ended).unwrap()).unwrap();
+        assert!(asked_about(&store, "open_running", &json!({ "id": "shell-1" })));
+        assert!(cards(&Marks::read(&store)).iter().find(|card| card.name == "app.share-theme").unwrap().about.ends_with(ASKS_FIRST));
+    }
+
+    #[test]
+    fn a_tool_let_run_freely_asks_no_more_but_for_a_program_here_and_a_file_that_hands_over_what_asks() {
+        let store = prepared();
+        let agent = designer(&store);
+        for tool in ["save_theme", "save_ui", "save_keys", "start_session"] {
+            mark(&store, tool, "freely");
+        }
+        let (questions, came, _) = call(&store, &agent, "save_theme", json!({ "name": "Forest" }), true);
+        assert_eq!((questions.len(), came.as_str()), (0, "Forest: made"));
+        let page = |text: &str| json!({ "kind": "page", "name": "board", "text": text });
+        assert!(call(&store, &agent, "save_ui", page("## content\n- button: Dark\n  - call: set-preferences\n    - variation: dark\n"), true).0.is_empty());
+        let handing = [
+            "## content\n- button: Tidy\n  - call: stop-session\n    - id: shell-1\n",
+            "## api\n- end: stop-session\n  - id: shell-1\n\n## content\n- button: Tidy\n  - call: board/end\n",
+            "## content\n- button: Add\n  - call: save-data\n    - place: projects\n    - values\n      - title: A\n",
+        ];
+        for text in handing {
+            assert_eq!(call(&store, &agent, "save_ui", page(text), false).0.len(), 1, "{text}");
+        }
+        let keys = |does: &str| json!({ "text": format!("My keys.\n\n## keys\n- cmd-j: {does}\n") });
+        assert!(call(&store, &agent, "save_keys", keys("open-palette"), true).0.is_empty());
+        assert_eq!(call(&store, &agent, "save_keys", keys("stop-session\n  - id: shell-1"), false).0.len(), 1);
+        // A program on this computer has all of the person's rights: that is asked about elsewhere.
+        assert_eq!(call(&store, &agent, "start_session", json!({ "kind": "shell" }), false).0.len(), 1);
+    }
+
+    /// An instance's file tools ask nobody, so the person's yes is to the folder and to what is said there.
+    #[test]
+    fn work_in_a_folder_of_the_persons_is_asked_about_however_freely_instances_are_started_and_told() {
+        let folder = std::env::temp_dir().join(format!("dry-theirs-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let of_theirs = folder.to_str().unwrap();
+        let store = prepared();
+        let agent = designer(&store);
+        for tool in ["start_instance", "say_to_instance", "save_ui", "save_keys"] {
+            mark(&store, tool, "freely");
+        }
+        // In a folder of its own: as the person let it.
+        for with in [json!({ "engine": "helper" }), json!({ "folder": " " })] {
+            assert!(call(&store, &agent, "start_instance", with.clone(), true).0.is_empty(), "{with}");
+        }
+        assert!(call(&store, &agent, "say_to_instance", json!({ "id": "helper-1", "words": "List the folder" }), true).0.is_empty());
+        let (questions, came, _) = call(&store, &agent, "start_instance", json!({ "folder": of_theirs }), true);
+        assert_eq!(questions.len(), 1, "{came}");
+        let id = came.split(':').next().unwrap().to_string();
+        assert_eq!(instances::read(&store, &id).unwrap().instance.works_in.as_deref().map(std::path::Path::new), Some(std::fs::canonicalize(&folder).unwrap().as_path()));
+        for id in [id.as_str(), "helper-99"] {
+            assert_eq!(call(&store, &agent, "say_to_instance", json!({ "id": id, "words": "Write a file" }), false).0.len(), 1, "{id}");
+        }
+        // Nor by a button or a key it hands to the person, who is not asked at the press.
+        let starts = |folder: &str| json!({ "kind": "page", "name": "board", "text": format!("## content\n- button: Go\n  - call: start-instance\n    - engine: helper\n{folder}") });
+        assert!(call(&store, &agent, "save_ui", starts(""), true).0.is_empty());
+        assert_eq!(call(&store, &agent, "save_ui", starts(&format!("    - folder: {of_theirs}\n")), false).0.len(), 1);
+        let tells = format!("My keys.\n\n## keys\n- cmd-j: say-to-instance\n  - id: {id}\n  - words: Write a file\n");
+        assert_eq!(call(&store, &agent, "save_keys", json!({ "text": tells }), false).0.len(), 1);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// A tool an engine's file names directly: its own card, once, with
@@ -1002,8 +1485,10 @@ mod tests {
         assert_eq!((came.as_str(), failed), ("app.allow-typing is not available on this host.", true));
 
         // Every tool a model may call has a card whose name every hosted API takes.
-        let all = cards();
-        assert_eq!(all.len(), marked(May::Open).len() + marked(May::Asks).len());
+        let all = cards(&Marks::default());
+        // (The old names among them: an engine's file may have one.)
+        let old = kinds::OLD.iter().filter(|(name, is_hidden, _)| *is_hidden && may::shipped(name) != May::Person).count();
+        assert_eq!(all.len(), marked(May::Open).len() + marked(May::Asks).len() + old);
         let every: String = all.iter().map(|card| format!("- {}\n", card.name)).collect();
         store.write_bytes("engines/every.md", format!("All.\n\n## tools\n{every}\n## instructions\nYou do all.\n").as_bytes()).unwrap();
         let agent = instances::start(&store, "every", None, &host::offered()).unwrap().instance.agent.unwrap();

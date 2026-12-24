@@ -9,6 +9,9 @@ check-web = "check -p dry --target wasm32-unknown-unknown"
 test-wasm = "test -p dry-core --target wasm32-wasip1"
 # Run the app's browser tests in a real browser: headless Chrome.
 test-browser = "test -p dry --target wasm32-unknown-unknown"
+# Run what an iPhone is expected to do (crates/app/src/targets.rs) in the
+# iPhone simulator that is on.
+test-phone = "test -p dry --bin dry --target aarch64-apple-ios-sim targets"
 
 # A test compiled to WebAssembly is no program the OS can start, so cargo
 # hands it to a runner: wasmtime for WASI.
@@ -32,6 +35,10 @@ runner = "wasm-bindgen-test-runner"
 # RUSTFLAGS set in the shell replaces these lines and brings the error back;
 # and Trunk's `data-keep-debug` would find no debugger tables to keep.)
 rustflags = ["-C", "strip=debuginfo"]
+
+# For the iPhone simulator: the test is started inside the one that is on.
+[target.aarch64-apple-ios-sim]
+runner = "scripts/simulator-runner.sh"
 
 [env]
 # The runner takes the first browser driver it finds, and Safari's is also

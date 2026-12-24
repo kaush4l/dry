@@ -9,12 +9,13 @@ How pets live, what they cost and how to draw one: [../pets.md](../pets.md).
 
 Pets go from person to person as themes do:
 
-1. `share_ui` with `{ "kind": "pet", "name": "journey" }` gives one JSON value.
+1. `read` with `{ "address": "pet/journey", "with_files": "yes" }` gives one JSON value.
 2. Change its `name`, and whatever you like in its `text`.
-3. `save_ui` takes that value as it is. A new pet is there at once; a change
+3. `save` takes that value as it is. A new pet is there at once; a change
    to one already saved waits for `confirm_ui`.
 
-`share_ui` does the same for pages, components and objects.
+The same goes for pages, components, objects, themes and the rest
+(`dry --call list` names every kind).
 
 ## The two kinds
 

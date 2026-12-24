@@ -14,10 +14,10 @@ use std::time::Duration;
 use chrono::Timelike as _;
 
 use dry_core::ui::reply::{Picture, cells};
-use dry_core::ui::{AlertLook, ButtonLook, Call, CardLook, Change, Element, LabelLook, Measure, Node, NotificationLook, Part, Size, TagLook, TerminalLook, ThemeParts, TileLook, Words, measure};
+use dry_core::ui::{AlertLook, ButtonLook, Call, CardLook, Change, Element, InputLook, LabelLook, Measure, Node, NotificationLook, Part, Size, StatusLineLook, TagLook, TerminalLook, ThemeParts, TileLook, Words, measure, pane, word};
 use dry_core::{Region, id as token};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, App, AppContext, BoxShadow, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, Keystroke, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, div, point, px, relative};
+use gpui::{AnyElement, App, AppContext, BoxShadow, Context, Div, Entity, InteractiveElement, IntoElement, Keystroke, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, div, point, px, relative};
 use gpui_component::accordion::Accordion;
 use gpui_component::alert::Alert;
 use gpui_component::avatar::Avatar;
@@ -35,7 +35,7 @@ use gpui_component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, 
 use gpui_component::form::{field, v_form};
 use gpui_component::group_box::{GroupBox, GroupBoxVariants};
 use gpui_component::hover_card::HoverCard;
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::label::Label;
 use gpui_component::link::Link;
@@ -46,7 +46,8 @@ use gpui_component::popover::Popover;
 use gpui_component::progress::Progress;
 use gpui_component::radio::RadioGroup;
 use gpui_component::rating::Rating;
-use gpui_component::select::{Select, SelectEvent, SelectState};
+use gpui_component::resizable::HandleEdge;
+use gpui_component::select::{Select, SelectEvent, SelectItem, SelectState};
 use gpui_component::separator::Separator;
 use gpui_component::shimmer::ShimmerText;
 use gpui_component::skeleton::Skeleton;
@@ -63,15 +64,18 @@ use gpui_component::{IndexPath, Disableable as _, Selectable as _, Sizable, Wind
 use crate::bridge::{self, CurrentLook, hsla};
 use crate::frame;
 use crate::glass;
-use crate::view::{CurrentSource, CurrentUi, Probe};
+use crate::panes;
+use crate::quests::loops;
+use crate::text::{self, InStyle as _, TextStyle, style};
+use crate::view::{CurrentSource, CurrentUi, Folded, Probe};
 use crate::components::{Typed, arrive};
 
 // The icons the elements below draw, built into the app. (The library's own
 // set is not: a browser would fetch each one from another site.) An icon
 // left out of this list is a gap on the screen, which the gallery shows.
 gpui_kit_assets::icon_assets!(pub Icons, [
-    Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, Close, Copy, Ellipsis, File, Folder, Inbox, Info, Loader,
-    Minus, Plus, Search, Square, Star, StarFill, TriangleAlert,
+    ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, Close, Copy, Ear, EarOff, Ellipsis, File, Folder, Inbox, Info, Loader,
+    MessageSquare, Mic, MicOff, Minus, PanelBottom, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Square, Star, StarFill, TriangleAlert, Volume2, VolumeX,
 ]);
 
 /// Draw one element of the skeleton. Every element comes through here, so
@@ -126,22 +130,26 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::Clock => clock(id, kept, cx),
         Element::Clipboard { text } => clipboard(id, shown(text)),
         Element::Collapsible { title, open, holds } => collapsible(id, shown(title), open, &holds, kept, window, cx),
-        Element::Columns { holds } => columns(&holds, kept, window, cx),
+        Element::Columns { holds } => columns(&node.id, &holds, kept, window, cx),
         Element::ColorPicker { label, value } => color_picker(id, label.map(shown), value.as_deref(), kept, window, cx),
         Element::Command { hint, holds } => command(id, hint.map(shown), holds, kept, window, cx),
         Element::DescriptionList { holds } => description_list(&holds, kept, window, cx),
         Element::Dialog { text, title, holds } => dialog(id, shown(text.clone()), shown(title.unwrap_or(text)), holds, kept),
         Element::Empty { title, about, holds } => empty(shown(title), about.map(shown), &holds, kept, window, cx),
         Element::ChangedLines { lines } => changed_lines(&lines, cx),
+        Element::Flow { steps, on, size: Size::Large, holds } => loops::step_with(&id, &steps, on.is_some(), &holds, kept, window, cx),
+        Element::Flow { steps, .. } => loops::steps(&id, &steps, window, cx),
         Element::FolderPicker { hint, value } => folder_picker(id, hint.map(shown), value.map(shown), kept, window, cx),
         Element::Form { object, button, holds } => form(id, object, button.map(shown), &holds, kept, window, cx),
         Element::Grid { holds } => grid(&holds, kept, window, cx),
         Element::HoverCard { text, holds } => hover_card(id, shown(text), holds, kept),
         Element::Image { source, about } => image(id, &source, about.map(shown), kept, window, cx),
-        Element::Input { hint, value } => input(id, hint.map(shown), value.map(shown), kept, window, cx),
+        Element::Input { hint, value, look: InputLook::Line } => input(id, hint.map(shown), value.map(shown), kept, window, cx),
+        Element::Input { hint, value, look: InputLook::Lines } => lines(id, hint.map(shown), value.map(shown), kept, window, cx),
         Element::Kbd { keys } => kbd(shown(keys), cx),
-        Element::Label { text, about, look } => label(shown(text), about.map(shown), themed(look, LabelLook::THEMES, "label", LabelLook::named, cx), cx),
+        Element::Label { text, about, state, look } => label(shown(text), about.map(shown), state.as_deref(), themed(look, LabelLook::THEMES, "label", LabelLook::named, cx), cx),
         Element::Link { text, address } => link(id, shown(text), shown(address)),
+        Element::Loops { holds } => loops::loops(&id, &holds, kept, window, cx),
         Element::Menu { label, holds } => menu(id, shown(label), holds, kept),
         Element::Notification { label, message, title, look } => {
             notification(id, shown(label), shown(message), title.map(shown), themed(look, NotificationLook::THEMES, "notification", NotificationLook::named, cx))
@@ -162,7 +170,7 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::Shimmer { text } => shimmer(id, shown(text)),
         Element::Skeleton => skeleton(),
         Element::Slider { label, min, max, step, value } => slider(id, shown(label), Range { min, max, step, value }, kept, cx),
-        Element::StatusLine { name, about, state, open, call } => status_line(id, shown(name), about.map(shown), &state, open.is_some(), call, kept, cx),
+        Element::StatusLine { name, about, state, open, call, look } => status_line(id, shown(name), about.map(shown), &state, open.is_some(), look == StatusLineLook::Heading, call, kept, cx),
         Element::Spinner { size } => spinner(size),
         Element::Stepper { label, value, holds } => stepper(id, label.map(shown), value.as_deref(), &holds, kept, cx),
         Element::Switch { label, on } => switch(id, label.map(shown), on, kept, cx),
@@ -176,10 +184,12 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         // Not `themed`: how high a terminal is, is its page's to say, not a theme's.
         Element::Terminal { id: which, look } => terminal(id, shown(which), look, kept, cx),
         Element::Tooltip { text, holds } => tooltip(id, shown(text), &holds, kept, window, cx),
+        Element::Models => crate::models::page::draw(&id, kept, cx),
         Element::Wallpaper => crate::wallpaper::pick::draw(&id, kept, cx),
         Element::Workspace { layout } => workspace(id, layout.as_deref(), kept, window, cx),
         Element::Chat => crate::chat::draw(&id, kept, window, cx),
         Element::Agents => crate::agents::draw(&id, kept, window, cx),
+        Element::QuestBox { hint, quest, item, button } => crate::quests::ask::draw(&id, crate::quests::ask::To { hint: hint.map(shown), quest, item, button: button.map(shown) }, kept, window, cx),
     }
 }
 
@@ -213,7 +223,7 @@ fn inside(nodes: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -
 
 /// Elements held by another, one under the next, each as wide as it makes
 /// itself.
-fn stack(nodes: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> Div {
+pub fn stack(nodes: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> Div {
     let drawn = inside(nodes, kept, window, cx);
     let rows = drawn.into_iter().zip(nodes).map(|(drawn, node)| measured(h_flex().w_full().child(drawn), std::slice::from_ref(node), cx));
     v_flex().w_full().gap(gap(cx)).children(rows)
@@ -230,7 +240,7 @@ fn probed(node: &Node) -> String {
 /// lays the page out (`Probe`), each child's box is recorded under its
 /// node's id; otherwise `holder` is as it was. Held elements are drawn
 /// with no box of their own around them, so their holder reports them.
-fn measured(holder: Div, nodes: &[Node], cx: &App) -> Div {
+pub fn measured(holder: Div, nodes: &[Node], cx: &App) -> Div {
     if !cx.has_global::<Probe>() {
         return holder;
     }
@@ -241,13 +251,38 @@ fn measured(holder: Div, nodes: &[Node], cx: &App) -> Div {
     })
 }
 
+/// `holder`, of which the person must see at least `least` px across: while the check lays the page out, less
+/// than that is out of place.
+fn seen(holder: Div, id: String, least: f32, cx: &App) -> Div {
+    let notes = cx.has_global::<Probe>().then(|| {
+        gpui::canvas(
+            move |bounds, _, cx| {
+                let across = f32::from(bounds.size.width);
+                if across < least - 0.5 {
+                    cx.global_mut::<Probe>().cramped.push(format!("{id} is {across:.0} px wide, and needs {least:.0}"));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    });
+    holder.relative().children(notes)
+}
+
 /// The space between elements held by another.
 pub fn gap(cx: &App) -> Pixels {
     px(cx.global::<CurrentLook>().0.size(token::SPACE_GAP_MD))
 }
 
-/// The size of the theme's body text: what larger words are sized from.
-fn body(cx: &App) -> Pixels {
+/// What holds words over the page (a dialog, a sheet), which are not in the
+/// page's own box: all text's style (`view.rs`).
+fn body_text(cx: &App) -> Div {
+    div().in_style(&style(text::BODY, cx))
+}
+
+/// The size of the theme's body text: what a mark beside it is sized from.
+pub fn body(cx: &App) -> Pixels {
     px(cx.global::<CurrentLook>().0.size(token::FONT_SIZE_BODY))
 }
 
@@ -317,7 +352,7 @@ fn action_line(id: SharedString, name: SharedString, about: Option<SharedString>
     let said = [Some(name.to_string()), state.map(|state| state.replace('-', " ")), about.as_ref().map(|about| about.to_string()), keys.as_ref().map(|keys| keys.to_string())];
     let said = said.into_iter().flatten().collect::<Vec<String>>().join(", ");
     let named = div().relative().flex_1().min_w_0().truncate().child(name).children(probe(format!("{id}, its name"), cx));
-    let kind = about.map(|about| div().relative().flex_none().max_w(relative(0.5)).truncate().text_sm().text_color(quiet).child(about).children(probe(format!("{id}, its kind"), cx)));
+    let kind = about.map(|about| div().relative().flex_none().max_w(relative(0.5)).truncate().in_style(&style(text::SMALL, cx)).text_color(quiet).child(about).children(probe(format!("{id}, its kind"), cx)));
     let chord = keys.map(|keys| div().relative().flex_none().child(kbd(keys, cx)).children(probe(format!("{id}, its keys"), cx)));
     let kept = kept.clone();
     Button::new(id)
@@ -394,17 +429,39 @@ fn button(id: SharedString, label: SharedString, presses: Presses, look: ButtonL
     };
     let Some(calls) = calls else { return button.into_any_element() };
     let quiet = cx.theme().muted_foreground;
-    v_flex().min_w_0().items_start().gap(gap(cx)).child(button).child(div().w_full().min_w_0().text_xs().text_color(quiet).child(calls)).into_any_element()
+    v_flex().min_w_0().items_start().gap(gap(cx)).child(button).child(div().w_full().min_w_0().in_style(&style(text::NOTE, cx)).text_color(quiet).child(calls)).into_any_element()
 }
 
 fn card(title: Option<SharedString>, look: CardLook, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     if look == CardLook::Glass {
         return glass_card(title, holds, kept, window, cx);
     }
+    let edge = match look {
+        CardLook::Tile => Some(cx.theme().border),
+        CardLook::Picked => Some(hsla(cx.global::<CurrentLook>().0.color(token::COLOR_ACCENT))),
+        CardLook::Asking => Some(hsla(cx.global::<CurrentLook>().0.color(token::COLOR_WARNING))),
+        _ => None,
+    };
+    if edge.is_some() || look == CardLook::Noted {
+        let theme = &cx.global::<CurrentLook>().0;
+        let (inset, radius) = (px(theme.size(token::SPACE_INSET_MD)), px(theme.size(token::RADIUS_MD)));
+        let title = title.map(|title| div().in_style(&style(text::HEADING, cx)).child(title));
+        let base = v_flex().flex_1().min_w_0().gap(gap(cx)).rounded(radius);
+        let base = match edge {
+            Some(edge) => base.p(inset).border_1().border_color(edge).bg(cx.theme().group_box),
+            None => base.p(inset * 0.5).bg(cx.theme().muted),
+        };
+        // A tile is as high as the ones beside it, and its flow is at its foot.
+        let ends_in_a_flow = holds.last().is_some_and(|last| matches!(last.element, Element::Flow { .. }));
+        let (above, foot) = holds.split_at(holds.len() - usize::from(look == CardLook::Tile && ends_in_a_flow));
+        let above = stack(above, kept, window, cx);
+        let foot = (!foot.is_empty()).then(|| stack(foot, kept, window, cx).mt_auto());
+        return base.children(title).child(above).children(foot).into_any_element();
+    }
     // Alone, it fills its place; beside others in a row, they share it.
     let card = GroupBox::new().flex_1().when_some(title, |card, title| card.title(title));
     match look {
-        CardLook::Glass => unreachable!("drawn above"),
+        CardLook::Glass | CardLook::Tile | CardLook::Picked | CardLook::Asking | CardLook::Noted => unreachable!("drawn above"),
         CardLook::Filled => card.fill(),
         CardLook::Outlined => card.outline(),
         CardLook::Plain => card.normal(),
@@ -442,7 +499,7 @@ fn glass_card(title: Option<SharedString>, holds: &[Node], kept: &mut Typed, win
         .border_color(edge)
         .shadow(vec![shadow])
         .child(shine)
-        .when_some(title, |card, title| card.child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(heading).child(title)))
+        .when_some(title, |card, title| card.child(div().in_style(&style(text::LABEL, cx)).text_color(heading).child(title)))
         .child(stack(holds, kept, window, cx))
         .into_any_element()
 }
@@ -457,7 +514,7 @@ fn change(change: &Change, kept: &mut Typed, window: &mut Window, cx: &mut App) 
             let (state, new) = select_state(&id, value.clone().map(shown), holds, kept, window, cx);
             if new {
                 window
-                    .subscribe(&state, cx, move |_, event: &SelectEvent<Vec<SharedString>>, window, cx| {
+                    .subscribe(&state, cx, move |_, event: &SelectEvent<Vec<Offer>>, window, cx| {
                         if matches!(event, SelectEvent::Confirm(Some(_))) {
                             crate::change(call.clone(), &keeps, window, cx);
                         }
@@ -466,7 +523,7 @@ fn change(change: &Change, kept: &mut Typed, window: &mut Window, cx: &mut App) 
             }
             Select::new(&state).into_any_element()
         }
-        Element::Input { hint, value } => {
+        Element::Input { hint, value, .. } => {
             let (state, new) = input_state(&id, hint.clone().map(shown), value.clone().map(shown), kept, window, cx);
             if new {
                 let began = state.read(cx).value();
@@ -479,7 +536,11 @@ fn change(change: &Change, kept: &mut Typed, window: &mut Window, cx: &mut App) 
                     })
                     .detach();
             }
-            let typed = crate::keyboard::typed_into(&state, Input::new(&state));
+            // A colour is seen whole, and of any other value enough to know it by.
+            let colour = value.as_deref().filter(|value| dry_core::Rgba::parse(value).is_some());
+            let least = colour.map_or(f32::from(body(cx)) * 6., |colour| width_of(colour, body(cx), window, cx) + 2. * f32::from(gpui_component::Size::Medium.input_px()) + 4.);
+            let typed = div().flex_1().min_w(px(least)).child(crate::keyboard::typed_into(&state, Input::new(&state)));
+            let typed = seen(typed, format!("{id}: the box of the value"), least, cx).into_any_element();
             // A value that is a colour has a picker beside its box: a pick
             // is written into the box, then kept as a typed one is.
             let Some(colour) = value.as_deref().and_then(dry_core::Rgba::parse) else { return typed };
@@ -544,8 +605,8 @@ impl Render for Clock {
             clock.update(cx, |_, cx| cx.notify()).ok();
         }));
         v_flex()
-            .child(Label::new(now.format("%H:%M").to_string()).text_size(body(cx) * 4.).line_height(relative(1.1)).font_weight(FontWeight::BOLD))
-            .child(Label::new(now.format("%A, %-d %B").to_string()))
+            .child(Label::new(now.format("%H:%M").to_string()).in_style(&style(text::CLOCK, cx)))
+            .child(Label::new(crate::words::today(&now, crate::chat::ink::language(cx))))
     }
 }
 
@@ -559,7 +620,7 @@ fn clipboard(id: SharedString, text: SharedString) -> AnyElement {
 
 fn collapsible(id: SharedString, title: SharedString, open: bool, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let opened = remember(kept, &id, cx, || open);
-    let now = *opened.read(cx);
+    let now = *opened.read(cx) || crate::view::opens_all(cx);
     let press = Button::new(id).label(title).ghost().on_click(move |_, window, cx| set(&opened, !now, window, cx));
     Collapsible::new().w_full().open(now).child(h_flex().child(press)).content(stack(holds, kept, window, cx)).into_any_element()
 }
@@ -617,7 +678,7 @@ fn dialog(id: SharedString, text: SharedString, title: SharedString, holds: Arc<
             let (title, holds, kept) = (title.clone(), holds.clone(), kept.clone());
             // It opens as the page says, whatever was done in it before.
             kept.forget_inside(&id);
-            window.open_dialog(cx, move |dialog, window, cx| dialog.title(title.clone()).child(stack(&holds, &mut kept.clone(), window, cx)));
+            window.open_dialog(cx, move |dialog, window, cx| dialog.title(title.clone()).child(body_text(cx).child(stack(&holds, &mut kept.clone(), window, cx))));
         })
         .into_any_element()
 }
@@ -640,7 +701,7 @@ fn changed_lines(lines: &str, cx: &App) -> AnyElement {
         _ => theme.muted_foreground,
     };
     let drawn = lines.lines().map(|line| div().w_full().text_color(colour(line)).child(SharedString::from(line.to_string())));
-    v_flex().w_full().min_w_0().font_family(theme.mono_font_family.clone()).text_size(theme.mono_font_size).children(drawn).into_any_element()
+    v_flex().w_full().min_w_0().in_style(&text::code(cx)).children(drawn).into_any_element()
 }
 
 /// A box for a folder's path and, where the system's folders can be
@@ -650,7 +711,7 @@ fn folder_picker(id: SharedString, hint: Option<SharedString>, value: Option<Sha
     let path = input_state(&id, hint, value, kept, window, cx).0;
     let typed = crate::keyboard::typed_into(&path, Input::new(&path));
     let button = crate::host::CANNOT_CHOOSE_FOLDER.is_none().then(|| {
-        Button::new(format!("{id}, its button")).label("Choose…").on_click(move |_, window, cx| pick_folder(path.clone(), window, cx))
+        Button::new(format!("{id}, its button")).label(crate::chat::ink::language(cx).say(word::ELEMENTS_CHOOSE)).on_click(move |_, window, cx| pick_folder(path.clone(), window, cx))
     });
     h_flex().w_full().gap(gap(cx)).child(div().flex_1().min_w_0().child(typed)).children(button).into_any_element()
 }
@@ -672,25 +733,33 @@ fn pick_folder(path: Entity<InputState>, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
+/// What is remembered of the form `id` while its last press was refused: why.
+pub fn refusal(form: &str) -> String {
+    format!("{form}, refused")
+}
+
 /// Its fields, then the button that keeps them, when it fills something in
-/// (`keeps`): a press calls the tool with what is in each field.
+/// (`keeps`): a press calls the tool with what is in each field. Why the last
+/// press was refused stands over it.
 fn form(id: SharedString, keeps: Option<Call>, words: Option<SharedString>, holds: &[Part], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let mut form = v_form();
     for part in holds {
         form = form.child(field().label(shown(part.words.clone())).child(stack(&part.holds, kept, window, cx)));
     }
     let press = keeps.map(|call| {
-        let words = words.unwrap_or_else(|| "Save".into());
+        let words = words.unwrap_or_else(|| crate::chat::ink::language(cx).say(word::ELEMENTS_SAVE).into());
         h_flex().child(button(format!("{id}, its button").into(), words, Presses { call: Some(call), say: None }, ButtonLook::Primary, Size::Medium, kept, cx))
     });
-    v_flex().w_full().gap(gap(cx)).child(form).children(press).into_any_element()
+    let refused = refusal(&id);
+    let why = kept.find::<String>(&refused).map(|why| Alert::error(SharedString::from(refused), why.read(cx).clone()));
+    v_flex().w_full().gap(gap(cx)).child(form).children(why).children(press).into_any_element()
 }
 
 fn hover_card(id: SharedString, text: SharedString, holds: Arc<[Node]>, kept: &Typed) -> AnyElement {
     let kept = kept.clone();
     HoverCard::new(id)
         .trigger(Label::new(text))
-        .content(move |_, window, cx| stack(&holds, &mut kept.clone(), window, cx))
+        .content(move |_, window, cx| body_text(cx).child(stack(&holds, &mut kept.clone(), window, cx)))
         .into_any_element()
 }
 
@@ -719,7 +788,8 @@ pub fn image(id: SharedString, source: &str, about: Option<SharedString>, kept: 
                 }
                 // Being decoded still, or it could not be: `img` alone knows which, and then says so.
                 None => {
-                    let failed = move || Label::new("This picture could not be read.").text_color(quiet).into_any_element();
+                    let broken = crate::chat::ink::language(cx).say(word::ELEMENTS_PICTURE_BROKEN);
+                    let failed = move || Label::new(broken).text_color(quiet).into_any_element();
                     gpui::img(picture).id(id).with_fallback(failed).into_any_element()
                 }
             }
@@ -727,7 +797,7 @@ pub fn image(id: SharedString, source: &str, about: Option<SharedString>, kept: 
         crate::pictures::Shown::Waits { problem, loading } => waiting(id, source, problem.clone(), *loading, &state, cx),
         crate::pictures::Shown::Wrong(problem) => Label::new(problem.clone()).min_w_0().text_color(quiet).into_any_element(),
     };
-    let under = about.into_iter().chain(missing.map(SharedString::from)).map(|words| div().w_full().min_w_0().text_sm().text_color(quiet).child(words));
+    let under = about.into_iter().chain(missing.map(SharedString::from)).map(|words| div().w_full().min_w_0().in_style(&style(text::SMALL, cx)).text_color(quiet).child(words));
     v_flex().w_full().min_w_0().items_start().gap(gap(cx)).child(drawn).children(under).into_any_element()
 }
 
@@ -756,13 +826,13 @@ fn waiting(id: SharedString, source: &str, problem: Option<SharedString>, loadin
     let look = &cx.global::<CurrentLook>().0;
     let (inset, radius) = (px(look.size(token::SPACE_INSET_SM)), px(look.size(token::RADIUS_SM)));
     let host = match Picture::of(source) {
-        Ok(Picture::Web { host, .. }) => format!("A picture on {host}"),
+        Ok(Picture::Web { host, .. }) => crate::chat::ink::language(cx).fill(word::ELEMENTS_PICTURE_ON, &[("host", &host)]),
         _ => "A picture".to_string(),
     };
     let address = SharedString::from(source.to_string());
     let (state, asked) = (state.clone(), address.clone());
     let load = Button::new(format!("{id}, its button"))
-        .label(if loading { "Loading…" } else { "Load the picture" })
+        .label(crate::chat::ink::language(cx).say(if loading { word::ELEMENTS_LOADING } else { word::ELEMENTS_LOAD }))
         .small()
         .disabled(loading)
         .on_click(move |_, _, cx| crate::pictures::load(&asked, &state, cx));
@@ -775,8 +845,8 @@ fn waiting(id: SharedString, source: &str, problem: Option<SharedString>, loadin
         .rounded(radius)
         .bg(theme.muted)
         .child(Label::new(host).min_w_0())
-        .child(div().w_full().min_w_0().truncate().text_xs().text_color(theme.muted_foreground).child(address))
-        .children(problem.map(|problem| div().w_full().min_w_0().text_sm().text_color(theme.danger).child(problem)))
+        .child(div().w_full().min_w_0().truncate().in_style(&style(text::NOTE, cx)).text_color(theme.muted_foreground).child(address))
+        .children(problem.map(|problem| div().w_full().min_w_0().in_style(&style(text::SMALL, cx)).text_color(theme.danger).child(problem)))
         .child(load)
         .into_any_element()
 }
@@ -786,14 +856,29 @@ fn input(id: SharedString, hint: Option<SharedString>, value: Option<SharedStrin
     crate::keyboard::typed_into(&state, Input::new(&state))
 }
 
+/// The fewest and the most lines a box of lines shows at once; the rest is scrolled to.
+const LINES: (usize, usize) = (6, 24);
+
+/// A box of lines, each with its number: what is wrong with a text names the line it is in.
+fn lines(id: SharedString, hint: Option<SharedString>, value: Option<SharedString>, kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
+    let value = value.unwrap_or_default();
+    let state = kept.get_or_make_from(&id, &value, || cx.new(|cx| EditorState::new(window, cx).line_number(true).soft_wrap(true).default_value(value.clone())));
+    crate::chat::ink::hint!(state, hint.unwrap_or_default(), window, cx);
+    let rows = (value.lines().count() + 1).clamp(LINES.0, LINES.1);
+    // (A row is one and a half times its letters, as the library draws them.)
+    let height = cx.theme().mono_font_size * 1.5 * rows as f32 + px(16.);
+    Editor::new(&state).w_full().h(height).into_any_element()
+}
+
 /// What an input keeps, and whether it was made just now.
 fn input_state(id: &str, hint: Option<SharedString>, value: Option<SharedString>, kept: &mut Typed, window: &mut Window, cx: &mut App) -> (Entity<InputState>, bool) {
     let value = value.unwrap_or_default();
     let mut new = false;
     let state = kept.get_or_make_from(id, &value, || {
         new = true;
-        cx.new(|cx| InputState::new(window, cx).placeholder(hint.unwrap_or_default()).default_value(value.clone()))
+        cx.new(|cx| InputState::new(window, cx).default_value(value.clone()))
     });
+    crate::chat::ink::hint!(state, hint.unwrap_or_default(), window, cx);
     (state, new)
 }
 
@@ -839,7 +924,7 @@ fn kbd(keys: SharedString, cx: &App) -> AnyElement {
     #[cfg(target_family = "wasm")]
     if let (true, Ok(pressed)) = (cx.platform_info().is_mac(), Keystroke::parse_with_os(&keys, cx.platform_info().os)) {
         let colors = cx.theme();
-        let look = div().px_1().py_0p5().text_xs().line_height(gpui::relative(1.)).rounded(colors.radius * 0.5).text_color(colors.muted_foreground).bg(colors.muted);
+        let look = div().px_1().py_0p5().in_style(&style(text::NOTE, cx).times(1., 1.)).rounded(colors.radius * 0.5).text_color(colors.muted_foreground).bg(colors.muted);
         return look.child(crate::web::mac_keys::shown(&pressed)).into_any_element();
     }
     // Not such keys: what was written shows, as words.
@@ -847,20 +932,42 @@ fn kbd(keys: SharedString, cx: &App) -> AnyElement {
         .map_or_else(|_| div().child(keys.clone()).into_any_element(), |keystroke| Kbd::new(keystroke).into_any_element())
 }
 
-fn label(text: SharedString, about: Option<SharedString>, look: LabelLook, cx: &App) -> AnyElement {
-    if look == LabelLook::Code {
-        return written(&text, about, cx);
+fn label(text: SharedString, about: Option<SharedString>, state: Option<&str>, look: LabelLook, cx: &App) -> AnyElement {
+    match look {
+        LabelLook::Code => return written(&text, about, cx),
+        LabelLook::Line => return written_line(&text, cx),
+        LabelLook::Figure => return figure(text, about, state, cx),
+        _ => {}
     }
     // Free to narrow below its words' width, so long words wrap in the room
     // it is given instead of pushing past it.
     let label = Label::new(text).min_w_0().when_some(about, |label, about| label.secondary(about));
     match look {
-        LabelLook::Code => unreachable!("drawn above"),
-        LabelLook::Plain => label,
-        LabelLook::Heading => label.font_weight(FontWeight::SEMIBOLD),
-        LabelLook::Figure => label.text_size(body(cx) * 2.).font_weight(FontWeight::BOLD),
+        LabelLook::Heading => label.in_style(&style(text::HEADING, cx)),
+        LabelLook::Quiet => label.in_style(&style(text::SMALL, cx)).text_color(cx.theme().muted_foreground),
+        _ => label,
     }
     .into_any_element()
+}
+
+/// Words that change from moment to moment, where nothing opens the rest of them: one line, cut where it is too long,
+/// and in a narrow window always the height of two. So what stands under them does not move while they change.
+fn of_the_moment(words: Div, style: &TextStyle, cx: &App) -> Div {
+    const LINE: f32 = 1.5;
+    if !cx.try_global::<Folded>().is_some_and(|folded| folded.0) {
+        return words.truncate().in_style(style);
+    }
+    let high = style.size.unwrap_or(body(cx)) * LINE * 2.;
+    words.w_full().whitespace_normal().in_style(&style.times(1., LINE)).h(high).line_clamp(2).text_ellipsis()
+}
+
+/// Words to read from across the room, with a mark before them where they have a state. Their quieter words
+/// are beside them, or under them where both do not fit.
+fn figure(text: SharedString, about: Option<SharedString>, state: Option<&str>, cx: &App) -> AnyElement {
+    let large = Label::new(text).min_w_0().in_style(&style(text::FIGURE, cx));
+    let named = h_flex().min_w_0().gap(gap(cx)).children(state.map(|state| dot(state, cx))).child(large);
+    let about = about.map(|about| of_the_moment(div().min_w_0().max_w_full().text_color(cx.theme().muted_foreground), &style(text::BODY, cx), cx).child(about));
+    h_flex().w_full().min_w_0().flex_wrap().items_center().gap_x(gap(cx) * 1.5).child(named).children(about).into_any_element()
 }
 
 /// How many letters wide a tab is drawn: the font has no sign for one.
@@ -883,7 +990,7 @@ fn written(text: &str, about: Option<SharedString>, cx: &App) -> AnyElement {
     let look = &cx.global::<CurrentLook>().0;
     let (inset, radius) = (px(look.size(token::SPACE_INSET_SM)), px(look.size(token::RADIUS_SM)));
     let lines = written_lines(text).into_iter().map(|line| div().w_full().child(SharedString::from(line)));
-    let boxed = v_flex().w_full().min_w_0().p(inset).rounded(radius).bg(theme.muted).font_family(theme.mono_font_family.clone()).text_size(theme.mono_font_size).children(lines);
+    let boxed = v_flex().w_full().min_w_0().p(inset).rounded(radius).bg(theme.muted).in_style(&text::code(cx)).children(lines);
     let about = about.map(|about| Label::new(about).min_w_0().text_color(theme.muted_foreground));
     v_flex().w_full().min_w_0().gap(gap(cx)).child(boxed).children(about).into_any_element()
 }
@@ -920,11 +1027,19 @@ fn notification(id: SharedString, label: SharedString, message: SharedString, ti
         .into_any_element()
 }
 
+/// The same on one line, whatever it says: cut at its end, never wrapped.
+fn written_line(text: &str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let look = &cx.global::<CurrentLook>().0;
+    let (inset, radius) = (px(look.size(token::SPACE_INSET_SM)), px(look.size(token::RADIUS_SM)));
+    let line = div().w_full().min_w_0().truncate().child(SharedString::from(text.replace(['\n', '\t'], " ")));
+    div().w_full().min_w_0().p(inset).rounded(radius).bg(theme.muted).in_style(&text::code(cx)).child(line).into_any_element()
+}
+
 /// The name of the page shown, from where its file is.
 fn page_title(cx: &App) -> AnyElement {
-    // Sized from the theme's body text, so a theme that changes it keeps the step.
     let name = cx.global::<CurrentSource>().0.title();
-    Label::new(name).min_w_0().text_size(body(cx) * 1.6).font_weight(FontWeight::BOLD).into_any_element()
+    Label::new(name).min_w_0().in_style(&style(text::TITLE, cx)).into_any_element()
 }
 
 /// The small button that opens the command palette (`palette/overlay.rs`):
@@ -932,7 +1047,7 @@ fn page_title(cx: &App) -> AnyElement {
 /// chord is. A press calls `open_palette`, as that chord does, so the
 /// window opens the one palette there is.
 fn palette(id: SharedString, hint: Option<SharedString>, kept: &Typed, cx: &App) -> AnyElement {
-    let words = hint.unwrap_or_else(|| crate::palette::overlay::HINT.into());
+    let words = hint.unwrap_or_else(|| crate::chat::ink::language(cx).say(word::PALETTE_HINT).into());
     let keys = cx.try_global::<crate::keys::CurrentKeys>().and_then(|keys| crate::keys::chord_for(&keys.0, crate::palette::OPEN, crate::keys::on_a_mac()));
     let chord = keys.map(|keys| kbd(keys.into(), cx));
     let call = Call { tool: crate::palette::OPEN.into(), with: Arc::from([]) };
@@ -1007,8 +1122,27 @@ fn row(holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> A
     measured(row, holds, cx).children(inside(holds, kept, window, cx)).into_any_element()
 }
 
-/// What a select keeps: the words it offers, and the one picked.
-pub type Picked = SelectState<Vec<SharedString>>;
+/// What a select keeps: what it offers, and the one picked.
+pub type Picked = SelectState<Vec<Offer>>;
+
+/// One a select offers: what is kept when it is picked, and what the person reads for it.
+#[derive(Clone)]
+pub struct Offer {
+    value: SharedString,
+    title: SharedString,
+}
+
+impl SelectItem for Offer {
+    type Value = SharedString;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &SharedString {
+        &self.value
+    }
+}
 
 fn select(id: SharedString, value: Option<SharedString>, label: Option<SharedString>, holds: &[Part], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let list = Select::new(&select_state(&id, value, holds, kept, window, cx).0).into_any_element();
@@ -1018,9 +1152,11 @@ fn select(id: SharedString, value: Option<SharedString>, label: Option<SharedStr
 /// What a select keeps, and whether it was made just now.
 fn select_state(id: &str, value: Option<SharedString>, holds: &[Part], kept: &mut Typed, window: &mut Window, cx: &mut App) -> (Entity<Picked>, bool) {
     let offers = words(holds);
+    let language = cx.global::<CurrentLook>().0.language;
     let at = value.as_ref().and_then(|value| offers.iter().position(|offer| offer == value)).unwrap_or_default();
     // Made again when what it offers or what is picked elsewhere changes.
-    let began = format!("{}\n{}", value.unwrap_or_default(), offers.join("\n"));
+    let began = format!("{}\n{}\n{}", language.code, value.unwrap_or_default(), offers.join("\n"));
+    let offers = offers.into_iter().map(|value| Offer { title: frame::said(&value, language).unwrap_or_else(|| value.clone()), value }).collect();
     let mut new = false;
     let state = kept.get_or_make_from(id, &began, || {
         new = true;
@@ -1084,7 +1220,7 @@ fn nothing_here(title: SharedString, about: Option<SharedString>, holds: &[Node]
 /// fit side by side they follow one another at the full width. (A narrow
 /// one holds two tiles side by side; a wide one two as well, and a little
 /// more, so both fit beside the frame's own in a laptop's window.)
-fn columns(holds: &[Part], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
+fn columns(id: &str, holds: &[Part], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let between = px(cx.global::<CurrentLook>().0.size(token::SPACE_GAP_LG));
     let drawn: Vec<Div> = holds
         .iter()
@@ -1094,7 +1230,36 @@ fn columns(holds: &[Part], kept: &mut Typed, window: &mut Window, cx: &mut App) 
             div().flex_grow(share).flex_shrink(1.).flex_basis(least).min_w_0().child(stack(&part.holds, kept, window, cx))
         })
         .collect();
-    div().w_full().flex().flex_row().flex_wrap().items_start().gap(between).children(drawn).into_any_element()
+    let row = div().w_full().flex().flex_row().flex_wrap().items_start().gap(between);
+    // One of each: as wide as they were drawn last, the narrow one is as
+    // the person left it, with its edge to drag.
+    let is_narrow: Vec<bool> = holds.iter().map(|part| &*part.words == "narrow").collect();
+    let edge = match is_narrow[..] {
+        [true, false] => HandleEdge::Trailing,
+        [false, true] => HandleEdge::Leading,
+        _ => return row.children(drawn).into_any_element(),
+    };
+    let across = window.use_keyed_state(SharedString::from(format!("{id}, how wide")), cx, |_, _| Pixels::ZERO);
+    let seen = across.clone();
+    let sees = panes::sees_size(move |size, cx| seen.update(cx, |seen, _| std::mem::replace(seen, size.width) != size.width));
+    // The edge is in the middle of the gap: the narrow one has the half before it.
+    let half = between / 2.;
+    let room = f32::from(*across.read(cx) - half);
+    let row = row.relative().child(sees);
+    let Some(fitted) = panes::fit(room, &[pane::COLUMNS_NARROW], cx) else { return row.children(drawn).into_any_element() };
+    // (Still a row that wraps: `room` is of the drawing before, and the
+    // window may be narrower now.)
+    let drawn = drawn.into_iter().zip(is_narrow).map(|(column, is_narrow)| match is_narrow {
+        true => {
+            let column = column.flex_basis(px(fitted[0].size));
+            let column = if matches!(edge, HandleEdge::Trailing) { column.pr(half) } else { column.pl(half) };
+            // (By its own id: the workspace may show two pages with columns.)
+            panes::with_own_handle(SharedString::from(format!("{id}, its edge")), fitted[0], edge, column, window, cx)
+        }
+        false => column,
+    });
+    let drawn: Vec<Div> = drawn.collect();
+    row.items_stretch().gap(half).children(drawn).into_any_element()
 }
 
 /// What a tile says: its name, the line under it, how its thing stands,
@@ -1164,9 +1329,9 @@ fn tile(id: SharedString, said: Said, figure: bool, call: Option<Call>, kept: &T
     };
     // (`min_w_0`, `truncate`: each line is cut with an ellipsis where it is
     // longer than the tile, so every tile of a grid is as high as the next.)
-    let name = div().relative().w_full().min_w_0().truncate().map(|name| if figure { name.text_size(body(cx) * 1.8).font_weight(FontWeight::BOLD) } else { name.font_weight(FontWeight::MEDIUM) });
+    let name = div().relative().w_full().min_w_0().truncate().map(|name| if figure { name.in_style(&style(text::STAT, cx)) } else { name.in_style(&style(text::LABEL, cx)) });
     let name = name.when(ended, |name| name.text_color(quiet)).child(said.name).children(probe(format!("{id}, its name"), cx));
-    let about = said.about.map(|about| div().relative().w_full().min_w_0().truncate().text_sm().text_color(quiet).child(about).children(probe(format!("{id}, its words"), cx)));
+    let about = said.about.map(|about| div().relative().w_full().min_w_0().truncate().in_style(&style(text::SMALL, cx)).text_color(quiet).child(about).children(probe(format!("{id}, its words"), cx)));
     // A small bar at the tile's foot: how much of the most is in use.
     let meter = said.meter.map(|percent| {
         let colour = hsla(look.color(token::COLOR_ACCENT));
@@ -1202,21 +1367,31 @@ fn separator() -> AnyElement {
 /// theme's colour for it, and whether the mark is a full dot or a ring. A
 /// full dot is for what is going on or needs someone (it needs the
 /// person, it works, it failed); a ring for what is at rest (it waits, it
-/// ended). So no state is told by its colour alone: the ring, and the
+/// ended). Of what is kept, a full dot is the person's own. So no state is told by its colour alone: the ring, and the
 /// words beside it, say it too. A word that is no state is at rest.
 fn mark(state: &str) -> (dry_core::ColourToken, bool) {
     match state {
         "needs-you" => (token::COLOR_WARNING, true),
         "working" => (token::COLOR_ACCENT, true),
         "failed" => (token::COLOR_ERROR, true),
-        "ended" => (token::COLOR_TEXT_DISABLED, false),
+        "ended" | "shipped" => (token::COLOR_TEXT_DISABLED, false),
+        "yours" | "changed" => (token::COLOR_ACCENT, true),
         _ => (token::COLOR_TEXT_SECONDARY, false),
     }
 }
 
+/// The mark of what has this state (`mark`), half as large as the body's
+/// words, so that it grows with them.
+fn dot(state: &str, cx: &App) -> Div {
+    let look = &cx.global::<CurrentLook>().0;
+    let (colour, full) = mark(state);
+    let colour = hsla(look.color(colour));
+    div().flex_none().size(body(cx) * 0.5).rounded_full().map(|dot| if full { dot.bg(colour) } else { dot.border_1().border_color(colour) })
+}
+
 /// While `dry --check` lays the page out (`Probe`), a layer recording its
 /// parent's box under `id`; nothing otherwise. The parent is `relative`.
-fn probe(id: String, cx: &App) -> Option<impl IntoElement + use<>> {
+pub fn probe(id: String, cx: &App) -> Option<impl IntoElement + use<>> {
     cx.has_global::<Probe>().then(|| gpui::canvas(move |bounds, _, cx| cx.global_mut::<Probe>().boxes.push((id, bounds)), |_, _, _, _| {}).absolute().inset_0())
 }
 
@@ -1233,28 +1408,36 @@ fn probe(id: String, cx: &App) -> Option<impl IntoElement + use<>> {
 /// the component gives it.
 // (`allow`: each value of the element is an argument, as for the others.)
 #[allow(clippy::too_many_arguments)]
-fn status_line(id: SharedString, name: SharedString, about: Option<SharedString>, state: &str, open: bool, call: Option<Call>, kept: &Typed, cx: &App) -> AnyElement {
+fn status_line(id: SharedString, name: SharedString, about: Option<SharedString>, state: &str, open: bool, heads: bool, call: Option<Call>, kept: &Typed, cx: &App) -> AnyElement {
     let look = &cx.global::<CurrentLook>().0;
-    let (colour, full) = mark(state);
-    let colour = hsla(look.color(colour));
     let quiet = hsla(look.color(token::COLOR_TEXT_SECONDARY));
-    let inset = px(look.size(token::SPACE_INSET_SM));
+    // (At the head of a card its words begin where the card's others do.)
+    let inset = if heads { px(0.) } else { px(look.size(token::SPACE_INSET_SM)) };
     let (between, around) = (px(look.size(token::SPACE_GAP_MD)), px(look.size(token::SPACE_GAP_SM)));
-    // Half the body text's size, so the mark grows with the words.
     let across = body(cx) * 0.5;
-    let dot = div().flex_none().size(across).rounded_full().map(|dot| if full { dot.bg(colour) } else { dot.border_1().border_color(colour) });
+    let dot = dot(state, cx);
+    let stands = crate::chat::ink::language(cx).say(match state {
+        "needs-you" => word::PANES_STATE_NEEDS_YOU,
+        "working" => word::PANES_STATE_WORKING,
+        "failed" => word::PANES_STATE_FAILED,
+        "ended" => word::PANES_STATE_ENDED,
+        _ => word::PANES_STATE_WAITING,
+    });
     let said = match &about {
-        Some(about) => format!("{name}, {}: {about}", state.replace('-', " ")),
-        None => format!("{name}, {}", state.replace('-', " ")),
+        Some(about) => format!("{name}, {stands}: {about}"),
+        None => format!("{name}, {stands}"),
     };
+    // At the head of what is open already nothing opens the rest of its words: there the name goes on, on the next line.
+    let is_cut = !heads || call.is_some();
     // (`min_w_0`: free to be narrower than its words, which `truncate`
     // then cuts to one line with an ellipsis instead of pushing past.)
-    let named = div().relative().flex_1().min_w_0().truncate().child(name).children(probe(format!("{id}, its name"), cx));
+    let named = div().relative().flex_1().min_w_0().map(|named| if is_cut { named.truncate() } else { named.whitespace_normal() }).when(heads, |named| named.in_style(&style(text::HEADING, cx))).child(name).children(probe(format!("{id}, its name"), cx));
     let first = h_flex().w_full().min_w_0().gap(between).child(dot).child(named);
     // Under the name, not under the mark; a size below a button's own
     // words, which the name has, so the two are told apart by more than
     // their colour.
-    let second = about.map(|about| div().relative().w_full().min_w_0().pl(across + between).truncate().text_xs().text_color(quiet).child(about).children(probe(format!("{id}, its words"), cx)));
+    let small = style(if heads { text::SMALL } else { text::NOTE }, cx);
+    let second = about.map(|about| div().relative().w_full().min_w_0().pl(across + between).map(|words| if is_cut { words.truncate().in_style(&small) } else { of_the_moment(words, &small, cx) }).text_color(quiet).child(about).children(probe(format!("{id}, its words"), cx)));
     let kept = kept.clone();
     Button::new(id)
         .ghost()
@@ -1274,14 +1457,32 @@ fn status_line(id: SharedString, name: SharedString, about: Option<SharedString>
 }
 
 /// Its words take the room the control leaves. A control that fills what it
-/// is given (a list, a box to type in) gets a third; others, their own width.
+/// is given (a list, a box to type in) gets a third, and never less than it
+/// needs; others, their own width. Where that leaves the words less than
+/// `WORDS`, the control goes on a line of its own under them, all of it wide.
 fn setting(title: SharedString, about: Option<SharedString>, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let fills = holds.iter().any(|node| matches!(node.element, Element::Select { .. } | Element::Input { .. } | Element::FolderPicker { .. } | Element::Change { .. }));
     let quiet = cx.theme().muted_foreground;
-    let words = v_flex().flex_1().min_w_0().child(Label::new(title)).children(about.map(|about| Label::new(about).text_color(quiet)));
-    let control = h_flex().flex_none().justify_end().gap(gap(cx)).when(fills, |control| control.w(relative(1. / 3.)));
+    const WORDS: f32 = 130.;
+    // (They grow a thousand to one: beside the words the control stays as wide as it wants, and alone it takes the line.)
+    let words = v_flex().flex_grow(1000.).flex_shrink(1.).flex_basis(px(WORDS)).min_w_0().child(Label::new(title)).children(about.map(|about| Label::new(about).text_color(quiet)));
+    let control = h_flex().flex_none().justify_end().gap(gap(cx)).when(fills, |control| control.flex_grow(1.).flex_basis(relative(1. / 3.)));
     let control = measured(control, holds, cx).children(inside(holds, kept, window, cx));
-    h_flex().w_full().gap(gap(cx)).child(words).child(control).into_any_element()
+    let row = h_flex().flex_wrap().w_full().gap(gap(cx)).child(words).child(control);
+    let row = match (cx.has_global::<Probe>(), holds.len()) {
+        // The control's boxes were recorded just before: none lies over the words.
+        (true, held @ 1..) => row.on_children_prepainted(move |bounds, _, cx| {
+            let probe = cx.global_mut::<Probe>();
+            let last = probe.boxes.len().saturating_sub(held);
+            let over = probe.boxes[last..].iter().filter(|(_, one)| {
+                let shared = one.intersect(&bounds[0]);
+                shared.size.width > px(0.5) && shared.size.height > px(0.5)
+            });
+            probe.cramped.extend(over.map(|(id, _)| format!("{id} lies over the words beside it")).collect::<Vec<_>>());
+        }),
+        _ => row,
+    };
+    row.into_any_element()
 }
 
 fn sheet(id: SharedString, text: SharedString, title: SharedString, holds: Arc<[Node]>, kept: &Typed) -> AnyElement {
@@ -1290,7 +1491,7 @@ fn sheet(id: SharedString, text: SharedString, title: SharedString, holds: Arc<[
         .label(text)
         .on_click(move |_, window, cx| {
             let (title, holds, kept) = (title.clone(), holds.clone(), kept.clone());
-            window.open_sheet(cx, move |sheet, window, cx| sheet.title(title.clone()).child(stack(&holds, &mut kept.clone(), window, cx)));
+            window.open_sheet(cx, move |sheet, window, cx| sheet.title(title.clone()).child(body_text(cx).child(stack(&holds, &mut kept.clone(), window, cx))));
         })
         .into_any_element()
 }
@@ -1344,6 +1545,7 @@ fn set_in(node: &Node, kept: &Typed, cx: &App) -> Option<String> {
     let of = |parts: &[Part], at: usize| parts.get(at).map(|part| part.words.to_string());
     match &node.element {
         Element::Slider { .. } => kept.find::<SliderState>(id).map(|slider| number(slider.read(cx))),
+        Element::Input { look: InputLook::Lines, .. } => kept.find::<EditorState>(id).map(|lines| lines.read(cx).value().to_string()),
         Element::Input { .. } => kept.find::<InputState>(id).map(|input| input.read(cx).value().to_string()),
         Element::Select { .. } => kept.find::<Picked>(id)?.read(cx).selected_value().map(|picked| picked.to_string()),
         Element::Radio { holds, .. } => of(holds, kept.find::<Picks>(id)?.read(cx).0),

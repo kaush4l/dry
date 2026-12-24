@@ -262,6 +262,7 @@ mod tests {
         assert_eq!(said[1], "2 notes.txt Edited: 1 line added, 1 removed");
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_original_is_readable_by_this_user_only() {
         use std::os::unix::fs::PermissionsExt;

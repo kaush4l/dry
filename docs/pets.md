@@ -54,6 +54,98 @@ are kept from the last time, and only the pet is made again (`Stage` in
 - a covered window on a Mac: none (measured); a hidden page: none, since a
   browser gives it no frames.
 
+While a column has more to read below its lower edge, words stand where the
+pet walks: it is drawn faint there (`UNDER_WORDS` in `pet.rs`), and whole
+again once the column is read to its end or needs no scrolling.
+
+### In low power
+
+One setting, *Low power* on the settings page (`saving` in the preferences):
+off, on, or as the system says. In low power a pet moves in ten pictures a
+second and does nothing of itself: it holds still, then sleeps. It still
+answers the pointer, a click and every hook. A land stops after 15 seconds,
+and only the pointer over its lane sets it off again. Springs are skipped, as
+with reduced motion. The wallpapers are still pictures and cost nothing.
+
+A computer and a phone tell the app when the system is in its own low power
+mode. A browser tells the battery at most (Chrome does, Safari and Firefox do
+not): there, *as the system says* is on battery with a fifth or less left.
+
+What a pet asks for in its first minute, from the pet itself on a given clock
+(a test holds these; the room is another than above, so are the counts):
+
+| Pictures in a minute | Normal | Low power |
+|---|---|---|
+| cat, alone | 607 | 7 |
+| cloud, domino, midnight, patch, alone | 114, 802, 755, 511 | 7, 3, 3, 7 |
+| the land | 1441 | 188 |
+| cat, `thinking` | 85 | 11 |
+| cat, `waiting` | 266 | 62 |
+
+Measured on 23 December on an M4 Max with other builds running, the
+dashboard shown in 720 by 560. *Before* is without the changes of that day:
+the cat's picture worked out a row at a time, not a sample at a time (the
+pictures are the same), the pointer waiting for the next picture of a pet
+that moves anyway, and the last picture painted again when the window is
+drawn for another reason. Each figure is the middle of its runs, with the
+least and the most where they lie far apart.
+
+| On a Mac | No pet | Before | Now | Low power |
+|---|---|---|---|---|
+| cat, 57 s alone: processor | 0.01 s | 1.09 s | 0.60 s | 0.02 s |
+| the land, 57 s going: processor | 0.01 s | 1.20 s | 0.96 s (0.91–1.21) | 0.14 s |
+| cat, graphics chip, 57 s | 0.00 s | 0.23 s (0.11–0.24) | 0.24 s | 0.00 s |
+| the land, graphics chip, 57 s | 0.00 s | 0.61 s (0.26–0.62) | 0.62 s (0.47–0.63) | 0.08 s |
+| cat, 10 s of the pointer moving | 0.09 s | 1.54 s (1.19–1.70) | 0.89 s (0.61–0.98) | 0.21 s (0.14–0.45) |
+| the land, 10 s of the pointer moving | 0.09 s | 0.64 s (0.42–0.79) | 0.30 s (0.26–0.61) | 0.18 s (0.14–0.19) |
+| memory once still | 34 MB | 35 MB | 35 MB | 33 MB |
+
+The first four rows and the last are from three runs each (two with no pet). Two are
+left out, the cat's first *now* and first *low power*: their windows were
+drawn 1742 and 305 times, where the others were 461 and 2, probably for a
+real pointer over them. The two rows of the moving pointer are a second
+series, up to five runs each, in which the pointer's moves were counted; the
+most in low power and in the land's *now* are runs a real pointer came into.
+Three runs of that series ended before their time, for a reason not known.
+
+**How soon it answers.** A pet at rest takes the pointer in at once. One on
+the move does so at its next picture, so its answer comes later than it did,
+in low power by up to a tenth of a second. That is the price of fewer
+pictures. A click and an event never wait. From the pointer's move to the
+pet's own picture of it:
+
+| Middle, and 95 of 100 within | Before | Now | Low power |
+|---|---|---|---|
+| cat, on a Mac | 6 ms, 8 ms | 5 ms, 17 ms | 39 ms, 93 ms |
+| the land, on a Mac | 6 ms, 8 ms | 21 ms, 50 ms | 40 ms, 95 ms |
+| cat, in Chrome | 9 ms, 13 ms | 10 ms, 18 ms | 61 ms, 98 ms |
+| the land, in Chrome | 7 ms, 8 ms | 22 ms, 45 ms | 52 ms, 92 ms |
+
+The page itself does not wait for the pet. From a change of the page to its
+picture, on a Mac: 4.8 ms with no pet; with the cat 6.6 ms before, 5.8 now,
+5.7 in low power; with the land 7.3, 6.9 and 5.9. For the land, *now* was the
+slower one in an earlier series (8.2 against 6.6 ms), so no gain is claimed.
+
+| In Chrome | No pet | Before | Now | Low power |
+|---|---|---|---|---|
+| cat, 47 s alone: script | 0.01 s | 1.11 s | 0.68 s | 0.01 s |
+| cat, 10 s of the pointer moving | 0.09 s | 1.32 s | 0.96 s | 0.23 s |
+| the land, 47 s going: script | 0.01 s | 0.85 s | 0.83 s | 0.14 s |
+| memory of the app (wasm), and of scripts | 12, 2 MB | 13, 3 MB | 13, 3 MB | 13, 2 MB |
+
+Under a moving pointer the same run may take twice as long as another, so
+read those rows as sizes. The counts of pictures hardly differ, unless
+something else draws the window.
+
+**Memory.** While pictures come the app holds about 264 MB, most of it the
+graphics driver's, with a pet or without; once the window is still it gives
+that back. The most in a whole run was 264 to 272 MB with no pet, and 264 to
+269 MB with one. In the earlier series it went higher in some runs with a
+pet, to 283 MB before and 294 and 316 MB after, and stayed at 264 MB in the
+two with none. The highest were runs drawn more often than the pet asked for.
+So a pet's own share is smaller than what runs differ by, but it is not shown
+to be nothing.
+
 ## Events
 
 The app says what happens, once, from the place that knows it

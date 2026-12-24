@@ -11,9 +11,11 @@
 use std::collections::BTreeMap;
 
 use dry_core::instances::{Shown, Who};
+use dry_core::LowPower;
 use dry_core::pet::Reactions;
-use dry_core::ui::{Data, Place, Ui};
-use dry_core::{Look, Preferences, Record};
+use dry_core::ui::{Data, Place, Ui, Word, word};
+use dry_core::voice::{BY_LANGUAGE, LANGUAGES};
+use dry_core::{Layer, Look, Preferences, Record};
 use serde_json::json;
 
 use crate::instances::shown;
@@ -34,8 +36,10 @@ pub struct Now<'a> {
     pub pets: &'a [String],
     /// What the pet may react to.
     pub reactions: Reactions,
-    /// The pages with a change waiting to be confirmed.
-    pub pending: &'a [String],
+    /// When what moves is drawn less often.
+    pub low_power: LowPower,
+    /// What has a change waiting to be confirmed.
+    pub pending: &'a [state::Pending],
     /// What could not be used, and why, one line each.
     pub notes: &'a [String],
     /// Every instance, oldest first, as a page shows it.
@@ -48,8 +52,10 @@ pub struct Now<'a> {
     /// What only this machine knows of the open instance; `None` when none
     /// is open, or it runs on a far server.
     pub known_here: Option<&'a KnownHere>,
-    /// The person's endpoint files, by name.
+    /// The models an instance can be given, by name.
     pub models: &'a [String],
+    /// The one a new instance asks, unless its engine names another.
+    pub new_asks: &'a str,
     /// Whether + may start a new instance: always here; on a far server,
     /// only while it allows it.
     pub may_start: bool,
@@ -69,11 +75,28 @@ pub struct Now<'a> {
     pub keys: &'a [dry_core::ui::keys::InForce],
     /// The workspace's panes and their tabs, as kept, without what is gone.
     pub workspace: &'a crate::workspace::Layout,
+    /// The engines there are, and what each is for (`instances::engines`).
+    pub engines: &'a [crate::instances::There],
     /// The engine the home page shows (`board::home_engine`).
     pub engine: &'a str,
     /// The model each instance kept here asks: its id, then the model's
     /// name. The dashboard says which model is in use from it.
     pub asks: &'a [(String, String)],
+    /// Where the chat's agents work, as the person chose.
+    pub agents_work: &'a crate::place::Wish,
+    /// Which tools an agent may call, as the person has it.
+    pub marks: &'a crate::tools::may::Marks,
+    /// How the app hears and speaks, and whether the language is the app's.
+    pub voice: &'a dry_core::voice::Settings,
+    /// The voices of whoever speaks now.
+    pub voices: &'a [String],
+    /// Who hears, speaks and thinks.
+    pub who: &'a crate::models::Current,
+    pub speaks_as_the_app: bool,
+    /// What the super agent works on, and what came of it.
+    pub quests: &'a crate::quests::shown::Shown,
+    /// What the page Every part has open.
+    pub parts: &'a crate::parts::Shown,
 }
 
 /// The most lines the state page lists: an instance's own folder may hold a
@@ -94,6 +117,15 @@ fn named(name: &str) -> Record {
     Record { id: dry_core::plain(name), values: vec![("name".to_string(), name.to_string())] }
 }
 
+/// The layer of a look a value comes from, in a word.
+fn from(layer: Layer) -> Word {
+    match layer {
+        Layer::BuiltIn => word::LIVE_BUILT_IN,
+        Layer::Theme => word::LIVE_FROM_THEME,
+        Layer::Own => word::LIVE_YOURS,
+    }
+}
+
 /// The instance the instance page shows: the one picked, while it is there.
 fn open_one<'a>(instances: &'a [Shown], id: Option<&str>) -> Option<&'a Shown> {
     let id = id?;
@@ -103,12 +135,13 @@ fn open_one<'a>(instances: &'a [Shown], id: Option<&str>) -> Option<&'a Shown> {
 /// What the app's own object `place` holds now, from what the app holds and
 /// the rest of `data`.
 pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
-    let Now { ui, look, page, pet, pets, reactions, pending, notes, instances, opened, answered_by, known_here, models, may_start, network, kept, looked_models, artifacts, sessions, keys, workspace, engine, asks } = now;
+    let Now { ui, look, page, pet, pets, reactions, low_power, pending, notes, instances, opened, answered_by, known_here, models, new_asks, may_start, network, kept, looked_models, artifacts, sessions, keys, workspace, engines, engine, asks, agents_work, marks, voice, voices, who, speaks_as_the_app, quests, parts } = now;
     // Where the instances shown run: here, or on the server connected to.
     let on = match &network.link.link {
         dry_core::instances::Link::Here => shown::On::ThisMachine,
-        _ => shown::On::Server(if network.link.name.is_empty() { "the server" } else { &network.link.name }),
+        _ => shown::On::Server(if network.link.name.is_empty() { look.language.say(word::LIVE_THE_SERVER) } else { &network.link.name }),
     };
+    let language = look.language;
     let values = |pairs: &[(&str, String)]| pairs.iter().map(|(name, words)| (name.to_string(), words.clone())).collect();
     match place.name.as_str() {
         "app" => vec![Record {
@@ -116,7 +149,7 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
             values: values(&[
                 ("theme", look.current().name.clone()),
                 ("variation", look.variation_name().to_string()),
-                ("font", look.font.clone()),
+                ("font", look.font()),
                 ("pet", pet.to_string()),
                 ("projects", data.records("projects").len().to_string()),
             ]),
@@ -128,9 +161,10 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
                 ("page", page.to_string()),
                 ("pet", pet.to_string()),
                 ("reactions", reactions.name().to_string()),
+                ("saving", low_power.name().to_string()),
                 ("theme", look.current().name.clone()),
                 ("variation", look.variation_name().to_string()),
-                ("font", look.font.clone()),
+                ("font", look.font()),
                 ("language", look.language.name.to_string()),
             ]),
         }],
@@ -140,14 +174,14 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
             // Those the page list leads to: the gallery is not one to open.
             let pages = ui.pages().iter().filter(|page| crate::frame::listed(&page.name)).count();
             let counted = [
-                ("Projects", data.records("projects").len(), "on the go"),
-                ("Pages", pages, "to open"),
-                ("Themes", look.themes.len(), "to wear"),
-                ("Pets", pets, "to pick from"),
+                ("projects", word::LIVE_PROJECTS, data.records("projects").len(), word::LIVE_ABOUT_PROJECTS),
+                ("pages", word::LIVE_PAGES, pages, word::LIVE_ABOUT_PAGES),
+                ("themes", word::LIVE_THEMES, look.themes.len(), word::LIVE_ABOUT_THEMES),
+                ("pets", word::LIVE_PETS, pets, word::LIVE_ABOUT_PETS),
             ];
-            let record = |(name, count, about): (&str, usize, &str)| Record {
-                id: dry_core::plain(name),
-                values: values(&[("name", name.to_string()), ("count", count.to_string()), ("about", about.to_string())]),
+            let record = |(id, name, count, about): (&str, Word, usize, Word)| Record {
+                id: id.to_string(),
+                values: values(&[("name", language.say(name).to_string()), ("count", count.to_string()), ("about", language.say(about).to_string())]),
             };
             counted.into_iter().map(record).collect()
         }
@@ -160,24 +194,49 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
             };
             let mut lines: Vec<Record> = kept.iter().take(MOST_KEPT_SHOWN).map(line).collect();
             if kept.len() > MOST_KEPT_SHOWN {
-                let more = format!("and {} more", kept.len() - MOST_KEPT_SHOWN);
-                lines.push(Record { id: "more".to_string(), values: values(&[("name", more), ("kind", "not shown".to_string()), ("size", "-".to_string())]) });
+                let more = language.fill(word::LIVE_MORE, &[("count", &(kept.len() - MOST_KEPT_SHOWN).to_string())]);
+                lines.push(Record { id: "more".to_string(), values: values(&[("name", more), ("kind", language.say(word::LIVE_NOT_SHOWN).to_string()), ("size", "-".to_string())]) });
             }
             lines
         }
         "notices" => {
-            let waits = pending.iter().map(|page| (format!("A change to {page} waits"), "Confirm it to keep it, or discard it.".to_string()));
-            let broken = notes.iter().map(|note| ("Could not be used".to_string(), note.clone()));
-            let record = |(at, (title, about)): (usize, (String, String))| Record { id: format!("notice-{}", at + 1), values: values(&[("title", title), ("about", about)]) };
+            let say = |word| language.say(word).to_string();
+            let waits = pending.iter().map(|(kind, name, text)| {
+                let called = match *kind {
+                    "page" => word::WAITING_PAGE,
+                    "component" => word::WAITING_COMPONENT,
+                    "object" => word::WAITING_OBJECT,
+                    _ => word::WAITING_PET,
+                };
+                let (title, about, keep, drop) = match text.trim().is_empty() {
+                    false => (word::WAITING_TITLE, word::WAITING_ABOUT, word::WAITING_KEEP, word::WAITING_DROP),
+                    true => (word::WAITING_GONE_TITLE, word::WAITING_GONE_ABOUT, word::WAITING_GONE_KEEP, word::WAITING_GONE_DROP),
+                };
+                let title = language.fill(title, &[("name", name), ("kind", language.say(called))]);
+                values(&[("title", title), ("about", say(about)), ("kind", kind.to_string()), ("name", name.clone()), ("change", state::change_id(text)), ("keep", say(keep)), ("drop", say(drop))])
+            });
+            let broken = notes.iter().map(|note| values(&[("title", say(word::LIVE_NOT_USED)), ("about", note.clone())]));
+            let record = |(at, values)| Record { id: format!("notice-{}", at + 1), values };
             waits.chain(broken).enumerate().map(record).collect()
         }
         // One record each, by name: a theme's name is unique among the
         // themes (state.rs), a variation's within its theme.
         "themes" => look.themes.iter().map(|theme| named(&theme.name)).collect(),
+        "agents-work" => vec![crate::place::card(agents_work, language)],
+        "places" => crate::place::choices(language),
+        "permissions" => crate::permissions::records(&crate::permissions::Asked { wish: agents_work, marks, voice, models: who, server: &network.server, networked: &sessions.networked, language: look.language }),
+        "tool-marks" => crate::tools::model::marks_shown(marks, look.language),
+        "marks" => crate::tools::may::May::EVERY.iter().map(|(_, words, about)| Record { id: dry_core::plain(words), values: values(&[("name", words.to_string()), ("about", language.say(*about).to_string())]) }).collect(),
+        "asks-first" => crate::place::asks_choices(language),
         "languages" => dry_core::ui::LANGUAGES.iter().map(|language| Record { id: language.code.to_string(), values: values(&[("name", language.name.to_string())]) }).collect(),
+        "voice" => vec![crate::voice::record(voice, speaks_as_the_app)],
+        "speech-languages" => std::iter::once(BY_LANGUAGE).chain(LANGUAGES.iter().map(|(_, name)| *name)).map(named).collect(),
+        "speech-voices" => std::iter::once(BY_LANGUAGE.to_string()).chain(voices.iter().cloned()).map(|name| named(&name)).collect(),
+        "on-off" => ["on", "off"].map(named).to_vec(),
         "variations" => look.current().variations().into_iter().map(named).collect(),
         "pets" => pets.iter().map(|name| named(name)).collect(),
-        "reactions" => Reactions::ALL.iter().map(|(name, _, about)| Record { id: name.to_string(), values: values(&[("name", name.to_string()), ("about", about.to_string())]) }).collect(),
+        "reactions" => Reactions::ALL.iter().map(|(name, _, about)| Record { id: name.to_string(), values: values(&[("name", name.to_string()), ("about", language.say(*about).to_string())]) }).collect(),
+        "low-powers" => LowPower::ALL.iter().map(|(name, _, about)| Record { id: name.to_string(), values: values(&[("name", name.to_string()), ("about", language.say(*about).to_string())]) }).collect(),
         // Every page a person is shown the way to: all but the gallery
         // (`frame::listed`), which is opened by name.
         // In the page list's order (`pages::in_order`): the dashboard,
@@ -200,28 +259,28 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
                         ("name", token.name.to_string()),
                         ("about", token.about.to_string()),
                         ("value", setting.to_text()),
-                        ("from", layer.words().to_string()),
+                        ("from", language.say(from(layer)).to_string()),
                     ]),
                 }
             })
             .collect(),
-        "instances" => instances.iter().map(shown::card).collect(),
+        "instances" => instances.iter().map(|one| shown::card(one, language)).collect(),
         // The open instance's panel, its run and its question: none while
         // no instance is open, so the page shows what it says when empty.
-        "instance" => open_one(instances, opened).map(|one| shown::panel(one, on, known_here)).into_iter().collect(),
-        "turns" => open_one(instances, opened).map(|one| shown::with_growing(shown::turns(&one.run, answered_by), one.growing.as_ref())).unwrap_or_default(),
-        "question" => open_one(instances, opened).and_then(|one| shown::question(one, on)).into_iter().collect(),
-        "changed" => open_one(instances, opened).map(|_| shown::changed(on, known_here)).unwrap_or_default(),
+        "instance" => open_one(instances, opened).map(|one| shown::panel(one, on, known_here, language)).into_iter().collect(),
+        "turns" => open_one(instances, opened).map(|one| shown::with_growing(shown::turns(&one.run, answered_by, language), one.growing.as_ref(), language)).unwrap_or_default(),
+        "question" => open_one(instances, opened).and_then(|one| shown::question(one, on, language)).into_iter().collect(),
+        "changed" => open_one(instances, opened).map(|_| shown::changed(on, known_here, language)).unwrap_or_default(),
         // What the open instance keeps in front of itself, as it is now.
-        "artifacts" => open_one(instances, opened).map(|_| shown::artifacts(on, artifacts)).unwrap_or_default(),
+        "artifacts" => open_one(instances, opened).map(|_| shown::artifacts(on, artifacts, language)).unwrap_or_default(),
         // The endpoint files to pick from, and the open instance's pick:
         // none while there is no file, or it runs on a far server.
         "models" => models.iter().map(|name| named(name)).collect(),
         // The two ways to add a model, on the models page.
         "model-address" => {
             let about = match looked_models.address.as_str() {
-                "" => "Its address, up to the version; it is asked at <address>/models.".to_string(),
-                address => format!("Looked at {address}: {} models. Keep one below, or look at another.", looked_models.models.len()),
+                "" => language.say(word::LIVE_MODEL_ADDRESS).to_string(),
+                address => language.fill(word::LIVE_MODELS_FOUND, &[("address", address), ("count", &looked_models.models.len().to_string())]),
             };
             vec![Record { id: "model-address".to_string(), values: values(&[("about", about)]) }]
         }
@@ -230,62 +289,63 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
             looked_models.models.iter().enumerate().map(line).collect()
         }
         "command-model" => {
-            let about = "A program that takes the prompt on its input and writes the answer: claude -p, codex exec. It runs on this computer, as you, with its own tools.";
+            let about = language.say(word::LIVE_COMMAND_MODEL);
             vec![Record { id: "command-model".to_string(), values: values(&[("about", about.to_string())]) }]
         }
         "asked-model" => open_one(instances, opened).zip(known_here).filter(|_| !models.is_empty()).map(|(one, here)| shown::asked_model(one, here)).into_iter().collect(),
         // Where the instances run, and the + button's words while a new
         // one may be started; or the form that asks for its folder too.
-        "new-instance" => network::new_instance(&network.link, may_start),
+        "new-instance" => network::new_instance(&network.link, may_start, language),
         // A button for each engine there is to start, while one may be.
-        "engines" if may_start => shown::engines(&crate::instances::engines()),
-        "starting" => vec![network::starting(&network.link, may_start, instances.is_empty())],
-        "server" => vec![network::server_card(&network.server)],
-        "pairing" => network::pairing_card(&network.server),
-        "devices" => network::device_lines(&network.server),
+        "engines" if may_start => shown::engines(engines, language),
+        "starting" => vec![network::starting(&network.link, may_start, instances.is_empty(), language)],
+        "server" => vec![network::server_card(&network.server, language)],
+        "pairing" => network::pairing_card(&network.server, language),
+        "devices" => network::device_lines(&network.server, language),
         // How to make a phone this machine's remote control, the code open
         // for one, and the phone that is it.
-        "remote" => network::remote_card(&network.server),
-        "remote-code" => network::remote_code(&network.server),
-        "remote-phone" => network::remote_phones(&network.server),
-        "connection" => network::connection_card(&network.link),
-        "connect" => network::connect_card(&network.link),
-        "looked" => network::looked_card(&network.link),
-        "model" => vec![Record { id: "model".to_string(), values: values(&[("about", crate::host::MODELS_PLACE.to_string())]) }],
+        "remote" => network::remote_card(&network.server, language),
+        "remote-code" => network::remote_code(&network.server, language),
+        "remote-phone" => network::remote_phones(&network.server, language),
+        "connection" => network::connection_card(&network.link, language),
+        "connect" => network::connect_card(&network.link, language),
+        "asking-there" => network::asking_there(&network.link, language),
+        "looked" => network::looked_card(&network.link, language),
+        "model" => vec![Record { id: "model".to_string(), values: values(&[("about", language.say(crate::host::MODELS_PLACE).to_string())]) }],
         // The terminal sessions, the open one, the kinds to start and
         // where one runs; and the Linux machines a browser page runs.
-        "sessions" => crate::sessions::shown::lines(sessions),
-        "session" => crate::sessions::shown::open(sessions),
-        "session-kinds" => crate::sessions::shown::offered(sessions),
-        "session-place" => crate::sessions::shown::place(),
-        "kernels" => crate::sessions::shown::kernels(sessions),
+        "sessions" => crate::sessions::shown::lines(sessions, language),
+        "session" => crate::sessions::shown::open(sessions, language),
+        "session-kinds" => crate::sessions::shown::offered(sessions, language),
+        "session-place" => crate::sessions::shown::place(language),
+        "kernels" => crate::sessions::shown::kernels(sessions, language),
         // Everything that runs, the instances and the sessions in one
         // list, what needs the person first: the frame shows it on every page.
-        "running" => crate::running::records(instances, on, sessions, opened),
+        "running" => crate::running::records(instances, on, sessions, opened, language),
         // The sessions whose program has ended, as `sessions` has them: the
         // server page lists these alone, since the frame lists the rest.
         "ended-sessions" => {
-            let lines = crate::sessions::shown::lines(sessions);
+            let lines = crate::sessions::shown::lines(sessions, language);
             lines.into_iter().zip(&sessions.sessions).filter(|(_, session)| !session.state.alive()).map(|(line, _)| line).collect()
         }
         // The keys in force, a line each, and where each comes from.
-        "keys" => crate::keys::records(keys, crate::keys::on_a_mac()),
+        "keys" => crate::keys::records(keys, &crate::palette::pages(ui), crate::keys::on_a_mac(), language),
         // Everything the command palette lists, from what the rest shows:
         // the pages, what runs, what there is to start, the look, the keys.
         "palette" => {
             let pages = crate::palette::pages(ui);
-            let running = crate::running::records(instances, on, sessions, opened);
+            let running = crate::running::records(instances, on, sessions, opened, language);
             let ids: Vec<String> = instances.iter().map(|one| one.instance.id.clone()).collect();
-            let engines = if may_start { shown::engines(&crate::instances::engines()) } else { Vec::new() };
+            let engines = if may_start { shown::engines(engines, language) } else { Vec::new() };
             let variations: Vec<String> = look.current().variations().into_iter().map(str::to_string).collect();
             let themes: Vec<String> = look.themes.iter().map(|theme| theme.name.clone()).collect();
-            let panel = open_one(instances, opened).map(|one| shown::panel(one, on, known_here));
-            let session = crate::sessions::shown::open(sessions);
+            let panel = open_one(instances, opened).map(|one| shown::panel(one, on, known_here, language));
+            let session = crate::sessions::shown::open(sessions, language);
             crate::palette::records(&crate::palette::lines(&crate::palette::Sources {
                 pages: &pages,
                 running: &running,
                 instances: &ids,
-                kinds: &crate::sessions::shown::offered(sessions),
+                kinds: &crate::sessions::shown::offered(sessions, language),
                 engines: &engines,
                 variations: &variations,
                 themes: &themes,
@@ -293,14 +353,20 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
                 session: session.first(),
                 keys,
                 mac: crate::keys::on_a_mac(),
+                language,
             }))
         }
         // The workspace: every tab of every pane, every pane, and what an
         // empty one says. A tab is named and marked as its thing is in
         // the list of what runs.
-        "pane-tabs" => crate::workspace::shown::tabs(workspace, &crate::running::records(instances, on, sessions, opened), ui),
-        "panes" => crate::workspace::shown::panes(workspace, &crate::running::records(instances, on, sessions, opened), ui),
-        "pane-empty" => crate::workspace::shown::empty(keys, crate::keys::on_a_mac()),
+        name if name.starts_with("loop") || name == "quest-questions" => quests.objects().into_iter().find(|(object, _)| *object == name).map(|(_, records)| records).unwrap_or_default(),
+        "part-open" => vec![Record { id: "part-open".to_string(), values: parts.open.clone() }],
+        "part-lines" => parts.lines.clone(),
+        "part-text" => parts.text.clone(),
+        "part-values" => parts.values.clone(),
+        "pane-tabs" => crate::workspace::shown::tabs(workspace, &crate::running::records(instances, on, sessions, opened, language), ui),
+        "panes" => crate::workspace::shown::panes(workspace, &crate::running::records(instances, on, sessions, opened, language), ui),
+        "pane-empty" => crate::workspace::shown::empty(keys, crate::keys::on_a_mac(), language),
         // The dashboard's tiles and the home page's, each from what the
         // rest above is made from (`board.rs`).
         name => {
@@ -310,17 +376,44 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
                 opened,
                 sessions,
                 models,
+                new_asks,
                 asks,
-                engines: &crate::instances::engines(),
+                engines,
                 engine,
                 may_start,
                 server: &network.server,
-                look: [&look.current().name, look.variation_name(), &look.font, pet],
+                look: [&look.current().name, look.variation_name(), &look.font(), pet],
                 kept,
+                changes: pending.len(),
+                language,
             };
             crate::board::records(name, &from).unwrap_or_default()
         }
     }
+}
+
+/// The tool that keeps what is saved in one of the app's own objects (`save`); none for one the app only
+/// shows. A test holds it to `save`.
+pub fn tool_behind(place: &str) -> Option<&'static str> {
+    Some(match place {
+        "preferences" | "tokens" => "set_preferences",
+        "agents-work" => "set_agents_work",
+        "voice" => "set_voice",
+        "tool-marks" => "set_mark",
+        "themes" => "save_theme",
+        "instance" => "say_to_instance",
+        "asked-model" => "change_model",
+        "model-address" => "look_at_models",
+        "command-model" => "add_command_model",
+        "new-instance" => "start_instance",
+        "new-run" => "start_run",
+        "connect" => "connect_by_link",
+        "model" => "save_model",
+        "looked" => "pair_with_server",
+        "part-text" => "save",
+        "part-values" => "set",
+        _ => return None,
+    })
 }
 
 /// Keep what a form says of the app's own object `place`, where the app
@@ -331,6 +424,11 @@ pub fn save(store: &dyn Store, instances: &dyn Steered, place: &Place, id: Optio
     let given = |name: &str| values.and_then(|values| values.get(name)).map(String::as_str);
     match (place.name.as_str(), id, values) {
         ("preferences", _, Some(values)) => tools::call(store, "set_preferences", json!(values)),
+        ("agents-work" | "voice", _, Some(values)) => {
+            let given: BTreeMap<String, &String> = values.iter().map(|(name, value)| (name.replace('-', "_"), value)).collect();
+            tools::call(store, if place.name == "voice" { "set_voice" } else { "set_agents_work" }, json!(given))
+        }
+        ("tool-marks", Some(tool), Some(_)) => tools::call(store, "set_mark", json!({ "tool": tool, "mark": given("mark").unwrap_or_default() })),
         ("themes", None, Some(values)) => tools::call(store, "save_theme", json!(values)),
         // A value of the person's own, on top of the theme, in light or
         // dark as the variation shown is. Left empty, it is taken away.
@@ -378,6 +476,9 @@ pub fn save(store: &dyn Store, instances: &dyn Steered, place: &Place, id: Optio
         }
         // The code of the server looked at.
         ("looked", _, Some(_)) => tools::call(store, "pair_with_server", json!({ "code": given("code").unwrap_or_default() })),
+        // The thing that is open on the page Every part, by the calls every kind has.
+        ("part-text", _, Some(_)) => crate::parts::keep(store, given("name").unwrap_or_default(), given("text").unwrap_or_default()),
+        ("part-values", Some(key), Some(_)) => crate::parts::set(store, key, given("value").unwrap_or_default()),
         _ => Err(format!("{}: the app fills it while it runs; nothing is saved there", place.name)),
     }
 }
@@ -387,6 +488,17 @@ mod tests {
     use super::*;
     use crate::store::Database;
     use dry_core::Theme;
+
+    #[test]
+    fn a_place_has_a_tool_behind_it_exactly_when_something_can_be_saved_there() {
+        let store = Database::in_memory();
+        let ui = Ui::shipped();
+        for place in ui.places().iter().filter(|place| place.live) {
+            let ways = [None, Some("one")].map(|id| save(&store, &crate::instances::kept::Kept::new(&store), place, id, Some(&BTreeMap::new())));
+            let is_only_shown = ways.iter().all(|came| came.as_ref().is_err_and(|why| why.contains("nothing is saved there")));
+            assert_eq!(tool_behind(&place.name).is_none(), is_only_shown, "{}", place.name);
+        }
+    }
 
     /// Every one of the app's own objects is filled, and with only the
     /// values its file names.
@@ -398,6 +510,8 @@ mod tests {
         // each filled in one of the two.
         let (connected, alone) = (network::sample(), network::sample_here());
         for place in ui.places().iter().filter(|place| place.live) {
+            let quests = crate::quests::sample::EVERY.map(|(_, sample)| sample.shown());
+            let parts = crate::parts::samples(&Database::in_memory());
             let now = Now {
                 ui,
                 look: &look,
@@ -405,13 +519,15 @@ mod tests {
                 pet: "cat",
                 pets: &["cat".to_string()],
                 reactions: dry_core::pet::Reactions::All,
-                pending: &["home".to_string()],
+                low_power: LowPower::System,
+                pending: &[("page", "home".to_string(), "## content\n- label: Home\n".to_string())],
                 notes: &["a.md: broken".to_string()],
                 instances: &[shown::sample()],
                 opened: Some("helper-1"),
                 answered_by: &BTreeMap::new(),
                 known_here: Some(&shown::sample_here()),
                 models: &["local".to_string()],
+                new_asks: "local",
                 may_start: true,
                 network: &connected,
                 kept: &[crate::store::Entry { name: "models/local.md".to_string(), kind: "file", bytes: 1_200 }],
@@ -420,11 +536,27 @@ mod tests {
                 sessions: &crate::sessions::shown::sample(),
                 keys: &crate::keys::in_force(&Database::in_memory(), "Default", &mut Vec::new()),
                 workspace: &crate::workspace::sample(2),
+                engines: &crate::instances::engines(None),
                 engine: "helper",
                 asks: &[("helper-1".to_string(), "local".to_string())],
+                agents_work: &crate::place::Wish::default(),
+                marks: &crate::tools::may::Marks::default(),
+                voice: &dry_core::voice::Settings::default(),
+                voices: &[],
+                who: &crate::models::Current::default(),
+                speaks_as_the_app: true,
+                quests: &quests[2],
+                parts: &parts[0],
             };
             let mut records = super::records(place, now, &Data::default());
             if !place.one {
+                // Each way a quest can stand, and each depth it is told in.
+                for quests in &quests {
+                    records.extend(super::records(place, Now { quests, ..now }, &Data::default()));
+                }
+                for parts in &parts {
+                    records.extend(super::records(place, Now { parts, ..now }, &Data::default()));
+                }
                 records.extend(super::records(place, Now { network: &alone, ..now }, &Data::default()));
                 // What shows only of a remote control: a code open for
                 // one, and a phone paired as one.
@@ -452,6 +584,7 @@ mod tests {
     fn records_of(place: &str, known_here: &KnownHere, may_start: bool) -> Vec<Record> {
         let look = Look::new(vec![Theme::default_theme()]);
         let ui = Ui::shipped();
+        let quests = crate::quests::shown::Shown::default();
         let now = Now {
             ui,
             look: &look,
@@ -459,6 +592,7 @@ mod tests {
             pet: "cat",
             pets: &["cat".to_string()],
             reactions: dry_core::pet::Reactions::All,
+            low_power: LowPower::System,
             pending: &[],
             notes: &[],
             instances: &[shown::sample()],
@@ -466,6 +600,7 @@ mod tests {
             answered_by: &BTreeMap::new(),
             known_here: Some(known_here),
             models: &["local".to_string()],
+            new_asks: "local",
             may_start,
             network: &network::sample_here(),
             kept: &[],
@@ -474,8 +609,17 @@ mod tests {
             sessions: &crate::sessions::shown::sample(),
             keys: &crate::keys::in_force(&Database::in_memory(), "Default", &mut Vec::new()),
             workspace: &crate::workspace::sample(2),
+            engines: &crate::instances::engines(None),
             engine: "helper",
             asks: &[("helper-1".to_string(), "local".to_string())],
+            agents_work: &crate::place::Wish::default(),
+            marks: &crate::tools::may::Marks::default(),
+            voice: &dry_core::voice::Settings::default(),
+                voices: &[],
+                who: &crate::models::Current::default(),
+            speaks_as_the_app: true,
+            quests: &quests,
+            parts: &crate::parts::Shown::default(),
         };
         super::records(ui.place(place).unwrap(), now, &Data::default())
     }
@@ -571,6 +715,23 @@ mod tests {
         assert_eq!(save("preferences", Some("preferences"), &[("theme", "Mine")]), Ok("showing dashboard in Mine, light, in Amarante".into()));
         assert_eq!(save("tokens", Some("color-accent"), &[("value", "")]), Ok("showing dashboard in Mine, light, in Amarante".into()));
         assert_eq!(accent(), of_the_theme);
+        // A text style is changed the same way, by a theme or by the person.
+        let style = || {
+            let (theme, _) = state::read_themes(&store).0.with_preferences(&state::read_or_new(&store, state::PREFERENCES), &fonts::installed());
+            (theme.scale(dry_core::id::FONT_SCALE_TITLE), theme.weight(dry_core::id::FONT_WEIGHT_TITLE), theme.family(dry_core::id::FONT_FAMILY_TITLE))
+        };
+        let values = json!([{ "variation": "light", "token": "font-scale-title", "value": "2x" }, { "variation": "light", "token": "font-family-title", "value": "JetBrains Mono" }]);
+        tools::call(&store, "save_theme", json!({ "name": "Mine", "values": values })).unwrap();
+        assert_eq!(style(), (2., 700, "JetBrains Mono".to_string()));
+        save("tokens", Some("font-weight-title"), &[("value", "light")]).unwrap();
+        assert_eq!(style(), (2., 300, "JetBrains Mono".to_string()));
+        // The font the person picks goes over the theme's, until its box is emptied.
+        save("preferences", Some("preferences"), &[("font", "Amarante")]).unwrap();
+        assert_eq!(style().2, "Amarante");
+        save("preferences", Some("preferences"), &[("font", "")]).unwrap();
+        assert_eq!(style().2, "JetBrains Mono");
+        let absent = json!({ "name": "Mine", "values": [{ "variation": "light", "token": "font-family-body", "value": "Nobody Has It" }] });
+        assert_eq!(tools::call(&store, "save_theme", absent), Err("[light] font-family-body = \"Nobody Has It\": no font by that name here".into()));
         // What the app only shows takes none.
         assert_eq!(save("pages", None, &[("name", "x")]), Err("pages: the app fills it while it runs; nothing is saved there".into()));
         // The open instance's message box tells it something.

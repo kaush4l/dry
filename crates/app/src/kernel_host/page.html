@@ -157,7 +157,8 @@
       // `opening`: the number of this open, said back with everything that
       // comes of it, so the app tells it from an earlier one of the same id.
       // `network`, `disk`: how its machine is equipped when it is made now.
-      open(id, opening, columns, lines, network, disk) {
+      // `profile`: what its shell reads as it starts.
+      open(id, opening, columns, lines, network, disk, profile) {
         kernel
           .equip(id, network, disk)
           .then(() =>
@@ -167,6 +168,8 @@
               lines,
               (bytes) => say({ wrote: id, opening, bytes: toBase64(bytes) }),
               (how, number) => say({ ended: id, opening, how, number }),
+              undefined, // the folder: its home
+              profile,
             ),
           )
           .then(

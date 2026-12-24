@@ -94,9 +94,7 @@ fn a_stale_host_file_is_replaced_on_start() {
     let scratch = Scratch::new("stale", 7900);
     // A host that ended without stopping (a crash) left its file: a process
     // that is gone, a port nothing answers on, a token of its own.
-    let mut ended = std::process::Command::new("true").spawn().unwrap();
-    let pid = ended.id();
-    ended.wait().unwrap();
+    let pid = local::one_that_ended();
     let stale = Reached { pid, port: 9, pin: dry_core::remote::Pin([3; 32]).to_link(), token: "5".repeat(64) };
     local::write(&scratch.state(), &stale).unwrap();
     assert!(!stale.still_there());

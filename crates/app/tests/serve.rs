@@ -15,7 +15,7 @@
 //! the test ends, however it ends (`Started`'s `Drop`).
 
 // A computer's only: a browser page and a phone have no `dry serve`.
-#![cfg(not(any(target_family = "wasm", target_os = "ios")))]
+#![cfg(all(unix, not(target_os = "ios")))]
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -48,7 +48,7 @@ impl Started {
 
     /// Run the program in this folder with these words, and wait for it.
     fn dry(&self, words: &[&str]) -> Output {
-        Command::new(DRY).args(words).current_dir(&self.folder).stdin(Stdio::null()).output().unwrap()
+        Command::new(DRY).envs(dry_agent::shell::of_a_test()).args(words).current_dir(&self.folder).stdin(Stdio::null()).output().unwrap()
     }
 
     /// Start `dry serve` in this folder, what it says kept in two files,
@@ -56,7 +56,7 @@ impl Started {
     fn serve(&mut self) -> Value {
         let said = std::fs::File::create(self.folder.join("said.txt")).unwrap();
         let errors = std::fs::File::create(self.folder.join("errors.txt")).unwrap();
-        let child = Command::new(DRY).arg("serve").current_dir(&self.folder).stdin(Stdio::null()).stdout(said).stderr(errors).spawn().unwrap();
+        let child = Command::new(DRY).envs(dry_agent::shell::of_a_test()).arg("serve").current_dir(&self.folder).stdin(Stdio::null()).stdout(said).stderr(errors).spawn().unwrap();
         self.serving = Some(child);
         until("the host wrote its file", || self.host_file().is_file());
         self.written()

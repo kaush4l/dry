@@ -13,14 +13,14 @@ started here too (`session-kinds`).
 ## content
 - page-title
 - session-terminal: session
-  - empty: No instance is open
-    - about: Make one, or open one from the list.
+  - empty: {server.none-open}
+    - about: {server.open-one}
 
 ## right
 - session-place: session-place
 - row
   - session-kind: session-kinds
-    - empty: No other instance can be made on this device.
-- label.heading: Instances
+    - empty: {server.no-kinds}
+- label.heading: {server.instances}
 - session-line: sessions
-  - empty: None yet
+  - empty: {server.no-instances}

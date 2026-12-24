@@ -11,6 +11,8 @@ rust-version.workspace = true
 dry-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# A picture's bytes, as text in an answer.
+base64.workspace = true
 # Sends one HTTP request and waits for the reply. Small, and blocking on
 # purpose: a host does one thing at a time, in the order the engine asks.
 ureq.workspace = true
@@ -27,6 +29,12 @@ rustls.workspace = true
 # file's instructions in a plain loop. Without it, each instruction run
 # deepens the call stack, and a long step ends this program (stack overflow).
 wasmi.workspace = true
-# Opens a real terminal (a pty) for a program that stays open: a shell, or an
-# agent's own terminal program (src/ptys.rs).
-portable-pty.workspace = true
+
+# (`cfg(unix)`: macOS and Linux. Windows has none of these calls.)
+[target.'cfg(unix)'.dependencies]
+# The system's own calls that open a real terminal (a pty) and start a
+# program in it (src/pty.rs).
+libc.workspace = true
+# What an agent does on this computer (src/computer/): its folder, and the end
+# of a command with all it started.
+rustix.workspace = true

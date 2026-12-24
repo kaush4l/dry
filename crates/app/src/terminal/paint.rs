@@ -46,17 +46,15 @@ pub struct Letters {
     pub height: Pixels,
 }
 
-/// The font a terminal is drawn in, measured. It is the fixed-width font
-/// the app carries (`fonts::FIXED_FAMILY`), at the theme's
-/// `font-size-code`: the same on every machine, and there in a browser
-/// page, which has no font of its own. (The library's own monospace family
-/// is one the machine has, such as Menlo on a Mac; a page has none, and
-/// asking GPUI for a font nobody has ends the page.)
+/// The font a terminal is drawn in, measured: the theme's
+/// `font-family-code`, at its `font-size-code` (`bridge.rs`). It is one the
+/// app carries or the machine has: asking GPUI for a font nobody has ends a
+/// browser page.
 pub fn letters(window: &Window, cx: &App) -> Letters {
     let theme = cx.theme();
     // Two letters drawn as one sign (`->` as an arrow) would be one cell
     // short, so the font is asked not to.
-    let font = Font { family: crate::fonts::FIXED_FAMILY.into(), features: FontFeatures::disable_ligatures(), fallbacks: None, weight: FontWeight(crate::fonts::FIXED_WEIGHT), style: FontStyle::Normal };
+    let font = Font { family: theme.mono_font_family.clone(), features: FontFeatures::disable_ligatures(), fallbacks: None, weight: FontWeight(crate::fonts::FIXED_WEIGHT), style: FontStyle::Normal };
     let size = theme.mono_font_size;
     let system = window.text_system();
     let id = system.resolve_font(&font);

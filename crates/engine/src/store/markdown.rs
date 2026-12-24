@@ -42,6 +42,16 @@ impl Markdown {
         }
     }
 
+    /// A record as the text of its file.
+    pub fn text(kind: Kind, values: &[(String, String)]) -> String {
+        changed("", "", kind, values).expect("a file with nothing in it can be read")
+    }
+
+    /// The text of a record's file, read; what is wrong says its line.
+    pub fn read(kind: Kind, name: &str, text: &str) -> Result<Written, Error> {
+        written(&Self::path(kind, checked_name(name)?), text, kind, name)
+    }
+
     /// The file of an agent's messages.
     pub fn history(agent: &str) -> String {
         format!("{AGENTS}/{agent}/history.jsonl")
@@ -130,8 +140,12 @@ impl Store for Markdown {
         checked_name(name)?;
         match kind.shape {
             Shape::Agents => self.files.remove(&format!("{}/{name}", kind.name)),
-            _ => self.files.remove(&Self::path(kind, name)),
+            _ => self.remove_record(kind, name),
         }
+    }
+
+    fn remove_record(&self, kind: Kind, name: &str) -> Result<(), Error> {
+        self.files.remove(&Self::path(kind, checked_name(name)?))
     }
 
     fn note(&self, agent: &str, note: Note) -> Result<String, Error> {

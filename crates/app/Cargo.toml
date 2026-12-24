@@ -31,7 +31,7 @@ chrono.workspace = true
 # this crate's C part does not build for wasm), so it is left out there.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The chat page waits for its model on a background thread.
-pollster = "0.4"
+pollster = "1"
 font-kit.workspace = true
 # What runs an instance's steps: sends the request to the model server, and
 # reads, writes and runs commands in the instance's folder. A browser page
@@ -52,6 +52,12 @@ dry-server.workspace = true
 # ureq its crypto library (ring), as crates/agent does.
 ureq.workspace = true
 rustls.workspace = true
+# SHA-256 of a model's files as they come (src/models/fetch.rs).
+ring.workspace = true
+
+# How much room the disk has, before a model is fetched.
+[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
+rustix.workspace = true
 
 # The Mac app's own: a hidden web view of the system's, which runs the Linux
 # machine of a session in the embedded mode (src/kernel_host).
@@ -60,11 +66,25 @@ objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-web-kit.workspace = true
 dispatch2.workspace = true
+# Its microphone, recogniser and voices (src/mac_voice).
+block2.workspace = true
+objc2-avf-audio.workspace = true
+objc2-speech.workspace = true
+objc2-user-notifications.workspace = true
+# The models that hear and speak inside the app (src/models). Only where the
+# app reaches a microphone and a loudspeaker of its own.
+dry-speech.workspace = true
 # `render_to_image`, which reads the window's own drawing for the chat's
 # `screen` tools; GPUI gives it only with this feature. (The test executor it
 # also brings is used only by who asks for it.)
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
+
+# Linux has two ways to open a window, and GPUI's default features, which
+# hold both, are off (the root Cargo.toml). Without these two the app builds
+# there and opens no window at all.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 
 # The browser's: its storage (OPFS) holds state.redb; these reach it.
 [target.'cfg(target_family = "wasm")'.dependencies]
@@ -113,8 +133,32 @@ web-sys = { workspace = true, features = [
     "HtmlElement",
     "HtmlInputElement",
     "FileList",
+    # The microphone's level (web/listener.rs) and the voices (web/speaker.rs).
+    # What the browser allows this page (web/permissions.rs).
+    "Permissions",
+    "PermissionStatus",
+    "PermissionState",
+    "MediaDevices",
+    "MediaStream",
+    "MediaStreamConstraints",
+    "MediaStreamTrack",
+    "MediaStreamAudioSourceNode",
+    "AudioContext",
+    "AudioNode",
+    "AnalyserNode",
+    "SpeechSynthesis",
+    "SpeechSynthesisEvent",
+    "SpeechSynthesisUtterance",
+    "SpeechSynthesisVoice",
 ] }
 
+
+# The tests that press and look in a window ask for GPUI's test window. (A
+# Mac has it already, above; a browser's tests open none.)
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# The trial of the super agent does its work in a temporary folder (src/desk/trial.rs).
+chat = { workspace = true, features = ["stand-in"] }
+gpui = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
 wasm-bindgen-test.workspace = true

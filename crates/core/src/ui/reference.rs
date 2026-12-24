@@ -3,7 +3,7 @@
 //! same files it checks, so it says exactly what the build takes; nobody
 //! edits it by hand.
 //!
-//! In order: how a line reads, the root (tokens and the frame), then each
+//! In order: how a line reads, the root (tokens, the frame and the panes), then each
 //! element, object, component and page. Each element's example is its first
 //! use in the gallery, which the build has checked.
 
@@ -12,6 +12,8 @@ use std::fmt::Write as _;
 use super::check::{Holds, Inside, Kind, Language, Ui, Value};
 use super::keys::Binding;
 use super::layout::Area;
+use super::panes::Written;
+use super::prompt::{COLOURS, Part, Shows};
 
 /// One token of the default theme: its name, what it is for, and its value
 /// in the first variation.
@@ -21,8 +23,14 @@ pub type Token = (String, String, String);
 pub struct Parts<'a> {
     pub tokens: &'a [Token],
     pub areas: &'a [Area],
+    /// The panes inside a page, as `ui/panes.md` sizes them.
+    pub panes: &'a [Written],
     /// The keys the app ships, as `ui/keys.md` binds them.
     pub keys: &'a [Binding],
+    /// The prompt the app ships, as `ui/prompt.md` lists its parts.
+    pub prompt: &'a [Part],
+    /// Each sign and its picture's name, from `ui/icons.md`.
+    pub icons: &'a [(String, String)],
     /// Every element, object, component and page.
     pub ui: &'a Ui,
     /// The app's own words, a language each.
@@ -47,7 +55,7 @@ const GRAMMAR: &str = "\
 | `- form` | in a component: the same, for the record shown |
 | indented `- field: Title` | only these fields, in this order; the name is the value's |
 | indented `- button: Add` | the words on the form's button (`Save` when left out) |
-| `- call: remove` | in a component: the button removes the record shown |
+| `- call: remove` | in a component, with nothing inside: the button removes the record shown |
 
 A file never sets a colour, a size or a corner: those are the root's (tokens,
 frame). A difference needs a name: a new look in the element's file, which
@@ -71,7 +79,13 @@ pub fn reference(parts: &Parts) -> String {
     );
     out.push_str(GRAMMAR);
     root(&mut out, parts);
+    panes(&mut out, parts);
     keys(&mut out, parts);
+    prompt(&mut out, parts);
+    out.push_str("\n## Root: the icons (`ui/icons.md`)\n\nWhich picture each sign of the app is. Code names the sign.\n\n| Sign | Picture |\n|---|---|\n");
+    for (name, picture) in parts.icons {
+        let _ = writeln!(out, "| `{name}` | `{picture}` |");
+    }
     words(&mut out, parts);
     elements(&mut out, parts);
     objects(&mut out, parts);
@@ -81,7 +95,7 @@ pub fn reference(parts: &Parts) -> String {
 }
 
 fn root(out: &mut String, parts: &Parts) {
-    out.push_str("\n## Root: tokens\n\nIn `themes/default/theme.toml`; every theme sets only what it changes. The\napp applies them to everything at once (`bridge.rs`). The font family is a\npreference (`set-preferences`, `font`), not a token: it is the person's.\n\n| Token | For | Default (light) |\n|---|---|---|\n");
+    out.push_str("\n## Root: tokens\n\nIn `themes/default/theme.toml`; every theme sets only what it changes. The\napp applies them to everything at once (`bridge.rs`). Each text style is a\nname in these tokens: `font-scale-title`, `font-weight-title`. The font the\nperson picks (`set-preferences`, `font`) goes over the theme's, but for code.\n\n| Token | For | Default (light) |\n|---|---|---|\n");
     for (name, about, value) in parts.tokens {
         writeln!(out, "| `{name}` | {about} | `{value}` |").unwrap();
     }
@@ -99,6 +113,15 @@ fn root(out: &mut String, parts: &Parts) {
     }
 }
 
+/// The panes inside a page: how large each opens, and its bounds.
+fn panes(out: &mut String, parts: &Parts) {
+    out.push_str("\n## Root: the panes (`ui/panes.md`)\n\nOne section per pane inside a page whose edge can be dragged. It says `width`\n(it stands beside another) or `height` (over or under one), in px or as a\nshare of the room (`40%`); `min` and `max`, px; `leaves`, the least px that\nstay for what is beside it; and `folds: yes` when it can be put away. Of the\npanes of one screen, the last written narrows first. A double click on the\nedge gives the size here back.\n\n| Pane | Opens | Min | Max | Leaves | Folds |\n|---|---|---|---|---|---|\n");
+    for pane in parts.panes {
+        let size = format!("{}{} {}", pane.size, if pane.is_share { "%" } else { "" }, if pane.is_height { "high" } else { "wide" });
+        writeln!(out, "| `{}` | {size} | {} | {} | {} | {} |", pane.name, pane.min, pane.max, pane.leaves, if pane.folds { "yes" } else { "no" }).unwrap();
+    }
+}
+
 /// The keys the app ships: each chord, the tool it calls, and what with.
 fn keys(out: &mut String, parts: &Parts) {
     out.push_str("\n## Root: the keys (`ui/keys.md`)\n\nA line binds a chord to one of the app's tools, written as a button's\n`call:` is. `cmd` is the Command key on a Mac and reads as `ctrl` anywhere\nelse. A theme's `keys.md` is read over these, then the person's\n`state/keys.md`: the last that binds a chord wins, and `nothing` takes one\naway. While a terminal has the keyboard, only a chord written with `cmd`,\non a Mac, reaches the app; the rest is its program's.\n\n| Chord | Calls | With |\n|---|---|---|\n");
@@ -111,13 +134,34 @@ fn keys(out: &mut String, parts: &Parts) {
     }
 }
 
-/// The words the app's own code says, and the languages it says them in.
+/// The prompt the app ships: each part and its colour.
+fn prompt(out: &mut String, parts: &Parts) {
+    out.push_str("\n## Root: the prompt (`ui/prompt.md`)\n\nWhat the shell in the app's own Linux machine writes before each command: its\nparts, in order (`folder`, `branch`, `exit-code`, `time`, `text: words`). The\nperson's `state/prompt.md`, written the same way, is used in its place. On a\ncomputer the shell's prompt is the person's own.\n\n| Part | `color` |\n|---|---|\n");
+    for part in parts.prompt {
+        let shows = match &part.shows {
+            Shows::Folder => "`folder`".to_string(),
+            Shows::Branch => "`branch`".to_string(),
+            Shows::ExitCode => "`exit-code`".to_string(),
+            Shows::Time => "`time`".to_string(),
+            Shows::Text(words) => format!("`text: {words}`"),
+        };
+        writeln!(out, "| {shows} | {} |", part.colour.map_or("—".to_string(), |number| format!("`{}`", COLOURS[number]))).unwrap();
+    }
+}
+
+/// The words of the app and of its pages, and the languages they are in.
 fn words(out: &mut String, parts: &Parts) {
     let Some(first) = parts.languages.first() else { return };
     let listed: Vec<String> = parts.languages.iter().map(|language| format!("{} (`ui/words/{}.md`)", language.name, language.code)).collect();
-    writeln!(out, "\n## Root: the words (`ui/words/`)\n\nWhat the app's own code says, by name, a file for each language: {}.\nEvery file has every name, and the same `{{places}}` to fill in; the build\nchecks both. The preference `language` picks one. A page's words are in the\npage's own file, and are not translated yet.\n\n| Name | {} |\n|---|---|", listed.join(", "), first.name).unwrap();
-    for (name, words) in &first.words {
-        writeln!(out, "| `{name}` | {words} |").unwrap();
+    writeln!(
+        out,
+        "\n## Root: the words (`ui/words/`)\n\nWhat the app and its pages say, each under a key, a file for each language:\n{}. Every file has every key, and the same `{{places}}` to\nfill in; the build checks both, so a new language is one more file. The\npreference `language` picks one.\n\nA file of `ui/` points at a word by its key in braces, `- label.heading:\n{{home.its-runs}}`: the section, a dot, the name. A key that is not there is\nrefused. Words may also be written where they show, `- label.heading: My\nruns`, as a page of a person's own does. In a component a word may have\nvalues of the record in it, `Remove {{name}}?`. The field of a form is the\nvalue its key ends in: `- field: {{model-form.address}}` asks for `address`. A\npage's title is the word `pages.` and its name, when there is one.\n\nThe person's own words are `state/words/en.md`, written the same way with\nonly the lines they change. They go over these at the next refresh; a line\nthat does not fit is left out, and said.\n\n| Key | {} |\n|---|---|",
+        listed.join(", "),
+        first.name
+    )
+    .unwrap();
+    for one in &first.words {
+        writeln!(out, "| `{}` | {} |", one.key, one.words).unwrap();
     }
 }
 
@@ -154,7 +198,7 @@ fn elements(out: &mut String, parts: &Parts) {
 }
 
 fn objects(out: &mut String, parts: &Parts) {
-    out.push_str("\n## Objects\n\nWhat is kept, one file each in `ui/objects/`, named as a page names it:\n`## data`, each value with its kind: `text`, `text, optional`, `folder, optional`\n(typed, or picked from the system's folders), `list` (commas between) or\n`one of themes` (picked from another object's records, not typed). Inside a value, `- hint: ...` is what its box says while empty.\nEvery record also has an `id`.\n\n`## source`, then `- app`, says the app fills it while it runs (`live.rs`);\n`- app: one`, that it has one record, always there.\nLeft out, records ship from `ui/data/<object>/` and are kept as they are\nadded (`save-data`).\n");
+    out.push_str("\n## Objects\n\nWhat is kept, one file each in `ui/objects/`, named as a page names it:\n`## data`, each value with its kind: `text`, `text, optional`, `lines, optional`\n(typed in a box of numbered lines), `folder, optional`\n(typed, or picked from the system's folders), `list` (commas between) or\n`one of themes` (picked from another object's records, not typed). Inside a value, `- hint: ...` is what its box says while empty.\nEvery record also has an `id`.\n\n`## source`, then `- app`, says the app fills it while it runs (`live.rs`);\n`- app: one`, that it has one record, always there.\nLeft out, records ship from `ui/data/<object>/` and are kept as they are\nadded (`save-data`).\n");
     for object in &parts.ui.objects {
         let live = if object.live { ", from the app" } else { "" };
         writeln!(out, "\n### {}{live}\n\n{}\n\n| Value | Kind | Hint |\n|---|---|---|", object.name, object.about).unwrap();
@@ -182,7 +226,7 @@ fn components(out: &mut String, parts: &Parts) {
 }
 
 fn pages(out: &mut String, parts: &Parts) {
-    out.push_str("\n## Pages\n\nOne file each in `ui/pages/`: a section per region (`header`, `left`,\n`content`, `right`, `footer`), its lines in order. `dry --page <name>` opens one by its name.\n\nThree pages are pinned (`PINNED` in `crates/core/src/ui/check.rs`): they\nalways exist, keep their names, and stand in the same places of the page\nlist, the dashboard first, home second, settings last. No tool takes one\naway; what one shows is changed with `save_ui`, and `reset_page` puts it\nback as shipped.\n\n- `dashboard`: the page the app opens on, at every start. It shows how\n  everything stands (what needs you, what runs, the Linux machines, the\n  server and its devices, the models, the engines), a tile each, and a\n  press on a tile opens the thing.\n- `home`: one engine's page, where the work with it is done. It shows the\n  engine, a box that starts a run of it with its first words, its runs\n  newest first, and the open run with its question, its message box and\n  its artifacts.\n- `settings`: every value a person may change, the look, the pet, the\n  themes and each colour and size. The pages under it show the models,\n  the keys in force and everything the app keeps.\n A page in a folder is under the page of\nthe folder's name: `settings/general.md` is under `settings.md`, which must\nbe there. Where a page is gives its `breadcrumb` and its place in the list.\n\n| Page | Regions |\n|---|---|\n");
+    out.push_str("\n## Pages\n\nOne file each in `ui/pages/`: a section per region (`header`, `left`,\n`content`, `right`, `footer`), its lines in order. `dry --page <name>` opens one by its name.\n\nThree pages are pinned (`PINNED` in `crates/core/src/ui/check.rs`): they\nalways exist, keep their names, and stand in the same places of the page\nlist, the dashboard first, home second, settings last. No tool takes one\naway; what one shows is changed with `save`, and `remove` puts it\nback as shipped.\n\n- `dashboard`: the page the app opens on, at every start. It shows how\n  everything stands (what needs you, what runs, the Linux machines, the\n  server and its devices, the models, the engines), a tile each, and a\n  press on a tile opens the thing.\n- `home`: one engine's page, where the work with it is done. It shows the\n  engine, a box that starts a run of it with its first words, its runs\n  newest first, and the open run with its question, its message box and\n  its artifacts.\n- `settings`: every value a person may change, the look, the pet, the\n  themes and each colour and size. The pages under it show the models,\n  the keys in force and everything the app keeps.\n A page in a folder is under the page of\nthe folder's name: `settings/general.md` is under `settings.md`, which must\nbe there. Where a page is gives its `breadcrumb` and its place in the list.\n\n| Page | Regions |\n|---|---|\n");
     for page in &parts.ui.pages {
         let mut regions: Vec<&str> = Vec::new();
         for one in &page.placed {
@@ -192,7 +236,7 @@ fn pages(out: &mut String, parts: &Parts) {
         }
         writeln!(out, "| `{}` | {} |", page.name, regions.join(", ")).unwrap();
     }
-    out.push_str("\nPages, components and objects can also be added while the app runs\n(`save_ui`), with no build: the same files, checked the same way, kept in\n`state/`.\n");
+    out.push_str("\nPages, components and objects can also be added while the app runs\n(the tool `save`), with no build: the same files, checked the same way, kept in\n`state/`.\n");
 }
 
 fn kind(kind: Kind) -> &'static str {
@@ -257,7 +301,7 @@ mod tests {
         let areas = [Area { region: "left".into(), size: 240., min: 160., max: 400., resizable: true, overlay: false, shows: Vec::new() }];
         let ui = Ui { contracts: vec![button], ..Ui::default() };
         let keys = super::super::keys::read("keys.md", "Keys.\n## keys\n- cmd-1: set-preferences\n  - page: home\n- cmd-j: nothing\n").unwrap();
-        let text = reference(&Parts { tokens: &tokens, areas: &areas, keys: &keys, ui: &ui, languages: &[], gallery: "- button: Go\n" });
+        let text = reference(&Parts { tokens: &tokens, areas: &areas, panes: &[], keys: &keys, prompt: &[Part { shows: Shows::Folder, colour: Some(6) }], icons: &[], ui: &ui, languages: &[], gallery: "- button: Go\n" });
         for expected in [
             "| `cmd-1` | `set-preferences` | page: home |",
             "| `cmd-j` | `nothing` | — |",

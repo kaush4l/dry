@@ -7,22 +7,30 @@
 //! the chat page ──── a request ended ──► Changed ─────────► the Agents page reads them again
 //! ```
 
+#[cfg(not(target_family = "wasm"))]
+use std::collections::BTreeMap;
 use std::future::Future;
-use std::sync::{Arc, OnceLock};
+#[cfg(target_family = "wasm")]
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use dry_core::id;
-use dry_core::ui::{Language, Word};
+use dry_core::ui::{Icon, Language, Word, icon};
 use engine::Store;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Global, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div, px, relative,
+    AnyElement, App, Context, Div, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement, Pixels, SharedString, Styled, div, px, relative,
 };
 #[cfg(not(target_family = "wasm"))]
 use gpui::AppContext as _;
-use gpui_component::{ActiveTheme as _, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Sizable, h_flex, v_flex};
 use serde_json::Value;
 
 use crate::bridge::{CurrentLook, hsla};
+use crate::sessions;
+use crate::text::{self, InStyle as _, TextStyle, sign};
 
 /// Set when a file of an agent was changed: whoever shows one reads it again.
 pub struct Changed;
@@ -32,24 +40,71 @@ impl Global for Changed {}
 pub struct ChatWith(pub String);
 impl Global for ChatWith {}
 
-/// The agent that answers a request now, if one does: it is not taken away meanwhile.
-pub struct Working(pub Option<String>);
+/// Set when an agent begins or ends its answer to a request: whoever shows one looks again.
+pub struct Working;
 impl Global for Working {}
 
-/// Where the agents are kept: one for the whole app, so that every page reads what another wrote.
-pub fn files() -> Arc<dyn Store> {
-    static KEPT: OnceLock<Arc<dyn Store>> = OnceLock::new();
-    KEPT.get_or_init(open_kept).clone()
+/// A request that is answered now: its number, the agent that answers it, and where that one is kept.
+struct AtWork {
+    request: usize,
+    agent: String,
+    files: Arc<dyn Store>,
 }
 
+/// All of them: each pane may have one, and two may be the same agent's. Beside the app and not in it, since
+/// whoever takes an agent away has only the store: it is not taken away meanwhile.
+static AT_WORK: Mutex<Vec<AtWork>> = Mutex::new(Vec::new());
+
+fn all_at_work() -> MutexGuard<'static, Vec<AtWork>> {
+    AT_WORK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The agents kept in `files` that answer a request now.
+pub fn at_work(files: &Arc<dyn Store>) -> Vec<String> {
+    all_at_work().iter().filter(|one| Arc::ptr_eq(&one.files, files)).map(|one| one.agent.clone()).collect()
+}
+
+/// This request is answered still.
+pub fn goes_on(request: usize) -> bool {
+    all_at_work().iter().any(|one| one.request == request)
+}
+
+/// This agent begins its answer to a request. Gives the request's number, by which it ends: in all of the
+/// app no other has it, and none has 0.
+pub fn begins(files: &Arc<dyn Store>, agent: &str, cx: &mut App) -> usize {
+    static LAST: AtomicUsize = AtomicUsize::new(0);
+    let request = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+    all_at_work().push(AtWork { request, agent: agent.to_string(), files: files.clone() });
+    sessions::work::begins(request, cx);
+    cx.set_global(Working);
+    request
+}
+
+/// This request has ended, and no other with it: what it held, its place and the yes given to it, goes too.
+pub fn ends(request: usize, cx: &mut App) {
+    all_at_work().retain(|one| one.request != request);
+    sessions::work::ends(request, cx);
+    cx.set_global(Working);
+}
+
+/// Where the agents are kept: one for the whole app, so that every page reads what another wrote.
 #[cfg(not(target_family = "wasm"))]
-fn open_kept() -> Arc<dyn Store> {
-    chat::kept(std::path::Path::new(crate::state::FOLDER).join("chat"))
+pub fn files() -> Arc<dyn Store> {
+    files_in(std::path::Path::new(crate::state::FOLDER))
 }
 
 #[cfg(target_family = "wasm")]
-fn open_kept() -> Arc<dyn Store> {
-    chat::kept()
+pub fn files() -> Arc<dyn Store> {
+    static KEPT: OnceLock<Arc<dyn Store>> = OnceLock::new();
+    KEPT.get_or_init(chat::kept).clone()
+}
+
+/// Those of the state in this folder, opened once for all of the app.
+#[cfg(not(target_family = "wasm"))]
+pub fn files_in(folder: &std::path::Path) -> Arc<dyn Store> {
+    static KEPT: Mutex<BTreeMap<std::path::PathBuf, Arc<dyn Store>>> = Mutex::new(BTreeMap::new());
+    let whole = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner).entry(whole).or_insert_with(|| chat::kept(folder.join("chat"))).clone()
 }
 
 /// Whether no model was ever connected here: someone new.
@@ -70,9 +125,26 @@ pub fn language(cx: &App) -> &'static Language {
     cx.global::<CurrentLook>().0.language
 }
 
+/// Give a box (of one line, of several, or an editor) the hint it has now. A box is made once and outlives the
+/// language it was made in, so whoever draws it says its hint each time.
+macro_rules! hint {
+    ($state:expr, $hint:expr, $window:ident, $cx:ident) => {{
+        let (state, hint) = (&$state, gpui::SharedString::from($hint));
+        if state.read($cx).presentation().placeholder() != &hint {
+            state.update($cx, |state, cx| state.set_placeholder(hint, $window, cx));
+        }
+    }};
+}
+pub(crate) use hint;
+
 /// Keep one of the person's picks (a theme, a page) as a press keeps it, by set_preferences, and show it.
 pub fn pick(with: Value, cx: &mut App) {
-    let picks = ("set_preferences".to_string(), with);
+    keep("set_preferences", with, cx);
+}
+
+/// The same, by any tool that keeps what the person chose.
+pub fn keep(tool: &str, with: Value, cx: &mut App) {
+    let picks = (tool.to_string(), with);
     let kept = crate::with_store(cx, |store| crate::tools::call(store, &picks.0, picks.1.clone())).and_then(|said| said);
     if let Err(problem) = kept.and_then(|_| crate::show_change(&picks, cx)) {
         crate::report(&format!("{}: {problem}", picks.0));
@@ -109,9 +181,14 @@ where
 #[derive(Clone)]
 pub struct Ink {
     pub say: &'static Language,
-    /// The theme's fixed-width font: a browser has none of its own.
-    pub mono: SharedString,
-    pub code: Pixels,
+    /// The text styles (`text.rs`).
+    pub small: TextStyle,
+    pub note: TextStyle,
+    pub note_code: TextStyle,
+    pub label: TextStyle,
+    pub heading: TextStyle,
+    pub section: TextStyle,
+    pub code: TextStyle,
     pub ink: Hsla,
     pub soft: Hsla,
     pub line: Hsla,
@@ -139,10 +216,16 @@ impl Ink {
         let look = &cx.global::<CurrentLook>().0;
         let colour = |token| hsla(look.color(token));
         let size = |token| px(look.size(token));
+        let words = |named| TextStyle::read(named, look);
         Ink {
             say: look.language,
-            mono: cx.theme().mono_font_family.clone(),
-            code: size(id::FONT_SIZE_CODE),
+            small: words(text::SMALL),
+            note: words(text::NOTE),
+            note_code: words(text::NOTE_CODE),
+            label: words(text::LABEL),
+            heading: words(text::HEADING),
+            section: words(text::SECTION),
+            code: TextStyle::code(look),
             ink: colour(id::COLOR_TEXT_PRIMARY),
             soft: colour(id::COLOR_TEXT_SECONDARY),
             line: colour(id::COLOR_BORDER),
@@ -164,11 +247,11 @@ impl Ink {
     }
 
     pub fn pill(&self, text: impl Into<SharedString>) -> Div {
-        div().px(self.inset[0]).rounded_full().bg(self.quiet).text_color(self.accent).text_xs().font_family(self.mono.clone()).truncate().child(text.into())
+        div().px(self.inset[0]).rounded_full().bg(self.quiet).text_color(self.accent).in_style(&self.note_code).truncate().child(text.into())
     }
 
     pub fn note(&self, text: impl Into<SharedString>) -> Div {
-        div().flex_shrink_0().text_xs().text_color(self.soft).child(text.into())
+        div().flex_shrink_0().in_style(&self.note).text_color(self.soft).child(text.into())
     }
 
     /// One of the app's words, quietly.
@@ -178,22 +261,30 @@ impl Ink {
 
     /// What stands over a group of rows or lines.
     pub fn heading(&self, text: impl Into<SharedString>) -> Div {
-        div().flex_shrink_0().text_sm().font_weight(FontWeight::SEMIBOLD).child(text.into())
+        div().flex_shrink_0().in_style(&self.label).child(text.into())
     }
 
     pub fn code(&self, text: impl Into<SharedString>) -> Div {
-        div().flex_shrink_0().font_family(self.mono.clone()).text_size(self.code).child(text.into())
+        div().flex_shrink_0().in_style(&self.code).child(text.into())
     }
 
     pub fn card(&self, title: Word) -> Div {
-        v_flex()
-            .gap(self.gap[1])
-            .p(self.inset[2])
-            .rounded(self.round)
-            .border_1()
-            .border_color(self.line)
-            .bg(self.panel)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.say.say(title)))
+        self.panel().child(div().in_style(&self.heading).child(self.say.say(title)))
+    }
+
+    /// A card with no title of its own.
+    pub fn panel(&self) -> Div {
+        v_flex().gap(self.gap[1]).p(self.inset[2]).rounded(self.round).border_1().border_color(self.line).bg(self.panel)
+    }
+
+    /// The button that opens and closes what few need, and beside it what that is.
+    pub fn behind(&self, fold: Button, about: Word) -> Div {
+        h_flex().w_full().gap(self.gap[1]).child(fold).child(self.hint(about).flex_1().min_w_0())
+    }
+
+    /// The button that opens and closes a part.
+    pub fn fold(&self, id: &'static str, says: Word, is_open: bool) -> Button {
+        Button::new(id).debug_selector(|| id.into()).icon(sign(if is_open { icon::OPEN } else { icon::CLOSED })).label(self.say.say(says)).small().ghost()
     }
 
     /// A prompt, one line a row: a section's title in the accent, a hint soft.
@@ -202,7 +293,7 @@ impl Ink {
             // (A line with no words still takes a line's height.)
             let row = self.code(if line.is_empty() { " ".to_string() } else { line.to_string() });
             match line {
-                line if line.starts_with("# ") => row.text_color(self.accent).font_weight(FontWeight::BOLD),
+                line if line.starts_with("# ") => row.text_color(self.accent).in_style(&self.code.clone().bold()),
                 line if line.starts_with("<!--") => row.text_color(self.soft),
                 _ => row,
             }
@@ -221,7 +312,7 @@ impl Ink {
                 .border_b_1()
                 .border_color(self.line)
                 .child(self.code(what).w(relative(0.3)).min_w_0())
-                .child(div().flex_1().min_w_0().text_sm().child(value))
+                .child(div().flex_1().min_w_0().in_style(&self.small).child(value))
         };
         v_flex().flex_shrink_0().children(rows.into_iter().map(row)).into_any_element()
     }
@@ -232,7 +323,7 @@ impl Ink {
     }
 
     /// A small mark, before or after words, as high as a line of them.
-    pub fn icon(&self, icon: IconName, colour: Hsla) -> Div {
-        div().flex_none().text_color(colour).child(Icon::new(icon).small())
+    pub fn icon(&self, icon: Icon, colour: Hsla) -> Div {
+        div().flex_none().text_color(colour).child(sign(icon).small())
     }
 }

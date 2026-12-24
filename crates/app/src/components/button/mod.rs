@@ -2,7 +2,7 @@
 //! (`components/template.rs`). A click does nothing yet.
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
+    AnyElement, App, ElementId, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
     Window, div,
 };
 use schemars::JsonSchema;
@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use super::template::{Template, answer, arrive, plate};
 use super::{Component, Typed};
+use crate::text::{self, InStyle as _, style};
 
 /// How faint a button goes while it is pressed. It answers on the press
 /// itself, not the release, so the hand feels it at once.
@@ -40,7 +41,7 @@ impl Component for Button {
             .active(|style| style.opacity(PRESSED))
             .track_focus(&focus)
             .focus_visible(|style| style.border_color(template.focus))
-            .child(div().font_weight(FontWeight::MEDIUM).text_color(template.primary_text).child(self.label));
+            .child(div().in_style(&style(text::HEADING, cx)).text_color(template.primary_text).child(self.label));
         arrive(button, id, cx)
     }
 }

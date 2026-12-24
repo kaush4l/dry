@@ -18,10 +18,14 @@
 //! size counted here is the run's alone.
 //!
 //! Two things start it: the run passed the limit, when the endpoint's file
-//! says what the model `holds`; or the person asked for it.
+//! says what the model `holds`; or the person asked for it. The limit is the
+//! engine's own, in its file's `## request` (`Limits`).
 
 use super::run::{Run, Turn};
 use super::{Agent, phase};
+use crate::ui::outline::Section;
+use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 
 /// What the model is told to do: write the notes.
 const ASK_FOR_NOTES: &str = include_str!("../../../../engines/parts/ask-for-notes.md");
@@ -31,9 +35,49 @@ const ASK_FOR_NOTES: &str = include_str!("../../../../engines/parts/ask-for-note
 /// rather than too small.
 const BYTES_IN_A_TOKEN: u64 = 3;
 
-/// The most of one tool's result that goes with the question for notes,
-/// when the run no longer fits whole.
-const MOST_OF_A_RESULT: usize = 2000;
+/// What an engine's file may say under `## request`, in the words the
+/// chat's own file has for the same (`cycles/request.md`). A line left out
+/// is as here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Limits {
+    /// `shorten-at`: how full the model may get, in percent of what it
+    /// holds, before the run is shortened.
+    pub shorten_at: u32,
+    /// `long`: the most of one tool's result that goes with the question
+    /// for notes, when the run no longer fits whole.
+    pub long: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits { shorten_at: 75, long: 2000 }
+    }
+}
+
+impl Limits {
+    pub(super) fn are_as_built_in(&self) -> bool {
+        *self == Limits::default()
+    }
+
+    pub(super) fn read(name: &str, section: &Section, problems: &mut Vec<String>) -> Limits {
+        let mut limits = Limits::default();
+        for line in &section.lines {
+            let (number, range): (&mut u32, RangeInclusive<u32>) = match line.key.as_str() {
+                "shorten-at" => (&mut limits.shorten_at, 50..=95),
+                "long" => (&mut limits.long, 100..=20_000),
+                other => {
+                    problems.push(format!("{name}, line {}: `{other}` is not something a request has (shorten-at, long)", line.number));
+                    continue;
+                }
+            };
+            match line.value.as_deref().unwrap_or_default().parse() {
+                Ok(given) if range.contains(&given) => *number = given,
+                _ => problems.push(format!("{name}, line {}: `{}` is a whole number from {} to {}", line.number, line.key, range.start(), range.end())),
+            }
+        }
+        limits
+    }
+}
 
 impl Agent {
     /// About how many tokens the model would be sent now. The server's own
@@ -64,9 +108,10 @@ impl Agent {
     /// Whether the run is shortened before the model is asked again.
     pub(super) fn too_long(&self, run: &Run) -> bool {
         let Some(holds) = self.endpoint.holds else { return false };
-        // Three quarters of what it holds, and always room for one answer.
-        let limit = (holds / 4 * 3).min(holds - self.endpoint.limit.min(holds));
-        can_shorten(run) && self.size(run) > u64::from(limit)
+        // The engine's share of what it holds, and always room for one answer.
+        let share = u64::from(holds) * u64::from(self.engine.request.shorten_at) / 100;
+        let limit = share.min(u64::from(holds.saturating_sub(self.endpoint.limit)));
+        can_shorten(run) && self.size(run) > limit
     }
 
     /// The turns that go with the question for notes: all the model was
@@ -84,7 +129,7 @@ impl Agent {
                 if let Turn::Tool(step) = turn
                     && let Some(words) = &step.came_back
                 {
-                    step.came_back = Some(cut_to(words, MOST_OF_A_RESULT));
+                    step.came_back = Some(cut_to(words, self.engine.request.long as usize));
                 }
             }
         }
@@ -332,6 +377,37 @@ mod tests {
         let Want::Model(request) = agent.want(&run) else { panic!() };
         let result = request.body["messages"][3]["content"].as_str().unwrap();
         assert!(result.len() < 2200, "{}", result.len());
+    }
+
+    /// `## request` in the engine's file, by the same run as above.
+    #[test]
+    fn an_engines_file_says_when_it_is_shortened_and_how_much_of_a_result_stays() {
+        let with = |request: &str| {
+            let mut agent = agent(Some(1000));
+            agent.engine = Engine::read("helper", &HELPER.replace("## instructions", &format!("## request\n{request}\n## instructions"))).unwrap();
+            agent
+        };
+        let told = vec![Heard::Said("Hi".into()), reply("Hello.", 600, json!([])), Heard::Said("And?".into())];
+        for (agent, is_shortened) in [(agent(Some(1000)), false), (with("- long: 500\n"), false), (with("- shorten-at: 60\n"), true)] {
+            assert_eq!(last_sent(&agent, &hear_all(&agent, told.clone())) != "And?", is_shortened);
+        }
+        let agent = with("- long: 500\n");
+        let run = hear_all(&agent, vec![Heard::Said("Go".into()), reply("", 100, a_read()), Heard::CameBack { words: "x".repeat(9000), failed: false }]);
+        let Want::Model(request) = agent.want(&run) else { panic!() };
+        assert_eq!(request.body["messages"][3]["content"].as_str().unwrap().matches('x').count(), 500);
+    }
+
+    #[test]
+    fn a_number_out_of_its_range_and_a_line_that_is_none_are_named_with_their_line() {
+        let problems = Engine::read("helper", "Helps.\n\n## request\n- shorten-at: 99\n- long\n- steps: 5\n\n## instructions\nYou help.\n").unwrap_err();
+        assert_eq!(problems, [
+            "helper, line 4: `shorten-at` is a whole number from 50 to 95",
+            "helper, line 5: `long` is a whole number from 100 to 20000",
+            "helper, line 6: `steps` is not something a request has (shorten-at, long)",
+        ]);
+        let left_out = Engine::read("helper", HELPER).unwrap();
+        assert_eq!(left_out.request, Limits { shorten_at: 75, long: 2000 });
+        assert!(!serde_json::to_string(&left_out).unwrap().contains("request"), "one kept before is read as it was");
     }
 
     /// Words said while the model was thinking, or between two tools, are as

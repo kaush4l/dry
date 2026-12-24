@@ -1,7 +1,9 @@
-//! A token's value, of one of three kinds: a colour, a size or a picture.
+//! A token's value, of one of six kinds: a colour, a size, a scale, a
+//! weight, a font or a picture.
 //! A token's kind is its default value: the default theme writes `#…` for a
-//! colour, a number for a size, and a picture's name (or `none`) for a
-//! picture. The build script compiles this file too (a build script cannot
+//! colour, a number for a size, `1.6x` for a scale, `bold` for a weight, a
+//! family's name (or `same`) for a font, and a picture's name (or `none`)
+//! for a picture. The build script compiles this file too (a build script cannot
 //! use the crate it builds), so every theme the app ships is checked with
 //! the same code that reads a theme at runtime.
 
@@ -66,6 +68,48 @@ impl std::fmt::Display for PictureName {
     }
 }
 
+/// The most bytes a font's name holds.
+const MOST_FONT_BYTES: usize = 48;
+
+/// A font's name: its family's, as the system lists it ("Helvetica Neue").
+/// Inline, as a `PictureName` is, so a setting stays `Copy`. Whether the
+/// machine has the font is for whoever knows its fonts to say (`Look`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FontName {
+    bytes: [u8; MOST_FONT_BYTES],
+    len: u8,
+}
+
+impl FontName {
+    /// The name `text` writes; `None` for one that is empty, too long or not one line.
+    pub fn new(text: &str) -> Option<FontName> {
+        let valid = !text.is_empty() && text.len() <= MOST_FONT_BYTES && text.trim() == text && !text.contains(char::is_control);
+        valid.then(|| FontName::shipped(text))
+    }
+
+    /// A default's name, which the build read with `new`.
+    pub(crate) const fn shipped(text: &str) -> FontName {
+        let (from, mut bytes, mut at) = (text.as_bytes(), [0; MOST_FONT_BYTES], 0);
+        while at < from.len() {
+            bytes[at] = from[at];
+            at += 1;
+        }
+        FontName { bytes, len: at as u8 }
+    }
+
+    /// The name as text.
+    pub fn as_str(&self) -> &str {
+        // A whole `str` went in, so this never gives "".
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+
+/// How bold text is, as a theme writes it, and as a font's files say it.
+const WEIGHTS: [(&str, u16); 7] = [("thin", 100), ("light", 300), ("regular", 400), ("medium", 500), ("semibold", 600), ("bold", 700), ("black", 900)];
+
+/// The smallest and the largest scale: less cannot be read, more fits no window.
+const SCALES: std::ops::RangeInclusive<f32> = 0.5..=10.0;
+
 /// One token's value (Java: a sealed interface with one record per kind).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Setting {
@@ -74,6 +118,12 @@ pub enum Setting {
     /// A number, never negative: px, unless the token's about text names
     /// another measure.
     Size(f32),
+    /// A number of times: `1.6x`.
+    Scale(f32),
+    /// How bold, one of `WEIGHTS`.
+    Weight(u16),
+    /// A font's family; `None` is the font of all text (`same`).
+    Font(Option<FontName>),
     /// A picture in the theme's own folder, by name; `None` is no picture
     /// (`none`).
     Picture(Option<PictureName>),
@@ -82,9 +132,14 @@ pub enum Setting {
 /// The word a theme writes for "no picture".
 const NO_PICTURE: &str = "none";
 
+/// The word a theme writes for "the font of all text".
+const SAME_FONT: &str = "same";
+
 impl Setting {
     /// A default theme's value: its text says its kind. `#…` is a colour,
-    /// a number is a size, anything else a picture (a name, or `none`).
+    /// a number is a size, a number and an `x` a scale, a weight's word a
+    /// weight, a name with a capital letter first (or `same`) a font, and
+    /// anything else a picture (a name, or `none`).
     pub fn read_default(text: &str) -> Result<Setting, String> {
         // The text decides only the kind. Reading it is `read_like`'s, so a
         // default is refused for the same reasons as any other value: "-4"
@@ -93,6 +148,12 @@ impl Setting {
             Setting::Colour(Rgba(0))
         } else if text.parse::<f32>().is_ok() {
             Setting::Size(0.0)
+        } else if text.strip_suffix('x').is_some_and(|times| times.parse::<f32>().is_ok()) {
+            Setting::Scale(1.0)
+        } else if WEIGHTS.iter().any(|(word, _)| *word == text) {
+            Setting::Weight(400)
+        } else if text == SAME_FONT || text.starts_with(|c: char| c.is_ascii_uppercase()) {
+            Setting::Font(None)
         } else {
             Setting::Picture(None)
         };
@@ -106,6 +167,13 @@ impl Setting {
         match self {
             Setting::Colour(_) => Rgba::parse(text).map(Setting::Colour).ok_or_else(|| "not a colour".to_string()),
             Setting::Size(_) => read_size(text).map(Setting::Size).ok_or_else(|| "not a size (a number, 0 or more)".to_string()),
+            Setting::Scale(_) => read_scale(text).map(Setting::Scale).ok_or_else(|| "not a scale (a number of times and an x, as 1.6x, from 0.5x to 10x)".to_string()),
+            Setting::Weight(_) => {
+                let known = WEIGHTS.iter().find(|(word, _)| *word == text);
+                known.map(|(_, weight)| Setting::Weight(*weight)).ok_or_else(|| format!("not a weight ({})", WEIGHTS.map(|(word, _)| word).join(", ")))
+            }
+            Setting::Font(_) if text == SAME_FONT => Ok(Setting::Font(None)),
+            Setting::Font(_) => FontName::new(text).map(|name| Setting::Font(Some(name))).ok_or_else(|| format!("not a font (its family's name, at most {MOST_FONT_BYTES} letters, or {SAME_FONT})")),
             Setting::Picture(_) => read_picture(text).map(Setting::Picture).ok_or_else(|| format!("{NOT_A_NAME}, or {NO_PICTURE}")),
         }
     }
@@ -116,6 +184,9 @@ impl Setting {
             Setting::Colour(rgba) => rgba.to_text(),
             // `{}` writes 12.0 as "12" and 2.5 as "2.5".
             Setting::Size(number) => number.to_string(),
+            Setting::Scale(times) => format!("{times}x"),
+            Setting::Weight(weight) => WEIGHTS.iter().find(|(_, known)| *known == weight).map_or_else(|| weight.to_string(), |(word, _)| word.to_string()),
+            Setting::Font(name) => name.map_or(SAME_FONT.to_string(), |name| name.as_str().to_string()),
             Setting::Picture(name) => name.map_or(NO_PICTURE.to_string(), |name| name.to_string()),
         }
     }
@@ -126,6 +197,11 @@ impl Setting {
 fn read_size(text: &str) -> Option<f32> {
     let number: f32 = text.parse().ok()?;
     (number.is_finite() && number >= 0.0).then_some(number)
+}
+
+/// A number of times, within `SCALES`, and an `x`.
+fn read_scale(text: &str) -> Option<f32> {
+    read_size(text.strip_suffix('x')?).filter(|times| SCALES.contains(times))
 }
 
 /// `Some(None)` for `none`, `Some(Some(name))` for a picture's name, `None`
@@ -169,7 +245,11 @@ mod tests {
         assert_eq!(Setting::read_default("pebbles-dark"), Ok(Setting::Picture(Some(PictureName::new("pebbles-dark").unwrap()))));
         assert_eq!(Setting::read_default("#12"), Err("not a colour".to_string()));
         assert_eq!(Setting::read_default("beach"), Ok(Setting::Picture(Some(PictureName::new("beach").unwrap()))));
-        assert_eq!(Setting::read_default("Beach"), Err(NOT_A_PICTURE_OR_NONE.to_string()));
+        assert_eq!(Setting::read_default("sea_side"), Err(NOT_A_PICTURE_OR_NONE.to_string()));
+        assert_eq!(Setting::read_default("1.6x"), Ok(Setting::Scale(1.6)));
+        assert_eq!(Setting::read_default("bold"), Ok(Setting::Weight(700)));
+        assert_eq!(Setting::read_default("JetBrains Mono"), Ok(Setting::Font(FontName::new("JetBrains Mono"))));
+        assert_eq!(Setting::read_default("same"), Ok(Setting::Font(None)));
     }
 
     #[test]
@@ -178,6 +258,13 @@ mod tests {
         assert_eq!(size.read_like("20"), Ok(Setting::Size(20.0)));
         for wrong in ["#FFFFFF", "wide", "-4", "NaN", "inf"] {
             assert_eq!(size.read_like(wrong), Err("not a size (a number, 0 or more)".to_string()), "{wrong}");
+        }
+        for wrong in ["24", "1.6", "0.4x", "11x", "NaNx", "x"] {
+            assert!(Setting::Scale(1.0).read_like(wrong).unwrap_err().starts_with("not a scale (a number of times and an x"), "{wrong}");
+        }
+        assert_eq!(Setting::Weight(400).read_like("700"), Err("not a weight (thin, light, regular, medium, semibold, bold, black)".to_string()));
+        for wrong in ["", " Menlo", "Two\nlines", &"a".repeat(49)] {
+            assert!(Setting::Font(None).read_like(wrong).unwrap_err().starts_with("not a font (its family's name"), "{wrong}");
         }
         assert_eq!(Setting::Colour(Rgba(0xFF)).read_like("12"), Err("not a colour".to_string()));
         assert_eq!(Setting::Picture(None).read_like("12"), Err(NOT_A_PICTURE_OR_NONE.to_string()));
@@ -189,6 +276,10 @@ mod tests {
             (Setting::Colour(Rgba(0x0A84FF26)), "#0A84FF26"),
             (Setting::Size(12.0), "12"),
             (Setting::Size(2.5), "2.5"),
+            (Setting::Scale(0.875), "0.875x"),
+            (Setting::Weight(600), "semibold"),
+            (Setting::Font(None), "same"),
+            (Setting::Font(FontName::new("Helvetica Neue")), "Helvetica Neue"),
             (Setting::Picture(None), "none"),
             (Setting::Picture(Some(PictureName::new("pebbles-dark").unwrap())), "pebbles-dark"),
         ] {

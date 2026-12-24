@@ -12,6 +12,7 @@ extern crate self as engine;
 
 pub mod artifact;
 pub mod compact;
+pub mod cycle;
 pub mod element;
 pub mod error;
 pub mod files;
@@ -39,7 +40,7 @@ pub use inference::{Inference, Picture, local::Local, scripted::Scripted};
 pub use message::{Message, Role};
 pub use phase::Phase;
 pub use plan::{Plan, Planner, Standing, Step, Word};
-pub use react::{EngineSpec, FormatName, ReactEngine, Stop};
+pub use react::{EngineSpec, FormatName, MAY_JOIN, ReactEngine, Stop};
 pub use read::read;
 pub use record::Record;
 pub use response::{Answer, ResponseSpec};

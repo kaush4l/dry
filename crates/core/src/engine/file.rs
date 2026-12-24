@@ -11,6 +11,10 @@
 //! - edit
 //! - app.save-theme
 //!
+//! ## request
+//! - shorten-at: 75
+//! - long: 2000
+//!
 //! ## mcp
 //! - calc: python3 tools/calc.py
 //!   - tools: add
@@ -34,19 +38,22 @@
 //! most engines have none (`phase.rs` says what a phase is). `## mcp` names
 //! the MCP servers whose tools it may use beside dry's own, each with the
 //! command that starts it (`served.rs` says all of it); most engines have
-//! none of those either. `## tools` may also name `app`, for the two tools
+//! none of those either. `## request` is when a long run is shortened, and
+//! to how many letters each result (`shorten.rs`); left out, it is as above.
+//! `## tools` may also name `app`, for the two tools
 //! that reach the app's own tools, or one of those directly, as
 //! `app.save-theme` (`app.rs`). A file is read in three parts:
 //!
 //! ```text
 //!   the file ─┬─ above `## instructions` ─┬─ the phase sections ──► phase::read   (a goal is prose)
-//!             │                           └─ the rest ────────────► outline::read (model, tools, mcp)
+//!             │                           └─ the rest ────────────► outline::read (model, tools, request, mcp)
 //!             └─ under `## instructions` ─────────────────────────► kept as it is
 //! ```
 
 use super::app;
 use super::phase::{self, Phase};
 use super::served::{self, Server};
+use super::shorten::Limits;
 use crate::ui::outline;
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +83,10 @@ pub struct Engine {
     /// JSON as `phases` is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp: Vec<Server>,
+    /// When its run is shortened, and to what (`shorten.rs`). Left out of the
+    /// JSON when the file says nothing of it, as `phases` is.
+    #[serde(default, skip_serializing_if = "Limits::are_as_built_in")]
+    pub request: Limits,
 }
 
 impl Engine {
@@ -102,13 +113,15 @@ impl Engine {
         let mut model: Option<String> = None;
         let mut tools: Vec<String> = Vec::new();
         let mut mcp: Vec<Server> = Vec::new();
+        let mut request = Limits::default();
         for section in &outline.sections {
             match section.name.as_str() {
                 "model" => model = section.lines.first().map(|line| line.key.clone()),
                 "tools" => tools = own_tools(name, section, &mut problems),
+                "request" => request = Limits::read(name, section, &mut problems),
                 "mcp" => mcp = served::read(name, section, &mut problems),
                 other => problems
-                    .push(format!("{name}, line {}: `## {other}` is not a section an engine has (model, tools, mcp, phase: <name>, instructions)", section.number)),
+                    .push(format!("{name}, line {}: `## {other}` is not a section an engine has (model, tools, request, mcp, phase: <name>, instructions)", section.number)),
             }
         }
         let servers: Vec<&str> = mcp.iter().map(|server| server.name.as_str()).collect();
@@ -123,7 +136,7 @@ impl Engine {
         if !problems.is_empty() {
             return Err(problems);
         }
-        Ok(Engine { name: name.to_string(), about: outline.about, model, tools, instructions: instructions.trim().to_string(), phases, mcp })
+        Ok(Engine { name: name.to_string(), about: outline.about, model, tools, instructions: instructions.trim().to_string(), phases, mcp, request })
     }
 }
 
@@ -301,7 +314,7 @@ You are the builder.
         // neither a phase nor one an engine has still names its own line.
         let several = problems_of("## phase: plan\n- steps: 3\n- tools: fly\nPlan it.\n\n## steps\n- one\n");
         assert_eq!(several.len(), 3, "{several:?}");
-        assert!(several[0].starts_with("builder, line 12: `## steps` is not a section an engine has (model, tools, mcp, phase: <name>, instructions)"), "{several:?}");
+        assert!(several[0].starts_with("builder, line 12: `## steps` is not a section an engine has (model, tools, request, mcp, phase: <name>, instructions)"), "{several:?}");
     }
 
     #[test]

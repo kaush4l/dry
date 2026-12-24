@@ -1,9 +1,9 @@
 Asks a server at an address which models it has.
 
 ## layout
-- card: A server's models
+- card: {model-address-form.title}
   - label: {about}
   - form
-    - field: Address
-    - field: Key
-    - button: Look
+    - field: {model-address-form.address}
+    - field: {model-address-form.key}
+    - button: {model-address-form.look}

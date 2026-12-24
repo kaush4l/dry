@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use chat::Note;
-use chat::agents::{agent, set, set_instructions, set_note};
+use chat::agents::{named, set, set_instructions, set_note};
 use engine::store::cleaned_text;
 use engine::{ArtifactSpec, Error, Markdown, Memory, Phase, Skill, Store};
 
@@ -37,11 +37,14 @@ pub enum Change {
     Retries(String),
     /// Empty: `dev/{name}`.
     Folder(String),
+    /// `sandbox` or `computer`. None: the one in the settings.
+    Place(Option<String>),
 }
 
 /// Write the change to the agent `name`. One its file cannot take is refused, and the file stays.
 pub fn make(files: &Arc<dyn Store>, name: &str, change: &Change) -> Result<(), Error> {
     let line = |key: &str, value: &str| set(files, name, key, value);
+    let switch = |key: &str, one: &str, on: bool, rank: fn(&str) -> usize| line(key, &switched(named(files, name, key)?, one, on, rank));
     match change {
         Change::Description(words) => line("description", words),
         Change::Instructions(words) => set_instructions(files, name, words),
@@ -51,18 +54,19 @@ pub fn make(files: &Arc<dyn Store>, name: &str, change: &Change) -> Result<(), E
         Change::Note(note, text) => set_note(files, name, *note, text),
         Change::NoteTyped { note, before, typed } => set_note(files, name, *note, &joined(before, &files.note(name, *note)?, typed)),
         Change::Folder(path) => line("folder", path),
-        Change::Tool(tool, on) => line("tools", &switched(agent(files, name)?.tools, tool, *on, |_| 0)),
-        Change::Skill(skill, on) => line("skills", &switched(skill_names(&agent(files, name)?.skills), skill, *on, |_| 0)),
-        Change::Always(skill, on) => line("always", &switched(skill_names(&agent(files, name)?.always), skill, *on, |_| 0)),
-        Change::Artifact(artifact, on) => line("artifacts", &switched(artifact_names(&agent(files, name)?.artifacts), artifact, *on, |_| 0)),
-        Change::Ask(phase, on) => line("ask", &switched(agent(files, name)?.ask, phase, *on, rank)),
+        Change::Place(place) => line("place", place.as_deref().unwrap_or_default()),
+        Change::Tool(tool, on) => switch("tools", tool, *on, |_| 0),
+        Change::Skill(skill, on) => switch("skills", skill, *on, |_| 0),
+        Change::Always(skill, on) => switch("always", skill, *on, |_| 0),
+        Change::Artifact(artifact, on) => switch("artifacts", artifact, *on, |_| 0),
+        Change::Ask(phase, on) => switch("ask", phase, *on, rank),
         Change::Retries(number) => line("retries", number),
         // One it no longer has cannot be waited after: the agent would not start.
-        Change::Phase(phase, false) if agent(files, name)?.ask.contains(phase) => {
+        Change::Phase(phase, false) if named(files, name, "ask")?.contains(phase) => {
             make(files, name, &Change::Ask(phase.clone(), false))?;
             make(files, name, change)
         }
-        Change::Phase(phase, on) => line("phases", &switched(phase_names(&agent(files, name)?.phases), phase, *on, rank)),
+        Change::Phase(phase, on) => switch("phases", phase, *on, rank),
     }
 }
 
@@ -129,6 +133,9 @@ pub fn ships(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use chat::agents::{agent, named};
+    use engine::{EngineSpec, Record};
+
     use super::*;
     use chat::agents::{duplicate, note};
 
@@ -153,6 +160,7 @@ mod tests {
             (Change::Reasoning(Some("high".into())), "reasoning: high"),
             (Change::Memory(false), "memory: off"),
             (Change::Folder("dev/other".into()), "folder: dev/other"),
+            (Change::Place(Some("computer".into())), "place: computer"),
             (Change::Tool("files".into(), true), "tools: canvas, files"),
             (Change::Tool("theme".into(), true), "tools: canvas, files, theme"),
             (Change::Tool("files".into(), false), "tools: canvas, theme"),
@@ -181,14 +189,14 @@ mod tests {
     #[test]
     fn back_to_the_apps_own_takes_the_line_out() {
         let files = files();
-        for change in [Change::Model(Some("Small".into())), Change::Reasoning(Some("high".into())), Change::Folder("dev/x".into())] {
+        for change in [Change::Model(Some("Small".into())), Change::Reasoning(Some("high".into())), Change::Folder("dev/x".into()), Change::Place(Some("computer".into()))] {
             make(&files, "chat", &change).unwrap();
         }
-        for change in [Change::Model(None), Change::Reasoning(None), Change::Folder(String::new())] {
+        for change in [Change::Model(None), Change::Reasoning(None), Change::Folder(String::new()), Change::Place(None)] {
             make(&files, "chat", &change).unwrap();
         }
         let chat = agent(&files, "chat").unwrap();
-        assert_eq!((chat.model, chat.reasoning, chat.folder), (None, None, None));
+        assert_eq!((chat.model, chat.reasoning, chat.folder, chat.place), (None, None, None, None));
     }
 
     #[test]
@@ -236,5 +244,17 @@ mod tests {
     #[test]
     fn a_shipped_agent_is_told_from_one_a_person_made() {
         assert!(ships("chat") && ships("builder") && !ships("ada"));
+    }
+
+    #[test]
+    fn a_name_that_is_gone_stays_in_its_line_until_it_is_turned_off() {
+        let files = files();
+        chat::agents::make(&files, "ada", "", "").unwrap();
+        let written = files.record(EngineSpec::KIND, "ada").unwrap().unwrap().with("skills", "brief, lost");
+        files.write(EngineSpec::KIND, "ada", &written.values()).unwrap();
+        make(&files, "ada", &Change::Skill("bun-app".into(), true)).unwrap();
+        assert_eq!(named(&files, "ada", "skills").unwrap(), ["brief", "lost", "bun-app"]);
+        make(&files, "ada", &Change::Skill("lost".into(), false)).unwrap();
+        assert_eq!(named(&files, "ada", "skills").unwrap(), ["brief", "bun-app"]);
     }
 }

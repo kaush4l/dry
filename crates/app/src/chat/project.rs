@@ -1,4 +1,4 @@
-//! project.rs: what an agent's folder in the instance is to the person: its files, the ones open in
+//! project.rs: what an agent's folder, in an instance or on this computer, is to the person: its files, the ones open in
 //! an editor, what goes on in it, and the app it serves. What is done with them is here; how they
 //! are drawn is in `side.rs`.
 //!
@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use chat::Machine;
 use gpui::{AppContext, Context, Entity, Window};
 use gpui_component::input::{EditorState, InputEvent};
 use serde::Deserialize;
@@ -24,9 +25,7 @@ use super::draw::Room;
 use super::{Page, Tab};
 use crate::sessions::work::{self, Stands};
 
-/// The home folder of the person's terminal in the instance.
-const HOME: &str = "/home/user";
-/// How often the instance is asked what goes on in it, while the chat is shown.
+/// How often the place is asked what goes on in it, while the chat is shown.
 const LOOK: Duration = Duration::from_millis(1500);
 /// Of so many looks, one reads the folder too: a file made in the terminal is listed by then.
 const LOOKS_AT_FILES: usize = 3;
@@ -99,6 +98,9 @@ pub struct Preview {
 }
 
 pub struct Project {
+    /// The machine its folder is in, and that machine's home folder.
+    pub machine: Machine,
+    pub home: String,
     /// Its real path: `/home/user/dev/ada`.
     pub folder: String,
     pub entries: Vec<Entry>,
@@ -107,10 +109,9 @@ pub struct Project {
     /// The file in the editor.
     pub shown: Option<String>,
     pub runs: Vec<Run>,
-    /// Every port something listens on in the instance.
+    /// Every port that it may look at: its own runs', and what no agent started.
     pub listening: Vec<u16>,
     pub preview: Preview,
-    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
     pub is_phone: bool,
     /// A port that answered while the preview was not in sight.
     pub offered: Option<u16>,
@@ -124,9 +125,11 @@ pub struct Project {
 }
 
 impl Project {
-    fn of(path: &str) -> Self {
+    fn of(folder: &chat::Folder) -> Self {
         Project {
-            folder: format!("{HOME}/{path}"),
+            machine: folder.machine,
+            home: folder.home.clone(),
+            folder: format!("{}/{}", folder.home.trim_end_matches('/'), folder.path),
             entries: Vec::new(),
             expanded: BTreeSet::new(),
             open: Vec::new(),
@@ -143,19 +146,17 @@ impl Project {
         }
     }
 
-    /// The agent works in the folder at `path` from now on. What the person typed and did not save
+    /// The agent works in this folder from now on. What the person typed and did not save
     /// comes along, to be saved there; all else that is known is of the folder before.
-    fn moves_to(&mut self, path: &str) {
-        let now = Project::of(path);
-        if self.folder == now.folder {
+    fn moves_to(&mut self, folder: &chat::Folder) {
+        let now = Project::of(folder);
+        if (self.machine, &self.folder) == (now.machine, &now.folder) {
             return;
         }
         let before = std::mem::replace(self, now);
         self.open = before.open.into_iter().filter(Open::is_changed).map(|open| Open { is_agents: false, is_persons: true, ..open }).collect();
         self.shown = before.shown.filter(|shown| self.file(shown).is_some()).or_else(|| self.open.first().map(|open| open.path.clone()));
-        // What goes on is the instance's, not the folder's.
-        (self.runs, self.listening, self.preview) = (before.runs, before.listening, before.preview);
-        (self.is_phone, self.offered) = (before.is_phone, before.offered);
+        self.is_phone = before.is_phone;
     }
 
     fn has_unsaved(&self) -> bool {
@@ -246,15 +247,17 @@ impl Page {
     /// What was read of the agent says which folder is its own, and what it has open.
     pub(super) fn see_folder(&mut self, folder: Option<&chat::Folder>) {
         let Some(folder) = folder else {
+            self.nowhere = None;
             // It works in none any more. What is typed and not saved stays, with its folder, until it is.
             if !self.project().is_some_and(Project::has_unsaved) {
                 self.projects.remove(&self.open);
             }
             return;
         };
+        self.nowhere = folder.problem.clone();
         let opened: Vec<String> = folder.entries.iter().filter(|entry| entry.is_open && !entry.is_folder).map(|entry| entry.path.clone()).collect();
-        let project = self.projects.entry(self.open.clone()).or_insert_with(|| Project::of(&folder.path));
-        project.moves_to(&folder.path);
+        let project = self.projects.entry(self.open.clone()).or_insert_with(|| Project::of(folder));
+        project.moves_to(folder);
         if project.entries.is_empty() {
             let known = |entry: &chat::Entry| Entry { path: entry.path.trim_end_matches('/').to_string(), is_folder: entry.is_folder, size: entry.size };
             project.entries = folder.entries.iter().map(known).collect();
@@ -280,12 +283,16 @@ impl Page {
             loop {
                 cx.background_executor().timer(LOOK).await;
                 let Ok(is_looked_at) = page.update(cx, |page, cx| page.is_shown && page.sees_instance(cx)) else { return };
+                looks += 1;
                 if !is_looked_at {
+                    // Files may wait for it: they are listed too, and nothing is started for that.
+                    let Ok(()) = page.update(cx, |page, cx| if page.is_shown && looks % LOOKS_AT_FILES == 1 && page.is_at_rest() { page.look(cx) }) else { return };
                     continue;
                 }
-                looks += 1;
-                let runs = work::act("runs", json!({}), cx).await;
-                let Ok(()) = page.update(cx, |page, cx| page.saw_runs(runs, cx)) else { return };
+                let Ok((agent, machine, folder)) = page.update(cx, |page, _| (page.open.clone(), page.machine(), page.folder())) else { return };
+                let runs = work::act(machine, &folder, "runs", json!({}), cx).await;
+                let saw = |page: &mut Page, cx: &mut Context<Page>| if page.open == agent { page.saw_runs(runs, cx) };
+                let Ok(()) = page.update(cx, saw) else { return };
                 if looks % LOOKS_AT_FILES == 1 {
                     let Ok(()) = page.update(cx, |page, cx| page.look_or_settle(cx)) else { return };
                 }
@@ -309,13 +316,38 @@ impl Page {
         });
     }
 
-    /// How the instance stands, kept for the drawing. True when the agent has a project in it and it runs.
+    /// The machine the agent shown works in.
+    pub(super) fn machine(&self) -> Machine {
+        self.project().map(|project| project.machine).unwrap_or_default()
+    }
+
+    /// How the place the agent shown works in stands now.
+    pub(super) fn stands_now(&self, cx: &mut Context<Self>) -> Stands {
+        match &self.nowhere {
+            Some(why) => Stands::Nowhere(why.clone()),
+            None => work::stands(self.machine(), &self.folder(), cx),
+        }
+    }
+
+    /// The folder of the agent shown, whole; empty for one without.
+    fn folder(&self) -> String {
+        self.project().map(|project| project.folder.clone()).unwrap_or_default()
+    }
+
+    /// Its instance does not run: what is known of its files is what was seen last, and what waits for it.
+    fn is_at_rest(&self) -> bool {
+        self.project().is_some() && matches!(self.stands, Stands::None | Stands::Stopped(_))
+    }
+
+    /// The same, kept for the drawing. True when the agent has a project in it and it is there.
     pub(super) fn sees_instance(&mut self, cx: &mut Context<Self>) -> bool {
-        let now = work::stands(cx);
+        let now = self.stands_now(cx);
         if self.stands != now {
-            // Another machine, or none: what was seen of the last is gone.
-            if matches!(self.stands, Stands::Runs(_)) {
-                for project in self.projects.values_mut() {
+            // Another instance, or none: what was seen of the last is gone. (Of this computer, or while
+            // an agent on it is shown, nothing is: the instance goes on.)
+            let is_of_an_instance = !matches!(now, Stands::Here | Stands::Nowhere(_));
+            if let (Stands::Runs(_), true) = (&self.stands, is_of_an_instance) {
+                for project in self.projects.values_mut().filter(|project| project.machine == Machine::Sandbox) {
                     (project.runs, project.listening, project.terminal) = (Vec::new(), Vec::new(), None);
                     (project.preview, project.offered) = (Preview::default(), None);
                 }
@@ -323,7 +355,7 @@ impl Page {
             self.stands = now;
             cx.notify();
         }
-        matches!(self.stands, Stands::Runs(_)) && self.project().is_some()
+        self.stands.is_there() && self.project().is_some()
     }
 
     fn saw_runs(&mut self, came: Result<Value, String>, cx: &mut Context<Self>) {
@@ -335,10 +367,28 @@ impl Page {
             return;
         }
         let new = project.goes_on(runs, listening);
-        if let Some(port) = new.filter(|_| super::HAS_PREVIEW) {
-            self.offer(port, cx);
+        match new {
+            Some(port) if self.has_preview() && self.machine() == Machine::Sandbox => self.offer(port, cx),
+            // On this computer it is opened in another program: said, and not put in anyone's way.
+            Some(port) if self.has_preview() => self.offer_only(port),
+            _ => {}
         }
         cx.notify();
+    }
+
+    /// What answers on a port can be looked at: inside the app where a page can lay another over itself,
+    /// and on this computer in the person's own browser.
+    pub(super) fn has_preview(&self) -> bool {
+        self.project().is_some_and(|project| match project.machine {
+            Machine::Sandbox => crate::host::HAS_PREVIEW,
+            Machine::Computer => self.stands == Stands::Here,
+        })
+    }
+
+    fn offer_only(&mut self, port: u16) {
+        if self.tab != Tab::Preview && let Some(project) = self.project_mut() {
+            project.offered = Some(port);
+        }
     }
 
     /// Something began to answer on `port`: the preview shows it, when it does not take the
@@ -357,7 +407,7 @@ impl Page {
     /// Read the folder's entries, with those of the folders unfolded.
     pub(super) fn look(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project() else { return };
-        let given = json!({ "folder": project.folder, "expanded": project.listed(), "open": [] });
+        let given = json!({ "expanded": project.listed(), "open": [] });
         self.act("look", given, cx, |page, came, cx| {
             let Ok(came) = came else { return };
             let entries: Vec<Entry> = serde_json::from_value(came["tree"].clone()).unwrap_or_default();
@@ -370,9 +420,9 @@ impl Page {
 
     /// Ask the instance for something, and do `then` with what came, if the same agent is shown.
     fn act(&self, what: &'static str, given: Value, cx: &mut Context<Self>, then: impl FnOnce(&mut Page, Result<Value, String>, &mut Context<Page>) + 'static) {
-        let agent = self.open.clone();
+        let (agent, machine, folder) = (self.open.clone(), self.machine(), self.folder());
         cx.spawn(async move |page, cx| {
-            let came = work::act(what, given, cx).await;
+            let came = work::act(machine, &folder, what, given, cx).await;
             // The page is gone only when the window is.
             let _ = page.update(cx, |page, cx| {
                 if page.open == agent {
@@ -426,11 +476,11 @@ impl Page {
     /// Read a file anew into its editor; what was typed there and not saved is gone.
     pub(super) fn read_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.project() else { return };
-        let (given, agent, path) = (json!({ "folder": project.folder, "path": path }), self.open.clone(), path.to_string());
+        let (machine, folder, given, agent, path) = (project.machine, project.folder.clone(), json!({ "folder": project.folder, "path": path }), self.open.clone(), path.to_string());
         cx.spawn_in(window, async move |page, cx| {
             let came = {
                 let mut cx = (**cx).clone();
-                work::act("read", given, &mut cx).await
+                work::act(machine, &folder, "read", given, &mut cx).await
             };
             let _ = page.update_in(cx, |page, window, cx| {
                 if page.open != agent {
@@ -475,15 +525,15 @@ impl Page {
         let Some(project) = self.project() else { return };
         let Some(editor) = project.file(path).and_then(|open| open.editor.as_ref()) else { return };
         let (folder, path, saved, text) = (project.folder.clone(), path.to_string(), editor.saved.clone(), editor.state.read(cx).value().to_string());
-        let agent = self.open.clone();
+        let (agent, machine) = (self.open.clone(), project.machine);
         cx.spawn(async move |page, cx| {
-            let now = work::act("read", json!({ "folder": folder, "path": path }), cx).await;
+            let now = work::act(machine, &folder, "read", json!({ "folder": folder, "path": path }), cx).await;
             let now = now.ok().and_then(|now| now["text"].as_str().map(str::to_string));
             // (One that is not there any more is written again.)
             let changed = now.filter(|now| !is_sure && was_changed(&saved, now) && *now != text);
             let wrote = match &changed {
                 Some(_) => Ok(Value::Null),
-                None => work::act("write", json!({ "folder": folder, "path": path, "text": text }), cx).await,
+                None => work::act(machine, &folder, "write", json!({ "folder": folder, "path": path, "text": text }), cx).await,
             };
             let _ = page.update(cx, |page, cx| {
                 let Some(project) = page.projects.get_mut(&agent) else { return };
@@ -546,15 +596,15 @@ impl Page {
     /// own changes would be lost; and its app is loaded again.
     pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.project() else { return };
-        let folder = project.folder.clone();
+        let (machine, folder) = (project.machine, project.folder.clone());
         let read: Vec<String> = project.open.iter().filter(|open| open.editor.is_some() && !open.is_changed()).map(|open| open.path.clone()).collect();
         let agent = self.open.clone();
         for path in read {
-            let (given, agent) = (json!({ "folder": folder, "path": path }), agent.clone());
+            let (given, agent, folder) = (json!({ "folder": folder, "path": path }), agent.clone(), folder.clone());
             cx.spawn_in(window, async move |page, cx| {
                 let came = {
                     let mut cx = (**cx).clone();
-                    work::act("read", given, &mut cx).await
+                    work::act(machine, &folder, "read", given, &mut cx).await
                 };
                 let _ = page.update_in(cx, |page, window, cx| {
                     let Some(open) = page.projects.get(&agent).and_then(|project| project.file(&path)).filter(|_| page.open == agent) else { return };
@@ -586,9 +636,12 @@ impl Page {
 
     /// The terminal in the agent's folder: opened when it is first shown, and anew when its shell ended.
     pub(super) fn open_terminal(&mut self, cx: &mut Context<Self>) {
-        let (Stands::Runs(id), agent) = (self.stands.clone(), self.open.clone()) else { return };
         let Some(folder) = self.project().map(|project| project.folder.clone()) else { return };
-        let opened = crate::host::terminal_in(&id, &agent, &folder, cx);
+        let opened = match self.stands.clone() {
+            Stands::Runs(id) => crate::host::terminal_in(&id, &self.open, &folder, cx),
+            Stands::Here => work::terminal_in_folder(&folder, cx),
+            _ => return,
+        };
         if let Some(project) = self.project_mut() {
             match opened {
                 Ok(name) => project.terminal = Some(name),
@@ -612,13 +665,13 @@ impl Page {
     /// Open what answers on `port`, or load it again.
     #[cfg(target_family = "wasm")]
     pub(super) fn show_port(&mut self, port: u16, cx: &mut Context<Self>) {
-        let (Stands::Runs(id), agent) = (self.stands.clone(), self.open.clone()) else { return };
+        let (Stands::Runs(id), agent, folder) = (self.stands.clone(), self.open.clone(), self.folder()) else { return };
         let Some(project) = self.project_mut() else { return };
         let path = if project.preview.port == Some(port) { project.preview.path.clone() } else { String::new() };
         project.preview.port = Some(port);
         cx.notify();
         cx.spawn(async move |page, cx| {
-            let shown = crate::host::preview::show(&id, port, &path, cx).await;
+            let shown = crate::host::preview::show(&id, &folder, port, &path, cx).await;
             let _ = page.update(cx, |page, cx| {
                 if page.open == agent {
                     if let Some(project) = page.project_mut() {
@@ -635,7 +688,7 @@ impl Page {
     #[cfg(target_family = "wasm")]
     pub(super) fn leave(&mut self, address: Option<&str>, cx: &mut Context<Self>) {
         if let Stands::Runs(id) = &self.stands {
-            crate::host::preview::leave(id, address);
+            crate::host::preview::leave(id, &self.folder(), address);
         }
         if let Some(project) = self.project_mut() {
             project.preview.link = None;
@@ -680,10 +733,10 @@ impl Page {
 /// What the preview shows now: the agent may have opened another page of it.
 #[cfg(target_family = "wasm")]
 async fn see_preview(page: &gpui::WeakEntity<Page>, cx: &mut gpui::AsyncApp) {
-    let Ok(Stands::Runs(id)) = page.update(cx, |page, _| page.stands.clone()) else { return };
-    let Some(shown) = crate::host::preview::shown(&id).await else { return };
+    let Ok((Stands::Runs(id), folder)) = page.update(cx, |page, _| (page.stands.clone(), page.folder())) else { return };
+    let Some(shown) = crate::host::preview::shown(&id, &folder).await else { return };
     let _ = page.update(cx, |page, cx| {
-        let Some(project) = page.project_mut() else { return };
+        let Some(project) = page.project_mut().filter(|project| project.folder == folder) else { return };
         // (A page of it asked for a moment ago is not known there yet.)
         let port = shown.port.or(project.preview.port);
         let now = Preview { port, path: shown.path, errors: shown.errors, link: shown.link };
@@ -703,7 +756,7 @@ mod tests {
     }
 
     fn project() -> Project {
-        Project::of("dev/ada")
+        Project::of(&chat::Folder { home: "/home/user".into(), path: "dev/ada".into(), ..chat::Folder::default() })
     }
 
     #[test]

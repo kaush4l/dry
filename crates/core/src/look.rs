@@ -4,7 +4,7 @@
 
 use crate::ui::{LANGUAGES, Language};
 use crate::{
-    ColourToken, DEFAULT_FONT, PictureName, PictureToken, Preferences, Rgba, Setting, SizeToken, TOKENS, Theme, TokenId, VARIATIONS,
+    ColourToken, DEFAULT_FONT, FontToken, PictureName, PictureToken, Preferences, Rgba, ScaleToken, Setting, SizeToken, TOKENS, Theme, TokenId, VARIATIONS, WeightToken, id,
 };
 
 /// Which layer a value shown comes from: the last one that sets it.
@@ -18,17 +18,6 @@ pub enum Layer {
     Own,
 }
 
-impl Layer {
-    /// As a page says it.
-    pub fn words(self) -> &'static str {
-        match self {
-            Layer::BuiltIn => "built in",
-            Layer::Theme => "theme",
-            Layer::Own => "yours",
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct Look {
     pub themes: Vec<Theme>,
@@ -36,8 +25,10 @@ pub struct Look {
     pub theme: usize,
     /// The picked variation's place in the picked theme's `variations`.
     pub variation: usize,
-    /// The picked font's family name.
-    pub font: String,
+    /// The font the person picked: over the theme's, but for code.
+    picked: Option<String>,
+    /// The families this machine has.
+    fonts: Vec<String>,
     /// The picked language of the app's own words.
     pub language: &'static Language,
     /// The person's own values, on top of any theme: for each token, in
@@ -49,7 +40,7 @@ impl Look {
     /// The first theme, in its first variation, in the built-in font.
     pub fn new(themes: Vec<Theme>) -> Look {
         assert!(!themes.is_empty(), "a look needs at least the default theme");
-        Look { themes, theme: 0, variation: 0, font: DEFAULT_FONT.to_string(), language: &LANGUAGES[0], own: vec![[None, None]; TOKENS.len()] }
+        Look { themes, theme: 0, variation: 0, picked: None, fonts: Vec::new(), language: &LANGUAGES[0], own: vec![[None, None]; TOKENS.len()] }
     }
 
     /// This look, showing what `preferences` ask for: their theme, found by
@@ -60,6 +51,7 @@ impl Look {
     pub fn with_preferences(mut self, preferences: &Preferences, fonts: &[String]) -> (Look, Vec<String>) {
         let picks = &preferences.look;
         let mut notes = Vec::new();
+        self.fonts = fonts.to_vec();
         if let Some(name) = &picks.theme {
             match self.themes.iter().position(|theme| &theme.name == name) {
                 Some(t) => self.theme = t,
@@ -83,7 +75,7 @@ impl Look {
         }
         if let Some(name) = &picks.font {
             match name == DEFAULT_FONT || fonts.contains(name) {
-                true => self.font = name.clone(),
+                true => self.picked = Some(name.clone()),
                 false => notes.push(format!("{name}: no font by that name here (one installed, or {DEFAULT_FONT})")),
             }
         }
@@ -104,6 +96,7 @@ impl Look {
                 match TOKENS[t].defaults[base] {
                     Setting::Picture(_) => notes.push(format!("[{variation}] {name}: a picture belongs to its theme; change it there")),
                     kind => match kind.read_like(text) {
+                        Ok(Setting::Font(Some(font))) if !fonts.iter().any(|known| known == font.as_str()) => notes.push(format!("[{variation}] {name}: {text}: no font by that name here")),
                         Ok(setting) => self.own[t][base] = Some(setting),
                         Err(problem) => notes.push(format!("[{variation}] {name}: {text}: {problem}")),
                     },
@@ -153,6 +146,55 @@ impl Look {
         }
     }
 
+    /// A scale token's number of times in the picked theme and variation.
+    pub fn scale(&self, token: ScaleToken) -> f32 {
+        match self.setting(token.0) {
+            Setting::Scale(times) => times,
+            other => unreachable!("a scale token holds {other:?}"),
+        }
+    }
+
+    /// A weight token's weight in the picked theme and variation.
+    pub fn weight(&self, token: WeightToken) -> u16 {
+        match self.setting(token.0) {
+            Setting::Weight(weight) => weight,
+            other => unreachable!("a weight token holds {other:?}"),
+        }
+    }
+
+    /// The font all text is drawn in.
+    pub fn font(&self) -> String {
+        self.family(id::FONT_FAMILY_BODY)
+    }
+
+    /// The family a font token's text is drawn in: the one the person
+    /// picked (but for code, and where they set this very value), else the
+    /// value. It is always one this machine has: a browser page asked for
+    /// another ends.
+    pub fn family(&self, token: FontToken) -> String {
+        let (setting, layer) = self.shown(token.0);
+        let gives_way = token == id::FONT_FAMILY_BODY || (token != id::FONT_FAMILY_CODE && layer != Layer::Own);
+        if let Some(picked) = self.picked.as_ref().filter(|_| gives_way) {
+            return picked.clone();
+        }
+        match (setting, TOKENS[token.0.0].defaults[0]) {
+            (Setting::Font(Some(name)), _) if self.fonts.iter().any(|known| known == name.as_str()) => name.as_str().to_string(),
+            (_, Setting::Font(Some(shipped))) => shipped.as_str().to_string(),
+            _ => self.font(),
+        }
+    }
+
+    /// The fonts the picked theme names that this machine has not, a line each.
+    pub fn missing_fonts(&self) -> Vec<String> {
+        let missing = |(at, token): (usize, &crate::Token)| match self.shown(TokenId(at)) {
+            (Setting::Font(Some(name)), Layer::Theme) if !self.fonts.iter().any(|known| known == name.as_str()) => {
+                Some(format!("{}: {}: no font named {} here, so another is shown", self.current().name, token.name, name.as_str()))
+            }
+            _ => None,
+        };
+        TOKENS.iter().enumerate().filter_map(missing).collect()
+    }
+
     /// A picture token's picture in the picked theme and variation: a name,
     /// or `None` for no picture. The file is in the theme's own folder.
     pub fn picture(&self, token: PictureToken) -> Option<PictureName> {
@@ -163,7 +205,7 @@ impl Look {
     }
 
     /// A token's value in the picked theme and variation. It is always of
-    /// the token's kind, which is why the three above cannot reach their
+    /// the token's kind, which is why those above cannot reach their
     /// `unreachable!`: the build types each id by the kind of its token's
     /// default, and a theme takes a value only as that kind (theme.rs's
     /// `check`, for files and for changes alike).
@@ -220,19 +262,44 @@ mod tests {
     }
 
     #[test]
+    fn the_font_picked_goes_over_the_themes_but_for_code_and_one_that_is_not_here_is_never_shown() {
+        let mut theme = Theme::new("Serif");
+        let set = [("font-family-body", "Georgia"), ("font-family-code", "Menlo"), ("font-scale-title", "2x")];
+        theme.set_values(&set.map(|(token, value)| crate::Change::new("light", token, value))).unwrap();
+        let families = |look: &Look| [id::FONT_FAMILY_BODY, id::FONT_FAMILY_TITLE, id::FONT_FAMILY_CODE].map(|token| look.family(token));
+        let shown = |preferences: &Preferences, fonts: &[&str]| {
+            let fonts: Vec<String> = fonts.iter().map(|font| font.to_string()).collect();
+            let (look, notes) = Look::new(vec![theme.clone()]).with_preferences(preferences, &fonts);
+            assert!(notes.is_empty(), "{notes:?}");
+            look
+        };
+        let look = shown(&Preferences::default(), &["Georgia", "Menlo"]);
+        assert_eq!((families(&look), look.missing_fonts()), (["Georgia", "Georgia", "Menlo"].map(String::from), Vec::new()));
+        // Picked by the person: all but code; a title they set themselves stays.
+        let mut mine = preferring(None, None, Some("Papyrus"));
+        assert_eq!(families(&shown(&mine, &["Georgia", "Menlo", "Papyrus"])), ["Papyrus", "Papyrus", "Menlo"]);
+        mine.light.insert("font-family-title".to_string(), "Georgia".to_string());
+        assert_eq!(families(&shown(&mine, &["Georgia", "Menlo", "Papyrus"])), ["Papyrus", "Georgia", "Menlo"]);
+        // On a machine without the theme's font: the ones the app carries, and it is said.
+        let look = shown(&Preferences::default(), &["Menlo"]);
+        assert_eq!(families(&look), [DEFAULT_FONT, DEFAULT_FONT, "Menlo"]);
+        assert_eq!(look.missing_fonts(), ["Serif: font-family-body: no font named Georgia here, so another is shown"]);
+    }
+
+    #[test]
     fn preferences_pick_a_theme_and_variation_by_name() {
         let (look, notes) = two_themes().with_preferences(&preferring(Some("Terminal"), Some("dark"), Some("Menlo")), &fonts());
-        assert_eq!((look.current().name.as_str(), look.variation_name(), look.font.as_str()), ("Terminal", "dark", "Menlo"));
+        assert_eq!((look.current().name.as_str(), look.variation_name(), look.font().as_str()), ("Terminal", "dark", "Menlo"));
         assert!(notes.is_empty());
         // Nothing named: as built in.
         let (look, _) = two_themes().with_preferences(&Preferences::default(), &fonts());
-        assert_eq!((look.theme, look.variation, look.font.as_str()), (0, 0, DEFAULT_FONT));
+        assert_eq!((look.theme, look.variation, look.font().as_str()), (0, 0, DEFAULT_FONT));
     }
 
     #[test]
     fn a_name_the_look_lacks_is_noted_and_changes_nothing() {
         let (look, notes) = two_themes().with_preferences(&preferring(Some("Nowhere"), Some("dim"), Some("Comic")), &fonts());
-        assert_eq!((look.theme, look.variation, look.font.as_str()), (0, 0, DEFAULT_FONT));
+        assert_eq!((look.theme, look.variation, look.font().as_str()), (0, 0, DEFAULT_FONT));
         assert_eq!(
             notes,
             [

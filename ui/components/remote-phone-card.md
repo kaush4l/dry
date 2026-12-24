@@ -14,8 +14,8 @@ button that revokes it, behind a dialog that asks first.
       - call: grant-device
         - id: {id}
         - grant: control
-  - dialog: Revoke {name}?
+  - dialog: {remote-phone-card.ask-revoke}
     - row
-      - button.danger.small: Revoke
+      - button.danger.small: {remote-phone-card.revoke}
         - call: forget-device
           - id: {id}

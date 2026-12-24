@@ -1,5 +1,5 @@
 ---
-description: A folder in a Linux machine, with what is needed to build a program there, run it and see it.
+description: A folder in the machine it works in, with what is needed to build a program there, run it and see it.
 tools: files, terminal, preview
 skills: skeleton, python-app, web-app, bun-app
 ---

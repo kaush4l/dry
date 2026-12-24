@@ -16,6 +16,7 @@ use super::{DRAWN, PICTURE, Tones, fitted, small};
 use crate::bridge::{CurrentLook, hsla};
 use crate::components::Typed;
 use crate::elements::{gap, measured_px};
+use crate::text::{self, InStyle as _, style};
 
 /// What a choice is drawn with, of the look shown.
 #[derive(Clone, Copy)]
@@ -37,11 +38,11 @@ pub fn draw(id: &str, kept: &mut Typed, cx: &mut App) -> AnyElement {
     let shown = look.picture(id::PICTURE_BACKGROUND).map(|name| name.to_string());
     let is_shown = |word: &str| shown.as_deref().map_or("none", |name| name.split('-').next().unwrap_or(name)) == word;
     let choices: Vec<AnyElement> = DRAWN.iter().map(|name| choice(id, name, is_shown(name), ink, kept, cx)).collect();
-    let own = Button::new(SharedString::from(format!("{id}, a picture"))).label("Choose a picture…").selected(is_shown(PICTURE)).on_click({
+    let own = Button::new(SharedString::from(format!("{id}, a picture"))).label(crate::chat::ink::language(cx).say(dry_core::ui::word::PICKS_OWN_PICTURE)).selected(is_shown(PICTURE)).on_click({
         let kept = kept.clone();
         move |_, window, cx| choose(kept.clone(), window, cx)
     });
-    let none = Button::new(SharedString::from(format!("{id}, none"))).label("None").ghost().selected(is_shown("none")).on_click({
+    let none = Button::new(SharedString::from(format!("{id}, none"))).label(crate::chat::ink::language(cx).say(dry_core::ui::word::PICKS_NO_PICTURE)).ghost().selected(is_shown("none")).on_click({
         let kept = kept.clone();
         move |_, window, cx| wear("none", &kept, window, cx)
     });
@@ -52,16 +53,17 @@ pub fn draw(id: &str, kept: &mut Typed, cx: &mut App) -> AnyElement {
 /// One the app draws: how it looks in the theme shown, and its name.
 fn choice(id: &str, name: &'static str, is_shown: bool, ink: Ink, kept: &mut Typed, cx: &mut App) -> AnyElement {
     let id = format!("{id}, {name}");
+    let called = crate::frame::said(name, crate::chat::ink::language(cx)).unwrap_or_else(|| name.into());
     let picture = painted_once(&id, name, ink.tones, kept, cx).read(cx).clone();
     let ring = if is_shown { hsla(ink.tones.accent) } else { ink.line };
     let kept = kept.clone();
     let framed = div().p(px(2.)).rounded(ink.round + px(4.)).border_2().border_color(ring).child(img(picture).w(measured_px(measure::WALLPAPER_CHOICE, cx)).h(measured_px(measure::WALLPAPER_CHOICE_HEIGHT, cx)).object_fit(ObjectFit::Cover).rounded(ink.round));
-    let words = div().text_sm().when(!is_shown, |words| words.text_color(ink.soft)).child(titled(name));
+    let words = div().in_style(&style(text::SMALL, cx)).when(!is_shown, |words| words.text_color(ink.soft)).child(called.clone());
     Button::new(SharedString::from(id))
         .ghost()
         .h_auto()
         .p(px(2.))
-        .accessibility_label(titled(name))
+        .accessibility_label(called)
         .child(v_flex().items_center().gap(px(4.)).child(framed).child(words))
         .on_click(move |_, window, cx| wear(name, &kept, window, cx))
         .into_any_element()
@@ -79,11 +81,6 @@ fn painted_once(id: &str, name: &str, tones: Tones, kept: &mut Typed, cx: &mut A
     })
 }
 
-fn titled(name: &str) -> SharedString {
-    let (first, rest) = name.split_at(1);
-    format!("{}{rest}", first.to_uppercase()).into()
-}
-
 fn wear(picture: &str, kept: &Typed, window: &mut Window, cx: &mut App) {
     let call = Call { tool: "set_wallpaper".into(), with: [("picture".into(), Given::Words(picture.into()))].into() };
     crate::press(call, kept, window, cx);
@@ -93,7 +90,7 @@ fn wear(picture: &str, kept: &Typed, window: &mut Window, cx: &mut App) {
 fn wear_own(read: Result<Vec<u8>, String>, kept: &Typed, window: &mut Window, cx: &mut App) {
     match read.and_then(|bytes| fitted(&bytes)) {
         Ok(bytes) => wear(&format!("data:image/jpeg;base64,{}", BASE64_STANDARD.encode(bytes)), kept, window, cx),
-        Err(problem) => crate::refused(&problem, None, window, cx),
+        Err(problem) => crate::say_why(&problem, window, cx),
     }
 }
 

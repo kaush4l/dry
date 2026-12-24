@@ -2,7 +2,7 @@
 # The app draws; the core knows things and has no GPUI in it.
 [workspace]
 resolver = "3"
-members = ["crates/agent", "crates/app", "crates/chat", "crates/client", "crates/core", "crates/engine", "crates/engine-macros", "crates/instance", "crates/server"]
+members = ["crates/agent", "crates/app", "crates/chat", "crates/client", "crates/core", "crates/engine", "crates/engine-macros", "crates/instance", "crates/server", "crates/speech"]
 
 # What every crate shares, set once here. Unlike a child POM, a crate takes
 # nothing by default: each field it shares says so, `<field>.workspace = true`.
@@ -26,15 +26,15 @@ gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 # The per-OS half of GPUI (macOS, Linux, Windows). runtime_shaders: Metal
 # shaders compile at startup, so no Xcode Metal toolchain is needed.
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
-# Ready-made components (button, input, ...). 1.0.0 is the release built on
+# Ready-made components (button, input, ...). 1.1.0 is built on
 # exactly gpui 0.3.0, so both share one GPUI.
-gpui-component = "=1.0.0"
+gpui-component = "=1.1.0"
 # Its icons. Already in Cargo.lock under it, at this version.
-gpui-kit-assets = "=1.0.0"
+gpui-kit-assets = "=1.1.0"
 # The clock GPUI itself uses: the standard one, and the browser's in a browser.
 web-time = "=1.1.0"
 # The time of day here, for a pet's dawn and dusk. GPUI already uses it.
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "wasmbind"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "wasmbind"] }
 # Reads theme files. preserve_order: tokens keep the order the file lists them in.
 toml = { version = "1.2.3", features = ["preserve_order"] }
 # Tools: a tool's arguments are a struct read from JSON (serde, serde_json),
@@ -44,25 +44,18 @@ toml = { version = "1.2.3", features = ["preserve_order"] }
 # The same JSON value is also the tree every kept document becomes, whatever
 # keeps it (a file, a database). preserve_order: a tree keeps the order its
 # file lists things in, so a document written back reads in the same order.
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.156", features = ["preserve_order"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 schemars = "1.2.3"
 # Each tool adds itself to one list while the app is built, so no list of
 # tools is kept by hand (GPUI's actions register the same way, with it).
-inventory = "0.3.25"
+inventory = "0.3.27"
 # Finds the lines two texts share, so what is left was added or removed.
-# Already in Cargo.lock through the component library, at this version.
-similar = "2.7.0"
+similar = "3.3.0"
 # Pictures travel inside a theme's JSON as base64 text, and a terminal's bytes
 # inside a machine's asks and answers. Already in Cargo.lock through GPUI's
 # own dependencies, at this version.
 base64 = "0.23.1"
-# Reads the control codes a terminal program sends (colours, cursor moves):
-# the parser Alacritty uses. Written only in Rust (no C, no build script),
-# so the terminal's screen in core builds for the browser too. No default
-# features: without `std` it keeps a title or any other string a program
-# sends in a fixed 1024 bytes, so no program can make it grow.
-vte = { version = "=0.15.0", default-features = false }
 # How many cells a letter takes on a terminal's screen: one, two (CJK,
 # emoji), or none (a combining mark). Written only in Rust. Already in
 # Cargo.lock, at this version. No default features: those add a second
@@ -90,12 +83,15 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 # authorities a public model server's certificate is checked against.
 # gzip: a compressed reply is read.
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
-# Opens a real terminal (a pty) and starts a program in it, for the terminals
-# that stay open (crates/agent/src/ptys.rs). WezTerm's own, and the newest
-# released. Written only in Rust: it calls the system's `openpty` through
-# libc, and builds no C. Only dry-agent names it, so the browser build never
-# sees it.
-portable-pty = "0.9.0"
+# The system's own calls by name (`openpty`, `setsid`, `ioctl`), for the
+# terminals that stay open (crates/agent/src/pty.rs): declarations and no
+# code. Already in Cargo.lock, at this version.
+libc = "0.2.191"
+# The system calls an agent's folder on the computer is held to: a file opened
+# from its folder's own handle, step by step, so that a link put there in
+# between leads nowhere; and a signal to a command with all it started. In
+# plain Rust, without an `unsafe` of ours. Already in Cargo.lock.
+rustix = { version = "1.1.6", features = ["fs", "process"] }
 # Our own core crate.
 dry-core = { path = "crates/core" }
 # A chat with one engine (crates/engine), for the chat page.
@@ -106,6 +102,20 @@ dry-agent = { path = "crates/agent" }
 dry-server = { path = "crates/server" }
 # Our own client crate: reaches a server on another machine.
 dry-client = { path = "crates/client" }
+# Our own speech crate: hears and speaks with models that run in the app.
+dry-speech = { path = "crates/speech" }
+# Runs an ONNX file on the processor: the calculation and the numbers of a
+# model that hears or speaks. Written in Rust, no C. MIT or Apache-2.0.
+# random: Kokoro's graph makes a little noise of its own, and does not load
+# without it. Tried in experiments/models before it came here.
+rten = { version = "=0.28.0", features = ["random"] }
+rten-tensor = "=0.28.0"
+# Text to the signs Kokoro learned from: the joining for English, all of it
+# for Spanish. Apache-2.0. No default features: those bring dictionaries we
+# do not want, the one made with espeak-ng (GPL) among them.
+uccharan = { version = "=1.2.2", default-features = false }
+# Guesses how an English word sounds that the dictionary lacks. MIT.
+tinyg2p = { version = "=0.2.0", features = ["models"] }
 # Runs a sealed instance (a .wasm file) on a computer or a phone. An
 # interpreter in pure Rust, on purpose: iOS forbids making machine code
 # while a program runs, and the engine does little computing, so speed
@@ -126,32 +136,44 @@ wasmi = { version = "2.0.6", default-features = false, features = ["std", "valid
 # objc2-web-kit is the one crate added, at the family's own 0.3.2.
 # No default features: the defaults turn on every class of a framework.
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSObject", "NSString", "NSURL", "NSURLRequest", "NSURLResponse"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSLocale", "NSObject", "NSRange", "NSRunLoop", "NSString", "NSURL", "NSURLRequest", "NSURLResponse"] }
 # objc2-app-kit: on a Mac a web view is a view of AppKit's, so its bindings
 # ask for AppKit's. block2: how a web view takes the script it is given.
 # objc2-core-foundation: the size a web view is made with.
 objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKNavigationDelegate", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKURLSchemeHandler", "WKURLSchemeTask", "WKUserContentController", "WKWebView", "WKWebViewConfiguration"] }
 # Hands work to the main thread, the only one a web view may be used on.
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
+# Hearing and speaking on a Mac (crates/app/src/mac_voice): the microphone and
+# the voices (objc2-avf-audio), and the system's own recogniser
+# (objc2-speech). Two crates of the same family at its 0.3.2, so nothing else
+# comes with them: they are bindings, and the frameworks are the system's.
+# block2 was there already (objc2-web-kit asks for it): how Apple's code is
+# given a function to call.
+block2 = "0.6.2"
+# Whether the app may show notices (crates/app/src/mac_permissions.rs). GPUI
+# shows them with the same crate, so nothing is added to the build.
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "bitflags", "block2", "UNNotificationSettings", "UNUserNotificationCenter"] }
+objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["std", "block2", "AVAudioApplication", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioNode", "AVAudioPlayerNode", "AVAudioTime", "AVAudioTypes", "AVSpeechSynthesis"] }
+objc2-speech = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription"] }
 
 # The server and its clients (crates/server, and the app's connect side).
 # The web server. No default features: its `macros` feature needs two
 # crates that are not cached, so routes are written as a table instead.
 # rustls-0_23: it serves over TLS with the rustls below.
-actix-web = { version = "4.20.0", default-features = false, features = ["rustls-0_23"] }
+actix-web = { version = "4.24.2", default-features = false, features = ["rustls-0_23"] }
 # Streams built step by step (`stream::unfold`), for the server's stream of
 # changes. Already in Cargo.lock, at this version.
 futures-util = { version = "0.3.34", default-features = false }
 # TLS in pure Rust, with ring as its one crypto backend. Already in
 # Cargo.lock, at this version.
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 # Reads a certificate, so a client can hash the key inside it and compare
 # it with the pin. Already in Cargo.lock, at this version.
 rustls-webpki = "0.103.17"
 # SHA-256 and random bytes, on both sides. Already in Cargo.lock, at this version.
 ring = "0.17.14"
 # Makes the server's own certificate and key, once.
-rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
 # The squares of a QR picture, which the app draws itself.
 qrcode = { version = "0.15.0", default-features = false }
 # Packs and unpacks gzip: the browser build the server answers a phone with
@@ -206,3 +228,20 @@ strip = true
 # tasks, and our own locks expect to outlive a thread that panicked
 # (`PoisonError::into_inner`).
 panic = "unwind"
+
+# RTen for speed in the release too: built small, it speaks four times slower
+# (docs/models.md, section 1). It costs 0.45 MB.
+[profile.release.package.rten]
+opt-level = 3
+[profile.release.package.rten-base]
+opt-level = 3
+[profile.release.package.rten-gemm]
+opt-level = 3
+[profile.release.package.rten-parallel]
+opt-level = 3
+[profile.release.package.rten-simd]
+opt-level = 3
+[profile.release.package.rten-tensor]
+opt-level = 3
+[profile.release.package.rten-vecmath]
+opt-level = 3

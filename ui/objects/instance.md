@@ -10,7 +10,7 @@ its engine's phases, and is there only for an engine that has phases.
 - phase: text, optional
 - folder: text
 - message: text, optional
-  - hint: What it should do next
+  - hint: {hints.message}
 - asks: text, optional
 - used: text, optional
 - stop: text, optional

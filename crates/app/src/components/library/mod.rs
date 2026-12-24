@@ -18,6 +18,7 @@ use serde::Deserialize;
 
 use super::template::{Template, answer, arrive, plate};
 use super::{Component, Typed};
+use crate::text::{self, InStyle as _, style};
 use crate::{bridge, view};
 
 // MODULES: written by build.rs from gpui-component's src/lib.rs.
@@ -96,7 +97,7 @@ impl Render for Shelf {
             .min_w_0()
             .h_full()
             .text_color(t.primary_text)
-            .child(div().text_xl().child(name))
+            .child(div().in_style(&style(text::SECTION, cx)).child(name))
             .when(!about.is_empty(), |pane| pane.child(div().text_color(t.secondary_text).child(about)))
             .child(div().pt_4().child(drawn));
 

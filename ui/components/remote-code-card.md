@@ -5,7 +5,7 @@ One button opens a code whose link names the Mac's address instead of its
 name, for a phone that does not find the name; the other closes the code.
 
 ## layout
-- card: Scan with your phone
+- card: {remote-code-card.title}
   - qr: {link}
   - label.figure: {code}
   - label: {waiting}
@@ -17,6 +17,6 @@ name, for a phone that does not find the name; the other closes the code.
         - open: yes
         - as: {opened-as}
         - by: address
-    - button.quiet.small: Close
+    - button.quiet.small: {remote-code-card.close}
       - call: pair-device
         - open: no

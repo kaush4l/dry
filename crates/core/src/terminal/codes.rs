@@ -1,218 +1,198 @@
 //! Which control code means which change to the screen.
 //!
-//! The `vte` crate reads the bytes and finds where each code starts and
-//! ends (it is the parser Alacritty uses). It gives no meaning to them:
-//! for each one it calls a method here, and that method calls the `Screen`
-//! method the code stands for.
+//! `parser.rs` reads the bytes and finds where each code starts and ends.
+//! It gives no meaning to them: for each one it calls a function here, and
+//! that function calls the `Screen` method the code stands for.
 //!
 //! ```text
-//!   bytes         vte calls               what it is                     here
-//!   a             print('a')              a letter                       put it
-//!   \r \n \t      execute(byte)           a control byte                 move the cursor
-//!   BEL           execute(0x07)           the bell                       count it
-//!   ESC [ 2 ; 5 H csi_dispatch([2,5],'H') a control sequence, numbered   place the cursor
-//!   ESC [ ? 25 l  csi_dispatch(.., "?")   one of the terminal's own      hide the cursor
-//!   ESC 7         esc_dispatch('7')       a short escape                 save the cursor
-//!   ESC ] 0;t BEL osc_dispatch(["0","t"]) a string for the terminal      the title
-//!   ESC P .. ESC \                        a string for a device          skipped
+//!   bytes         the parser calls         what it is                     here
+//!   a             letter('a')              a letter                       put it
+//!   \r \n \t      letter, control          a control byte                 move the cursor
+//!   BEL           letter, control          the bell                       count it
+//!   ESC [ 2 ; 5 H sequence([2,5], "", 'H') a control sequence, numbered   place the cursor
+//!   ESC [ ? 25 l  sequence([25], "?", 'l') one of the terminal's own      hide the cursor
+//!   ESC 7         escape("", '7')          a short escape                 save the cursor
+//!   ESC ] 0;t BEL string("0;t")            a string for the terminal      the title
+//!   ESC P .. ESC \                         a string for a device          skipped
 //! ```
 //!
-//! A code this terminal does not know calls nothing: it is read to its end
+//! A code this terminal does not know does nothing: it is read to its end
 //! and left out, so it never shows as letters.
 
+use super::parser::Numbers;
 use super::screen::{Charset, Mouse, Screen};
 use super::sgr;
-use vte::{Params, Perform};
 
-/// The screen, while it takes in what a program wrote.
-// (A wrapper, so the parser's `Perform` trait is on a type only this module
-// knows: nothing outside can call a screen's `print`.)
-pub(super) struct Taking<'a>(pub(super) &'a mut Screen);
-
-impl Perform for Taking<'_> {
-    fn print(&mut self, letter: char) {
-        self.0.print(letter);
+/// A letter, or a control byte among the letters. (0x80 to 0x9f are
+/// control bytes too, written as two bytes; none of them does anything.)
+pub(super) fn letter(screen: &mut Screen, letter: char) {
+    match letter {
+        '\0'..='\x1f' => control(screen, letter as u8),
+        '\u{80}'..='\u{9f}' => {}
+        _ => screen.print(letter),
     }
+}
 
-    /// A control byte: one below the space.
-    fn execute(&mut self, byte: u8) {
-        let screen = &mut *self.0;
-        match byte {
-            0x08 => screen.backspace(),
-            0x09 => screen.tab(1),
-            // Line feed, and vertical tab and form feed, which xterm takes as one.
-            0x0a..=0x0c => screen.line_feed(),
-            0x0d => screen.carriage_return(),
-            // Shift out, shift in: use the second set of letters, or the first.
-            0x0e => screen.shifted = true,
-            0x0f => screen.shifted = false,
-            // The bell: counted, and nothing else. (The parser gives the
-            // BEL that ends a string to `osc_dispatch`, never here.)
-            0x07 => screen.bells = screen.bells.saturating_add(1),
-            _ => {} // the rest
-        }
+/// A control byte: one below the space.
+pub(super) fn control(screen: &mut Screen, byte: u8) {
+    match byte {
+        0x08 => screen.backspace(),
+        0x09 => screen.tab(1),
+        // Line feed, and vertical tab and form feed, which xterm takes as one.
+        0x0a..=0x0c => screen.line_feed(),
+        0x0d => screen.carriage_return(),
+        // Shift out, shift in: use the second set of letters, or the first.
+        0x0e => screen.shifted = true,
+        0x0f => screen.shifted = false,
+        // The bell: counted, and nothing else. (The BEL that ends
+        // a string is part of the string, and never comes here.)
+        0x07 => screen.bells = screen.bells.saturating_add(1),
+        _ => {} // the rest
     }
+}
 
-    /// `ESC` and one letter, sometimes with a mark between.
-    fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
-        if ignore {
-            return;
+/// `ESC` and one letter, sometimes with a mark between.
+pub(super) fn escape(screen: &mut Screen, marks: &[u8], byte: u8) {
+    match (marks, byte) {
+        ([], b'7') => screen.save_cursor(),
+        ([], b'8') => screen.restore_cursor(),
+        ([], b'D') => screen.line_feed(),
+        ([], b'E') => {
+            screen.carriage_return();
+            screen.line_feed();
         }
-        let screen = &mut *self.0;
-        match (intermediates, byte) {
-            ([], b'7') => screen.save_cursor(),
-            ([], b'8') => screen.restore_cursor(),
-            ([], b'D') => screen.line_feed(),
-            ([], b'E') => {
-                screen.carriage_return();
-                screen.line_feed();
+        ([], b'H') => screen.tabs[screen.column] = true,
+        ([], b'M') => screen.reverse_line_feed(),
+        ([], b'c') => screen.reset(),
+        // Choose what the first, or the second, set of letters is: `0`
+        // is the line-drawing one.
+        ([b'('], set) => screen.charsets[0] = charset(set),
+        ([b')'], set) => screen.charsets[1] = charset(set),
+        _ => {}
+    }
+}
+
+/// `ESC [`, numbers, and a letter: most of what a program sends.
+pub(super) fn sequence(screen: &mut Screen, numbers: &Numbers, marks: &[u8], action: char) {
+    // The number at a place, or `otherwise` when it is missing or 0
+    // (a count of nothing means one; a line 0 means line 1).
+    let number = |at: usize, otherwise: usize| match numbers.iter().nth(at).and_then(|number| number.first().copied()) {
+        None | Some(0) => otherwise,
+        Some(number) => usize::from(number),
+    };
+    match (marks, action) {
+        ([], 'A') => screen.up(number(0, 1)),
+        ([], 'B' | 'e') => screen.down(number(0, 1)),
+        ([], 'C' | 'a') => screen.right(number(0, 1)),
+        ([], 'D') => screen.left(number(0, 1)),
+        ([], 'E') => {
+            screen.down(number(0, 1));
+            screen.carriage_return();
+        }
+        ([], 'F') => {
+            screen.up(number(0, 1));
+            screen.carriage_return();
+        }
+        ([], 'G' | '`') => screen.go_to_column(number(0, 1) - 1),
+        ([], 'd') => screen.go_to_line(number(0, 1) - 1),
+        ([], 'H' | 'f') => {
+            screen.go_to_line(number(0, 1) - 1);
+            screen.go_to_column(number(1, 1) - 1);
+        }
+        ([], 'I') => screen.tab(number(0, 1)),
+        ([], 'Z') => screen.back_tab(number(0, 1)),
+        ([] | [b'?'], 'J') => screen.erase_in_display(number(0, 0)),
+        ([] | [b'?'], 'K') => screen.erase_in_line(number(0, 0)),
+        ([], 'X') => screen.erase_letters(number(0, 1)),
+        ([], '@') => screen.insert_blanks(number(0, 1)),
+        ([], 'P') => screen.delete_letters(number(0, 1)),
+        ([], 'L') => screen.insert_lines(number(0, 1)),
+        ([], 'M') => screen.delete_lines(number(0, 1)),
+        ([], 'S') => screen.scroll_up(number(0, 1)),
+        // (With more numbers, `T` is an old way to ask for the mouse.)
+        ([], 'T') if numbers.count() <= 1 => screen.scroll_down(number(0, 1)),
+        ([], 'b') => {
+            if let Some(letter) = screen.last_letter {
+                for _ in 0..number(0, 1) {
+                    screen.put(letter);
+                }
             }
-            ([], b'H') => screen.tabs[screen.column] = true,
-            ([], b'M') => screen.reverse_line_feed(),
-            ([], b'c') => screen.reset(),
-            // Choose what the first, or the second, set of letters is: `0`
-            // is the line-drawing one.
-            ([b'('], set) => screen.charsets[0] = charset(set),
-            ([b')'], set) => screen.charsets[1] = charset(set),
+        }
+        ([], 'g') => match number(0, 0) {
+            0 => screen.tabs[screen.column] = false,
+            3 => screen.tabs.fill(false),
             _ => {}
+        },
+        ([], 'r') => {
+            // The scrolling part, from one line to another. One that
+            // is not at least two lines is left out, as xterm does.
+            let (top, bottom) = (number(0, 1), number(1, screen.lines).min(screen.lines));
+            if top < bottom {
+                (screen.top, screen.bottom) = (top - 1, bottom - 1);
+                screen.go_to_column(0);
+                screen.go_to_line(0);
+            }
         }
-    }
-
-    /// `ESC [`, numbers, and a letter: most of what a program sends.
-    fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
-        if ignore {
-            return;
+        // (With numbers, `s` sets left and right margins, which this
+        // terminal does not have. With a mark, `u` belongs to a newer
+        // keyboard protocol: the `[]` leaves those out.)
+        ([], 's') if numbers.count() <= 1 => screen.save_cursor(),
+        ([], 'u') => screen.restore_cursor(),
+        ([], 'm') => sgr::apply(&mut screen.style, numbers),
+        ([], 'h' | 'l') => {
+            for number in numbers.iter() {
+                if number[0] == 4 {
+                    screen.insert = action == 'h';
+                }
+            }
         }
-        let screen = &mut *self.0;
-        // The number at a place, or `otherwise` when it is missing or 0
-        // (a count of nothing means one; a line 0 means line 1).
-        let number = |at: usize, otherwise: usize| match params.iter().nth(at).and_then(|param| param.first().copied()) {
-            None | Some(0) => otherwise,
-            Some(number) => usize::from(number),
-        };
-        match (intermediates, action) {
-            ([], 'A') => screen.up(number(0, 1)),
-            ([], 'B' | 'e') => screen.down(number(0, 1)),
-            ([], 'C' | 'a') => screen.right(number(0, 1)),
-            ([], 'D') => screen.left(number(0, 1)),
-            ([], 'E') => {
-                screen.down(number(0, 1));
-                screen.carriage_return();
+        ([b'?'], 'h' | 'l') => {
+            for number in numbers.iter() {
+                own_mode(screen, number[0], action == 'h');
             }
-            ([], 'F') => {
-                screen.up(number(0, 1));
-                screen.carriage_return();
-            }
-            ([], 'G' | '`') => screen.go_to_column(number(0, 1) - 1),
-            ([], 'd') => screen.go_to_line(number(0, 1) - 1),
-            ([], 'H' | 'f') => {
-                screen.go_to_line(number(0, 1) - 1);
-                screen.go_to_column(number(1, 1) - 1);
-            }
-            ([], 'I') => screen.tab(number(0, 1)),
-            ([], 'Z') => screen.back_tab(number(0, 1)),
-            ([] | [b'?'], 'J') => screen.erase_in_display(number(0, 0)),
-            ([] | [b'?'], 'K') => screen.erase_in_line(number(0, 0)),
-            ([], 'X') => screen.erase_letters(number(0, 1)),
-            ([], '@') => screen.insert_blanks(number(0, 1)),
-            ([], 'P') => screen.delete_letters(number(0, 1)),
-            ([], 'L') => screen.insert_lines(number(0, 1)),
-            ([], 'M') => screen.delete_lines(number(0, 1)),
-            ([], 'S') => screen.scroll_up(number(0, 1)),
-            // (With more numbers, `T` is an old way to ask for the mouse.)
-            ([], 'T') if params.len() <= 1 => screen.scroll_down(number(0, 1)),
-            ([], 'b') => {
-                if let Some(letter) = screen.last_letter {
-                    for _ in 0..number(0, 1) {
-                        screen.put(letter);
-                    }
-                }
-            }
-            ([], 'g') => match number(0, 0) {
-                0 => screen.tabs[screen.column] = false,
-                3 => screen.tabs.fill(false),
-                _ => {}
-            },
-            ([], 'r') => {
-                // The scrolling part, from one line to another. One that
-                // is not at least two lines is left out, as xterm does.
-                let (top, bottom) = (number(0, 1), number(1, screen.lines).min(screen.lines));
-                if top < bottom {
-                    (screen.top, screen.bottom) = (top - 1, bottom - 1);
-                    screen.go_to_column(0);
-                    screen.go_to_line(0);
-                }
-            }
-            // (With numbers, `s` sets left and right margins, which this
-            // terminal does not have. With a mark, `u` belongs to a newer
-            // keyboard protocol: the `[]` leaves those out.)
-            ([], 's') if params.len() <= 1 => screen.save_cursor(),
-            ([], 'u') => screen.restore_cursor(),
-            ([], 'm') => sgr::apply(&mut screen.style, params),
-            ([], 'h' | 'l') => {
-                for param in params {
-                    if param[0] == 4 {
-                        screen.insert = action == 'h';
-                    }
-                }
-            }
-            ([b'?'], 'h' | 'l') => {
-                for param in params {
-                    own_mode(screen, param[0], action == 'h');
-                }
-            }
-            // Questions. The answers go back to the program as if typed.
-            ([], 'n') => match number(0, 0) {
-                // "Are you there?" "Yes."
-                5 => screen.replies.extend_from_slice(b"\x1b[0n"),
-                // "Where is the cursor?" Its line and column, from 1.
-                6 => {
-                    let line = if screen.origin { screen.line.saturating_sub(screen.top) } else { screen.line };
-                    screen.replies.extend_from_slice(format!("\x1b[{};{}R", line + 1, screen.column + 1).as_bytes());
-                }
-                _ => {}
-            },
-            // "What are you?" A VT100 with the advanced video option: the
-            // plainest answer, which promises nothing this terminal lacks.
-            ([], 'c') if number(0, 0) == 0 => screen.replies.extend_from_slice(b"\x1b[?1;2c"),
-            // A soft reset: the modes as at first, the letters left alone.
-            ([b'!'], 'p') => {
-                screen.cursor_shown = true;
-                screen.origin = false;
-                screen.autowrap = true;
-                screen.insert = false;
-                screen.pending_wrap = false;
-                (screen.top, screen.bottom) = (0, screen.lines - 1);
-                screen.style = Default::default();
-                screen.saved = None;
-                screen.charsets = Default::default();
-                screen.shifted = false;
-                screen.modes.application_cursor_keys = false;
+        }
+        // Questions. The answers go back to the program as if typed.
+        ([], 'n') => match number(0, 0) {
+            // "Are you there?" "Yes."
+            5 => screen.replies.extend_from_slice(b"\x1b[0n"),
+            // "Where is the cursor?" Its line and column, from 1.
+            6 => {
+                let line = if screen.origin { screen.line.saturating_sub(screen.top) } else { screen.line };
+                screen.replies.extend_from_slice(format!("\x1b[{};{}R", line + 1, screen.column + 1).as_bytes());
             }
             _ => {}
+        },
+        // "What are you?" A VT100 with the advanced video option: the
+        // plainest answer, which promises nothing this terminal lacks.
+        ([], 'c') if number(0, 0) == 0 => screen.replies.extend_from_slice(b"\x1b[?1;2c"),
+        // A soft reset: the modes as at first, the letters left alone.
+        ([b'!'], 'p') => {
+            screen.cursor_shown = true;
+            screen.origin = false;
+            screen.autowrap = true;
+            screen.insert = false;
+            screen.pending_wrap = false;
+            (screen.top, screen.bottom) = (0, screen.lines - 1);
+            screen.style = Default::default();
+            screen.saved = None;
+            screen.charsets = Default::default();
+            screen.shifted = false;
+            screen.modes.application_cursor_keys = false;
         }
+        _ => {}
     }
+}
 
-    /// `ESC ]`, a number, and words: a string for the terminal itself.
-    /// 0 and 2 name the window. The rest (links, the clipboard, colour
-    /// questions) are read to their end and left out.
-    fn osc_dispatch(&mut self, params: &[&[u8]], _ended_by_bell: bool) {
-        let [kind, words @ ..] = params else { return };
-        if !matches!(*kind, b"0" | b"2") || words.is_empty() {
-            return;
-        }
-        // The words were cut at each `;`, which a title may hold.
-        let title: String = String::from_utf8_lossy(&words.join(&b';')).chars().filter(|letter| !letter.is_control()).collect();
-        if title != self.0.title {
-            self.0.title = title;
-            self.0.touch_else();
-        }
+/// `ESC ]`, a number, and words: a string for the terminal itself.
+/// 0 and 2 name the window. The rest (links, the clipboard, colour
+/// questions) are read to their end and left out.
+pub(super) fn string(screen: &mut Screen, words: &[u8]) {
+    let Some(title) = words.strip_prefix(b"0;").or_else(|| words.strip_prefix(b"2;")) else { return };
+    let title: String = String::from_utf8_lossy(title).chars().filter(|letter| !letter.is_control()).collect();
+    if title != screen.title {
+        screen.title = title;
+        screen.touch_else();
     }
-
-    // A string for a device (`ESC P`), and the ones for an application
-    // (`ESC _`), private use (`ESC ^`) and "start of string" (`ESC X`): the
-    // parser reads each to its end, and with no method for them here,
-    // nothing comes of it.
 }
 
 /// The set of letters a program chose by this byte.

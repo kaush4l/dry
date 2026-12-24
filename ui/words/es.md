@@ -9,14 +9,22 @@ Español
 - say: Escribe algo. Intro lo envía.
 - send: Enviar
 - thinking: pensando…
+- turn-chat: Espera al chat con {who}, que cambia la app ahora
+- turn-quest: Espera al encargo {who}, que cambia la app ahora
+- turn-elsewhere: Espera a otra ventana, que cambia la app ahora
 - reading: Leyendo {name}…
 - prompt-length: Longitud del prompt: {length}
+- length-counted: {tokens} tokens
+- length-guessed: unos {tokens} tokens
+- length-of: {length} de {window}
+- length-unknown: no se sabe
 - prompts-sent: Prompts enviados en la última petición: {count}
 - engine-stopped: Se detuvo: {problem}
+- file-refused: Tu archivo no se usa hasta que se corrija esto; se usa el que viene con la aplicación. {problem}
 - you-stopped: Lo detuviste.
 - allow: Permitir
 - refuse: Rechazar
-- asks: El modelo quiere usar {tool}. No se hace nada hasta que lo digas.
+- asks: El modelo pide esto: {tool}. No se hace nada hasta que lo digas.
 - pin: Mantener a la vista
 - unpin: Devolver a su sitio
 - pinned: {name} se mantiene a la vista arriba.
@@ -51,16 +59,15 @@ Español
 - folder: Su carpeta: {path}
 - folder-empty: Aún no hay nada.
 - in-the-prompt: abierto
-- about-open: Un archivo marcado como abierto va en cada prompt.
-- getting-ready: Preparando su máquina Linux…
+- getting-ready: Preparando el lugar donde trabaja…
 - tab-chat: Chat
 - tab-preview: Vista previa
 - tab-files: Archivos
 - tab-terminal: Terminal
 - tab-runs: En marcha
 - open-files: Archivos abiertos
-- no-instance: Aún no tiene instancia. Di algo y se inicia una.
-- instance-stopped: La instancia no está en marcha.
+- no-instance: Aún no hay ninguna instancia en marcha. La primera orden inicia una; los archivos la esperan aquí.
+- instance-stopped: La instancia no está en marcha. La próxima orden la inicia.
 - instance-start: Iniciarla
 - in-another-tab: Otra pestaña de este navegador tiene la instancia en marcha, y solo una pestaña puede.
 - use-it-here: Usarla aquí
@@ -76,6 +83,8 @@ Español
 - leave-not: No abrir
 - preview-ready: Hay respuesta en el puerto {port}.
 - preview-open: Abrir la vista previa
+- answers-here: Algo responde en el puerto {port} de este ordenador.
+- open-in-browser: Abrir en tu navegador
 - download: Descargar proyecto
 - upload: Subir archivos
 - uploaded: Archivos añadidos: {count}
@@ -93,6 +102,14 @@ Español
 - suspend: Pausar
 - resume: Reanudar
 - new-terminal: Terminal nuevo
+- fold-files: Quitar los archivos de la vista
+- unfold-files: Mostrar los archivos
+- fold-terminal: Quitar el terminal de la vista
+- unfold-terminal: Mostrar el terminal
+- sent: Lo que recibe el modelo
+- about-sent: El mensaje completo tal como saldría ahora, su plantilla, las instrucciones del sistema, quién responde y las herramientas. Junto al chat, sigue lo que escribes.
+- show-prompt: Mostrarlo con el chat
+- hide-prompt: Quitarlo de la vista
 
 ## canvas
 - step: Paso {at} de {all}: {what}
@@ -108,7 +125,8 @@ Español
 
 ## connect
 - title: Conecta un modelo
-- what-dry-is: dry es un chat con un agente que escribe archivos, ejecuta pequeños programas en su propia máquina Linux y cambia las páginas de esta app cuando se lo pides.
+- what-dry-is: dry es un chat con un agente que escribe archivos, ejecuta programas en un entorno aislado (o en este ordenador, si lo eliges en Ajustes) y cambia las páginas de esta app cuando se lo pides.
+- what-dry-is-in-a-sandbox: dry es un chat con un agente que escribe archivos, ejecuta programas en un entorno aislado y cambia las páginas de esta app cuando se lo pides.
 - about: Necesita un modelo para pensar, y no trae ninguno: conecta uno tuyo, en un servidor del que tengas una clave o en tu propio equipo.
 - kind: Tipo de API
 - chat-api: Chat completions
@@ -155,14 +173,20 @@ Español
 - example-program: Escribe un pequeño programa en Python que muestre los primeros 20 números primos, ejecútalo y enséñame lo que mostró.
 - example-answer: Compara en una tabla tres formas de hacer café: cuánto tarda cada una, qué necesita y a qué sabe.
 - example-page: Haz una página en esta app donde pueda llevar una lista de libros por leer.
-- without: Sin modelo aún puedes probar una terminal de Linux: abre la página Server y pulsa New instance.
+- without: Sin modelo aún puedes probar una terminal de Linux: abre la página Servidor y pulsa Crear instancia.
 - answers: Cómo responde
 - about-answers: Lo que no está puesto no se envía: muchos servidores rechazan lo que no conocen.
 - not-set: sin poner
 - temperature: Temperatura, de 0 a 2. Vacía si no se pone
+- not-asked: Ahora responde {model} en el chat: se eligió en Ajustes, en Pensar. Al servidor de aquí no se le pregunta.
+- ask-this: Que vuelva a responder el servidor de aquí
+- set-elsewhere: Ahora responde {model} en el chat, y lo que se ajusta aquí no se usa para él. Lo suyo está en Ajustes, en Pensar.
+- look-here: Buscar un modelo en este equipo
+- more: Más
+- about-more: Otro servidor, una clave, el tipo de API
+- none-here: Ningún servidor de modelos responde en este equipo, en los puertos {ports}. Inicia uno y busca otra vez, o escribe su dirección en Más.
 
 ## agents
-- title: Agentes
 - new: Agente nuevo
 - about-new: Un agente propio: lo que se le dice, lo que puede usar, su chat y su memoria.
 - new-name: Su nombre: letras, cifras, - y _
@@ -174,6 +198,10 @@ Español
 - about-no-server: Nada responde en {server}, así que ningún agente puede pensar. Inícialo, o nombra otro en Modelo y servidor, en la página del chat.
 - try-again: Probar otra vez
 - unreadable: No se puede leer su archivo
+- cannot-start: No puede empezar: quieres ver una fase antes de que siga, y esa fase no se puede leer
+- without: Trabaja sin lo que no se puede leer
+- not-given: Parte de lo que se puede dar a un agente no se puede leer
+- gone: No está, o no se puede leer su archivo.
 - unknown-tools: Nombra herramientas que la app no tiene
 - about-unknown-tools: Con ellas no puede empezar: {names}. Apágalas en Herramientas.
 - who: Quién es
@@ -216,13 +244,1179 @@ Español
 - retries: Nuevos intentos
 - about-retries: Cuántas veces puede responder de nuevo cuando una respuesta no se puede leer.
 - folder: Carpeta
-- about-folder: Dónde están sus archivos y órdenes, desde la carpeta personal de su máquina Linux.
+- about-folder: Dónde están sus archivos y órdenes, desde la carpeta personal del lugar donde trabaja.
+- place: Trabaja en
+- about-place: Un entorno aislado no alcanza nada tuyo. En este ordenador lo alcanza todo: sus archivos se quedan en su carpeta, pero una orden puede hacer lo mismo que tú, así que te pregunta antes, salvo que Ajustes diga never.
+- about-place-sandbox: Un entorno aislado no alcanza nada tuyo. Aquí los agentes no trabajan en ningún otro sitio.
+- the-apps-place: Como en Ajustes ({name})
+- place-sandbox: Entorno aislado
+- place-computer: Este ordenador
 - saved: Guardado
 - chat: Chatear con él
 - duplicate: Duplicar
 - about-duplicate: El mismo agente con otro nombre, con el chat y la memoria vacíos.
 - delete: Borrar
-- about-delete: ¿Borrar {name}? Se va, con su chat y su memoria, y también cada agente de su equipo. Sus archivos se quedan en la máquina Linux. No se puede deshacer.
-- about-delete-shipped: ¿Borrar {name}? Se va, con su chat, su memoria y tus cambios, y también cada agente de su equipo. Sus archivos se quedan en la máquina Linux. No se puede deshacer. Viene con la app, así que vuelve a estar como venía.
+- about-delete: ¿Borrar {name}? Se va, con su chat y su memoria, y también cada agente de su equipo. Sus archivos se quedan en su carpeta. No se puede deshacer.
+- about-delete-shipped: ¿Dejar {name} como venía con la app? Lo que cambiaste se va, y no se puede deshacer. Su chat, su memoria y sus archivos se quedan.
 - keep: Conservarlo
 - is-working: Está trabajando. Páralo antes en la página del chat.
+- in-a-quest: El encargo {quest} lo necesita. Podrás borrarlo cuando termine.
+- more: Más
+- about-more: Cómo piensa, qué puede usar, cómo trabaja
+
+## quests
+- say: ¿Qué quieres que se haga?
+- give: Encargar
+- needs-you: Te necesita ({count})
+- done: Hecho ({count})
+- show-all: Mostrar los {count}
+- show-fewer: Mostrar menos
+- nothing: No hay nada en marcha
+- about: Di lo que quieres con tus palabras. Se hace, lo prueba otro y te lo cuentan en dos frases. Solo te preguntan lo que nadie más puede responder.
+- no-model: No hay ningún modelo conectado, así que aún no se trabaja en nada. Conecta uno en la página Chat.
+- open-chat: Abrir la página Chat
+- elsewhere: Otra ventana trabaja en estos. Responde y para allí.
+- while-open: Esto trabaja mientras la página está abierta. Cerrada, sigue donde estaba en la próxima visita.
+- begins: el superagente lo lee
+- of: {done} de {items}
+- decides: el superagente lo mira
+- waits: te espera
+- waits-folder: espera a otro encargo en la misma carpeta
+- long: {calls} llamadas en esta parte y aún no hay nada entregado. Sigue hasta que lo pares.
+- stopped: parado por ti
+- stopping: para tras este paso
+- rests: sigue en un momento
+- wrong: No pudo seguir: {why}
+- may: ¿Se puede hacer esto?
+- stuck: «{item}» no pudo seguir. ¿Probar otra vez?
+- untried: «{item}» está hecho y no se pudo probar. ¿Intentarlo otra vez?
+- yes: Sí
+- yes-quest: Sí, para este encargo
+- no: No
+- again: Otra vez
+- leave: Dejarlo
+- advised: Se aconseja: {answer}
+- why: Por qué
+- needs-it: «{item}» lo necesita.
+- needs-it-all: El trabajo lo necesita.
+- to-yes: se hace, esta vez
+- to-yes-quest: se hace, y nadie vuelve a preguntar por esto ({kind}) hasta que acabe este encargo
+- to-no: no se hace, y el trabajo sigue sin ello
+- to-again: esa parte empieza de nuevo
+- to-try-again: alguien prueba lo que se hizo
+- to-leave: esa parte queda sin hacer, y así se cuenta
+- to-leave-untried: se cuenta como hecho y no probado
+- meanwhile: Mientras tanto se sigue con «{item}».
+- meanwhile-nothing: Mientras tanto este encargo espera. Los demás siguen.
+- nutshell: En breve
+- dive: Con más detalle
+- deep-dive: Todo
+- close: Cerrar
+- stop: Parar
+- go-on: Seguir
+- forget: Olvidarlo
+- answer: La respuesta
+- made: Qué se hizo
+- proved: Cómo se comprobó
+- chosen: Qué se eligió por ti
+- open: Qué queda abierto
+- you-asked: Qué pediste
+- no-work: Qué no necesitó trabajo
+- decided: Qué decidió el superagente
+- you-were-asked: Qué te preguntaron
+- taken-out: Quitado de lo contado
+- counted: Partes: {items}. Hechas {done}, sin probar {untried}, atascadas {stuck}, abiertas {open}. Respuestas de modelos: {calls}. Letras enviadas: {sent}. Tiempo: {minutes} min {seconds} s.
+- counted-none: No se hizo ni cambió nada para esto. Respuestas de modelos: {calls}. Letras enviadas: {sent}. Tiempo: {seconds} s.
+- needs-none: Nada te necesita.
+- needs-one: 1 te necesita.
+- needs-many: {count} te necesitan.
+- open-one: 1 abierto
+- open-many: {count} abiertos
+- at-work-none: ninguno trabaja ahora
+- at-work-one: 1 trabaja ahora
+- at-work-many: {count} trabajan ahora
+- off-none: nada va mal
+- off-one: 1 iba mal y se atendió
+- off-many: {count} iban mal y se atendieron
+- as-of: a las {time}
+- not-known: no se sabe qué pasa ahora
+- where: Otra ventana trabaja en esto. Responde allí.
+- makes: el {who} lo hace
+- tries-it: el {who} lo prueba
+- waits-model: espera al modelo
+- minutes: {minutes} min
+- given: encargado hace {minutes} min
+- is-measured: se mide
+- in-round: ronda {round}
+- before: antes
+- rounds: {number}: {best} como mejor, {before} antes
+- rounds-wanted: {rounds}, se busca {wanted}
+- bar-kept: {round}: {number}, se queda
+- bar-aside: {round}: {number}, no se queda
+- bar-none: {round}: sin número, no se queda
+- bar-going: {round}: en marcha, aún sin número
+- bar-best: {round}: {number}, la mejor hasta ahora
+- bar-seen: {round}: {number}, la mejor, vista y buena
+- bar-wanted: se busca {number}
+- to-leave-best: termina con lo mejor que hay, y alguien lo prueba
+- went-measured: «{item}», {round}: {number}
+- went-no-number: «{item}», {round}: sin número
+- kept: mejor, se queda
+- not-better: no es mejor, no se queda
+- put-aside: no se queda: {why}
+- made-step: hecho
+- is-made: se hace
+- made-again: se rehace
+- tried: probado
+- is-tried: se prueba
+- not-tried: sin probar
+- as-said: como dijiste
+- never: No debe pasar: {what}
+- done-when: Listo cuando: {when}
+- since: Después dijiste, y eso cuenta primero: «{what}»
+- goes-on-from: Se había empezado, y sigue desde lo que hay.
+- seen: Lo vio el {who}: {saw}
+- found: Se encontró mal: {what}
+- none-yet: ninguna llamada aún
+- runs: {call} en marcha
+- all-of-it: Todo
+- seen-of: {done} de {items} vistos
+- went: Cómo fue
+- went-given: Lo encargaste
+- went-lead: El superagente lo miró
+- went-made: Se trabajó en «{item}»
+- went-tried: Se probó «{item}»
+- went-off: «{item}» iba mal
+- went-answered: Te preguntaron: {what}
+- went-before: {count} cosas anteriores están en «Todo»
+- sign-good: visto y bien
+- sign-now: en marcha
+- sign-waits: espera su turno
+- sign-untried: hecho y sin probar
+- sign-stuck: no pudo seguir
+- sign-again: otra vez a ello
+- sign-next: por venir
+- say-more: ¿Qué debería ser distinto?
+- tell: Decirlo
+- send-back: Devolver
+- send-back-say: ¿Qué no está bien?
+- sent-back: Lo devolviste: «{what}»
+- helper: El {who} es un {role}, hecho solo para este encargo.
+- helper-told: Se le dijo: {told}
+- helper-without: No tiene {calls}.
+- left-out: Se dejó fuera, como querías: {why}
+- side-by-side: {count} a la vez
+- own-copy: copia propia
+- in-turn: Uno tras otro: {why}.
+- in-turn-model: el modelo responde a uno cada vez
+- in-turn-folder: uno trabaja en la carpeta misma
+- in-turn-asks: cada orden te pregunta, y a la vez preguntarían más
+- in-turn-size: la carpeta es demasiado grande para copiarla
+- in-turn-room: el disco no tiene sitio para copias
+- in-turn-measure: algo se mide, y otros trabajando cambiarían el número
+- went-joined: «{item}» entró en la carpeta
+- went-beside: {files}, junto a lo que otros habían cambiado allí
+- went-said: Dijiste: «{what}»
+- went-sent-back: Devolviste «{item}»: «{what}»
+- went-put-to: se pasó a {items}
+- went-not-read: el superagente aún no lo ha atendido
+- sign-left: se dejó fuera, como querías
+- sign-said: tus propias palabras
+- seen-itself: Se vio en lo que respondió él mismo: {saw}
+- role-app: encargado de la app
+- role-builder: constructor
+- role-designer: diseñador
+- role-summary: narrador
+- role-super-agent: superagente
+- role-tester: probador
+- off-same-result: Salió lo mismo una y otra vez, sin que nada cambiara entre medias: {what}
+- off-same-error: Tras cada cambio volvió el mismo error: {what}
+- off-more-than-one: {what} se cambió una y otra vez en una sola ronda.
+- off-nothing-moves: {what} llamadas y nada entregado.
+- off-outside: Se cambió {what}, y esto no trata de ello.
+- off-only-said: Se dio por bueno sin que ninguna herramienta lo mostrara: {what}
+- off-full: Lo dicho ya no cabía y se resumió {what} veces.
+- off-no-answer: El modelo no dio ninguna respuesta que sirva: {what}
+- came-handed-in: lo entregó
+- came-right: dijo que está bien
+- came-wrong: dijo que está mal
+- came-cannot: dijo que no se puede probar
+- came-stopped: lo detuviste
+- came-closed: se cerró la app
+- came-broke-off: se soltó, porque el trabajo se interrumpió
+- came-decided: lo decidió
+- came-said: dijo: {what}
+- came-told: se le dijo: {what}
+- came-split: se dividió en partes
+- came-new: sigue alguien nuevo
+- came-again: se le volvió a pedir un poco después
+- came-given-up: se dejó por imposible
+- came-asked: se te pregunta a ti
+- came-taken-back: lo retiraste mientras tanto
+- came-role: sigue el {who}
+- came-model: sigue el modelo {who}
+
+## panes
+- edge: Borde de {name}: las flechas lo mueven, Retroceso le devuelve su primer tamaño
+- state-needs-you: te necesita
+- state-working: en marcha
+- state-waiting: en espera
+- state-failed: falló
+- state-ended: terminado
+
+## voice
+- not-built: Este sistema todavía no puede hacerlo en esta app.
+- not-an-app: La app funciona fuera de una carpeta de app, donde el sistema no deja que ningún programa use el micrófono. Constrúyela con scripts/app.sh y abre esa.
+- not-said: Esta versión no dice para qué quiere el micrófono (falta {given}), así que el sistema la cerraría. Constrúyela con scripts/app.sh.
+- not-in-this-browser: Este navegador no puede hacerlo.
+- not-trusted: El navegador deja usar el micrófono solo en este ordenador o por https.
+- microphone-off: El micrófono no está permitido. Se puede permitir en los ajustes de privacidad del sistema o del navegador.
+- recognition-off: Convertir la voz en palabras no está permitido. Se puede permitir en los ajustes de privacidad del sistema.
+- no-microphone: No hay micrófono.
+- not-this-language: {given} no se convierte en palabras en este dispositivo. Elige otro idioma en los ajustes, o añádelo en los ajustes de dictado del sistema.
+- no-voice: No hay ninguna voz en este dispositivo.
+- not-agreed: No has dicho que sí a que tu sonido vaya a {given}. Pulsa otra vez el micrófono y se te preguntará.
+- not-reached: No se pudo llegar a lo que convierte la voz en palabras.
+- not-fetched: {given} todavía no está en este dispositivo. Se descarga en los ajustes, en Oír, hablar y pensar.
+- no-key: La clave que necesita debe estar en la variable {given}, y está vacía. Ponla y vuelve a abrir la app.
+- not-in-a-page: No en una página: {given}
+- slow-to-hear: una página tiene un solo hilo, así que 12 segundos de voz tardan 2,5 segundos y la página se queda parada mientras tanto. Se sigue usando el dictado del navegador.
+- slow-to-speak: una página tiene un solo hilo, así que la voz se hace más despacio de lo que se dice (0,8 veces) y habría cortes. Se sigue usando la voz del navegador.
+- failed: Se paró: {given}.
+- will-ask: El sistema pide permiso para el micrófono la primera vez.
+- dictate: Dictar
+- stop-dictating: Dejar de dictar
+- listening: Escuchando. Pulsa otra vez o Escape para parar.
+- who-mends: El modelo del chat, en {server}, recibe tus palabras para corregirlas antes de que las envíes. Se desactiva en los ajustes.
+- level: Lo fuerte que suena
+- always-listen: Escuchar siempre
+- about-always-listen: Di «{wake}» y luego lo que quieres. Hasta entonces no se guarda nada.
+- waiting: Esperando «{wake}»
+- taking: Di lo que quieres. El silencio lo envía, Escape lo descarta.
+- command: Orden: {words}
+- stop-listening: Dejar de escuchar
+- read-aloud: Leer las respuestas en voz alta
+- stop-reading: Dejar de leer
+- slower: Más despacio
+- faster: Más deprisa
+- speed: {speed} veces
+- voice: Voz
+- by-language: la del idioma
+- mended: Se corrigieron las palabras dictadas.
+- take-back: Deshacerlo
+- sends-away: Este navegador envía el sonido a su fabricante para convertirlo en palabras, así que lo que dices sale de este ordenador. Solo se pregunta esta vez.
+- sends-to: El sonido va a {server} para convertirse en palabras, así que lo que dices sale de este dispositivo. Para ese servidor solo se pregunta esta vez.
+- listen-anyway: Escuchar
+- not-now: Ahora no
+
+## permissions
+- hearing: Oír y hablar
+- device: Este dispositivo
+- agents: Agentes
+- others: Otras máquinas
+- microphone: Micrófono
+- speech-to-text: Voz a texto
+- speaking: Hablar
+- models: Modelos en la app
+- notices: Avisos
+- screen: Imágenes de esta aplicación
+- storage: Lo que guarda la aplicación
+- run-agents: Agentes en este dispositivo
+- sandbox: Entorno aislado
+- commands: Comandos en este ordenador
+- files: Archivos de este ordenador
+- programs: Programas que trae un agente
+- terminal: Terminal
+- calls: Lo que pueden usar los agentes
+- network: Red
+- machine-network: Red de un entorno aislado
+- server: Ser un servidor
+- connect: Usar otro ordenador
+- preview: Una página servida, mostrada aquí
+- ready: Listo
+- will-ask: Preguntará
+- refused: No permitido
+- not-here: Aquí no
+- source-system: Del sistema de este dispositivo.
+- source-browser: Del navegador.
+- source-model: Del modelo {name}.
+- source-sandbox: Del entorno aislado.
+- source-app: De esta aplicación.
+- ask-now: Preguntar ahora
+- open-settings: Abrir los ajustes del sistema
+- system-gives: Lo da el sistema, y solo se quita en sus ajustes.
+- browser-gives: Lo da el navegador, y solo él lo quita: junto a la dirección de la página, en sus ajustes para ella.
+- you-give: Lo decides en la aplicación.
+- not-told: No dice a esta aplicación si está permitido. Se te pregunta la primera vez que se usa.
+- microphone-ready: Se abre solo mientras dictas, o mientras el chat escucha siempre.
+- microphone-asks: Se te pregunta la primera vez que dictas.
+- microphone-unused: La aplicación usa el micrófono solo para pasar la voz a texto, y este navegador no puede hacerlo.
+- speech-stays: Lo que dictas se pasa a texto en este dispositivo. El sonido no sale de él.
+- speech-leaves: El navegador envía el sonido a su fabricante para pasarlo a texto. La aplicación te pregunta antes.
+- speech-asks: Se te pregunta la primera vez que dictas.
+- speaking-ready: Las respuestas se leen en voz alta solo cuando lo pides. No necesita permiso.
+- models-ready: Un modelo que oye o habla puede funcionar en la propia app, así el sonido no sale de este dispositivo. Lo eliges en Ajustes; sus archivos se descargan solo si dices que sí.
+- notices-ready: La aplicación te avisa fuera de su ventana cuando un agente pregunta, termina o falla.
+- notices-asks: Se te pregunta la primera vez que un agente te necesita mientras miras otra cosa.
+- notices-off: No se muestra ningún aviso fuera de la ventana. La propia aplicación sigue diciendo qué te espera.
+- notices-not-an-app: El sistema muestra avisos solo de una aplicación en su propia carpeta. Constrúyela con scripts/app.sh y abre esa.
+- notices-in-a-tab: La página no muestra avisos del navegador. El nombre de la pestaña cuenta los agentes que te necesitan.
+- notices-on-a-phone: Un teléfono pausa la aplicación cuando sale de la pantalla, así que no podría saber qué avisarte.
+- screen-ready: Un agente puede ver las páginas de esta aplicación, nunca el resto de tu pantalla. Una página con un terminal o un código de emparejamiento te pregunta antes.
+- storage-folder: Está en la carpeta de la aplicación en este dispositivo, y se queda hasta que la borres.
+- storage-page: Está en el almacenamiento de esta página, y el navegador lo conserva cuando falta espacio.
+- storage-asks: Está en el almacenamiento de esta página, y el navegador puede borrarlo cuando falta espacio. Si se le pide, puede prometer conservarlo; algunos deciden sin preguntarte.
+- run-agents-ready: Funcionan en la propia aplicación. Lo que uno puede hacer fuera de ella está en las filas siguientes.
+- sandbox-ready: Una máquina Linux que no alcanza ninguno de tus archivos. Un comando en ella se ejecuta sin preguntarte.
+- commands-every: Un comando puede hacer todo lo que puedes tú. Ves cada uno entero, y espera tu sí.
+- commands-once: Un comando puede hacer todo lo que puedes tú. Tu primer sí vale hasta que el agente haya respondido.
+- commands-never: Un comando puede hacer todo lo que puedes tú, y nadie te pregunta: lo ves después.
+- commands-elsewhere: Los agentes trabajan ahora en el entorno aislado, salvo aquel cuya página diga otra cosa.
+- commands-nowhere: Aquí no hay entorno aislado, así que un agente trabaja solo cuando eliges este ordenador, en su propia página o en la página Permisos, en Los agentes trabajan en.
+- files-ready: Un agente recibe la carpeta que le indicas, y sus herramientas de archivos no salen de ella. Un comando lo alcanza todo.
+- programs-asks: El archivo de un agente puede nombrar un programa para sus herramientas. Lo ves entero, y espera tu sí.
+- terminal-ready: Es tu propia consola, con todos tus derechos. Un agente abre una solo tras tu sí.
+- terminal-sandbox: Está en el entorno aislado, y no alcanza ninguno de tus archivos.
+- calls-asks: De las herramientas de la aplicación, un agente usa {open} libremente, {asks} tras tu sí y {never} nunca. Las que puedes cambiar están abajo.
+- network-ready: La aplicación alcanza las direcciones de los modelos que diste y el ordenador con el que la emparejas. Lo que alcanza un entorno aislado está en la fila siguiente.
+- machine-network-on: Estos pueden descargar programas de los servidores de paquetes de tu lista, desde su próximo inicio: {names}. Un comando en ellos no pregunta a nadie. La herramienta allow_machine_network, en la línea de comandos, lo quita.
+- machine-network-off: Ningún entorno aislado alcanza la red hasta que se lo permites, uno por uno, con la herramienta allow_machine_network en la línea de comandos.
+- server-on: Está activado: los dispositivos que emparejaste alcanzan esta aplicación. La página Emparejamiento lo desactiva.
+- server-starting: Está activado y aún no ha empezado, así que ningún otro dispositivo alcanza esta aplicación.
+- server-failed: Está activado y no pudo empezar, así que ningún otro dispositivo alcanza esta aplicación: {why} Desactívalo y actívalo para intentarlo de nuevo, en la página Emparejamiento.
+- server-off: Está desactivado, así que ningún otro dispositivo alcanza esta aplicación. La página Emparejamiento lo activa.
+- connect-ready: La aplicación alcanza otro ordenador cuando la emparejas con él, en la página Emparejamiento.
+- nearby: El sistema puede preguntarte una vez por los dispositivos de tu red. No dice la respuesta a ninguna aplicación; está en los ajustes de privacidad del sistema.
+- preview-ready: Lo que sirve un programa del entorno aislado se muestra junto al chat, en un marco que no alcanza la aplicación.
+- preview-elsewhere: Lo que sirve un programa se abre en tu propio navegador.
+- marks-ask: Te preguntan, de fábrica
+- marks-open: Libres, de fábrica
+
+## waiting
+- title: Un cambio en {name} ({kind}) espera
+- about: Si lo conservas, se ve desde ahora. Si lo descartas, todo queda como está.
+- keep: Conservar
+- drop: Descartar
+- gone-title: Quitar {name} ({kind}) espera
+- gone-about: Si lo quitas, se pierde para siempre. Si lo dejas, todo queda como está.
+- gone-keep: Quitar
+- gone-drop: Dejarlo
+- page: página
+- component: componente
+- object: objeto
+- pet: mascota
+
+## models
+- ready: Listo
+- loading: Leyéndose en la memoria…
+- loaded: En la memoria; se suelta tras dos minutos sin nada que hacer
+- set-up: Configurado; si responde se ve al preguntarle
+- not-connected: Aún no hay ningún servidor conectado
+- not-fetched: No está en este dispositivo: hay que descargar {bytes}
+- halted: Hay {have} de {bytes}; sigue desde ahí
+- fetching: Descargando: {have} de {bytes}
+- listen: Oír
+- speak: Hablar
+- think: Pensar
+- about-listen: Convierte lo que dices en palabras. La palabra de activación siempre la oye el propio dispositivo.
+- about-speak: Lee las respuestas en voz alta.
+- about-think: Responde en el chat.
+- of-system: de este dispositivo
+- of-here: en esta app
+- of-server: un servidor
+- of-command: un programa
+- use: Usar
+- used: En uso
+- fetch: Descargar {bytes}
+- go-on: Seguir
+- stop: Parar
+- remove: Quitar
+- yes: Descargar
+- no: Ahora no
+- ask: {bytes} desde {hosts}, con licencia {licences}. Los archivos se guardan en la carpeta de esta app, se comprueban con su SHA-256 y se pueden quitar aquí. Ese sitio ve tu dirección y lo que se descarga. Al trabajar ocupa hasta {memory}.
+- goes-to: Lo que le das va a {server}
+- languages: Idiomas: {languages}
+- set-there: Sus respuestas se ajustan en la página del chat.
+- open-chat: Abrir el chat
+- less: Menos
+- more: Más
+- default: tal como viene
+- own: la del idioma
+- on: Sí
+- off: No
+
+## parts
+- about: De qué está hecha esta app y qué guarda, por clases. Abre una clase para ver lo que hay en ella.
+- all: Todas las clases
+- shipped: Como viene
+- yours: Tuyo
+- changed: Cambiado por ti
+- count: {count} de los tuyos
+- broken: No se puede leer: {why}
+- new: Uno nuevo
+- new-about: Empieza como un ejemplo. Cámbialo, dale un nombre y guárdalo.
+- copy-only: El que viene con la app se queda como está. Guarda el tuyo con otro nombre
+- only-read: Aquí solo se lee
+- save: Guardar
+- needs-a-name: Dale un nombre.
+- taken: Ya existe {name}. Ábrelo para cambiarlo, o escribe otro nombre.
+- waits: Un cambio espera
+- waits-gone: Está a punto de quitarse
+- keep: Conservarlo
+- drop: Descartarlo
+- values: Sus valores
+- values-about: Cada uno se guarda al momento, con Intro. Vacía una casilla para quitar el valor.
+- copy: Copiar su texto
+- put-back: Dejar como venía
+- put-back-about: Lo que cambiaste en {name} se va, y se vuelve a usar el que viene con la app.
+- delete: Eliminar
+- delete-about: {name} se va para siempre.
+- delete-shipped-about: {name} se va. Viene con la app: puedes recuperarlo aquí cuando quieras.
+- goes-too: Se van también su conversación y su memoria.
+- goes-too-team: Se van también su conversación y su memoria, y los que hizo para su equipo: {names}.
+- gone: Quitado por ti
+- gone-about: Viene con la app y lo quitaste. Recupéralo como venía, o cámbialo antes.
+- used: Ahora no se puede eliminar
+- nothing-set: Aquí no hay nada puesto
+
+## kinds
+- page: Páginas
+- about-page: Qué va en cada sitio de una página de esta app.
+- component: Componentes
+- about-component: Cómo se ve un registro en una página.
+- object: Objetos
+- about-object: Qué contiene un registro.
+- element: Elementos
+- about-element: Lo que dibuja la propia app, y de lo que están hechas las páginas.
+- pet: Mascotas
+- about-pet: Lo que vive junto a la página.
+- theme: Temas
+- about-theme: Colores, tamaños e imágenes.
+- key: Teclas
+- about-key: Qué hace cada tecla.
+- prompt: Indicador
+- about-prompt: Lo que escribe el terminal de la máquina Linux de la app antes de una orden.
+- word: Palabras
+- about-word: Lo que dice la app, en cada idioma. La tuya tiene solo las líneas que cambias.
+- model: Modelos
+- about-model: Dónde se llega a un modelo, y cómo.
+- preference: Preferencias
+- about-preference: Lo que has elegido, una por una.
+- agent: Agentes
+- about-agent: Con quién chateas: sus herramientas, sus habilidades y cómo trabaja.
+- role: Papeles
+- about-role: A quién da trabajo el superagente.
+- skill: Habilidades
+- about-skill: Lo que un agente lee cuando lo necesita.
+- artifact: Artefactos
+- about-artifact: Herramientas, habilidades y un texto que van juntos.
+- phase: Fases
+- about-phase: Una etapa del trabajo de un agente, con lo que se marca antes de acabarla.
+- response: Respuestas
+- about-response: Las partes de la respuesta de un modelo.
+- cycle: Ciclos
+- about-cycle: Los números y las frases con los que el trabajo da vueltas.
+- shape: Formas de trabajo
+- about-shape: Cómo va el trabajo en un punto de una misión: de una vez, ronda a ronda o en paralelo.
+- engine: Motores
+- about-engine: Lo que ejecuta una instancia, aparte del chat.
+- record: Registros
+- about-record: Lo que contienen los objetos, como tus proyectos.
+
+## pages
+- dashboard: Panel
+- home: Inicio
+- chat: Chat
+- super-agent: Superagente
+- agents: Agentes
+- instance: Instancia
+- server: Servidor
+- workspace: Espacio de trabajo
+- gallery: Galería
+- settings: Ajustes
+- keys: Teclas
+- models: Modelos
+- pairing: Emparejamiento
+- permissions: Permisos
+- every-part: Cada parte
+- state: Estado
+
+## dashboard
+- needs-you: Te necesita
+- nothing-needs-you: Nada de lo que está en marcha te necesita
+- no-sessions: Aún no hay
+- open-server: Abrir el servidor
+- this-app: Esta app
+- projects: Proyectos
+- about-projects: Lo que estás construyendo, en un solo lugar
+- no-projects: Aún no hay proyectos
+- add-below: Añade el primero abajo.
+- add-project: Añadir un proyecto
+- add: Añadir
+
+## home
+- its-runs: Sus tareas
+- engine-unread: Su archivo no se puede leer:
+- about-runs: Las más nuevas primero; pulsa una para abrirla aquí
+- no-run: Aún no hay ninguna tarea
+- type-above: Escribe arriba sus primeras palabras.
+- changed: Lo que cambió
+- about-changed: Con sus propias herramientas. No aparecen los archivos que cambiaron las órdenes que ejecutó en el terminal.
+- nothing-changed: Aún no ha cambiado nada
+- none-open: No hay ninguna tarea abierta
+- open-one: Empieza una con sus primeras palabras, o pulsa una de sus tareas.
+- artifacts: Sus artefactos
+- about-artifacts: Textos que mantiene a la vista, como su plan. Su modelo ve cada uno en cada paso, tal como está entonces.
+- no-artifact: Aún no hay ningún artefacto
+- more: Más: otro motor, una carpeta tuya
+
+## instance
+- none-open: No hay ninguna instancia abierta
+- open-one: Abre una desde su recuadro en la página de inicio.
+- back: Volver a su motor
+
+## server
+- none-open: No hay ninguna instancia abierta
+- open-one: Crea una, o abre una de la lista.
+- no-kinds: En este dispositivo no se puede crear ninguna otra instancia.
+- instances: Instancias
+- no-instances: Aún no hay
+
+## settings
+- kept-at-once: Un cambio se ve al momento, y se guarda
+- look: Aspecto
+- theme: Tema
+- about-theme: Sus colores, tamaños e imagen
+- variation: Variación
+- about-variation: Clara, oscura o una propia del tema
+- font: Letra
+- about-font: Intro pone una instalada aquí; vacío, la del tema
+- language: Idioma
+- about-language: El que hablan la app y sus páginas
+- wallpaper: Fondo
+- company: Compañía
+- pet: Mascota
+- about-pet: El gato pasea detrás de la página; el viaje tiene su propia franja
+- reactions: Reacciones
+- about-reactions: A todo lo que pasa en la app, a pocas cosas (el agente espera, respondió o falló) o a ninguna
+- low-power: Bajo consumo
+- about-low-power: Menos imágenes de la mascota, y sin movimiento; la mascota sigue respondiendo. Sí (on), no (off) o como diga el sistema
+- senses: Oír, hablar y pensar
+- voice: Voz
+- spoken-language: Idioma hablado
+- about-spoken-language: En el que dictas, y en el que se leen las respuestas
+- wake-word: Palabra de activación
+- about-wake-word: Lo que dices antes de una orden, mientras el chat escucha siempre; Intro la pone
+- silence: Silencio
+- about-silence: Cuántos segundos de silencio envían una orden; Intro lo pone
+- mending: Corrección
+- about-mending: El modelo del chat recibe lo que dictas, antes de que lo envíes, para corregir palabras mal oídas y la puntuación; Deshacer lo quita
+- own-themes: Tus propios temas
+- new-theme: Un tema nuevo
+- name: Nombre
+- make: Crear
+- values: Valores
+- about-values: Cada uno es del tema hasta que lo cambias; el tuyo queda por encima de cualquier tema. Vacía un cuadro para devolverlo.
+- chats-model: El modelo del chat
+- about-chats-model: Con qué modelo piensan los agentes, en qué servidor y con qué clave. Está en Modelo y servidor, en la página del chat
+- open-chat: Abrir el chat
+- permissions: Permisos
+- about-permissions: Qué puede hacer aquí esta app y quién lo decide, dónde trabajan los agentes y qué pueden usar
+- open-permissions: Abrir los permisos
+- models: Modelos
+- about-models: Los modelos a los que puede preguntar una instancia, por dirección o por orden
+- open-models: Abrir los modelos
+- pairing: Emparejamiento
+- about-pairing: Usa esta app desde un teléfono, u otro ordenador desde aquí
+- open-pairing: Abrir el emparejamiento
+- keys: Teclas
+- about-keys: Qué hace cada tecla, y qué archivo lo dice
+- open-keys: Abrir las teclas
+- state: Estado
+- about-state: Cada documento y archivo que guarda la app, por su nombre
+- open-state: Abrir el estado
+- every-part: Cada parte
+- about-every-part: Todo de lo que está hecha esta app y lo que guarda, por clase: léelo, cámbialo, devuélvelo a como venía, cópialo
+- open-every-part: Abrir cada parte
+
+## settings-keys
+- how: Para cambiar una, abre Cada parte y luego Teclas. Allí una línea es una combinación y lo que llama: «cmd-j: open-next-waiting» se lo da a cmd-j y «cmd-j: nothing» se lo quita.
+- none: No hay ninguna tecla asignada
+- about-none: Se quitaron todas las teclas, o las tuyas están vacías.
+- palette: Paleta
+- about-palette: Todo lo que la app hace con una pulsación, para buscar
+- search: Buscar y ejecutar
+
+## settings-models
+- about: A un modelo se llega por una dirección, o es un programa de este ordenador
+- by-address: Por su dirección
+- none-looked: Aún no se ha mirado ningún servidor
+- written-out: Escrito entero
+- by-command: Por una orden
+- kept: Guardados
+- none-kept: Aún no hay ningún modelo guardado
+
+## settings-pairing
+- sessions-there: Sesiones en el servidor
+- pair-first: Primero emparéjate con un servidor y luego pídele sus sesiones. Funcionan allí, y se ven aquí al conectarlas.
+- none-listed: Ninguna en la lista
+- about-none-listed: Las sesiones del servidor aparecen aquí cuando se le piden.
+- shell-there: + consola allí
+
+## settings-permissions
+- only-looks: Mirar esta página no te pregunta nada. Un agente puede leerla, y no cambiar nada en ella.
+- agents-may-call: Lo que pueden usar los agentes
+- about-tools: Puedes cerrar cualquiera de estas cosas a los agentes, hacer que te pregunten, o dejar libre una que pregunta. El emparejamiento, las teclas, los modelos, las respuestas a las preguntas de un agente y esta página siguen siendo solo tuyos.
+- still-ask: Elijas lo que elijas, esto sigue preguntando: un programa en este ordenador, el trabajo en una carpeta tuya y un archivo con un botón para algo que pregunta.
+- each-tool: Cada clase de cosa, y cada herramienta
+
+## settings-state
+- about: Cada documento y archivo que guarda la app, con el nombre con que se guarda
+- nothing: Aún no hay nada guardado
+
+## agents-work-card
+- place: Los agentes trabajan en
+- about-place: El entorno aislado, una máquina Linux que no alcanza nada tuyo, o este ordenador. La página de un agente puede decir otra cosa para él
+- asks: Preguntar antes de una orden
+- about-asks: En este ordenador una orden puede hacer todo lo que puedes tú. Con never (nunca), un agente puede borrar, enviar o instalar cualquier cosa tuya y solo lo ves después
+- home: Carpeta en este ordenador
+- about-home: Cada agente tiene en ella una propia, y sus herramientas de archivos no salen de ahí; Intro la pone
+- may-ask: Los agentes pueden pedir este ordenador
+- about-may-ask: El que trabaja en el entorno aislado puede pedirte una carpeta de aquí, y tú dices sí o no cada vez. Desactivado (off), se le dice que no puede
+
+## app-card
+- title: La app
+- theme: Tema
+- variation: Variación
+- font: Letra
+- pet: Mascota
+- projects: Proyectos
+
+## command-model-form
+- title: Una orden como modelo
+- name: Nombre
+- command: Orden
+- keep: Guardar
+
+## connect-card
+- link: Enlace
+- connect: Conectar
+- address: Dirección
+- look: Mirar
+
+## connection-card
+- title: Conexión
+
+## far-session
+- attach: Conectar
+
+## found-model
+- keep: Guardar
+
+## instance-panel
+- message: Mensaje
+- send: Enviar
+
+## looked-card
+- title: Comprueba las palabras
+- code: Código
+- pair: Las palabras coinciden: emparejar
+
+## model-address-form
+- title: Los modelos de un servidor
+- address: Dirección
+- key: Clave
+- look: Mirar
+
+## model-choice
+- title: Su modelo
+- when: Cambia desde su próximo paso
+- again: Elige el mismo otra vez después de cambiar su archivo.
+- model: Modelo
+- ask: Preguntar a este
+
+## model-form
+- title: Un modelo al que preguntar
+- name: Nombre
+- address: Dirección
+- model: Modelo
+- holds: Capacidad
+- keep: Guardar
+
+## new-instance-card
+- title: Iniciar una instancia
+- folder: Carpeta
+- new: + Instancia nueva
+
+## new-run-form
+- title: Una tarea nueva
+- words: Palabras
+- start: Empezar la tarea
+
+## pane-mark
+- name: Panel {name}
+
+## part-form
+- name: Nombre
+- text: Texto
+
+## project-card
+- title: Título
+- about: Descripción
+- uses: Usa
+- edit: Editar
+- remove: Quitar
+
+## question-card
+- no: No
+
+## remote-card
+- title: Mando a distancia
+
+## remote-code-card
+- title: Escanéalo con tu teléfono
+- close: Cerrar
+
+## remote-phone-card
+- ask-revoke: ¿Retirar el acceso a {name}?
+- revoke: Retirar
+
+## server-card
+- title: Servidor
+
+## session-kind
+- new: Crear {name}
+
+## session-line
+- ask-remove: ¿Quitar {name}?
+- remove: Quitar
+
+## session-place
+- start: Iniciar
+
+## hints
+- part-name: un-nombre
+- message: Lo que debe hacer ahora
+- key-variable: La variable que tiene la clave, como OPENAI_API_KEY
+- model-name: el-nombre-del-modelo
+- holds: El máximo de tokens que lee de una vez, como 131072
+- new-run: Lo que debe hacer
+- font: Una instalada aquí, o Amarante
+- project-title: Cómo se llama
+- project-about: Qué es
+- theme-name: Su nombre
+- speed: 1 es la de la voz; de 0.5 a 2
+- wake-word: 4 letras o más
+- silence: Segundos, de 0.5 a 10
+
+## running
+- heading: En marcha
+- one-needs-you: 1 te necesita
+- need-you: {count} te necesitan
+- rang: Sonó el timbre: puede que te espere
+- nothing-needs-you: Ahora nada te necesita.
+- ended: {count} terminados
+- on: En {name}
+
+## sessions
+- starting: Iniciando
+- running: En marcha
+- ended: Terminada
+- ended-with: Terminó con el código de salida {code}
+- ended-by-a-signal: Terminada por una señal
+- stopped: La detuviste tú
+- failed: No se pudo iniciar: {why}
+- closed: Terminó al cerrarse la app
+- machine-starting: Iniciando su máquina Linux
+- page-closed: Terminó con la página: recargarla termina su máquina Linux. Si la inicias otra vez, recibe una nueva, con el disco que tenía
+- here: En este ordenador
+- in-this-page: En esta página
+- in-a-machine: En una máquina Linux
+- elsewhere: En otro dry
+- page-shell: una consola Linux dentro de esta página
+- login-shell: tu consola de siempre
+- kind-gone: {kind}, un tipo que esta app ya no tiene
+- about: {runs}, en {folder}
+- open: Abrir
+- stop: Detener
+- use-here: Usarla aquí
+- again: Iniciar otra vez
+- its-machine: Su máquina Linux: {uses}
+- machine-of-session: La máquina Linux de la sesión {name}
+- machine-of-instance: La máquina Linux de la instancia {name}
+- memory: {used} MB en uso, de {limit} MB como máximo
+- memory-used: {used} MB en uso
+- memory-limit: Como máximo {limit} MB; aún no se sabe cuánto está en uso
+- memory-unknown: Aún no se sabe cuánto usa
+- disk: {kept} MB guardados en su disco
+- no-network: Sin red
+- may-fetch: Puede descargar de los servidores de tu lista
+- fetched: {down} descargados, {up} enviados
+- refused: rechazados: {hosts}
+- there: {id} en {name}
+- about-there: {runs}, en {folder} allí
+- attach-again: Conectar otra vez
+- attaching: Conectando
+- not-attached: No conectada: {why}
+- connecting: Conectando con {name}
+- reconnecting: Volviendo a conectar con {name}: {why}
+- not-taken: En marcha. {name} no lo aceptó: {why}.
+- runs-on: En marcha.
+- byte-unsent: No se envió 1 byte escrito aquí.
+- bytes-unsent: No se enviaron {count} bytes escritos aquí.
+
+## instances
+- ready: Lista para sus primeras palabras
+- done: Terminó; di algo más para seguir
+- thinking: Preguntando al modelo
+- working: Ejecutando {tool}
+- asks: Espera tu sí o no
+- asks-to: Espera tu sí o no a {tool}
+- stopped: Detenida
+- failed: Falló: {why}
+- stop: Detener
+- retry: Intentar otra vez
+- shorten: Acortar la tarea
+- nothing-yet: Aún no ha pasado nada: dile qué hacer, en el cuadro de abajo.
+- phase: Fase: {phase}
+- model-there: El modelo al que pregunta se elige en {name}.
+- model-chat: Pregunta al servidor conectado en la página del chat.
+- model-here: Pregunta al modelo de {file}.
+- changed-there: Lo que cambió solo se ve en {name}, en la ventana de la app allí.
+- changed-unknown: No se puede mostrar lo que cambió: {why}
+- artifacts-there: Sus artefactos solo se ven en {name}, en la ventana de la app allí.
+- artifacts-unknown: No se pueden mostrar sus artefactos: {why}
+- artifact-text: Guardado como está escrito, en {file}.
+- artifact-live: En vivo: {about}; se mira de nuevo cada vez que se pregunta al modelo.
+- new-file: archivo nuevo
+- removed: eliminado
+- edited: cambiado
+- lines-hidden: {title}. Sus líneas no se muestran: {why}
+- lines-same: ninguna línea cambió
+- lines-added: {count} líneas añadidas
+- one-line-added: 1 línea añadida
+- lines-removed: {count} líneas quitadas
+- one-line-removed: 1 línea quitada
+- lines-both: {count} líneas añadidas, {removed} quitadas
+- one-line-both: 1 línea añadida, {removed} quitadas
+- used: Leyó {read} tokens, escribió {wrote}
+- full: Leyó {read} tokens, escribió {wrote}; el {full}% de lo que cabe en el modelo
+- comma: .
+- you: Tú
+- shortened: La tarea se acortó; el modelo sigue desde sus notas
+- model: El modelo
+- model-thinks: El modelo está pensando
+- step-failed: {call} (falló)
+- allowed-from: {call}; permitido desde {name} ({id})
+- told-no-from: {call}; rechazado desde {name} ({id})
+- question: ¿Puede {do} en {place}?
+- run: ejecutar {tool}
+- see: ver {kind}
+- change: cambiar {kind}
+- remove: quitar {kind}
+- this-machine: esta máquina
+- yes: Sí, ejecútalo
+- yes-there: Sí, ejecútalo allí
+- in-your-folder: Trabaja en tu carpeta {folder}. {sealed}
+- in-its-folder: Trabaja en la carpeta {folder}, {place}. {sealed}
+- in-a-folder-there: Trabaja en la carpeta {folder}, en {name}. {sealed}
+- lacks: {folder} Aquí no tiene {tools}: se le dice si pide una.
+- lacks-there: {folder} Allí no tiene {tools}: se le dice si pide una.
+- sealed-there: Sus pasos se deciden dentro de un archivo sellado; lo que lee, escribe y ejecuta lo hace la app de {name} en esa máquina, y las órdenes solo tras un sí.
+- sealed-here: Sus pasos se deciden dentro de un archivo sellado; lo que lee, escribe y ejecuta lo hace esta app en esta máquina, y las órdenes solo tras un sí.
+- sealed-page: Sus pasos se deciden dentro de un archivo sellado; lo que lee y escribe lo hace esta página, y lo que ejecuta funciona en una máquina Linux propia dentro de la página, que no alcanza nada fuera de sí misma, así que no se pregunta a nadie.
+- sealed-elsewhere: Sus pasos se deciden dentro de un archivo sellado; lo que lee, escribe y ejecuta lo hace otro dry en su propia máquina, y las órdenes solo tras un sí allí.
+- more-in-run: … {count} líneas más en la tarea
+- more-in-file: … {count} líneas más en {file}
+- more-hidden: … {count} líneas más que no se muestran aquí
+
+## tiles
+- no-model: No hay ningún modelo guardado, así que una tarea no tiene a quién preguntar. Añade uno en la página de modelos (Ajustes, luego Modelos) y empieza la tarea otra vez.
+- no-words: Di qué debe hacer primero la tarea.
+- says: {doing} · {place}
+- one-needs-you: 1 te necesita
+- need-you: {count} te necesitan
+- working: {count} trabajando
+- waiting: {count} en espera
+- failed: {count} con fallo
+- ended: {count} terminados
+- none-yet: Aún no hay
+- nothing-kept: Aún no hay nada guardado
+- database: Una base de datos: {size} en {count} cosas
+- database-one: Una base de datos: {size} en 1 cosa
+- files: Archivos: {size} en {count} cosas
+- files-one: Archivos: {size} en 1 cosa
+- off: Apagado
+- on: Encendido
+- on-at: Encendido en {address}
+- could-not-start: No se pudo iniciar
+- could-not-start-why: No se pudo iniciar: {why}
+- starting: Iniciando
+- memory: {used} de {limit} MB en uso
+- memory-used: {used} MB en uso
+- memory-limit: Aún no se sabe, de {limit} MB
+- memory-unknown: Aún no se sabe
+- need: te necesitan
+- need-one: te necesita
+- run: en marcha
+- run-one: en marcha
+- no-machines: máquinas Linux en uso
+- machine-unknown: máquina Linux; aún no se sabe su memoria
+- machines-unknown: máquinas Linux; aún no se sabe su memoria
+- of-one: de {limit} MB, en 1 máquina Linux
+- of-many: de {limit} MB, en {count} máquinas Linux
+- runs-ended: Detenidas; cada una está en la página de inicio
+- sessions-ended: Inicia una otra vez, o quítala
+- this-server: Esta app como servidor
+- asked-by-new: Una tarea nueva le pregunta, salvo que su motor nombre otro
+- asked-by-none: Guardado; ninguna tarea le pregunta ahora
+- asked-by: En uso: {names} le pregunta
+- theme: Tema
+- font: Letra
+- pet: Mascota
+- state: Estado
+- in-use: {count} en uso
+- none-in-use: Ninguna en uso
+- paired: {server}, {count} emparejados
+- none-paired: {server}, ninguno emparejado
+- kept: {count} guardados
+- none-kept: Ninguno guardado
+- to-look-at: {count} por mirar
+- none: Ninguno
+- no-starting: El servidor al que está conectada esta app no deja que sus clientes empiecen tareas.
+- new-run: Di qué debe hacer un {engine} nuevo: con una pulsación empieza y lo recibe.
+- warning: No hay ningún modelo guardado
+- about-warning: Nada puede funcionar hasta que haya uno: una instancia no tiene a qué modelo preguntar. Añade uno en la página de modelos (Ajustes, luego Modelos).
+
+## live
+- projects: Proyectos
+- about-projects: en curso
+- pages: Páginas
+- about-pages: para abrir
+- themes: Temas
+- about-themes: para vestir
+- pets: Mascotas
+- about-pets: para elegir
+- more: y {count} más
+- not-shown: no se muestran
+- not-used: No se pudo usar
+- model-address: Su dirección, hasta la versión; se le pregunta en <address>/models.
+- models-found: Se miró {address}: {count} modelos. Guarda uno abajo, o mira otra.
+- command-model: Un programa que recibe el mensaje por su entrada y escribe la respuesta: claude -p, codex exec. Funciona en este ordenador, como tú, con sus propias herramientas.
+- the-server: el servidor
+- built-in: de fábrica
+- from-theme: tema
+- yours: tuyo
+
+## palette
+- hint: Buscar y ejecutar
+- nothing-matches: Nada coincide
+- search: Buscar
+- next-waiting: El siguiente que te necesita
+- split-right: Dividir a la derecha
+- split-down: Dividir hacia abajo
+- close-tab: Cerrar la pestaña
+- next-tab: Pestaña siguiente
+- previous-tab: Pestaña anterior
+- next-pane: Panel siguiente
+- previous-pane: Panel anterior
+- move-tab: Mover la pestaña al panel siguiente
+- grow: Dar más espacio a este panel
+- shrink: Dar menos espacio a este panel
+- only: Solo este panel
+- new: Crear {name}
+- reset: Devolver {title} a como venía
+- page: página
+- instance: instancia
+- session: sesión
+- go: ir
+- workspace: espacio de trabajo
+- start-session: iniciar una sesión
+- start-instance: iniciar una instancia
+- engine-unread: su archivo no se puede leer
+- open-instance: la instancia abierta
+- open-session: la sesión abierta
+- variation: variación
+- theme: tema
+- key: tecla
+
+## workspace
+- nothing-open: Aquí no hay nada abierto
+- about-nothing: Abre algo de la lista de lo que está en marcha, búscalo en la paleta, o inicia una sesión aquí.
+- no-artifact: Ahora no se guarda ningún artefacto llamado {name}.
+- not-inside: El espacio de trabajo no se muestra dentro de uno de sus propios paneles.
+
+## places
+- heading: Dónde trabajan los agentes
+- sandbox: Una máquina Linux que no alcanza nada tuyo, con Python y Bun
+- computer: Este mismo ordenador, a toda velocidad, con todo lo que instalaste
+- every-command: Cada orden se muestra entera y espera tu sí
+- once-a-request: Tu primer sí vale hasta que el agente haya respondido
+- never: Un agente borra, envía o instala lo que quiera, con tus permisos, y tú lo ves después
+
+## host
+- page-no-server: Una página del navegador no puede escuchar en la red, así que no puede ser un servidor.
+- phone-no-server: Un teléfono pausa la app cuando sale de la pantalla, así que perdería a sus clientes: en un teléfono, conéctate a un servidor.
+- page-no-connecting: Una página del navegador se conectará con su propio cliente, que aún no existe.
+- phone-no-instance: En un teléfono, las instancias funcionan en un servidor: conéctate a uno para iniciarlas.
+- phone-no-terminal: Un terminal de la máquina funciona en un ordenador, y un teléfono no deja que una app inicie programas.
+- windows-no-terminal: Un terminal de la máquina funciona en un ordenador, y el de Windows aún no existe.
+- page-sessions: Este navegador tiene una instancia: una máquina Linux dentro de esta página, en la que trabajan todos los agentes. No alcanza nada fuera de sí misma salvo los índices de paquetes de Python y npm: ni tus archivos, ni la red.
+- mac-sessions: Una instancia es una máquina Linux propia, y no alcanza nada fuera de sí misma hasta que la dejas llegar a una red. Las demás funcionan en este ordenador, como tú, en tu carpeta personal.
+- computer-sessions: Funciona en este ordenador, como tú, en tu carpeta personal.
+- no-machine: En este dispositivo no funciona ninguna máquina Linux.
+- page-no-network: Una página del navegador no puede llegar por sí misma a los servidores de paquetes: no abre conexiones propias, y los servidores no responden a una página de otro sitio. Así que una máquina Linux en una página no tiene más red que los índices de paquetes, que la página pide por ella; en la app para Mac, la app la lleva.
+- page-no-computer: Una página en un navegador no inicia programas en tu ordenador: aquí los agentes trabajan en el entorno aislado. La app para Mac puede las dos cosas.
+- phone-no-computer: Un teléfono no deja que una app inicie programas, así que ningún agente trabaja en él.
+- other-no-computer: Los agentes aún no trabajan en un ordenador con este sistema.
+- no-looking: La ventana de este sistema no se puede leer, así que no se toma ninguna imagen de ella.
+- page-no-folder: Una página del navegador no puede llegar a tus carpetas, así que cada instancia recibe una nueva propia, en el almacenamiento de esta página.
+- phone-no-folder: En un teléfono no se puede elegir carpeta: eso se hace en el ordenador donde funcionan las instancias.
+- page-state: en el almacenamiento de esta página
+- app-state: en la carpeta de estado de la app
+- page-models: Se guarda en el almacenamiento de esta página, por su nombre; inicia una instancia para preguntarle.
+- app-models: Se guarda como models/<name>.md en la carpeta de estado de la app; inicia una instancia para preguntarle.
+
+## pairing
+- off: Apagado: ningún otro dispositivo puede llegar a este.
+- on: Encendido: los dispositivos de tu red llegan a él en {address}.
+- failed: No se pudo iniciar: {why} Apágalo y enciéndelo para intentarlo otra vez.
+- starting: Iniciando.
+- may-start: Los dispositivos emparejados pueden iniciar instancias aquí, y dirigirlas.
+- only-steer: Los dispositivos emparejados pueden dirigir las instancias de aquí, pero no iniciar nuevas.
+- may-answer: También pueden responder a las preguntas de una instancia: un sí desde un dispositivo ejecuta la orden en esta máquina.
+- only-here-answers: Solo esta máquina responde a las preguntas de una instancia.
+- may-see: Pueden ver las sesiones de aquí: la lista, y la pantalla de cada terminal mientras su programa escribe.
+- may-not-see: Los dispositivos emparejados no ven las sesiones de aquí.
+- may-type: Pueden escribir en las sesiones de aquí. Eso es una consola en esta máquina, como tú, desde cada dispositivo emparejado: tan potente como SSH.
+- only-here-types: Solo esta máquina escribe en las sesiones de aquí. Dejar escribir a los dispositivos emparejados da a cada uno una consola en esta máquina, como tú: tan potente como SSH.
+- may-open: Pueden abrir sesiones aquí, de los tipos que tiene esta app, en tu carpeta personal.
+- only-here-opens: Solo esta máquina abre sesiones aquí.
+- turn-on: Encender
+- turn-off: Apagar
+- pair: Emparejar un dispositivo
+- let-start: Dejarles iniciar instancias
+- let-steer: Dejarles solo dirigir
+- let-answer: Dejarles responder preguntas
+- answer-here: Responder solo aquí
+- let-see: Dejarles ver sesiones
+- see-here: Mostrar sesiones solo aquí
+- let-type: Dejarles escribir, como tú
+- type-here: Escribir solo aquí
+- let-open: Dejarles abrir sesiones
+- open-here: Abrir sesiones solo aquí
+- no-code: No hay ningún código abierto: se usó, caducó, o se probaron demasiados equivocados. Para emparejar un dispositivo, elige Emparejar un dispositivo otra vez.
+- pair-again: Emparejar un dispositivo otra vez
+- about-code: En el otro dispositivo, abre el enlace, o escribe la dirección {address} y luego el código. Empareja solo si muestra estas mismas palabras.
+- code: Código: {code}
+- check: Palabras de comprobación: {words}
+- seen: Emparejado {paired}; visto por última vez {seen}.
+- remote-may: Tu mando a distancia: {may}.
+- grant: Con un permiso: {may}.
+- remote-no-grant: Tu mando a distancia, sin permiso propio: puede hacer lo que digan los interruptores de los dispositivos emparejados.
+- may-watch: puede mirar, y no cambia nada
+- may-control: puede ver y escribir, como tú
+- watch-only: Solo mirar: ve y no cambia nada.
+- remote-control: Mando a distancia: escribe como tú. Una consola es tan potente como SSH: quien tenga el teléfono desbloqueado puede ejecutar todo lo que puedes tú.
+- certificate: El navegador del teléfono avisará una vez de que no conoce este Mac: sigue, esa primera vez. Después, un aviso significa que pares.
+- new-watch: Teléfono nuevo: solo mirar
+- new-control: Teléfono nuevo: mando a distancia
+- watch: Solo mirar
+- control: Mando a distancia
+- listens: Este Mac escucha ahora en tu red, puerto {port}, en todas las interfaces, hasta que apagues el servidor.
+- will-listen: Cualquiera de los dos botones enciende el servidor: este Mac escucha entonces en tu red, puerto {port}, en todas las interfaces, hasta que apagues el servidor.
+- about-remote: Escanea una imagen QR con tu teléfono, y el teléfono es el mando a distancia de este Mac. Un teléfono cada vez.
+- replaces: Un teléfono nuevo sustituye a {name}: deja de funcionar en cuanto se empareja el nuevo.
+- by-address: Mostrar la dirección
+- waiting: Esperando al teléfono hasta las {time}: el código sirve una vez. El teléfono que lo escanea entra de modo que {may}.
+- make-watch: Dejarlo en solo mirar
+- make-control: Convertirlo en el mando a distancia
+- connecting-to: Conectando con {address}.
+- live: Conectado a {server} en {address}: las instancias que se ven son las suyas.
+- lost: Se perdió la conexión con {address}: {why} Se intenta otra vez sola.
+- removed: {address} quitó este dispositivo. Desconéctate y empareja otra vez para volver.
+- disconnect: Desconectar
+- agents-here: Agentes que trabajan en esta máquina, cada uno en una carpeta propia o en una tuya.
+- agents-gone: {address} quitó este dispositivo, así que sus agentes no se ven aquí.
+- agents-there: Agentes que trabajan en {server}, cada uno en una carpeta de allí.
+- start-one: Inicia una, ábrela y dile qué hacer.
+- no-starting: {server} deja que este dispositivo dirija sus instancias, no que las inicie.
+- folder-there: Recibe una carpeta nueva propia: otra solo se puede elegir en {server}.
+- about-folder: Si se deja vacío, recibe una carpeta nueva propia. En una carpeta tuya, sus herramientas de archivos no salen de ella; una orden que ejecute en el terminal puede llegar más lejos, y te pregunta antes.
+- connect: Conectar a un servidor
+- connect-another: Conectar a otro servidor
+- about-looked: {name} en {address} muestra estas palabras. Da su código solo si su propia pantalla muestra las mismas.
+- a-while-ago: hace un tiempo
+- soon: pronto
+- connecting: Conectando…
+- looking: Mirando el servidor…
+- pairing: Emparejando…
+- asking: Preguntando al servidor…
+- attaching: Conectando la sesión…
+- opening-there: Abriéndola en el servidor…
+- stopping-there: Deteniéndola en el servidor…
+- unreached: No se pudo llegar a {name}: {why} Conéctate otra vez para volver a intentarlo.
+
+## elements
+- choose: Elegir…
+- save: Guardar
+- picture-broken: No se pudo leer esta imagen.
+- picture-on: Una imagen en {host}
+- loading: Cargando…
+- load: Cargar la imagen
+
+## alerts
+- done: {name} terminó
+- may-do: ¿Puede {do}? Ábrela para leer qué, y para responder.
+- waits: Espera un sí o un no.
+- asks: {name} pregunta
+- failed: {name} falló
+
+## picks
+- freely: Un agente lo hace sin preguntarte
+- asks: Se te muestra lo que haría, cada vez
+- never: Ningún agente lo hace; tú sí puedes
+- power-system: mientras el sistema está en su propio modo de bajo consumo o, en un navegador que lo dice, con poca batería
+- power-on: siempre
+- power-off: nunca
+- react-all: a todo aquello para lo que su archivo tiene un gancho
+- react-few: solo a lo que importa: el agente espera, respondió o falló
+- react-none: a nada; vive a su aire
+- own-picture: Elegir una imagen…
+- no-picture: Ninguna
+
+## dates
+- days: lunes, martes, miércoles, jueves, viernes, sábado, domingo
+- months: enero, febrero, marzo, abril, mayo, junio, julio, agosto, septiembre, octubre, noviembre, diciembre
+- short-months: ene, feb, mar, abr, may, jun, jul, ago, sept, oct, nov, dic
+- today: {weekday}, {day} de {month}
+- moment: {day} {month}, {time}
+
+## keys
+- opens: Abrir {name}
+- palette: Abrir la paleta
+- own: las de la app
+- theme: el tema {name}
+- yours: tuyas
+
+## values
+- light: Claro
+- dark: Oscuro
+- all: Todo
+- few: Lo que importa
+- none: Nada
+- system: Como el sistema
+- on: Sí
+- off: No
+- freely: Libremente
+- asks: Pregunta
+- never: Nunca
+- every-command: Cada orden
+- once-a-request: Una vez por petición
+- sandbox: Sandbox
+- computer: Ordenador
+- by-the-language: Según el idioma
+- dawn: Amanecer
+- hills: Colinas
+- aurora: Aurora
+- dots: Puntos

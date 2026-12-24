@@ -14,6 +14,8 @@
 //! lists (washes, yawns, stretches, loafs, looks about), then falls asleep;
 //! any move wakes it. The pointer leaving through a side sends it to that
 //! edge. `still` (reduced motion): it sits and only turns its head.
+//! `saving` (low power): all it does for the person it does, in ten pictures
+//! a second; left alone it holds still until it falls asleep.
 //!
 //! Its face says how it is: pupils go from slits to round as it gets
 //! excited and follow the pointer, the lids come down and slant, the ears
@@ -35,7 +37,7 @@ use std::f64::consts::PI;
 
 use super::hooks::{Hooks, Reactions};
 use super::reacting::{Reacting, Showing};
-use super::{Draw, Frame, Inputs, Pointer};
+use super::{Draw, Frame, Inputs, Pointer, SAVING};
 use crate::{Event, Weight};
 
 /// What a cat is drawn in, by the names its file gives the colours, and the
@@ -464,6 +466,8 @@ struct Sim {
     ps: Vec<Heart>,
     rng: u32,
     reduce: bool,
+    /// Power is saved: fewer pictures, and nothing of itself.
+    saving: bool,
 }
 
 impl Sim {
@@ -522,6 +526,7 @@ impl Sim {
             ps: Vec::new(),
             rng: 0x9e37_79b9,
             reduce: i.still,
+            saving: i.saving,
         };
         s.pose = s.wants(n);
         s.size(i, n);
@@ -598,7 +603,7 @@ impl Sim {
     fn next(&self, t: f64) -> Option<f64> {
         if self.raf {
             let quick = !self.ps.is_empty() || !matches!(self.st, St::Sit | St::Sleep) || self.act.is_some_and(|(act, _)| act == Act::Hop);
-            return Some(t + if quick { QUICK } else { SLOW });
+            return Some(t + if self.saving { SAVING } else if quick { QUICK } else { SLOW });
         }
         [self.tm, self.hk].into_iter().flatten().min_by(f64::total_cmp).map(|due| due / 1e3)
     }
@@ -613,13 +618,17 @@ impl Sim {
             return;
         }
         let n = self.lt;
+        if self.saving {
+            // Nothing to do of itself but to fall asleep.
+            self.tm = (!self.is_called()).then_some((self.inp + self.who.habits.naps_after * 1e3 + 1.0).max(n));
+            return;
+        }
         self.tm = Some(n + 2500.0 + self.rnd() * 4000.0);
     }
 
     fn fire(&mut self, n: f64) {
         self.tm = None;
-        let called = self.hooked.is_some_and(|showing| showing.event.weight() == Weight::Much);
-        if n - self.inp > self.who.habits.naps_after * 1e3 && !called {
+        if n - self.inp > self.who.habits.naps_after * 1e3 && !self.is_called() {
             self.st = St::Sleep;
             self.sq = 0.3;
         } else if self.hooked.is_none() && !self.who.habits.acts.is_empty() && self.rnd() < 0.6 {
@@ -633,6 +642,11 @@ impl Sim {
             self.bz = n + 2400.0;
         }
         self.kick(n);
+    }
+
+    /// Whether what it is doing matters too much to fall asleep over.
+    fn is_called(&self) -> bool {
+        self.hooked.is_some_and(|showing| showing.event.weight() == Weight::Much)
     }
 
     /// Begin `act`.
@@ -1153,39 +1167,55 @@ impl Shape {
         }
     }
 
-    fn inside(&self, x: f64, y: f64) -> bool {
+    /// Which steps along the line from `at` by `by` lie inside it, first to
+    /// last, for a shape no line leaves and enters again: an ellipse, or a
+    /// stroke of one segment. So a row is worked out once, not at each sample.
+    fn along(&self, at: (f64, f64), by: (f64, f64)) -> Option<(f64, f64)> {
+        let round = |(u, v): (f64, f64), rx: f64, ry: f64| {
+            let (x, y, dx, dy) = ((at.0 - u) / rx, (at.1 - v) / ry, by.0 / rx, by.1 / ry);
+            let (a, b, c) = (dx * dx + dy * dy, x * dx + y * dy, x * x + y * y - 1.0);
+            let root = (b * b - a * c).max(0.0).sqrt();
+            (rx > 0.0 && ry > 0.0 && b * b >= a * c).then(|| ((-b - root) / a, (-b + root) / a))
+        };
         match self {
-            Shape::Ellipse(u, v, rx, ry) => {
-                let (a, b) = ((x - u) / rx, (y - v) / ry);
-                a * a + b * b <= 1.0
-            }
+            Shape::Ellipse(u, v, rx, ry) => round((*u, *v), *rx, *ry),
             Shape::Stroke(p, r) => {
-                let r2 = r * r;
-                if p.len() == 1 {
-                    return (x - p[0].0).powi(2) + (y - p[0].1).powi(2) <= r2;
-                }
-                p.windows(2).any(|s| {
-                    let ((x1, y1), (x2, y2)) = (s[0], s[1]);
-                    let (dx, dy) = (x2 - x1, y2 - y1);
-                    let l2 = dx * dx + dy * dy;
-                    let t = if l2 > 0.0 { cl(((x - x1) * dx + (y - y1) * dy) / l2, 0.0, 1.0) } else { 0.0 };
-                    (x - x1 - t * dx).powi(2) + (y - y1 - t * dy).powi(2) <= r2
-                })
+                let (from, to) = (p[0], p[p.len() - 1]);
+                let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+                let long = dx.hypot(dy);
+                // Between its two ends, and no more than `r` from its middle.
+                let (x, y) = (at.0 - from.0, at.1 - from.1);
+                let ends = between((x * dx + y * dy) / long, (by.0 * dx + by.1 * dy) / long, 0.0, long);
+                let sides = between((x * dy - y * dx) / long, (by.0 * dy - by.1 * dx) / long, -r, *r);
+                let middle = ends.zip(sides).map(|(a, b)| (a.0.max(b.0), a.1.min(b.1))).filter(|(from, to)| from <= to);
+                [round(from, *r, *r), round(to, *r, *r), middle].into_iter().flatten().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
             }
-            Shape::Poly(p) => {
-                let mut inside = false;
-                let mut j = p.len() - 1;
-                for i in 0..p.len() {
-                    let ((xi, yi), (xj, yj)) = (p[i], p[j]);
-                    if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
-                        inside = !inside;
-                    }
-                    j = i;
-                }
-                inside
-            }
+            Shape::Poly(_) => None,
         }
     }
+}
+
+/// Whether the outline through `corners` goes round this point.
+fn encloses(corners: &[(f64, f64)], x: f64, y: f64) -> bool {
+    let mut inside = false;
+    let mut j = corners.len() - 1;
+    for i in 0..corners.len() {
+        let ((xi, yi), (xj, yj)) = (corners[i], corners[j]);
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// The steps at which `at`, going on by `by` each, is from `least` to `most`.
+fn between(at: f64, by: f64, least: f64, most: f64) -> Option<(f64, f64)> {
+    if by.abs() < 1e-12 {
+        return (least <= at && at <= most).then_some((f64::MIN, f64::MAX));
+    }
+    let (one, other) = ((least - at) / by, (most - at) / by);
+    Some((one.min(other), one.max(other)))
 }
 
 fn quad(x1: f64, y1: f64, qx: f64, qy: f64, x2: f64, y2: f64) -> Vec<(f64, f64)> {
@@ -1224,7 +1254,7 @@ impl Grid {
 
     /// Fill `shape` (local, under `m`) with `ink`: each pixel at least a
     /// third covered (3x3 samples), so thin strokes (the eyes' 1.3 px
-    /// lines, a blink) stay. A stroke is tested one segment at a time, each
+    /// lines, a blink) stay. A stroke is filled one segment at a time, each
     /// over its own box only.
     fn fill(&mut self, m: &Af, shape: &Shape, ink: Ink) {
         self.fill_on(m, shape, ink, &[]);
@@ -1247,19 +1277,31 @@ impl Grid {
         if i0 >= i1 || j0 >= j1 {
             return;
         }
+        // On whole pixels, each 3 samples by 3.
+        let ((i0, i1), (j0, j1)) = ((i0 / 3 * 3, i1.next_multiple_of(3)), (j0 / 3 * 3, j1.next_multiple_of(3)));
         let (mw, mh) = (i1 - i0, j1 - j0);
         let mut mask = vec![false; mw * mh];
         let step = 1.0 / 3.0;
-        let mut mark = |(x0, y0, x1, y1): (f64, f64, f64, f64), inside: &dyn Fn(f64, f64) -> bool| {
+        // From one sample to the next along a row, in local coordinates.
+        let along = {
+            let (from, to) = (inv(0.0, 0.0), inv(step, 0.0));
+            (to.0 - from.0, to.1 - from.1)
+        };
+        let mut mark = |(x0, y0, x1, y1): (f64, f64, f64, f64), shape: &Shape| {
             let (a0, a1) = (to(x0, self.x0, self.w).max(i0), (to(x1, self.x0, self.w) + 1).min(i1));
             let (b0, b1) = (to(y0, self.y0, self.h).max(j0), (to(y1, self.y0, self.h) + 1).min(j1));
             for j in b0..b1 {
-                for i in a0..a1 {
-                    let at = (j - j0) * mw + (i - i0);
-                    if !mask[at] {
-                        let (lx, ly) = inv(self.x0 + (i as f64 + 0.5) * step, self.y0 + (j as f64 + 0.5) * step);
-                        mask[at] = inside(lx, ly);
-                    }
+                let sample = |i: usize| inv(self.x0 + (i as f64 + 0.5) * step, self.y0 + (j as f64 + 0.5) * step);
+                let row = &mut mask[(j - j0) * mw..][..mw];
+                if let Shape::Poly(corners) = shape {
+                    let inside = |i: usize| {
+                        let (x, y) = sample(i);
+                        encloses(corners, x, y)
+                    };
+                    (a0..a1).filter(|i| inside(*i)).for_each(|i| row[i - i0] = true);
+                } else if let Some((first, last)) = shape.along(sample(0), along) {
+                    let (first, end) = (cl(first.ceil(), a0 as f64, a1 as f64) as usize, cl(last.floor() + 1.0, a0 as f64, a1 as f64) as usize);
+                    row[first - i0..end.max(first) - i0].fill(true);
                 }
             }
         };
@@ -1268,25 +1310,21 @@ impl Grid {
                 for s in pts.windows(2) {
                     let one = Shape::Stroke(s.to_vec(), *r);
                     let (x0, y0, x1, y1) = one.bounds();
-                    mark(boxed(x0, y0, x1, y1), &|x, y| one.inside(x, y));
+                    mark(boxed(x0, y0, x1, y1), &one);
                 }
             }
-            _ => mark((sx0, sy0, sx1, sy1), &|x, y| shape.inside(x, y)),
+            _ => mark((sx0, sy0, sx1, sy1), shape),
         }
         // A pixel is filled when 3 of its 9 samples are.
-        for pj in j0 / 3..j1.div_ceil(3) {
-            for pi in i0 / 3..i1.div_ceil(3) {
-                let mut n = 0;
-                for j in (pj * 3).max(j0)..(pj * 3 + 3).min(j1) {
-                    for i in (pi * 3).max(i0)..(pi * 3 + 3).min(i1) {
-                        n += u8::from(mask[(j - j0) * mw + (i - i0)]);
-                    }
-                }
-                if n >= 3 && pi < self.w && pj < self.h {
-                    let cell = &mut self.inks[pj * self.w + pi];
-                    if on.is_empty() || cell.is_some_and(|under| on.contains(&under)) {
-                        *cell = Some(ink);
-                    }
+        for (down, rows) in mask.chunks_exact(mw * 3).enumerate() {
+            let (first, rest) = rows.split_at(mw);
+            let (second, third) = rest.split_at(mw);
+            let cells = &mut self.inks[(j0 / 3 + down) * self.w + i0 / 3..][..mw / 3];
+            let samples = first.as_chunks::<3>().0.iter().zip(second.as_chunks::<3>().0).zip(third.as_chunks::<3>().0);
+            for (cell, ((first, second), third)) in cells.iter_mut().zip(samples) {
+                let count = |three: &[bool; 3]| u8::from(three[0]) + u8::from(three[1]) + u8::from(three[2]);
+                if count(first) + count(second) + count(third) >= 3 && (on.is_empty() || cell.is_some_and(|under| on.contains(&under))) {
+                    *cell = Some(ink);
                 }
             }
         }
@@ -1754,6 +1792,13 @@ impl Cat {
         if new.reactions != old.reactions {
             self.sim.lets(new.reactions, n);
         }
+        if new.saving != old.saving {
+            self.sim.saving = new.saving;
+            // What it waits for next is another thing now.
+            if self.sim.st != St::Sleep {
+                self.sim.kick(n);
+            }
+        }
         if new.still != old.still {
             self.sim.set_reduce(new.still, n);
         }
@@ -1823,7 +1868,7 @@ mod tests {
     use super::*;
 
     /// A wide window: 1000 px, the floor at 601 (so the cat stands at 600).
-    const WIDE: Inputs = Inputs { width: 1000.0, height: 601.0, still: false, hour: 12.0, pointer: None, reactions: Reactions::All };
+    const WIDE: Inputs = Inputs { width: 1000.0, height: 601.0, still: false, saving: false, hour: 12.0, pointer: None, reactions: Reactions::All };
     const F: f32 = 600.0;
 
     fn start() -> Cat {
@@ -2122,5 +2167,27 @@ mod tests {
         let away = point(&near, 900.0, 560.0, 5.0);
         assert_ne!(acts(&away, 7.0), Some(Act::Tilt));
         assert_eq!(acts(&point(&away, 860.0, 560.0, 8.0), 8.4), Some(Act::Tilt), "and again, near again");
+    }
+
+    /// A row's first and last step are worked out, not looked for: they are
+    /// the ones a look at every step finds.
+    #[test]
+    fn a_shapes_row_is_what_looking_at_each_step_finds() {
+        let near = |(x, y): (f64, f64), (u, v): (f64, f64)| (x - u).hypot(y - v);
+        let (from, to) = ((-3.0, 1.0), (5.0, 4.0));
+        let stroke = |at: (f64, f64)| {
+            let on = cl(((at.0 - from.0) * 8.0 + (at.1 - from.1) * 3.0) / 73.0, 0.0, 1.0);
+            near(at, (from.0 + on * 8.0, from.1 + on * 3.0)) <= 2.0
+        };
+        let ellipse = |(x, y): (f64, f64)| (x / 4.0).powi(2) + (y / 2.0).powi(2) <= 1.0;
+        let shapes: [(Shape, &dyn Fn((f64, f64)) -> bool); 2] = [(Shape::Stroke(vec![from, to], 2.0), &stroke), (Shape::Ellipse(0.0, 0.0, 4.0, 2.0), &ellipse)];
+        for (shape, inside) in shapes {
+            for (row, by) in (-60..60).flat_map(|row| [(row, (0.11, 0.0)), (row, (0.09, 0.05)), (row, (0.0, 0.1))]) {
+                let at = (-9.0, f64::from(row) * 0.13);
+                let looked: Vec<i32> = (0..200).filter(|step| inside((at.0 + f64::from(*step) * by.0, at.1 + f64::from(*step) * by.1))).collect();
+                let found: Vec<i32> = shape.along(at, by).map_or(Vec::new(), |(first, last)| (0..200).filter(|step| (first..=last).contains(&f64::from(*step))).collect());
+                assert_eq!(found, looked, "row {row} by {by:?}");
+            }
+        }
     }
 }

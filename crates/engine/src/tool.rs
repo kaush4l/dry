@@ -93,6 +93,16 @@ pub trait Live: Any + Send + Sync {
         Vec::new()
     }
 
+    /// What the artifact is, where that changes while an engine works; none: its `description` stands.
+    fn description(&self) -> Option<String> {
+        None
+    }
+
+    /// Why its tools can do nothing in this app, when that is so: there is no machine here, say.
+    fn missing(&self) -> Option<String> {
+        None
+    }
+
     /// Called once, when the engine is made, with all that was said before: what is open, or done, is
     /// read back from it, so it needs no file of its own.
     fn replay(&self, _messages: &[Message]) {}
@@ -171,6 +181,20 @@ pub fn flatten(part: &Part, path: &str) -> Vec<Tool> {
     }
 }
 
+/// Whether a name in an agent's file means this call: it is the call's own, or that of an artifact the
+/// call is in. `files` means `files.open` and `files.write`; `files.open` means only itself.
+pub fn means(name: &str, call: &str) -> bool {
+    call.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// The part with those of its calls alone that `is_had` names; none when that is none of them.
+pub fn only(part: &Part, path: &str, is_had: &dyn Fn(&str) -> bool) -> Option<Part> {
+    let here = format!("{path}{}", part.name());
+    let Part::Artifact(artifact) = part else { return is_had(&here).then(|| part.clone()) };
+    let parts: Vec<Part> = artifact.parts.iter().filter_map(|inner| only(inner, &format!("{here}."), is_had)).collect();
+    (!parts.is_empty() || artifact.parts.is_empty() && is_had(&here)).then(|| Part::Artifact(Artifact { parts, ..artifact.clone() }))
+}
+
 /// Every artifact inside a part, itself first, each with its path: `notes`, `notes.tags`.
 pub fn artifacts<'a>(part: &'a Part, path: &str) -> Vec<(String, &'a Artifact)> {
     let Part::Artifact(artifact) = part else { return Vec::new() };
@@ -229,6 +253,10 @@ impl Called {
         format!("{}({}{CAME}{}", self.name, self.input, self.result)
     }
 
+    pub fn has_failed(&self) -> bool {
+        self.result.starts_with(FAILED)
+    }
+
     /// The same, with each long text of the input only counted.
     pub fn brief(&self) -> String {
         Called { input: block::brief(&self.input), ..self.clone() }.write()
@@ -252,7 +280,7 @@ impl Called {
         if message.role != Role::Tool {
             return None;
         }
-        let called = Called::read(&message.words).filter(|called| !called.result.starts_with(FAILED))?;
+        let called = Called::read(&message.words).filter(|called| !called.has_failed())?;
         let name = called.name.strip_prefix(artifact)?.strip_prefix('.')?.to_string();
         Some(Called { name, ..called })
     }
@@ -291,6 +319,23 @@ fn is_path(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_means_its_own_call_and_those_inside_it_and_no_other_that_begins_the_same() {
+        assert!(means("files", "files.open") && means("files.open", "files.open") && means("notes.tags", "notes.tags.add"));
+        assert!(!means("files.open", "files") && !means("file", "files.open") && !means("files.open", "files.open_all") && !means("", "files"));
+    }
+
+    #[test]
+    fn a_part_keeps_only_the_calls_it_is_left_and_goes_with_the_last_of_them() {
+        let tool = |name: &str| Part::Tool(Tool { name: name.into(), description: String::new(), args: Vec::new(), call: at_once(|input| Ok(input.to_string())) });
+        let artifact = |name: &str, parts| Part::Artifact(Artifact { name: name.into(), description: String::new(), parts, context: None });
+        let notes = artifact("notes", vec![tool("add"), artifact("tags", vec![tool("add"), tool("list")])]);
+        let left = |had: &str| only(&notes, "", &|call| means(had, call)).map(|part| flatten(&part, "").into_iter().map(|tool| tool.name).collect::<Vec<_>>());
+        assert_eq!(left("notes.tags.list"), Some(vec!["notes.tags.list".to_string()]));
+        assert_eq!(left("notes").map(|calls| calls.len()), Some(3));
+        assert_eq!(left("tags"), None);
+    }
 
     #[test]
     fn a_reply_quoted_as_one_text_is_read_in_lines_and_a_plain_one_stays() {

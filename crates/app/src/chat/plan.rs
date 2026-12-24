@@ -1,12 +1,13 @@
 //! plan.rs: an agent's work beside its messages: its phases, and the checklist of the one it is in.
 
 use chat::{Plan, Standing, Step};
-use dry_core::ui::{Language, word};
+use dry_core::ui::{Language, icon, word};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Div, FontWeight, IntoElement, ParentElement, Styled, div};
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui::{AnyElement, Div, IntoElement, ParentElement, Styled, div};
+use gpui_component::{h_flex, v_flex};
 
 use super::ink::Ink;
+use crate::text::InStyle as _;
 
 /// What is told of one phase: the current one has its checklist, one that is done says what was done.
 #[derive(Debug, PartialEq)]
@@ -46,7 +47,7 @@ fn phase(told: &Told, ink: &Ink) -> Div {
         .flex_1()
         .min_w_0()
         .gap(ink.gap[0])
-        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).when(is_ahead, |name| name.text_color(ink.soft)).child(told.name.to_string()))
+        .child(div().in_style(&ink.label).when(is_ahead, |name| name.text_color(ink.soft)).child(told.name.to_string()))
         .child(ink.note(told.about.to_string()))
         .children(told.items.iter().map(|(item, is_done)| self::item(item, *is_done, ink)));
     h_flex().w_full().items_start().gap(ink.gap[1]).child(mark(told.standing, ink)).child(words)
@@ -54,9 +55,9 @@ fn phase(told: &Told, ink: &Ink) -> Div {
 
 /// One item of a checklist, ticked or not.
 pub fn item(words: &str, is_done: bool, ink: &Ink) -> Div {
-    let tick = if is_done { ink.icon(IconName::Check, ink.done) } else { ink.icon(IconName::Square, ink.soft) };
+    let tick = if is_done { ink.icon(icon::DONE, ink.done) } else { ink.icon(icon::NOT_DONE, ink.soft) };
     let words = div().flex_1().min_w_0().when(is_done, |words| words.text_color(ink.soft)).child(words.to_string());
-    h_flex().w_full().items_start().gap(ink.gap[0]).text_sm().child(ink.level().child(tick)).child(words)
+    h_flex().w_full().items_start().gap(ink.gap[0]).in_style(&ink.small).child(ink.level().child(tick)).child(words)
 }
 
 /// Where a phase stands: a tick, a full dot, or an empty ring.
@@ -64,7 +65,7 @@ fn mark(standing: Standing, ink: &Ink) -> Div {
     let place = ink.level();
     let dot = || div().size_2p5().rounded_full();
     match standing {
-        Standing::Done => place.child(ink.icon(IconName::Check, ink.done)),
+        Standing::Done => place.child(ink.icon(icon::DONE, ink.done)),
         Standing::Now => place.child(dot().bg(ink.accent)),
         Standing::Ahead => place.child(dot().border_1().border_color(ink.soft)),
     }

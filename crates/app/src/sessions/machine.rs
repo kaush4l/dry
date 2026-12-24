@@ -11,6 +11,7 @@
 //! |---|---|---|
 //! | `network` | whether the machine may fetch from the hosts on the person's list. Left out: no. | the tool `allow_machine_network`, which is the person's yes |
 //! | `disk` | the name of the disk the machine keeps its changes on, so what is installed is there at its next start. Left out: none yet. | the app, the first time the machine starts |
+//! | `left` | the agent it was made for was deleted, so no other agent works in it. Left out: no. | the app, when the person deletes the agent |
 //!
 //! `Session` does not hold the key, so `documents::write` carries it over
 //! from the document already kept, and every other writer of a session
@@ -52,6 +53,10 @@ pub struct Machine {
     /// it: its next start takes it from there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub take: bool,
+    /// It was made for one agent alone, and that agent was deleted: no
+    /// other is put in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left: bool,
 }
 
 /// The `machine` key of the document kept for `id`, as it is: for
@@ -202,7 +207,7 @@ mod tests {
             kept_session.state = state;
             kept_session.ran = true;
             documents::write(&store, &kept_session).unwrap();
-            assert_eq!(read(&store, "shell-3"), Machine { network: true, disk: "dry-shell-3-18b2".into(), take: false });
+            assert_eq!(read(&store, "shell-3"), Machine { network: true, disk: "dry-shell-3-18b2".into(), ..Machine::default() });
         }
         // Its disk keeps its name: asked again, later, it is the same one.
         assert_eq!(disk(&store, "shell-3", 0xffff).as_deref(), Ok("dry-shell-3-18b2"));

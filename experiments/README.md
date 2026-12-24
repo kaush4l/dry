@@ -82,3 +82,13 @@ measured and the order to build it in: `docs/full-duplex.md`. How to run it: `ta
 
 **Before it moves:** the owner has said yes to the inbox. The voice also waits for a try with a real microphone
 and speaker: without echo cancelling it would interrupt itself.
+
+## models: hearing and speaking with models inside the program
+
+Whisper base (8 bit) and Kokoro run in RTen, on a Mac and in a page, with the real files. On the Mac words come 0.2 s
+after a short sentence and sound 0.4 s after the text. English is heard well; Spanish well enough in clean sound (7
+words in 100 wrong), not with noise. A page on one thread hears in about 2 s and speaks a little slower than speech.
+The plan: `docs/models.md`. All numbers, and how to run it: `models/README.md`.
+
+**Before it moves:** the owner has listened to the voice in both languages; Spanish from a real person was tried, also
+with a larger Whisper; and a laptop's and a phone's numbers are in.

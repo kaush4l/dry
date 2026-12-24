@@ -65,7 +65,7 @@ fn what_is_open_is_read_back_from_the_history_and_a_page_starts_no_machine() {
     assert_eq!(machine.asked.lock().unwrap().len(), looked);
     assert_eq!(folder.path, "dev/ada");
     pollster::block_on(chat::wake(&files, &tools(&machine), "ada")).unwrap();
-    assert_eq!(machine.asked.lock().unwrap().iter().rfind(|work| **work != Work::Runs), Some(&Work::Look { folder: "/home/user/dev/ada".into(), expanded: vec!["src".into()], open: vec!["a.txt".into()] }));
+    assert_eq!(machine.asked.lock().unwrap().iter().rfind(|work| !matches!(work, Work::Runs { .. })), Some(&Work::Look { folder: "/home/user/dev/ada".into(), expanded: vec!["src".into()], open: vec!["a.txt".into()], needs: None }));
     let entries: Vec<(String, bool, bool)> = seen(&files, &machine, "ada").folder.unwrap().entries.into_iter().map(|entry| (entry.path, entry.is_folder, entry.is_open)).collect();
     assert_eq!(entries, [("a.txt".to_string(), false, true), ("src".to_string(), true, true), ("src/b.txt".to_string(), false, false)]);
     machine.end();
@@ -230,9 +230,32 @@ fn a_page_the_app_serves_is_looked_at() {
     assert!(last.contains("preview.look() → error: instance 1: nothing answers on a port"), "{last}");
     assert!(last.contains("<h1>Boats</h1>\n\nstatus 200"), "{last}");
     let asked = machine.asked.lock().unwrap().clone();
-    assert!(asked.contains(&Work::Preview { port: None, path: Some("/".into()), width: Some(390) }));
-    assert!(asked.contains(&Work::Press { on: Target::Words("Add".into()) }));
-    assert!(asked.contains(&Work::Fill { on: Target::Selector("#name".into()), text: "A boat, red".into() }));
+    assert!(asked.contains(&Work::Preview { folder: "/home/user/dev/ada".into(), port: None, path: Some("/".into()), width: Some(390) }));
+    assert!(asked.contains(&Work::Press { folder: "/home/user/dev/ada".into(), on: Target::Words("Add".into()) }));
+    assert!(asked.contains(&Work::Fill { folder: "/home/user/dev/ada".into(), on: Target::Selector("#name".into()), text: "A boat, red".into() }));
+    machine.end();
+}
+
+#[test]
+fn two_agents_each_serve_a_page_under_one_name_and_each_sees_and_stops_its_own() {
+    let (files, machine) = (with_ada(), StandIn::new("two-serve"));
+    chat::new_chat(&files, "bo", "Build.").unwrap();
+    chat::agents::settled(&files, "bo", None).unwrap();
+    let serves = |agent: &str, heading: &str| {
+        chat::agents::set(&files, agent, "tools", "files, terminal, preview").unwrap();
+        let start = format!("think [x]\nact [files.write(index.html, <<<\n<h1>{heading}</h1>\n>>>), terminal.start(web, python3 -m http.server $PORT --bind 127.0.0.1)]");
+        let sent = say(&files, &machine, agent, "go", &[&start, "think [x]\nact [preview.look()]", "think [x]\nact [reply(ok)]"]);
+        prompts(&sent)[2].to_string()
+    };
+    let (ada, bo) = (serves("ada", "Boats"), serves("bo", "Cars"));
+    assert!(ada.contains("<h1>Boats</h1>\n\nstatus 200"), "{ada}");
+    assert!(bo.contains("<h1>Cars</h1>\n\nstatus 200") && !bo.contains("Boats"), "{bo}");
+    // Its port is told, and is the one its server listens on.
+    let port = bo.split_once("$PORT is ").unwrap().1.split_once(' ').unwrap().0;
+    assert!(bo.contains(&format!("- web: running, on port {port}: ")) && bo.matches("- web: ").count() == 1, "{bo}");
+    let sent = say(&files, &machine, "ada", "go", &[&format!("think [x]\nact [preview.look(:{port}/), terminal.stop(web)]"), "think [x]\nact [reply(ok)]"]);
+    assert!(prompts(&sent)[1].contains(&format!("nothing of your folder answers on port {port}")), "{}", prompts(&sent)[1]);
+    assert_eq!(seen(&files, &machine, "bo").folder.unwrap().runs[0].state, "running");
     machine.end();
 }
 
@@ -266,7 +289,7 @@ fn stopped_while_the_machine_waits(answer: &'static str, answers: fn(&Work) -> b
     let tools = chat::toolbox(Arc::new(Mutex::new(Themes::of(Vec::new()))), &desk);
     let machine = std::thread::spawn(move || {
         let (mut asked, mut waiting) = (Vec::new(), Vec::new());
-        while let Ok(chat::Request { wish: chat::Wish::Instance(work), answer }) = pollster::block_on(wishes.recv()) {
+        while let Ok(chat::Request { wish: chat::Wish::Work(_, work), answer, .. }) = pollster::block_on(wishes.recv()) {
             if answers(&work) { answer.give(Err("nothing is there yet".into())) } else { waiting.push(answer) }
             asked.push(work);
         }

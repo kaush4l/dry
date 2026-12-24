@@ -29,7 +29,7 @@ The four layers, each using only the one above it:
 | `- form` | in a component: the same, for the record shown |
 | indented `- field: Title` | only these fields, in this order; the name is the value's |
 | indented `- button: Add` | the words on the form's button (`Save` when left out) |
-| `- call: remove` | in a component: the button removes the record shown |
+| `- call: remove` | in a component, with nothing inside: the button removes the record shown |
 
 A file never sets a colour, a size or a corner: those are the root's (tokens,
 frame). A difference needs a name: a new look in the element's file, which
@@ -39,8 +39,9 @@ does that (see the frame).
 ## Root: tokens
 
 In `themes/default/theme.toml`; every theme sets only what it changes. The
-app applies them to everything at once (`bridge.rs`). The font family is a
-preference (`set-preferences`, `font`), not a token: it is the person's.
+app applies them to everything at once (`bridge.rs`). Each text style is a
+name in these tokens: `font-scale-title`, `font-weight-title`. The font the
+person picks (`set-preferences`, `font`) goes over the theme's, but for code.
 
 | Token | For | Default (light) |
 |---|---|---|
@@ -94,8 +95,31 @@ preference (`set-preferences`, `font`), not a token: it is the person's.
 | `radius-sm` | Corners of a small surface (px) | `6` |
 | `radius-md` | Corners of a medium surface (px) | `12` |
 | `radius-lg` | Corners of a large surface (px) | `18` |
-| `font-size-body` | Size of all text the app writes, unless an element sizes it (px) | `16` |
+| `font-size-body` | Size of all text the app writes; every scale below is times this (px) | `16` |
 | `font-size-code` | Size of code and other fixed-width text (px) | `13` |
+| `font-family-body` | Font of all text the app writes: its family's name, until the person picks one | `Amarante` |
+| `font-family-title` | Font of the names of pages and of their parts; same is the font of all text | `same` |
+| `font-family-code` | Font of code and terminals: one whose letters are all as wide | `JetBrains Mono` |
+| `font-scale-small` | Size of quieter words, such as what a row is about (times all text's) | `0.875x` |
+| `font-scale-note` | Size of the smallest words: hints and notes (times all text's) | `0.75x` |
+| `font-scale-label` | Size of a card's title, and of a name over a few lines or in a tile (times all text's) | `0.875x` |
+| `font-scale-heading` | Size of a heading over cards (times all text's) | `1x` |
+| `font-scale-section` | Size of the name of a page's part (times all text's) | `1.25x` |
+| `font-scale-title` | Size of a page's name (times all text's) | `1.6x` |
+| `font-scale-stat` | Size of a number in a tile (times all text's) | `1.8x` |
+| `font-scale-figure` | Size of a number on its own, or of the one sentence of a page (times all text's) | `1.6x` |
+| `font-scale-clock` | Size of the clock's hour (times all text's) | `4x` |
+| `font-weight-body` | How bold all text is, unless it is one of those below | `regular` |
+| `font-weight-label` | How bold a card's title is, and a name over a few lines or in a tile | `semibold` |
+| `font-weight-heading` | How bold a heading over cards is | `semibold` |
+| `font-weight-section` | How bold the name of a page's part is | `bold` |
+| `font-weight-title` | How bold a page's name is | `bold` |
+| `font-weight-stat` | How bold a number in a tile is | `bold` |
+| `font-weight-figure` | How bold a number on its own is | `bold` |
+| `font-weight-clock` | How bold the clock's hour is | `bold` |
+| `line-height-body` | A line's height in all text (times its letters' size) | `1.618034x` |
+| `line-height-title` | A line's height in a page's name (times its letters' size) | `1.25x` |
+| `line-height-clock` | A line's height in the clock's hour (times its letters' size) | `1.1x` |
 | `glass-blur` | How soft glass is: the blur, in hundredths of the picture's width | `2.5` |
 | `picture-background` | The picture behind everything: a picture's name, or none | `none` |
 
@@ -126,6 +150,25 @@ row's `height` is its least: when what it holds wraps, it grows.
 | `right` | 280 | 240 | 480 | yes | no | — |
 | `footer` | 44 | — | — | — | — | — |
 
+## Root: the panes (`ui/panes.md`)
+
+One section per pane inside a page whose edge can be dragged. It says `width`
+(it stands beside another) or `height` (over or under one), in px or as a
+share of the room (`40%`); `min` and `max`, px; `leaves`, the least px that
+stay for what is beside it; and `folds: yes` when it can be put away. Of the
+panes of one screen, the last written narrows first. A double click on the
+edge gives the size here back.
+
+| Pane | Opens | Min | Max | Leaves | Folds |
+|---|---|---|---|---|---|
+| `chat-talk` | 44% wide | 320 | 1400 | 360 | no |
+| `chat-files` | 190 wide | 140 | 560 | 360 | yes |
+| `chat-terminal` | 30% high | 100 | 1200 | 180 | yes |
+| `chat-beside` | 45% wide | 300 | 1400 | 300 | no |
+| `chat-pinned` | 260 high | 80 | 900 | 260 | no |
+| `agents-list` | 220 wide | 150 | 480 | 340 | no |
+| `columns-narrow` | 312 wide | 220 | 640 | 380 | no |
+
 ## Root: the keys (`ui/keys.md`)
 
 A line binds a chord to one of the app's tools, written as a button's
@@ -141,9 +184,10 @@ on a Mac, reaches the app; the rest is its program's.
 | `cmd-j` | `open-next-waiting` | — |
 | `cmd-1` | `set-preferences` | page: dashboard |
 | `cmd-2` | `set-preferences` | page: chat |
-| `cmd-3` | `set-preferences` | page: agents |
-| `cmd-4` | `set-preferences` | page: server |
-| `cmd-5` | `set-preferences` | page: settings |
+| `cmd-3` | `set-preferences` | page: super-agent |
+| `cmd-4` | `set-preferences` | page: agents |
+| `cmd-5` | `set-preferences` | page: server |
+| `cmd-6` | `set-preferences` | page: settings |
 | `cmd-d` | `split-pane` | way: right |
 | `cmd-shift-d` | `split-pane` | way: down |
 | `cmd-shift-x` | `close-tab` | — |
@@ -158,14 +202,73 @@ on a Mac, reaches the app; the rest is its program's.
 | `cmd-shift-s` | `start-session` | kind: shell |
 | `cmd-shift-e` | `start-instance` | engine: helper, open: home |
 
+## Root: the prompt (`ui/prompt.md`)
+
+What the shell in the app's own Linux machine writes before each command: its
+parts, in order (`folder`, `branch`, `exit-code`, `time`, `text: words`). The
+person's `state/prompt.md`, written the same way, is used in its place. On a
+computer the shell's prompt is the person's own.
+
+| Part | `color` |
+|---|---|
+| `folder` | `color-terminal-cyan` |
+| `branch` | `color-terminal-green` |
+| `exit-code` | `color-terminal-red` |
+| `text: ⇒` | `color-terminal-magenta` |
+
+## Root: the icons (`ui/icons.md`)
+
+Which picture each sign of the app is. Code names the sign.
+
+| Sign | Picture |
+|---|---|
+| `done` | `check` |
+| `not-done` | `square` |
+| `open` | `chevron-down` |
+| `closed` | `chevron-right` |
+| `back` | `arrow-left` |
+| `close` | `close` |
+| `stuck` | `close` |
+| `left-out` | `close` |
+| `not-tried` | `minus` |
+| `again` | `rotate-ccw` |
+| `said` | `message-square` |
+| `new` | `plus` |
+| `warning` | `triangle-alert` |
+| `file` | `file` |
+| `step-back` | `chevron-left` |
+| `step-on` | `chevron-right` |
+| `show-files` | `panel-left-open` |
+| `hide-files` | `panel-left-close` |
+| `show-terminal` | `panel-bottom-open` |
+| `hide-terminal` | `panel-bottom` |
+| `dictate` | `mic` |
+| `cannot-dictate` | `mic-off` |
+| `listen` | `ear` |
+| `cannot-listen` | `ear-off` |
+| `read-aloud` | `volume-2` |
+| `cannot-read-aloud` | `volume-x` |
+
 ## Root: the words (`ui/words/`)
 
-What the app's own code says, by name, a file for each language: English (`ui/words/en.md`), Español (`ui/words/es.md`).
-Every file has every name, and the same `{places}` to fill in; the build
-checks both. The preference `language` picks one. A page's words are in the
-page's own file, and are not translated yet.
+What the app and its pages say, each under a key, a file for each language:
+English (`ui/words/en.md`), Español (`ui/words/es.md`). Every file has every key, and the same `{places}` to
+fill in; the build checks both, so a new language is one more file. The
+preference `language` picks one.
 
-| Name | English |
+A file of `ui/` points at a word by its key in braces, `- label.heading:
+{home.its-runs}`: the section, a dot, the name. A key that is not there is
+refused. Words may also be written where they show, `- label.heading: My
+runs`, as a page of a person's own does. In a component a word may have
+values of the record in it, `Remove {name}?`. The field of a form is the
+value its key ends in: `- field: {model-form.address}` asks for `address`. A
+page's title is the word `pages.` and its name, when there is one.
+
+The person's own words are `state/words/en.md`, written the same way with
+only the lines they change. They go over these at the next refresh; a line
+that does not fit is left out, and said.
+
+| Key | English |
 |---|---|
 | `chat.title` | Chat |
 | `chat.here` | on this computer |
@@ -175,14 +278,22 @@ page's own file, and are not translated yet.
 | `chat.say` | Say something. Enter sends. |
 | `chat.send` | Send |
 | `chat.thinking` | thinking… |
+| `chat.turn-chat` | Waits for the chat with {who}, which changes the app now |
+| `chat.turn-quest` | Waits for the quest {who}, which changes the app now |
+| `chat.turn-elsewhere` | Waits for another window, which changes the app now |
 | `chat.reading` | Reading {name}… |
 | `chat.prompt-length` | Prompt length: {length} |
+| `chat.length-counted` | {tokens} tokens |
+| `chat.length-guessed` | about {tokens} tokens |
+| `chat.length-of` | {length} of {window} |
+| `chat.length-unknown` | unknown |
 | `chat.prompts-sent` | Prompts sent for the last request: {count} |
 | `chat.engine-stopped` | It stopped: {problem} |
+| `chat.file-refused` | Your own file is not used until this is put right; the one that comes with the app is. {problem} |
 | `chat.you-stopped` | You stopped it. |
 | `chat.allow` | Allow |
 | `chat.refuse` | Refuse |
-| `chat.asks` | The model wants to use {tool}. Nothing is done before you say so. |
+| `chat.asks` | The model asks for this: {tool}. Nothing is done before you say so. |
 | `chat.pin` | Keep in view |
 | `chat.unpin` | Put back |
 | `chat.pinned` | {name} is kept in view above. |
@@ -217,16 +328,15 @@ page's own file, and are not translated yet.
 | `chat.folder` | Its folder: {path} |
 | `chat.folder-empty` | Nothing in it yet. |
 | `chat.in-the-prompt` | open |
-| `chat.about-open` | A file marked open is in every prompt. |
-| `chat.getting-ready` | Getting its Linux machine ready… |
+| `chat.getting-ready` | Getting the place it works in ready… |
 | `chat.tab-chat` | Chat |
 | `chat.tab-preview` | Preview |
 | `chat.tab-files` | Files |
 | `chat.tab-terminal` | Terminal |
 | `chat.tab-runs` | Running |
 | `chat.open-files` | Open files |
-| `chat.no-instance` | It has no instance yet. Say something, and one is started. |
-| `chat.instance-stopped` | The instance does not run. |
+| `chat.no-instance` | No instance runs yet. The first command starts one; files wait for it here. |
+| `chat.instance-stopped` | The instance does not run. The next command starts it. |
 | `chat.instance-start` | Start it |
 | `chat.in-another-tab` | Another tab of this browser runs the instance, and only one tab can. |
 | `chat.use-it-here` | Use it here |
@@ -242,6 +352,8 @@ page's own file, and are not translated yet.
 | `chat.leave-not` | Do not open |
 | `chat.preview-ready` | Something answers on port {port}. |
 | `chat.preview-open` | Open the preview |
+| `chat.answers-here` | Something answers on port {port} of this computer. |
+| `chat.open-in-browser` | Open in your browser |
 | `chat.download` | Download project |
 | `chat.upload` | Upload files |
 | `chat.uploaded` | Files put there: {count} |
@@ -259,6 +371,14 @@ page's own file, and are not translated yet.
 | `chat.suspend` | Suspend |
 | `chat.resume` | Resume |
 | `chat.new-terminal` | New terminal |
+| `chat.fold-files` | Put the files away |
+| `chat.unfold-files` | Show the files |
+| `chat.fold-terminal` | Put the terminal away |
+| `chat.unfold-terminal` | Show the terminal |
+| `chat.sent` | What the model is sent |
+| `chat.about-sent` | The whole prompt as it would go out now, its template, the system prompt, who answers, and the tools. With the chat it follows what you type. |
+| `chat.show-prompt` | Show it with the chat |
+| `chat.hide-prompt` | Put it away |
 | `canvas.step` | Step {at} of {all}: {what} |
 | `canvas.steps` | {all} steps. Go through them with the arrows. |
 | `canvas.back` | The step before |
@@ -270,7 +390,8 @@ page's own file, and are not translated yet.
 | `canvas.note` | What should be different here? |
 | `canvas.tell` | Tell the agent |
 | `connect.title` | Connect a model |
-| `connect.what-dry-is` | dry is a chat with an agent that writes files, runs small programs in a Linux machine of its own, and changes this app's pages when you ask. |
+| `connect.what-dry-is` | dry is a chat with an agent that writes files, runs programs in a sandbox (or on this computer, if you choose that in Settings), and changes this app's pages when you ask. |
+| `connect.what-dry-is-in-a-sandbox` | dry is a chat with an agent that writes files, runs programs in a sandbox, and changes this app's pages when you ask. |
 | `connect.about` | It needs a model to think with, and brings none: connect one you have, on a server you have a key for or on your own computer. |
 | `connect.kind` | Kind of API |
 | `connect.chat-api` | Chat completions |
@@ -322,7 +443,13 @@ page's own file, and are not translated yet.
 | `connect.about-answers` | What is not set is not sent: many servers refuse what they do not know. |
 | `connect.not-set` | not set |
 | `connect.temperature` | Temperature, 0 to 2. Empty when not set |
-| `agents.title` | Agents |
+| `connect.not-asked` | {model} answers in the chat now: it was picked in Settings, under Thinking. The server here is not asked. |
+| `connect.ask-this` | Let the server here answer again |
+| `connect.set-elsewhere` | {model} answers in the chat now, and what is set here is not used for it. Its own is in Settings, under Thinking. |
+| `connect.look-here` | Look for a model on this computer |
+| `connect.more` | More |
+| `connect.about-more` | Another server, a key, the kind of API |
+| `connect.none-here` | No model's server answers on this computer, at the ports {ports}. Start one and look again, or give its address under More. |
 | `agents.new` | New agent |
 | `agents.about-new` | An agent of its own: what it is told, what it may use, its chat and its memory. |
 | `agents.new-name` | Its name: letters, digits, - and _ |
@@ -334,6 +461,10 @@ page's own file, and are not translated yet.
 | `agents.about-no-server` | Nothing answers at {server}, so no agent can think. Start it, or name another in the chat page's Model and server. |
 | `agents.try-again` | Try again |
 | `agents.unreadable` | Its file cannot be read |
+| `agents.cannot-start` | It cannot start: you are to see a phase before it goes on, and that phase cannot be read |
+| `agents.without` | It works without what cannot be read |
+| `agents.not-given` | Some of what an agent can be given cannot be read |
+| `agents.gone` | It is not there, or its file cannot be read. |
 | `agents.unknown-tools` | It names tools the app does not have |
 | `agents.about-unknown-tools` | It cannot start with them: {names}. Turn them off under Tools. |
 | `agents.who` | Who it is |
@@ -376,18 +507,1062 @@ page's own file, and are not translated yet.
 | `agents.retries` | Second tries |
 | `agents.about-retries` | How often it may answer again when an answer cannot be read. |
 | `agents.folder` | Folder |
-| `agents.about-folder` | Where its files and commands are, from the home folder of its Linux machine. |
+| `agents.about-folder` | Where its files and commands are, from the home folder of the place it works in. |
+| `agents.place` | Works in |
+| `agents.about-place` | A sandbox reaches nothing of yours. On this computer it has all of it: its files stay in its folder, but a command can do whatever you can, so it asks you first unless Settings say never. |
+| `agents.about-place-sandbox` | A sandbox reaches nothing of yours. Agents work in no other place here. |
+| `agents.the-apps-place` | As in Settings ({name}) |
+| `agents.place-sandbox` | Sandbox |
+| `agents.place-computer` | This computer |
 | `agents.saved` | Kept |
 | `agents.chat` | Chat with it |
 | `agents.duplicate` | Duplicate |
 | `agents.about-duplicate` | The same agent under another name, with an empty chat and an empty memory. |
 | `agents.delete` | Delete |
-| `agents.about-delete` | Delete {name}? It goes, with its chat and its memory, and so does every agent on its team. Its files stay in the Linux machine. This cannot be undone. |
-| `agents.about-delete-shipped` | Delete {name}? It goes, with its chat, its memory and your changes, and so does every agent on its team. Its files stay in the Linux machine. This cannot be undone. It ships with the app, so it is there again as it was shipped. |
+| `agents.about-delete` | Delete {name}? It goes, with its chat and its memory, and so does every agent on its team. Its files stay in its folder. This cannot be undone. |
+| `agents.about-delete-shipped` | Put {name} back as it came with the app? What you changed goes, and this cannot be undone. Its chat, its memory and its files stay. |
 | `agents.keep` | Keep it |
 | `agents.is-working` | It is working now. Stop it on the chat page first. |
+| `agents.in-a-quest` | The quest {quest} needs it. It can be deleted once that has ended. |
+| `agents.more` | More |
+| `agents.about-more` | How it thinks, what it can use, how it works |
+| `quests.say` | What do you want done? |
+| `quests.give` | Give |
+| `quests.needs-you` | Needs you ({count}) |
+| `quests.done` | Done ({count}) |
+| `quests.show-all` | Show all {count} |
+| `quests.show-fewer` | Show fewer |
+| `quests.nothing` | Nothing is being worked on |
+| `quests.about` | Say what you want in your own words. It is made, tried by somebody else, and told to you in two sentences. You are asked only what nobody else can answer. |
+| `quests.no-model` | No model is connected, so nothing is worked on yet. Connect one on the Chat page. |
+| `quests.open-chat` | Open the Chat page |
+| `quests.elsewhere` | Another window works on these. Answer and stop them there. |
+| `quests.while-open` | This works while the page is open. Closed, it goes on where it was at the next visit. |
+| `quests.begins` | the super agent reads it |
+| `quests.of` | {done} of {items} |
+| `quests.decides` | the super agent looks at it |
+| `quests.waits` | waits for you |
+| `quests.waits-folder` | waits for another quest in the same folder |
+| `quests.long` | {calls} calls on this one item, and nothing is handed in yet. It goes on until you stop it. |
+| `quests.stopped` | stopped by you |
+| `quests.stopping` | stops after this step |
+| `quests.rests` | goes on in a moment |
+| `quests.wrong` | It could not go on: {why} |
+| `quests.may` | May this be done? |
+| `quests.stuck` | “{item}” could not go on. Try again? |
+| `quests.untried` | “{item}” was made, and could not be tried. Try again? |
+| `quests.yes` | Yes |
+| `quests.yes-quest` | Yes, for this quest |
+| `quests.no` | No |
+| `quests.again` | Try again |
+| `quests.leave` | Leave it |
+| `quests.advised` | Advised: {answer} |
+| `quests.why` | Why |
+| `quests.needs-it` | “{item}” needs it. |
+| `quests.needs-it-all` | The work on it needs this. |
+| `quests.to-yes` | it is done, this once |
+| `quests.to-yes-quest` | it is done, and nobody asks again to {kind} until this quest ends |
+| `quests.to-no` | it is not done, and the work goes on without it |
+| `quests.to-again` | the item begins anew |
+| `quests.to-try-again` | somebody tries what was made |
+| `quests.to-leave` | the item stays undone, and is told as undone |
+| `quests.to-leave-untried` | it is told as made and not tried |
+| `quests.meanwhile` | Meanwhile the work goes on with “{item}”. |
+| `quests.meanwhile-nothing` | Meanwhile this quest waits. Others go on. |
+| `quests.nutshell` | Nutshell |
+| `quests.dive` | Dive |
+| `quests.deep-dive` | Deep dive |
+| `quests.close` | Close |
+| `quests.stop` | Stop |
+| `quests.go-on` | Go on |
+| `quests.forget` | Forget it |
+| `quests.answer` | The answer |
+| `quests.made` | What was made |
+| `quests.proved` | How it was proved |
+| `quests.chosen` | What was chosen for you |
+| `quests.open` | What is open |
+| `quests.you-asked` | What you asked |
+| `quests.no-work` | What needed no work |
+| `quests.decided` | What the super agent decided |
+| `quests.you-were-asked` | What you were asked |
+| `quests.taken-out` | Taken out of what was told |
+| `quests.counted` | Items: {items}. Done {done}, not tried {untried}, stuck {stuck}, open {open}. Answers of models: {calls}. Letters sent: {sent}. Time: {minutes} min {seconds} s. |
+| `quests.counted-none` | Nothing was made or changed for this. Answers of models: {calls}. Letters sent: {sent}. Time: {seconds} s. |
+| `quests.needs-none` | Nothing needs you. |
+| `quests.needs-one` | 1 needs you. |
+| `quests.needs-many` | {count} need you. |
+| `quests.open-one` | 1 is open |
+| `quests.open-many` | {count} are open |
+| `quests.at-work-none` | none is at work now |
+| `quests.at-work-one` | 1 is at work now |
+| `quests.at-work-many` | {count} are at work now |
+| `quests.off-none` | nothing is off |
+| `quests.off-one` | 1 was off, and was seen to |
+| `quests.off-many` | {count} were off, and were seen to |
+| `quests.as-of` | as of {time} |
+| `quests.not-known` | what goes on now is not known |
+| `quests.where` | Another window works on this. Answer it there. |
+| `quests.makes` | the {who} makes it |
+| `quests.tries-it` | the {who} tries it |
+| `quests.waits-model` | waits for the model |
+| `quests.minutes` | {minutes} min |
+| `quests.given` | given {minutes} min ago |
+| `quests.is-measured` | is measured |
+| `quests.in-round` | round {round} |
+| `quests.before` | before |
+| `quests.rounds` | {number}: {best} at best, {before} before |
+| `quests.rounds-wanted` | {rounds}, {wanted} wanted |
+| `quests.bar-kept` | {round}: {number}, kept |
+| `quests.bar-aside` | {round}: {number}, not kept |
+| `quests.bar-none` | {round}: no number, not kept |
+| `quests.bar-going` | {round}: goes on, no number yet |
+| `quests.bar-best` | {round}: {number}, the best so far |
+| `quests.bar-seen` | {round}: {number}, the best, seen and good |
+| `quests.bar-wanted` | {number} is wanted |
+| `quests.to-leave-best` | it ends with the best there is, and somebody tries that |
+| `quests.went-measured` | “{item}”, {round}: {number} |
+| `quests.went-no-number` | “{item}”, {round}: no number |
+| `quests.kept` | better, and kept |
+| `quests.not-better` | not better, and not kept |
+| `quests.put-aside` | not kept: {why} |
+| `quests.made-step` | made |
+| `quests.is-made` | is made |
+| `quests.made-again` | is made again |
+| `quests.tried` | tried |
+| `quests.is-tried` | is tried |
+| `quests.not-tried` | not tried |
+| `quests.as-said` | as you said |
+| `quests.never` | Must not happen: {what} |
+| `quests.done-when` | Done when: {when} |
+| `quests.since` | You said since, and that counts first: “{what}” |
+| `quests.goes-on-from` | It was begun, and goes on from what is there. |
+| `quests.seen` | Seen by the {who}: {saw} |
+| `quests.found` | Found wrong: {what} |
+| `quests.none-yet` | no call yet |
+| `quests.runs` | {call} runs |
+| `quests.all-of-it` | All of it |
+| `quests.seen-of` | {done} of {items} seen |
+| `quests.went` | How it went |
+| `quests.went-given` | You gave it |
+| `quests.went-lead` | The super agent looked at it |
+| `quests.went-made` | “{item}” was worked on |
+| `quests.went-tried` | “{item}” was tried |
+| `quests.went-off` | “{item}” was off |
+| `quests.went-answered` | You were asked: {what} |
+| `quests.went-before` | {count} things before that are in “All of it” |
+| `quests.sign-good` | seen and good |
+| `quests.sign-now` | at work |
+| `quests.sign-waits` | waits its turn |
+| `quests.sign-untried` | made, and not tried |
+| `quests.sign-stuck` | could not go on |
+| `quests.sign-again` | put to it again |
+| `quests.sign-next` | to come |
+| `quests.say-more` | What should be different? |
+| `quests.tell` | Say it |
+| `quests.send-back` | Send back |
+| `quests.send-back-say` | What is not good enough about it? |
+| `quests.sent-back` | You sent it back: “{what}” |
+| `quests.helper` | The {who} is a {role}, made for this quest. |
+| `quests.helper-told` | It was told: {told} |
+| `quests.helper-without` | It has no {calls}. |
+| `quests.left-out` | Left out, as you wanted: {why} |
+| `quests.side-by-side` | {count} side by side |
+| `quests.own-copy` | own copy |
+| `quests.in-turn` | One after another: {why}. |
+| `quests.in-turn-model` | the model answers one at a time |
+| `quests.in-turn-folder` | one works in the folder itself |
+| `quests.in-turn-asks` | each command asks you, and side by side they would ask more |
+| `quests.in-turn-size` | the folder is too large to be copied |
+| `quests.in-turn-room` | the disk has no room for copies |
+| `quests.in-turn-measure` | something is measured, and others at work would change the number |
+| `quests.went-joined` | “{item}” came into the folder |
+| `quests.went-beside` | {files}, beside what others had changed there |
+| `quests.went-said` | You said: “{what}” |
+| `quests.went-sent-back` | You sent “{item}” back: “{what}” |
+| `quests.went-put-to` | put to {items} |
+| `quests.went-not-read` | the super agent has not seen to it yet |
+| `quests.sign-left` | left out, as you wanted |
+| `quests.sign-said` | your own words |
+| `quests.seen-itself` | Seen by what it answered itself: {saw} |
+| `quests.role-app` | app |
+| `quests.role-builder` | builder |
+| `quests.role-designer` | designer |
+| `quests.role-summary` | summary |
+| `quests.role-super-agent` | super agent |
+| `quests.role-tester` | tester |
+| `quests.off-same-result` | The same came again and again, and nothing was changed in between: {what} |
+| `quests.off-same-error` | After each change the same error came again: {what} |
+| `quests.off-more-than-one` | {what} was changed again and again in one round. |
+| `quests.off-nothing-moves` | {what} calls, and nothing was handed in. |
+| `quests.off-outside` | {what} was changed, and this is not about it. |
+| `quests.off-only-said` | It was called right, and no tool showed it: {what} |
+| `quests.off-full` | What was said no longer fitted, and was summed up {what} times. |
+| `quests.off-no-answer` | The model gave no answer that could be used: {what} |
+| `quests.came-handed-in` | handed in |
+| `quests.came-right` | said it is right |
+| `quests.came-wrong` | said it is wrong |
+| `quests.came-cannot` | said it cannot be tried |
+| `quests.came-stopped` | stopped by you |
+| `quests.came-closed` | the app was closed |
+| `quests.came-broke-off` | let go of, as the work broke off |
+| `quests.came-decided` | it decided |
+| `quests.came-said` | it said: {what} |
+| `quests.came-told` | it was told: {what} |
+| `quests.came-split` | it was split into parts |
+| `quests.came-new` | someone new goes on with it |
+| `quests.came-again` | it was asked again a little later |
+| `quests.came-given-up` | it was given up |
+| `quests.came-asked` | you are asked |
+| `quests.came-taken-back` | you took it back meanwhile |
+| `quests.came-role` | the {who} goes on with it |
+| `quests.came-model` | the model {who} goes on with it |
+| `panes.edge` | Edge of {name}: arrows move it, Backspace gives the first size back |
+| `panes.state-needs-you` | needs you |
+| `panes.state-working` | working |
+| `panes.state-waiting` | waiting |
+| `panes.state-failed` | failed |
+| `panes.state-ended` | ended |
+| `voice.not-built` | This system cannot do it in this app yet. |
+| `voice.not-an-app` | The app runs outside an app folder, where the system lets no program use the microphone. Build it with scripts/app.sh and open that one. |
+| `voice.not-said` | This build does not say what it wants the microphone for ({given} is missing), so the system would close it. Build it with scripts/app.sh. |
+| `voice.not-in-this-browser` | This browser cannot do it. |
+| `voice.not-trusted` | The browser lets a page use the microphone only on this computer or over https. |
+| `voice.microphone-off` | The microphone is not allowed. It can be allowed in the privacy settings of the system or of the browser. |
+| `voice.recognition-off` | Turning speech into words is not allowed. It can be allowed in the privacy settings of the system. |
+| `voice.no-microphone` | There is no microphone. |
+| `voice.not-this-language` | {given} is not turned into words on this device. Pick another language in the settings, or add it in the system's dictation settings. |
+| `voice.no-voice` | There is no voice on this device. |
+| `voice.not-agreed` | You have not said yes to your sound going to {given}. Press the microphone again to be asked. |
+| `voice.not-reached` | What turns speech into words was not reached. |
+| `voice.not-fetched` | {given} is not on this device yet. It is fetched in the settings, under Hearing, speaking and thinking. |
+| `voice.no-key` | The key it needs is to be in the variable {given}, and it holds none. Set it, and start the app again. |
+| `voice.not-in-a-page` | Not in a page: {given} |
+| `voice.slow-to-hear` | a page has one thread, so 12 seconds of speech take 2.5 seconds, and the page stands still meanwhile. The browser's own listener stays. |
+| `voice.slow-to-speak` | a page has one thread, so speech is made slower than it is said (0.8 times), and there would be gaps. The browser's own voice stays. |
+| `voice.failed` | It stopped: {given}. |
+| `voice.will-ask` | The system asks for the microphone the first time. |
+| `voice.dictate` | Dictate |
+| `voice.stop-dictating` | Stop dictating |
+| `voice.listening` | Listening. Press again or Escape to stop. |
+| `voice.who-mends` | The chat's model, at {server}, is given your words to mend them before you send them. The settings turn this off. |
+| `voice.level` | How loud it is |
+| `voice.always-listen` | Always listen |
+| `voice.about-always-listen` | Say “{wake}”, then what you want. Nothing is kept until then. |
+| `voice.waiting` | Listening for “{wake}” |
+| `voice.taking` | Say what you want. Silence sends it, Escape drops it. |
+| `voice.command` | Command: {words} |
+| `voice.stop-listening` | Stop listening |
+| `voice.read-aloud` | Read replies aloud |
+| `voice.stop-reading` | Stop reading |
+| `voice.slower` | Slower |
+| `voice.faster` | Faster |
+| `voice.speed` | {speed} times |
+| `voice.voice` | Voice |
+| `voice.by-language` | the language's own |
+| `voice.mended` | The dictated words were mended. |
+| `voice.take-back` | Take it back |
+| `voice.sends-away` | This browser sends the sound to its maker to turn it into words, so what you say leaves this computer. It asks only this once. |
+| `voice.sends-to` | The sound goes to {server} to be turned into words, so what you say leaves this device. For that server it asks only this once. |
+| `voice.listen-anyway` | Listen |
+| `voice.not-now` | Not now |
+| `permissions.hearing` | Hearing and speaking |
+| `permissions.device` | This device |
+| `permissions.agents` | Agents |
+| `permissions.others` | Other machines |
+| `permissions.microphone` | Microphone |
+| `permissions.speech-to-text` | Speech to text |
+| `permissions.speaking` | Speaking |
+| `permissions.models` | Models in the app |
+| `permissions.notices` | Notices |
+| `permissions.screen` | Pictures of this app |
+| `permissions.storage` | What the app keeps |
+| `permissions.run-agents` | Agents on this device |
+| `permissions.sandbox` | Sandbox |
+| `permissions.commands` | Commands on this computer |
+| `permissions.files` | Files on this computer |
+| `permissions.programs` | Programs an agent brings |
+| `permissions.terminal` | Terminal |
+| `permissions.calls` | What agents may call |
+| `permissions.network` | Network |
+| `permissions.machine-network` | Network of a sandbox |
+| `permissions.server` | Being a server |
+| `permissions.connect` | Using another computer |
+| `permissions.preview` | A served page, shown here |
+| `permissions.ready` | Ready |
+| `permissions.will-ask` | Will ask |
+| `permissions.refused` | Not allowed |
+| `permissions.not-here` | Not here |
+| `permissions.source-system` | From this device's system. |
+| `permissions.source-browser` | From the browser. |
+| `permissions.source-model` | From the model {name}. |
+| `permissions.source-sandbox` | From the sandbox. |
+| `permissions.source-app` | From this app. |
+| `permissions.ask-now` | Ask now |
+| `permissions.open-settings` | Open the system's settings |
+| `permissions.system-gives` | The system gives this, and only its settings take it back. |
+| `permissions.browser-gives` | The browser gives this, and only the browser takes it back: beside the page's address, in its settings for this page. |
+| `permissions.you-give` | You decide it in the app. |
+| `permissions.not-told` | It does not tell this app whether it is allowed. You are asked when it is first used. |
+| `permissions.microphone-ready` | It is opened only while you dictate, or while the chat always listens. |
+| `permissions.microphone-asks` | You are asked the first time you dictate. |
+| `permissions.microphone-unused` | The app uses the microphone only to turn speech into words, which this browser cannot do. |
+| `permissions.speech-stays` | What you dictate is turned into words on this device. The sound does not leave it. |
+| `permissions.speech-leaves` | The browser sends the sound to its maker to turn it into words. The app asks you before it does so. |
+| `permissions.speech-asks` | You are asked the first time you dictate. |
+| `permissions.speaking-ready` | Replies are read aloud only when you ask for it. It takes no permission. |
+| `permissions.models-ready` | A model that hears or speaks can run in the app itself, so the sound stays on this device. You pick it in Settings; its files are fetched only after your yes. |
+| `permissions.notices-ready` | The app tells you outside its window when an agent asks, is done or failed. |
+| `permissions.notices-asks` | You are asked the first time an agent needs you while you look elsewhere. |
+| `permissions.notices-off` | No notice is shown outside the window. The app itself still says what waits for you. |
+| `permissions.notices-not-an-app` | The system shows notices only for an app in a folder of its own. Build it with scripts/app.sh and open that one. |
+| `permissions.notices-in-a-tab` | The page shows no notices of the browser's. The tab's name counts the agents that need you. |
+| `permissions.notices-on-a-phone` | A phone pauses the app when it leaves the screen, so the app could not know what to tell you. |
+| `permissions.screen-ready` | An agent may look at this app's own pages, never at the rest of your screen. A page with a terminal or a pairing code asks you first. |
+| `permissions.storage-folder` | It is in the app's folder on this device, and stays until you delete it. |
+| `permissions.storage-page` | It is in this page's storage, and the browser keeps it when the disk runs short. |
+| `permissions.storage-asks` | It is in this page's storage, and the browser may clear it when the disk runs short. Asked, it may promise to keep it; some browsers decide without asking you. |
+| `permissions.run-agents-ready` | They run in the app itself. What one may do outside it is in the rows below. |
+| `permissions.sandbox-ready` | A Linux machine that reaches none of your files. A command in it runs without asking you. |
+| `permissions.commands-every` | A command can do all that you can. You see each one whole, and it waits for your yes. |
+| `permissions.commands-once` | A command can do all that you can. Your first yes holds until the agent has answered. |
+| `permissions.commands-never` | A command can do all that you can, and nobody asks you: you see it afterwards. |
+| `permissions.commands-elsewhere` | Agents work in the sandbox now, but for one whose own page says otherwise. |
+| `permissions.commands-nowhere` | There is no sandbox here, so an agent works only once you pick this computer, under Where agents work, or on its own page. |
+| `permissions.files-ready` | An agent is given the folder you name for it, and its file tools stay in it. A command reaches everything. |
+| `permissions.programs-asks` | An agent's file may name a program to start for its tools. You see it whole, and it waits for your yes. |
+| `permissions.terminal-ready` | It is your own shell, with all your rights. An agent opens one only after your yes. |
+| `permissions.terminal-sandbox` | It is in the sandbox, and reaches none of your files. |
+| `permissions.calls-asks` | Of the app's own tools an agent calls {open} freely, {asks} after your yes and {never} never. Those you may change are listed below. |
+| `permissions.network-ready` | The app reaches the models' addresses you gave and the computer you pair it with. What a sandbox reaches is in the next row. |
+| `permissions.machine-network-on` | These may fetch software from the package hosts on your list, from their next start: {names}. A command there asks nobody. The tool allow_machine_network, on the command line, takes it back. |
+| `permissions.machine-network-off` | No sandbox reaches a network until you let it, each by itself, with the tool allow_machine_network on the command line. |
+| `permissions.server-on` | It is on: the devices you paired reach this app. The page Pairing turns it off. |
+| `permissions.server-starting` | It is switched on and has not started yet, so no other device reaches this app. |
+| `permissions.server-failed` | It is switched on and could not start, so no other device reaches this app: {why} Turn it off and on to try again, on the page Pairing. |
+| `permissions.server-off` | It is off, so no other device reaches this app. The page Pairing turns it on. |
+| `permissions.connect-ready` | The app reaches another computer once you pair it with one, on the page Pairing. |
+| `permissions.nearby` | The system may ask you once about devices on your network. It tells no app the answer; it is in the system's privacy settings. |
+| `permissions.preview-ready` | What a program in the sandbox serves is shown beside the chat, in a frame that cannot reach the app. |
+| `permissions.preview-elsewhere` | What a program serves is opened in your own browser. |
+| `permissions.marks-ask` | Asks you, as shipped |
+| `permissions.marks-open` | Free, as shipped |
+| `waiting.title` | A change to {name} ({kind}) waits |
+| `waiting.about` | Keep it, and it shows from now on. Drop it, and all stays as it is. |
+| `waiting.keep` | Keep |
+| `waiting.drop` | Drop |
+| `waiting.gone-title` | Taking away {name} ({kind}) waits |
+| `waiting.gone-about` | Take it away, and it is gone for good. Leave it, and all stays as it is. |
+| `waiting.gone-keep` | Take away |
+| `waiting.gone-drop` | Leave it |
+| `waiting.page` | page |
+| `waiting.component` | component |
+| `waiting.object` | object |
+| `waiting.pet` | pet |
+| `models.ready` | Ready |
+| `models.loading` | Being read into memory… |
+| `models.loaded` | In memory; it is let go after two minutes with nothing to do |
+| `models.set-up` | Set up; whether it answers is seen when it is asked |
+| `models.not-connected` | No server is connected yet |
+| `models.not-fetched` | Not on this device: {bytes} to fetch |
+| `models.halted` | {have} of {bytes} is here; it goes on from there |
+| `models.fetching` | Fetching: {have} of {bytes} |
+| `models.listen` | Hearing |
+| `models.speak` | Speaking |
+| `models.think` | Thinking |
+| `models.about-listen` | Turns what you say into words. The wake word is always heard by this device itself. |
+| `models.about-speak` | Reads replies aloud. |
+| `models.about-think` | Answers in the chat. |
+| `models.of-system` | of this device |
+| `models.of-here` | in this app |
+| `models.of-server` | a server |
+| `models.of-command` | a program |
+| `models.use` | Use |
+| `models.used` | In use |
+| `models.fetch` | Fetch {bytes} |
+| `models.go-on` | Go on |
+| `models.stop` | Stop |
+| `models.remove` | Remove |
+| `models.yes` | Fetch it |
+| `models.no` | Not now |
+| `models.ask` | {bytes} from {hosts}, under {licences}. The files are kept in this app’s own folder, checked against their SHA-256, and can be removed here. That site sees your address and what is fetched. Working, it takes up to {memory}. |
+| `models.goes-to` | What you give it goes to {server} |
+| `models.languages` | Languages: {languages} |
+| `models.set-there` | Its answers are set on the chat’s page. |
+| `models.open-chat` | Open the chat |
+| `models.less` | Less |
+| `models.more` | More |
+| `models.default` | as it comes |
+| `models.own` | the language’s own |
+| `models.on` | On |
+| `models.off` | Off |
+| `parts.about` | What this app is made of and what it keeps, by kind. Open a kind to see its things. |
+| `parts.all` | All kinds |
+| `parts.shipped` | As shipped |
+| `parts.yours` | Yours |
+| `parts.changed` | Changed by you |
+| `parts.count` | {count} of yours |
+| `parts.broken` | It cannot be read: {why} |
+| `parts.new` | A new one |
+| `parts.new-about` | It begins as an example. Change it, give it a name and save it. |
+| `parts.copy-only` | The one that came with the app stays as it is. Save yours under another name |
+| `parts.only-read` | It is only read here |
+| `parts.save` | Save |
+| `parts.needs-a-name` | Give it a name. |
+| `parts.taken` | {name} is there already. Open that one to change it, or write another name. |
+| `parts.waits` | A change waits |
+| `parts.waits-gone` | It is to be taken away |
+| `parts.keep` | Keep it |
+| `parts.drop` | Drop it |
+| `parts.values` | Its values |
+| `parts.values-about` | Each is kept at once; Enter sets it. Empty a box to take the value away. |
+| `parts.copy` | Copy its text |
+| `parts.put-back` | Put back |
+| `parts.put-back-about` | What you changed in {name} goes, and the one that came with the app is used again. |
+| `parts.delete` | Delete |
+| `parts.delete-about` | {name} goes for good. |
+| `parts.delete-shipped-about` | {name} goes. It came with the app: you can put it back here whenever you like. |
+| `parts.goes-too` | Its chat and its memory go with it. |
+| `parts.goes-too-team` | Its chat and its memory go with it, and those it made for its team: {names}. |
+| `parts.gone` | Taken away by you |
+| `parts.gone-about` | It came with the app, and you took it away. Put it back as it came, or change it first. |
+| `parts.used` | It cannot be deleted now |
+| `parts.nothing-set` | Nothing is set here |
+| `kinds.page` | Pages |
+| `kinds.about-page` | What stands where on a page of this app. |
+| `kinds.component` | Components |
+| `kinds.about-component` | How one record looks on a page. |
+| `kinds.object` | Objects |
+| `kinds.about-object` | What a record holds. |
+| `kinds.element` | Elements |
+| `kinds.about-element` | What the app itself draws, and pages are made of. |
+| `kinds.pet` | Pets |
+| `kinds.about-pet` | What lives beside the page. |
+| `kinds.theme` | Themes |
+| `kinds.about-theme` | Colours, sizes and pictures. |
+| `kinds.key` | Keys |
+| `kinds.about-key` | What each key does. |
+| `kinds.prompt` | Prompt |
+| `kinds.about-prompt` | What the terminal of the app’s own Linux machine writes before a command. |
+| `kinds.word` | Words |
+| `kinds.about-word` | What the app says, in each language. Yours has only the lines you change. |
+| `kinds.model` | Models |
+| `kinds.about-model` | Where a model is reached, and how. |
+| `kinds.preference` | Preferences |
+| `kinds.about-preference` | What you chose, one by one. |
+| `kinds.agent` | Agents |
+| `kinds.about-agent` | Who you chat with: its tools, its skills and how it works. |
+| `kinds.role` | Roles |
+| `kinds.about-role` | Who the super agent gives work to. |
+| `kinds.skill` | Skills |
+| `kinds.about-skill` | What an agent reads when it needs it. |
+| `kinds.artifact` | Artifacts |
+| `kinds.about-artifact` | Tools, skills and a text that belong together. |
+| `kinds.phase` | Phases |
+| `kinds.about-phase` | One stage of an agent’s work, with what is ticked before it ends. |
+| `kinds.response` | Responses |
+| `kinds.about-response` | The parts of a model’s answer. |
+| `kinds.cycle` | Cycles |
+| `kinds.about-cycle` | The numbers and sentences by which work goes round. |
+| `kinds.shape` | Shapes of work |
+| `kinds.about-shape` | How the work on one item of a quest goes: once, round by round, or side by side. |
+| `kinds.engine` | Engines |
+| `kinds.about-engine` | What an instance runs, beside the chat. |
+| `kinds.record` | Records |
+| `kinds.about-record` | What the objects hold, such as your projects. |
+| `pages.dashboard` | Dashboard |
+| `pages.home` | Home |
+| `pages.chat` | Chat |
+| `pages.super-agent` | Super agent |
+| `pages.agents` | Agents |
+| `pages.instance` | Instance |
+| `pages.server` | Server |
+| `pages.workspace` | Workspace |
+| `pages.gallery` | Gallery |
+| `pages.settings` | Settings |
+| `pages.keys` | Keys |
+| `pages.models` | Models |
+| `pages.pairing` | Pairing |
+| `pages.permissions` | Permissions |
+| `pages.every-part` | Every part |
+| `pages.state` | State |
+| `dashboard.needs-you` | Needs you |
+| `dashboard.nothing-needs-you` | Nothing that runs needs you |
+| `dashboard.no-sessions` | None yet |
+| `dashboard.open-server` | Open the server |
+| `dashboard.this-app` | This app |
+| `dashboard.projects` | Projects |
+| `dashboard.about-projects` | What you are building, in one place |
+| `dashboard.no-projects` | No projects yet |
+| `dashboard.add-below` | Add the first one below. |
+| `dashboard.add-project` | Add a project |
+| `dashboard.add` | Add |
+| `home.its-runs` | Its runs |
+| `home.engine-unread` | Its file cannot be read: |
+| `home.about-runs` | Newest first; a press opens one here |
+| `home.no-run` | No run yet |
+| `home.type-above` | Type its first words above. |
+| `home.changed` | What it changed |
+| `home.about-changed` | With its own tools. Files changed by commands it ran in the terminal are not listed. |
+| `home.nothing-changed` | Nothing was changed yet |
+| `home.none-open` | No run is open |
+| `home.open-one` | Start one with its first words, or press one of its runs. |
+| `home.artifacts` | Its artifacts |
+| `home.about-artifacts` | Texts it keeps in front of itself, such as its plan. Its model is shown each of them at every step, as it is then. |
+| `home.no-artifact` | No artifact yet |
+| `home.more` | More: another engine, a folder of yours |
+| `instance.none-open` | No instance is open |
+| `instance.open-one` | Open one from its tile on the home page. |
+| `instance.back` | Back to its engine |
+| `server.none-open` | No instance is open |
+| `server.open-one` | Make one, or open one from the list. |
+| `server.no-kinds` | No other instance can be made on this device. |
+| `server.instances` | Instances |
+| `server.no-instances` | None yet |
+| `settings.kept-at-once` | A change shows at once, and is kept |
+| `settings.look` | Look |
+| `settings.theme` | Theme |
+| `settings.about-theme` | Its colours, sizes and picture |
+| `settings.variation` | Variation |
+| `settings.about-variation` | Light, dark, or one of the theme's own |
+| `settings.font` | Font |
+| `settings.about-font` | Enter sets one installed here; empty, the theme's |
+| `settings.language` | Language |
+| `settings.about-language` | What the app and its pages speak |
+| `settings.wallpaper` | Wallpaper |
+| `settings.company` | Company |
+| `settings.pet` | Pet |
+| `settings.about-pet` | The cat walks behind the page; the journey has its own lane |
+| `settings.reactions` | Reactions |
+| `settings.about-reactions` | To all that happens in the app, to few things (the agent waits, answered or failed), or to none |
+| `settings.low-power` | Low power |
+| `settings.about-low-power` | Fewer pictures of the pet, and no motion; the pet still answers. On, off, or as the system says |
+| `settings.senses` | Hearing, speaking and thinking |
+| `settings.voice` | Voice |
+| `settings.spoken-language` | Spoken language |
+| `settings.about-spoken-language` | What you dictate in, and what replies are read in |
+| `settings.wake-word` | Wake word |
+| `settings.about-wake-word` | What you say before a command, while the chat always listens; Enter sets it |
+| `settings.silence` | Silence |
+| `settings.about-silence` | How many seconds of it send a command; Enter sets it |
+| `settings.mending` | Mending |
+| `settings.about-mending` | The chat's model is given what you dictate, before you send it, to mend misheard words and punctuation; Undo takes it back |
+| `settings.own-themes` | Themes of your own |
+| `settings.new-theme` | A new theme |
+| `settings.name` | Name |
+| `settings.make` | Make |
+| `settings.values` | Values |
+| `settings.about-values` | Each is the theme's until you change it; yours stays on top of any theme. Empty a box to give it back. |
+| `settings.chats-model` | The chat's model |
+| `settings.about-chats-model` | Which model the agents think with, at which server and with which key. It is under Model and server, on the chat's page |
+| `settings.open-chat` | Open the chat |
+| `settings.permissions` | Permissions |
+| `settings.about-permissions` | What this app may do here and who decides it, where agents work, and what they may call |
+| `settings.open-permissions` | Open the permissions |
+| `settings.models` | Models |
+| `settings.about-models` | The models an instance may ask, by address or by command |
+| `settings.open-models` | Open the models |
+| `settings.pairing` | Pairing |
+| `settings.about-pairing` | Use this app from a phone, or another computer from here |
+| `settings.open-pairing` | Open pairing |
+| `settings.keys` | Keys |
+| `settings.about-keys` | Which keys do what, and which file says so |
+| `settings.open-keys` | Open the keys |
+| `settings.state` | State |
+| `settings.about-state` | Every document and file the app keeps, by name |
+| `settings.open-state` | Open the state |
+| `settings.every-part` | Every part |
+| `settings.about-every-part` | All this app is made of and keeps, by kind: read one, change it, put it back, copy it |
+| `settings.open-every-part` | Open every part |
+| `settings-keys.how` | To change one, open Every part, then Keys. A line there is a key and what it calls: “cmd-j: open-next-waiting” gives cmd-j that, and “cmd-j: nothing” takes it away. |
+| `settings-keys.none` | No key is bound |
+| `settings-keys.about-none` | Every key was taken away, or your keys are empty. |
+| `settings-keys.palette` | Palette |
+| `settings-keys.about-palette` | Everything the app does with one press, to search |
+| `settings-keys.search` | Search and run |
+| `settings-models.about` | A model is reached at an address, or is a program on this computer |
+| `settings-models.by-address` | By its address |
+| `settings-models.none-looked` | No server looked at yet |
+| `settings-models.written-out` | Written out |
+| `settings-models.by-command` | By a command |
+| `settings-models.kept` | Kept |
+| `settings-models.none-kept` | No model kept yet |
+| `settings-pairing.sessions-there` | Sessions on the server |
+| `settings-pairing.pair-first` | Pair with a server first, then ask it for its sessions. They run there, and show here once attached. |
+| `settings-pairing.none-listed` | None listed |
+| `settings-pairing.about-none-listed` | The server's sessions are listed here once it was asked. |
+| `settings-pairing.shell-there` | + shell there |
+| `settings-permissions.only-looks` | Looking at this page asks you nothing. An agent may read it, and change nothing on it. |
+| `settings-permissions.agents-may-call` | What agents may call |
+| `settings-permissions.about-tools` | You may close any of these to agents, have it ask you, or let one that asks run freely. Pairing, keys, models, the answers to an agent's questions and this page stay yours alone. |
+| `settings-permissions.still-ask` | Whatever you pick, these still ask: a program on this computer, work in a folder of yours, and a file with a button for something that asks. |
+| `settings-permissions.each-tool` | Each kind of thing, and each tool |
+| `settings-state.about` | Every document and file the app keeps, by the name it is kept under |
+| `settings-state.nothing` | Nothing is kept yet |
+| `agents-work-card.place` | Agents work in |
+| `agents-work-card.about-place` | The sandbox, a Linux machine that reaches nothing of yours, or this computer. An agent's own page may say otherwise for it |
+| `agents-work-card.asks` | Ask before a command |
+| `agents-work-card.about-asks` | On this computer a command can do all that you can. With never, an agent may delete, send or install anything of yours and you see it only afterwards |
+| `agents-work-card.home` | Folder on this computer |
+| `agents-work-card.about-home` | Each agent has one of its own in it, and its file tools stay there; Enter sets it |
+| `agents-work-card.may-ask` | Agents may ask for this computer |
+| `agents-work-card.about-may-ask` | One that works in the sandbox may then ask you for a folder here, and you say yes or no each time. Off, it is told that it may not |
+| `app-card.title` | The app |
+| `app-card.theme` | Theme |
+| `app-card.variation` | Variation |
+| `app-card.font` | Font |
+| `app-card.pet` | Pet |
+| `app-card.projects` | Projects |
+| `command-model-form.title` | A command as a model |
+| `command-model-form.name` | Name |
+| `command-model-form.command` | Command |
+| `command-model-form.keep` | Keep |
+| `connect-card.link` | Link |
+| `connect-card.connect` | Connect |
+| `connect-card.address` | Address |
+| `connect-card.look` | Look |
+| `connection-card.title` | Connection |
+| `far-session.attach` | Attach |
+| `found-model.keep` | Keep |
+| `instance-panel.message` | Message |
+| `instance-panel.send` | Send |
+| `looked-card.title` | Check the words |
+| `looked-card.code` | Code |
+| `looked-card.pair` | The words match: pair |
+| `model-address-form.title` | A server's models |
+| `model-address-form.address` | Address |
+| `model-address-form.key` | Key |
+| `model-address-form.look` | Look |
+| `model-choice.title` | Its model |
+| `model-choice.when` | Changes from its next step on |
+| `model-choice.again` | Pick the same one again after you change its file. |
+| `model-choice.model` | Model |
+| `model-choice.ask` | Ask this one |
+| `model-form.title` | A model to ask |
+| `model-form.name` | Name |
+| `model-form.address` | Address |
+| `model-form.model` | Model |
+| `model-form.holds` | Holds |
+| `model-form.keep` | Keep |
+| `new-instance-card.title` | Start an instance |
+| `new-instance-card.folder` | Folder |
+| `new-instance-card.new` | + New instance |
+| `new-run-form.title` | A new run |
+| `new-run-form.words` | Words |
+| `new-run-form.start` | Start the run |
+| `pane-mark.name` | Pane {name} |
+| `part-form.name` | Name |
+| `part-form.text` | Text |
+| `project-card.title` | Title |
+| `project-card.about` | About |
+| `project-card.uses` | Uses |
+| `project-card.edit` | Edit |
+| `project-card.remove` | Remove |
+| `question-card.no` | No |
+| `remote-card.title` | Remote control |
+| `remote-code-card.title` | Scan with your phone |
+| `remote-code-card.close` | Close |
+| `remote-phone-card.ask-revoke` | Revoke {name}? |
+| `remote-phone-card.revoke` | Revoke |
+| `server-card.title` | Server |
+| `session-kind.new` | New {name} |
+| `session-line.ask-remove` | Remove {name}? |
+| `session-line.remove` | Remove |
+| `session-place.start` | Start |
+| `hints.part-name` | a-name-for-it |
+| `hints.message` | What it should do next |
+| `hints.key-variable` | The variable that holds the key, such as OPENAI_API_KEY |
+| `hints.model-name` | the-models-name |
+| `hints.holds` | The most tokens it reads at once, such as 131072 |
+| `hints.new-run` | What it should do |
+| `hints.font` | One installed here, or Amarante |
+| `hints.project-title` | What it is called |
+| `hints.project-about` | What it is |
+| `hints.theme-name` | Its name |
+| `hints.speed` | 1 is the voice's own; 0.5 to 2 |
+| `hints.wake-word` | 4 letters or more |
+| `hints.silence` | Seconds, 0.5 to 10 |
+| `running.heading` | Running |
+| `running.one-needs-you` | 1 needs you |
+| `running.need-you` | {count} need you |
+| `running.rang` | Rang the bell: it may wait for you |
+| `running.nothing-needs-you` | Nothing needs you now. |
+| `running.ended` | {count} ended |
+| `running.on` | On {name} |
+| `sessions.starting` | Starting |
+| `sessions.running` | Running |
+| `sessions.ended` | Ended |
+| `sessions.ended-with` | Ended with exit code {code} |
+| `sessions.ended-by-a-signal` | Ended by a signal |
+| `sessions.stopped` | Stopped by you |
+| `sessions.failed` | Could not start: {why} |
+| `sessions.closed` | Ended when the app was closed |
+| `sessions.machine-starting` | Starting its Linux machine |
+| `sessions.page-closed` | Ended with the page: a reload ends its Linux machine. Started again, it gets a new one, on the disk it had |
+| `sessions.here` | On this computer |
+| `sessions.in-this-page` | In this page |
+| `sessions.in-a-machine` | In a Linux machine |
+| `sessions.elsewhere` | On another dry |
+| `sessions.page-shell` | a Linux shell inside this page |
+| `sessions.login-shell` | your login shell |
+| `sessions.kind-gone` | {kind}, a kind this app no longer has |
+| `sessions.about` | {runs}, in {folder} |
+| `sessions.open` | Open |
+| `sessions.stop` | Stop |
+| `sessions.use-here` | Use it here |
+| `sessions.again` | Start again |
+| `sessions.its-machine` | Its Linux machine: {uses} |
+| `sessions.machine-of-session` | The Linux machine of the session {name} |
+| `sessions.machine-of-instance` | The Linux machine of the instance {name} |
+| `sessions.memory` | {used} MB in use, of at most {limit} MB |
+| `sessions.memory-used` | {used} MB in use |
+| `sessions.memory-limit` | At most {limit} MB; how much is in use is not known yet |
+| `sessions.memory-unknown` | How much it uses is not known yet |
+| `sessions.disk` | {kept} MB kept on its disk |
+| `sessions.no-network` | No network |
+| `sessions.may-fetch` | May fetch from the hosts on your list |
+| `sessions.fetched` | {down} fetched, {up} sent |
+| `sessions.refused` | refused: {hosts} |
+| `sessions.there` | {id} on {name} |
+| `sessions.about-there` | {runs}, in {folder} there |
+| `sessions.attach-again` | Attach again |
+| `sessions.attaching` | Attaching |
+| `sessions.not-attached` | Not attached: {why} |
+| `sessions.connecting` | Connecting to {name} |
+| `sessions.reconnecting` | Reconnecting to {name}: {why} |
+| `sessions.not-taken` | Running. Not taken by {name}: {why}. |
+| `sessions.runs-on` | Running. |
+| `sessions.byte-unsent` | 1 byte typed here was not sent. |
+| `sessions.bytes-unsent` | {count} bytes typed here were not sent. |
+| `instances.ready` | Ready for its first words |
+| `instances.done` | Done; say more to go on |
+| `instances.thinking` | Asking the model |
+| `instances.working` | Running {tool} |
+| `instances.asks` | Waiting for your yes or no |
+| `instances.asks-to` | Waiting for your yes or no to {tool} |
+| `instances.stopped` | Stopped |
+| `instances.failed` | Failed: {why} |
+| `instances.stop` | Stop |
+| `instances.retry` | Try again |
+| `instances.shorten` | Shorten the run |
+| `instances.nothing-yet` | Nothing has happened yet: tell it what to do, in the box below. |
+| `instances.phase` | Phase: {phase} |
+| `instances.model-there` | The model it asks is picked on {name}. |
+| `instances.model-chat` | Asks the server connected on the chat's page. |
+| `instances.model-here` | Asks the model in {file}. |
+| `instances.changed-there` | What it changed is shown only on {name}, in the app's own window there. |
+| `instances.changed-unknown` | What it changed cannot be shown: {why} |
+| `instances.artifacts-there` | Its artifacts are shown only on {name}, in the app's own window there. |
+| `instances.artifacts-unknown` | Its artifacts cannot be shown: {why} |
+| `instances.artifact-text` | Kept as written, in {file}. |
+| `instances.artifact-live` | Live: {about}, looked at again each time the model is asked. |
+| `instances.new-file` | new file |
+| `instances.removed` | removed |
+| `instances.edited` | changed |
+| `instances.lines-hidden` | {title}. Its lines are not shown: {why} |
+| `instances.lines-same` | no lines changed |
+| `instances.lines-added` | {count} lines added |
+| `instances.one-line-added` | 1 line added |
+| `instances.lines-removed` | {count} lines removed |
+| `instances.one-line-removed` | 1 line removed |
+| `instances.lines-both` | {count} lines added, {removed} removed |
+| `instances.one-line-both` | 1 line added, {removed} removed |
+| `instances.used` | Read {read} tokens, wrote {wrote} |
+| `instances.full` | Read {read} tokens, wrote {wrote}; {full}% of what the model holds |
+| `instances.comma` | , |
+| `instances.you` | You |
+| `instances.shortened` | The run was shortened; the model goes on from its notes |
+| `instances.model` | The model |
+| `instances.model-thinks` | The model is thinking |
+| `instances.step-failed` | {call} (failed) |
+| `instances.allowed-from` | {call}; allowed from {name} ({id}) |
+| `instances.told-no-from` | {call}; told no from {name} ({id}) |
+| `instances.question` | May it {do} on {place}? |
+| `instances.run` | run {tool} |
+| `instances.see` | see {kind} |
+| `instances.change` | change {kind} |
+| `instances.remove` | remove {kind} |
+| `instances.this-machine` | this machine |
+| `instances.yes` | Yes, run it |
+| `instances.yes-there` | Yes, run it there |
+| `instances.in-your-folder` | Works in your folder {folder}. {sealed} |
+| `instances.in-its-folder` | Works in the folder {folder}, {place}. {sealed} |
+| `instances.in-a-folder-there` | Works in the folder {folder}, on {name}. {sealed} |
+| `instances.lacks` | {folder} Has no {tools} here: it is told so if it asks for one. |
+| `instances.lacks-there` | {folder} Has no {tools} there: it is told so if it asks for one. |
+| `instances.sealed-there` | Its steps are decided inside a sealed file; what it reads, writes and runs is done by {name}'s app on that machine, commands only after a yes. |
+| `instances.sealed-here` | Its steps are decided inside a sealed file; what it reads, writes and runs is done by this app on this machine, commands only after a yes. |
+| `instances.sealed-page` | Its steps are decided inside a sealed file; what it reads and writes is done by this page, and what it runs, runs in a Linux machine of its own inside the page, which reaches nothing outside itself, so nobody is asked. |
+| `instances.sealed-elsewhere` | Its steps are decided inside a sealed file; what it reads, writes and runs is done by another dry on its own machine, commands only after a yes there. |
+| `instances.more-in-run` | … {count} more lines in the run |
+| `instances.more-in-file` | … {count} more lines in {file} |
+| `instances.more-hidden` | … {count} more lines not shown here |
+| `tiles.no-model` | No model is kept, so a run has nothing to ask. Add one on the models page (Settings, then Models), then start the run again. |
+| `tiles.no-words` | Say what the run should do first. |
+| `tiles.says` | {doing} · {place} |
+| `tiles.one-needs-you` | 1 needs you |
+| `tiles.need-you` | {count} need you |
+| `tiles.working` | {count} working |
+| `tiles.waiting` | {count} waiting |
+| `tiles.failed` | {count} failed |
+| `tiles.ended` | {count} ended |
+| `tiles.none-yet` | None yet |
+| `tiles.nothing-kept` | Nothing is kept yet |
+| `tiles.database` | A database: {size} in {count} things |
+| `tiles.database-one` | A database: {size} in 1 thing |
+| `tiles.files` | Files: {size} in {count} things |
+| `tiles.files-one` | Files: {size} in 1 thing |
+| `tiles.off` | Off |
+| `tiles.on` | On |
+| `tiles.on-at` | On at {address} |
+| `tiles.could-not-start` | Could not start |
+| `tiles.could-not-start-why` | Could not start: {why} |
+| `tiles.starting` | Starting |
+| `tiles.memory` | {used} of {limit} MB in use |
+| `tiles.memory-used` | {used} MB in use |
+| `tiles.memory-limit` | Not known yet, of {limit} MB |
+| `tiles.memory-unknown` | Not known yet |
+| `tiles.need` | need you |
+| `tiles.need-one` | needs you |
+| `tiles.run` | run |
+| `tiles.run-one` | runs |
+| `tiles.no-machines` | Linux machines in use |
+| `tiles.machine-unknown` | Linux machine; its memory is not known yet |
+| `tiles.machines-unknown` | Linux machines; their memory is not known yet |
+| `tiles.of-one` | of {limit} MB, in 1 Linux machine |
+| `tiles.of-many` | of {limit} MB, in {count} Linux machines |
+| `tiles.runs-ended` | Stopped; each is on the home page |
+| `tiles.sessions-ended` | Start one again, or take it away |
+| `tiles.this-server` | This app as a server |
+| `tiles.asked-by-new` | A new run asks it, unless its engine names another |
+| `tiles.asked-by-none` | Kept; no run asks it now |
+| `tiles.asked-by` | In use: {names} asks it |
+| `tiles.theme` | Theme |
+| `tiles.font` | Font |
+| `tiles.pet` | Pet |
+| `tiles.state` | State |
+| `tiles.in-use` | {count} in use |
+| `tiles.none-in-use` | None in use |
+| `tiles.paired` | {server}, {count} paired |
+| `tiles.none-paired` | {server}, none paired |
+| `tiles.kept` | {count} kept |
+| `tiles.none-kept` | None kept |
+| `tiles.to-look-at` | {count} to look at |
+| `tiles.none` | None |
+| `tiles.no-starting` | The server this app is connected to does not let its clients start runs. |
+| `tiles.new-run` | Say what a new {engine} should do: one press starts it and tells it. |
+| `tiles.warning` | No model is kept |
+| `tiles.about-warning` | Nothing can run until one is: an instance has no model to ask. Add one on the models page (Settings, then Models). |
+| `live.projects` | Projects |
+| `live.about-projects` | on the go |
+| `live.pages` | Pages |
+| `live.about-pages` | to open |
+| `live.themes` | Themes |
+| `live.about-themes` | to wear |
+| `live.pets` | Pets |
+| `live.about-pets` | to pick from |
+| `live.more` | and {count} more |
+| `live.not-shown` | not shown |
+| `live.not-used` | Could not be used |
+| `live.model-address` | Its address, up to the version; it is asked at <address>/models. |
+| `live.models-found` | Looked at {address}: {count} models. Keep one below, or look at another. |
+| `live.command-model` | A program that takes the prompt on its input and writes the answer: claude -p, codex exec. It runs on this computer, as you, with its own tools. |
+| `live.the-server` | the server |
+| `live.built-in` | built in |
+| `live.from-theme` | theme |
+| `live.yours` | yours |
+| `palette.hint` | Search and run |
+| `palette.nothing-matches` | Nothing matches |
+| `palette.search` | Search |
+| `palette.next-waiting` | Next that needs you |
+| `palette.split-right` | Split right |
+| `palette.split-down` | Split down |
+| `palette.close-tab` | Close tab |
+| `palette.next-tab` | Next tab |
+| `palette.previous-tab` | Previous tab |
+| `palette.next-pane` | Next pane |
+| `palette.previous-pane` | Previous pane |
+| `palette.move-tab` | Move tab to the next pane |
+| `palette.grow` | Give this pane more room |
+| `palette.shrink` | Give this pane less room |
+| `palette.only` | Only this pane |
+| `palette.new` | New {name} |
+| `palette.reset` | Put {title} back as shipped |
+| `palette.page` | page |
+| `palette.instance` | instance |
+| `palette.session` | session |
+| `palette.go` | go |
+| `palette.workspace` | workspace |
+| `palette.start-session` | start a session |
+| `palette.start-instance` | start an instance |
+| `palette.engine-unread` | its file cannot be read |
+| `palette.open-instance` | the open instance |
+| `palette.open-session` | the open session |
+| `palette.variation` | variation |
+| `palette.theme` | theme |
+| `palette.key` | key |
+| `workspace.nothing-open` | Nothing is open here |
+| `workspace.about-nothing` | Open something from the list of what runs, find it in the command palette, or start a session here. |
+| `workspace.no-artifact` | No artifact called {name} is kept now. |
+| `workspace.not-inside` | The workspace is not shown inside one of its own panes. |
+| `places.heading` | Where agents work |
+| `places.sandbox` | A Linux machine that reaches nothing of yours, with Python and Bun |
+| `places.computer` | This computer itself, at full speed, with everything you installed |
+| `places.every-command` | Each command is shown whole and waits for your yes |
+| `places.once-a-request` | Your first yes holds until the agent has answered |
+| `places.never` | An agent deletes, sends or installs whatever it likes, with your rights, and you see it afterwards |
+| `host.page-no-server` | A browser page cannot listen on the network, so it cannot be a server. |
+| `host.phone-no-server` | A phone pauses the app when it leaves the screen, so it would drop its clients: on a phone, connect to a server instead. |
+| `host.page-no-connecting` | A browser page will connect through its own client, which is not built yet. |
+| `host.phone-no-instance` | On a phone, instances run on a server: connect to one to start them. |
+| `host.phone-no-terminal` | A terminal of the machine runs on a computer, and a phone lets an app start no program. |
+| `host.windows-no-terminal` | A terminal of the machine runs on a computer, and the one for Windows is not built yet. |
+| `host.page-sessions` | This browser has one instance: a Linux machine inside this page, which every agent works in. It reaches nothing outside itself but the package indexes of Python and npm: not your files, and not the network. |
+| `host.mac-sessions` | An instance is a Linux machine of its own, and reaches nothing outside itself until you let it reach a network. The others run on this computer, as you, in your home folder. |
+| `host.computer-sessions` | It runs on this computer, as you, in your home folder. |
+| `host.no-machine` | No Linux machine runs on this device. |
+| `host.page-no-network` | A browser page cannot reach package hosts itself: it opens no connection of its own, and the hosts do not answer a page from another site. So a Linux machine in a page has no network but the package indexes, which the page asks for it; in the Mac app the app carries it. |
+| `host.page-no-computer` | A page in a browser starts no programs on your computer: here agents work in the sandbox. The app for a Mac can do both. |
+| `host.phone-no-computer` | A phone lets an app start no program, so no agent works on it. |
+| `host.other-no-computer` | Agents do not work on a computer with this system yet. |
+| `host.no-looking` | This system's window cannot be read, so no picture is taken of it. |
+| `host.page-no-folder` | A browser page cannot reach your folders, so each instance gets a new one of its own, in this page's storage. |
+| `host.phone-no-folder` | On a phone no folder can be chosen: that is done on the computer the instances run on. |
+| `host.page-state` | in this page's own storage |
+| `host.app-state` | in the app's state folder |
+| `host.page-models` | Kept in this page's own storage, by its name; start an instance to ask it. |
+| `host.app-models` | Kept as models/<name>.md in the app's state folder; start an instance to ask it. |
+| `pairing.off` | Off: no other device can reach this one. |
+| `pairing.on` | On: devices on your home network reach it at {address}. |
+| `pairing.failed` | It could not start: {why} Turn it off and on to try again. |
+| `pairing.starting` | Starting. |
+| `pairing.may-start` | Paired devices may start instances here, and steer them. |
+| `pairing.only-steer` | Paired devices may steer the instances here, but not start new ones. |
+| `pairing.may-answer` | They may answer an instance's questions too: a yes from a device runs the command on this machine. |
+| `pairing.only-here-answers` | Only this machine answers an instance's questions. |
+| `pairing.may-see` | They may see the sessions here: the list, and each terminal's screen as its program writes. |
+| `pairing.may-not-see` | Paired devices do not see the sessions here. |
+| `pairing.may-type` | They may type into the sessions here. That is a shell on this machine, as you, from every paired device: as powerful as SSH. |
+| `pairing.only-here-types` | Only this machine types into the sessions here. Letting paired devices type gives each of them a shell on this machine, as you: as powerful as SSH. |
+| `pairing.may-open` | They may open sessions here, of the kinds this app has, in your home folder. |
+| `pairing.only-here-opens` | Only this machine opens sessions here. |
+| `pairing.turn-on` | Turn on |
+| `pairing.turn-off` | Turn off |
+| `pairing.pair` | Pair a device |
+| `pairing.let-start` | Let them start instances |
+| `pairing.let-steer` | Let them only steer |
+| `pairing.let-answer` | Let them answer questions |
+| `pairing.answer-here` | Answer only here |
+| `pairing.let-see` | Let them see sessions |
+| `pairing.see-here` | Show sessions only here |
+| `pairing.let-type` | Let them type, as you |
+| `pairing.type-here` | Type only here |
+| `pairing.let-open` | Let them open sessions |
+| `pairing.open-here` | Open sessions only here |
+| `pairing.no-code` | No code is open: it was used, it ran out, or too many wrong ones were tried. To pair a device, choose Pair a device again. |
+| `pairing.pair-again` | Pair a device again |
+| `pairing.about-code` | On the other device, open the link, or type the address {address} and then the code. Pair only if it shows these same words. |
+| `pairing.code` | Code: {code} |
+| `pairing.check` | Check words: {words} |
+| `pairing.seen` | Paired {paired}; last seen {seen}. |
+| `pairing.remote-may` | Your remote control: {may}. |
+| `pairing.grant` | Given a grant: {may}. |
+| `pairing.remote-no-grant` | Your remote control, with no grant: it may do what the switches for paired devices say. |
+| `pairing.may-watch` | it may watch, and changes nothing |
+| `pairing.may-control` | it may see and type, as you |
+| `pairing.watch-only` | Watch only: it sees and changes nothing. |
+| `pairing.remote-control` | Remote control: it types as you. A shell is as powerful as SSH: whoever holds the unlocked phone can run anything you can. |
+| `pairing.certificate` | The phone's browser will warn once that it does not know this Mac: go on, that first time. After that, a warning means stop. |
+| `pairing.new-watch` | New phone: watch only |
+| `pairing.new-control` | New phone: remote control |
+| `pairing.watch` | Watch only |
+| `pairing.control` | Remote control |
+| `pairing.listens` | This Mac now listens on your home network, port {port}, on every interface, until you switch the server off. |
+| `pairing.will-listen` | Either button switches the server on: this Mac then listens on your home network, port {port}, on every interface, until you switch the server off. |
+| `pairing.about-remote` | Scan a QR picture with your phone, and the phone is this Mac's remote control. One phone at a time. |
+| `pairing.replaces` | A new phone replaces {name}: it stops working the moment the new one pairs. |
+| `pairing.by-address` | Show the address instead |
+| `pairing.waiting` | Waiting for the phone until {time}: the code works once. The phone that scans it is let in so that {may}. |
+| `pairing.make-watch` | Make it watch only |
+| `pairing.make-control` | Make it the remote control |
+| `pairing.connecting-to` | Connecting to {address}. |
+| `pairing.live` | Connected to {server} at {address}: the instances shown are its own. |
+| `pairing.lost` | The connection to {address} was lost: {why} It is tried again by itself. |
+| `pairing.removed` | {address} removed this device. Disconnect, then pair again to come back. |
+| `pairing.disconnect` | Disconnect |
+| `pairing.agents-here` | Agents at work on this machine, each in a folder of its own or one of yours. |
+| `pairing.agents-gone` | {address} removed this device, so its agents are not shown here. |
+| `pairing.agents-there` | Agents at work on {server}, each in a folder there. |
+| `pairing.start-one` | Start one, open it, and tell it what to do. |
+| `pairing.no-starting` | {server} lets this device steer its instances, not start them. |
+| `pairing.folder-there` | It gets a new folder of its own: another can be chosen only on {server} itself. |
+| `pairing.about-folder` | Left empty, it gets a new folder of its own. In a folder of yours, its file tools stay inside; a command it runs in the terminal can reach further, and asks you first. |
+| `pairing.connect` | Connect to a server |
+| `pairing.connect-another` | Connect to another server |
+| `pairing.about-looked` | {name} at {address} shows these words. Give its code only if its own screen shows the same. |
+| `pairing.a-while-ago` | a while ago |
+| `pairing.soon` | soon |
+| `pairing.connecting` | Connecting… |
+| `pairing.looking` | Looking at the server… |
+| `pairing.pairing` | Pairing… |
+| `pairing.asking` | Asking the server… |
+| `pairing.attaching` | Attaching… |
+| `pairing.opening-there` | Opening it on the server… |
+| `pairing.stopping-there` | Stopping it on the server… |
+| `pairing.unreached` | Could not reach {name}: {why} Connect again to try once more. |
+| `elements.choose` | Choose… |
+| `elements.save` | Save |
+| `elements.picture-broken` | This picture could not be read. |
+| `elements.picture-on` | A picture on {host} |
+| `elements.loading` | Loading… |
+| `elements.load` | Load the picture |
+| `alerts.done` | {name} is done |
+| `alerts.may-do` | May it {do}? Open it to read what, and to answer. |
+| `alerts.waits` | It waits for a yes or no. |
+| `alerts.asks` | {name} asks |
+| `alerts.failed` | {name} failed |
+| `picks.freely` | An agent does it without asking you |
+| `picks.asks` | You are shown what it would do, each time |
+| `picks.never` | No agent does it; you still can |
+| `picks.power-system` | while the system is in its own low power mode, or, in a browser that tells, on a low battery |
+| `picks.power-on` | always |
+| `picks.power-off` | never |
+| `picks.react-all` | to everything its file has a hook for |
+| `picks.react-few` | only to what matters: the agent waits, answered or failed |
+| `picks.react-none` | to nothing; it lives by itself |
+| `picks.own-picture` | Choose a picture… |
+| `picks.no-picture` | None |
+| `dates.days` | Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday |
+| `dates.months` | January, February, March, April, May, June, July, August, September, October, November, December |
+| `dates.short-months` | Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec |
+| `dates.today` | {weekday}, {day} {month} |
+| `dates.moment` | {day} {month}, {time} |
+| `keys.opens` | Open {name} |
+| `keys.palette` | Open the palette |
+| `keys.own` | the app's own |
+| `keys.theme` | the theme {name} |
+| `keys.yours` | yours |
+| `values.light` | Light |
+| `values.dark` | Dark |
+| `values.all` | All |
+| `values.few` | A few |
+| `values.none` | None |
+| `values.system` | As the system |
+| `values.on` | On |
+| `values.off` | Off |
+| `values.freely` | Freely |
+| `values.asks` | Asks |
+| `values.never` | Never |
+| `values.every-command` | Every command |
+| `values.once-a-request` | Once a request |
+| `values.sandbox` | Sandbox |
+| `values.computer` | Computer |
+| `values.by-the-language` | By the language |
+| `values.dawn` | Dawn |
+| `values.hills` | Hills |
+| `values.aurora` | Aurora |
+| `values.dots` | Dots |
 
-## Elements (61)
+## Elements (65)
 
 Each is one file in `ui/elements/`, drawn by the library. The first value is
 the words on the element's own line; the rest go inside it, by name. The
@@ -433,9 +1608,9 @@ Holds: nothing
 
 ### agents
 
-The agents there are (crates/chat), and all there is to say of one: a list of them with what each is for, and the open one's overview in sections of rows. A row has its name, a line that explains it and its value now; a press opens it in place to be changed, and a change is written to the agent's file at once (`agents/{name}/agent.md`, in the chat's own files: `state/chat/` on a computer, the page's storage in a browser). A change the file cannot take is refused, with its reason by the row. At its foot: chat with it, duplicate it, delete it. It takes the height its column has left, as the chat does. Where the list and the overview do not fit side by side, the list is a row of names above.
+The agents there are (crates/chat), and all there is to say of one: a list of them with what each is for, and the open one's overview in sections of rows. A row has its name, a line that explains it and its value now; a press opens it in place to be changed. Who it is comes first: its description, its instructions and its memory. How it thinks, what it can use and how it works are behind one "more", opened too when something there needs the person. A change is written to the agent's file at once (`agents/{name}/agent.md`, in the chat's own files: `state/chat/` on a computer, the page's storage in a browser). A change the file cannot take is refused, with its reason by the row. At its foot: chat with it, duplicate it, delete it. It takes the height its column has left, as the chat does. The list's edge can be dragged (`agents-list` in `ui/panes.md`). Where the list and the overview do not fit side by side, the list is a row of names above.
 
-Measures (px): `least-height` 420, `list` 220, `overview` 340, `form` 720, `value` 260 · Holds: nothing
+Measures (px): `least-height` 420, `form` 720, `value` 260 · Holds: nothing
 
 ```markdown
 - agents
@@ -514,13 +1689,13 @@ Looks: `primary` (default), `quiet`, `danger` · Sizes: `medium` (default), `sma
 
 ### card
 
-A box with a title, around things that belong together. Its first look, glass, is the theme's: a theme's `components.md` may pick another.
+A box with a title, around things that belong together. Its first look, glass, is the theme's: a theme's `components.md` may pick another. `picked` has the edge of a picked thing, and `asking` that of one that needs the person; `tile` is one of several beside each other, a flow at its end stands at its foot; `noted` is a remark inside another. Without a title, and with nothing left to hold, it is not there.
 
 | Key | Takes |
 |---|---|
 | `title` | text, optional (on its own line) |
 
-Looks: `glass` (default), `filled`, `outlined`, `plain` · Holds: any elements
+Looks: `glass` (default), `filled`, `outlined`, `plain`, `tile`, `picked`, `asking`, `noted` · Holds: any elements
 
 ```markdown
 - card: button
@@ -561,9 +1736,9 @@ Holds: nothing
 
 ### chat
 
-A chat with one agent (crates/chat), picked in its strip: its messages, each step of its work a line, and the box that says the next thing, whose button stops it while it works. Beside them, its work when it has phases or a folder: each phase, the checklist of the one it is in, and the files there, the open ones marked. An agent with a folder has a project: its files, each opened in an editor by a press; a live preview of the app it runs, when something in its instance answers on a port; a terminal in its folder; and what goes on there, to be suspended or stopped. The tab Prompt has everything the model would be sent if it were sent now, following what is typed: the rendered prompt, its template, the system prompt and response, the inference, and the tools and skills. Until something is said, one sentence says what this is, with three requests to begin with; until a model is connected, the card that connects one is there too. A screen of its own has that card again, and how the model answers: how hard it reasons, and the context length the prompt is measured against (64K when none is set). On a computer its files are in `state/chat/`; in a browser, in the page's storage; the key is in neither. The model is the only thing it asks over the network, and nothing is asked before a press. It takes the height its column has left, as the workspace does. Where there is room for `project` across, the files are at the left, the terminal under the middle, and the messages at the right; with less, the messages have one pane beside them; and where not even two fit, everything is a tab, one at a time.
+A chat with one agent (crates/chat): its messages, each step of its work a line, and the box that says the next thing, whose button stops it while it works. Beside them, its work when it has phases or a folder: each phase, the checklist of the one it is in, and the files there, the open ones marked. An agent with a folder has a project: its files, each opened in an editor by a press; a live preview of the app it runs, when something in its instance answers on a port; a terminal in its folder; and what goes on there, to be suspended or stopped. The strip that picks another agent is there once there is one of the person's own, or another than the first was talked with; until then the page Agents leads to the others. Until something is said, one sentence says what this is, with three requests to begin with; until a model is connected, the card that connects one is there too. Beside the button that sends are three more. One dictates: the words appear in the box as they are said, those not finished yet in a quieter colour, under a waveform of the microphone, and the model mends them every few seconds and at the end, never a word the person changed; undo takes it back. One listens all the time for the wake word, and sends what is said after it. One reads replies aloud, with the speed and the voice beside it while it does. Each says why when this device cannot. That card looks for a model's server on this computer with one press, and takes its one model or lists them; another server's address, its key and its kind of API are behind "more". A screen of its own, behind the button "Model and server", has that card again; how the model answers, closed until it is opened: how hard it reasons, and the context length the prompt is measured against (64K when none is set); and a button that shows, in a tab with the chat, everything the model would be sent if it were sent now, following what is typed: the rendered prompt, its template, the system prompt and response, the inference, and the tools and skills. On a computer its files are in `state/chat/`; in a browser, in the page's storage; the key is in neither. The model is the only thing it asks over the network, and nothing is asked before a press. It takes the height its column has left, as the workspace does. Where there is room, the files are at the left, the terminal under the middle, and the messages at the right; with less, the messages have one pane beside them; and where not even two fit, everything is a tab, one at a time. How large each of these opens, and how small it gets, is in `ui/panes.md` (`chat-...`): every edge between them can be dragged, and the files and the terminal can be put away.
 
-Measures (px): `least-height` 420, `talk` 280, `inspect` 320, `project` 940, `tree` 200, `project-talk` 300, `under-height` 220, `form` 640, `picture-height` 320, `mockup` 480, `pinned` 260 · Holds: nothing
+Measures (px): `least-height` 420, `form` 640, `picture-height` 320, `mockup` 480, `voice-width` 144, `voice-height` 20 · Holds: nothing
 
 ```markdown
 - chat
@@ -644,7 +1819,7 @@ Holds: nothing
 
 ### columns
 
-Columns inside a page's own column: a narrow one for what is read first beside a wide one for the rest. Each column's words say which it is: `narrow` takes about a quarter, `wide` what is left. Where the two do not fit side by side (a narrow window, a phone), each takes the whole width and they follow one another, in the order written: so a narrow column written first is on the left in a wide window and on top in a narrow one.
+Columns inside a page's own column: a narrow one for what is read first beside a wide one for the rest. Each column's words say which it is: `narrow` takes about a quarter, `wide` what is left. Where the two do not fit side by side (a narrow window, a phone), each takes the whole width and they follow one another, in the order written: so a narrow column written first is on the left in a wide window and on top in a narrow one. With one of each, the edge between them can be dragged (`columns-narrow` in `ui/panes.md`).
 
 Measures (px): `narrow-column` 312, `wide-column` 380 · Holds: `column` parts: its words, then elements inside
 
@@ -728,6 +1903,21 @@ Holds: any elements
   - button: Add one
 ```
 
+### flow
+
+How a loop goes: a sign for each step and a line from one to the next. `steps` has a line for each step, its sign and what it is called: `now: is tried`. | sign | means | |---|---| | `good` | seen, and good | | `now` | at work at this moment | | `waits` | its turn, and it waits: for the model, for a yes, for another | | `again` | put to it again | | `untried` | made, and nobody could try it | | `stuck` | it could not go on | | `left` | left out: the person wants it no more | | `said` | what the person said themselves: nobody judged it | | `next` | to come | Small, all steps stand on one line, each with its name while those are short; else only the signs, with the name of the step that goes on under them. Large, it is one step: its sign, and beside it what the element holds; where `on` has any words another step comes after it, and the line goes on down to that one. Steps of which none waits for another stand beside each other: after their sign is `beside`, or `copy` for one that is made in a copy of its own, and after a tab who has it: `now copy: The breads<tab>the builder makes it`. There the line parts, to a row for each with a frame around it, and comes together again before what needs them all. The frame of one in its own copy is a broken line, and the row says so in words. Where there is room (`fork`) the steps before stand at the left and those after at the right; else all of it goes down. Large, such a step is in its frame with its sign, on a branch of the line. Of work that goes round by round a line may be a round instead: its sign, its number, and what it is called: `best: 690: 4`. Those stand as bars beside each other, as high as their numbers, from zero. | sign | means | |---|---| | `kept` | measured, and better than what was the best then | | `aside` | measured, and not kept: only its outline | | `none` | not kept, and without a number: no height | | `best` | the best so far, which nobody tried yet | | `seen` | the best, and who tried it found it right: with a tick | | `going` | goes on: no height, since it has no number | | `wanted` | no round: a broken line across at the number that is wanted |
+
+| Key | Takes |
+|---|---|
+| `steps` | text (on its own line) |
+| `on` | text, optional |
+
+Sizes: `small` (default), `large` · Measures (px): `fork` 640 · Holds: any elements
+
+```markdown
+- flow.small: good: made
+```
+
 ### folder-picker
 
 A box for a folder's path, with a button that picks one from the system's own folders where there are any. Its hint shows while it is empty.
@@ -745,7 +1935,7 @@ Holds: nothing
 
 ### form
 
-Named fields, one under another. Given an object, it fills that in: a field for each of its values, typed or picked as the object says, then the button that keeps them. In a component it changes the record shown.
+Named fields, one under another. Given an object, it fills that in: a field for each of its values, typed or picked as the object says, then the button that keeps them. In a component it changes the record shown. What is refused stays as it was typed, and why is said over the button.
 
 | Key | Takes |
 |---|---|
@@ -834,14 +2024,14 @@ Holds: nothing
 
 ### input
 
-A box to type one line in. Its hint shows while it is empty; its value is what is in it at first.
+A box to type in: one line, or many with the look `lines`. A box of lines numbers them and is in the fixed-width font. Its hint shows while it is empty; its value is what is in it at first.
 
 | Key | Takes |
 |---|---|
 | `hint` | text, optional (on its own line) |
 | `value` | text, optional |
 
-Holds: nothing
+Looks: `line` (default), `lines` · Holds: nothing
 
 ```markdown
 - input: Your name
@@ -863,14 +2053,15 @@ Holds: nothing
 
 ### label
 
-Words, with quieter words about them after. As a heading, it heads a group on a page; the page's own name is `page-title`. As a figure, it is a number to read from across the room. As code, it is text shown as it was written (a plan with its check boxes, a file): in the fixed-width font, so marks and indents line up, every line break kept, a line too long for its place wrapped, in a quiet box of its own; its quieter words go under the box.
+Words, with quieter words about them after. As a heading, it heads a group on a page; the page's own name is `page-title`. As a figure, it is a number, or the one sentence of a page, to read from across the room; its quieter words stand beside it on one line; in a narrow window they have two lines under it, also when they fill only one, so nothing moves when they change. Quiet, it is said softer than the words around it. As code, it is text shown as it was written (a plan with its check boxes, a file): in the fixed-width font, so marks and indents line up, every line break kept, a line too long for its place wrapped, in a quiet box of its own; its quieter words go under the box. As a line, the same is one line high whatever it says, cut at its end. `state` puts the mark a `status-line` has for it before a figure.
 
 | Key | Takes |
 |---|---|
 | `text` | text (on its own line) |
 | `about` | text, optional |
+| `state` | text, optional |
 
-Looks: `plain` (default), `heading`, `figure`, `code` · Holds: nothing
+Looks: `plain` (default), `heading`, `figure`, `quiet`, `code`, `line` · Holds: nothing
 
 ```markdown
 - label: Every element, in every look and size
@@ -892,6 +2083,27 @@ Holds: nothing
   - address: https://github.com/longbridge/gpui-component
 ```
 
+### loops
+
+The canvas of loops: a card for each, one beside another where they fit, in the order they were given, so that a card never leaves its place. A card's first line is its loop in short. A card with the look `picked` is the loop that is open: it takes the whole width, above the others. While one is open, and as soon as more go on than `whole`, each other card is only its first line, and `shown` of them stand there before a button for the rest. One that needs the person, failed, or has more to say than its line and its flow is never behind that button. One that has ended is never folded: what came of it is what one comes to read. The arrow keys go from one to the next, and Escape closes the open one.
+
+Measures (px): `tile` 340, `line` 240, `whole` 6, `shown` 9 · Holds: any elements
+
+```markdown
+- loops
+  - card.picked
+    - status-line.heading: The open one
+      - state: working
+  - card.tile
+    - status-line.heading: Another
+      - state: waiting
+    - card.noted
+      - label: A remark
+  - card.asking
+    - status-line.heading: One that asks
+      - state: needs-you
+```
+
 ### menu
 
 Choices that open under the words pressed.
@@ -911,6 +2123,16 @@ Holds: `item` parts: its words, then a `call` inside
     - call: set-preferences
       - variation: dark
   - item: Does nothing
+```
+
+### models
+
+Who hears, who speaks and who thinks: for each, every model there is, how it stands on this device, and what can be set of the one in use, as its own file describes it (`models/{name}/model.md`). A press uses another (`set_voice`, `change_model`), or fetches its files after a yes.
+
+Holds: nothing
+
+```markdown
+- models
 ```
 
 ### notification
@@ -1011,6 +2233,23 @@ Holds: nothing
 
 ```markdown
 - qr: https://192.168.1.20:8443/#pair=ABC234
+```
+
+### quest-box
+
+The box that gives the super agent something to do, with a button that gives it; Enter does too. It is the chat's own box: dictated into, the words mended by the model; always listening for the wake word; and what came of a quest read aloud, in its nutshell. What is said here is one quest, in the person's own words. With a `quest`, it is a smaller box for what the person says to that one: to all of it, or about one `item`, which is sent back with those words. It keeps its words until they are sent, also when what is around it changes.
+
+| Key | Takes |
+|---|---|
+| `hint` | text, optional (on its own line) |
+| `quest` | text, optional |
+| `item` | text, optional |
+| `button` | text, optional |
+
+Holds: nothing
+
+```markdown
+- quest-box
 ```
 
 ### radio
@@ -1179,7 +2418,7 @@ Sizes: `medium` (default), `small`, `large` · Holds: nothing
 
 ### status-line
 
-One thing in a list of things that run: a small mark in the theme's colour for how it stands, its name, and under it a few quieter words, cut to one line where they are too long. Pressed, with the pointer or the keyboard, it does one thing: opens what it names. `state` is how it stands, one of five words: `needs-you` (the theme's warning colour, a full dot), `working` (the accent, a full dot), `waiting` (quiet, a ring), `failed` (the error colour, a full dot), `ended` (the quietest, a ring); any other word is drawn as `waiting`. `open` holds any words while it is the one shown, which marks the line as a picked page is marked, and nothing otherwise.
+One thing in a list of things that run: a small mark in the theme's colour for how it stands, its name, and under it a few quieter words, cut to one line where they are too long. Pressed, with the pointer or the keyboard, it does one thing: opens what it names. `state` is how it stands, one of five words: `needs-you` (the theme's warning colour, a full dot), `working` (the accent, a full dot), `waiting` (quiet, a ring), `failed` (the error colour, a full dot), `ended` (the quietest, a ring); or, of a thing that is kept, whose it is: `yours` or `changed` (the accent, a full dot), `shipped` (the quietest, a ring); any other word is drawn as `waiting`. `open` holds any words while it is the one shown, which marks the line as a picked page is marked, and nothing otherwise. As a heading it stands at the head of a card, its name larger; with no `call` nothing opens the rest of its words: its name is never cut then, and in a narrow window `about` always has two lines.
 
 | Key | Takes |
 |---|---|
@@ -1189,7 +2428,7 @@ One thing in a list of things that run: a small mark in the theme's colour for h
 | `open` | text, optional |
 | `call` | tool: the lines inside are what it is called with |
 
-Holds: nothing
+Looks: `plain` (default), `heading` · Holds: nothing
 
 ```markdown
 - status-line: helper 1
@@ -1353,7 +2592,8 @@ Holds: nothing
 ## Objects
 
 What is kept, one file each in `ui/objects/`, named as a page names it:
-`## data`, each value with its kind: `text`, `text, optional`, `folder, optional`
+`## data`, each value with its kind: `text`, `text, optional`, `lines, optional`
+(typed in a box of numbered lines), `folder, optional`
 (typed, or picked from the system's folders), `list` (commas between) or
 `one of themes` (picked from another object's records, not typed). Inside a value, `- hint: ...` is what its box says while empty.
 Every record also has an `id`.
@@ -1362,6 +2602,18 @@ Every record also has an `id`.
 `- app: one`, that it has one record, always there.
 Left out, records ship from `ui/data/<object>/` and are kept as they are
 added (`save-data`).
+
+### agents-work, from the app
+
+Where the chat's agents work: in the sandbox or on this computer, when a command on the computer waits for the person's yes, the folder there that each agent's own is in, and whether an agent that works elsewhere may ask for it. Only the person changes it. Where agents cannot work on this computer it has no heading, and is not shown.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `heading` | text, optional | — |
+| `place` | one of places | — |
+| `asks` | one of asks-first | — |
+| `home` | text | ~/dry |
+| `agents-may-ask` | one of on-off | — |
 
 ### app-tiles, from the app
 
@@ -1406,6 +2658,24 @@ The model the open instance asks, to pick another. There is none to pick for an 
 | Value | Kind | Hint |
 |---|---|---|
 | `model` | one of models | — |
+
+### asking-there, from the app
+
+What this app may ask of a server it is paired with, each by its button's words: `ask` for the sessions that run there, `shell` for a new shell on it. None where this app cannot connect to a server, as in a browser.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `ask` | text | — |
+| `shell` | text | — |
+
+### asks-first, from the app
+
+When a command on this computer waits for the person's yes, a record each.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `name` | text | — |
+| `about` | text | — |
 
 ### changed, from the app
 
@@ -1526,7 +2796,7 @@ The engines there are, a tile each: its name, and what its file says it is for. 
 
 ### engines, from the app
 
-The engines there are to start an instance of, from the files in `engines/`: each one's name, and what its file says it is for, in its first words. A record's id is the engine's name, as `start-instance` takes it. There is none where no instance may be started from here: on a phone that is connected to no server, or on a server that lets its clients steer and not start.
+The engines there are to start an instance of, from the files in `engines/`, the app's own and then the person's in the state: each one's name, and what its file says it is for, in its first words, or why its file cannot be read. A record's id is the engine's name, as `start-instance` takes it. There is none where no instance may be started from here: on a phone that is connected to no server, or on a server that lets its clients steer and not start.
 
 | Value | Kind | Hint |
 |---|---|---|
@@ -1621,7 +2891,7 @@ The Linux machines the app runs now, one for each session in a machine of its ow
 
 ### keys, from the app
 
-The keys in force, a line each, in the order of the files they are read from: the app's own (`ui/keys.md`), then the shown theme's, then the person's (`state/keys.md`), the last that binds a chord winning. `chord` is the chord as a file writes it, `keys` the same as this machine's keyboard has it (`cmd` is `ctrl` off a Mac), `does` the tool it calls and what with, and `from` the file it comes from, in words. A chord bound to `nothing` is not in force, so it is not listed.
+The keys in force, a line each, in the order of the files they are read from: the app's own (`ui/keys.md`), then the shown theme's, then the person's (`state/keys.md`), the last that binds a chord winning. `chord` is the chord as a file writes it, `keys` the same as this machine's keyboard has it (`cmd` is `ctrl` off a Mac), `does` what it does in the palette's words, or the tool it calls and what with, and `from` the file it comes from, in words. A chord bound to `nothing` is not in force, so it is not listed.
 
 | Value | Kind | Hint |
 |---|---|---|
@@ -1648,6 +2918,139 @@ A server looked at by its address, before pairing: the words to compare with its
 | `about` | text | — |
 | `code` | text, optional | ABC-234 |
 
+### loop-items, from the app
+
+Each item of the quest that is open: its `sign`, `on` where another comes after it, who has it and for how long, `done-when`, how it was `seen` or what was found wrong, the `last` call and what it gave while somebody works on it, what was `off` with the fact and what was done about it, and `all` that is kept of it under `all-title`. `helper` says of what role whoever was made for this quest alone is, and what that one was told. Of one that goes round by round `rounds` says how far its number is, and `bars` has the last of them as the element `flow` takes them. One that is made has `send-back`, with the names of the `quest` and of the `item`.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `sign` | text | — |
+| `on` | text, optional | — |
+| `title` | text | — |
+| `who` | text, optional | — |
+| `done-when` | text, optional | — |
+| `seen` | text, optional | — |
+| `last` | text, optional | — |
+| `off` | text, optional | — |
+| `off-why` | text, optional | — |
+| `off-did` | text, optional | — |
+| `helper` | text, optional | — |
+| `rounds` | text, optional | — |
+| `bars` | text, optional | — |
+| `quest` | text, optional | — |
+| `item` | text, optional | — |
+| `send-back` | text, optional | — |
+| `send-back-say` | text, optional | — |
+| `all-title` | text, optional | — |
+| `all` | text, optional | — |
+
+### loop-opened, from the app
+
+The quest that is open, one record or none: as `loops-going` has it, with the person's own words (`wants`), what must not happen (`never`), and the buttons that can be pressed now. One that is done has `nutshell-shown` while the nutshell is what is shown, else `nutshell`, and so on. `say` is what its own box asks for, and `tell` the button of that; without them it has none.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `quest` | text | — |
+| `name` | text | — |
+| `doing` | text, optional | — |
+| `state` | text | — |
+| `steps` | text, optional | — |
+| `note` | text, optional | — |
+| `wants` | text, optional | — |
+| `never` | text, optional | — |
+| `nutshell-shown` | text, optional | — |
+| `nutshell` | text, optional | — |
+| `dive-shown` | text, optional | — |
+| `dive` | text, optional | — |
+| `deep-shown` | text, optional | — |
+| `deep` | text, optional | — |
+| `stop` | text, optional | — |
+| `go-on` | text, optional | — |
+| `forget` | text, optional | — |
+| `close` | text, optional | — |
+| `say` | text, optional | — |
+| `tell` | text, optional | — |
+
+### loop-told, from the app
+
+What is told of the quest that is open and done, as deep as was asked: a `heading`, its `words`, or an `item` that opens to what is kept of it (`record`).
+
+| Value | Kind | Hint |
+|---|---|---|
+| `heading` | text, optional | — |
+| `words` | text, optional | — |
+| `item` | text, optional | — |
+| `record` | text, optional | — |
+
+### loop-went, from the app
+
+What happened in the quest that is open, the last first: `what`, and `how` with its time. The first has the `heading`.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `heading` | text, optional | — |
+| `sign` | text | — |
+| `on` | text, optional | — |
+| `what` | text | — |
+| `how` | text, optional | — |
+
+### loops-done, from the app
+
+Each quest that is done, the last one first: its short name, what came of it in two sentences (`nutshell`), and how much of it was `seen`, as a step of a flow.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `quest` | text | — |
+| `name` | text | — |
+| `nutshell` | text, optional | — |
+| `seen` | text, optional | — |
+
+### loops-going, from the app
+
+Each quest that is not done, in the order they were given: its short name, who does what in it now and for how long (`doing`), and how it stands (`state`, one of the five words of `status-line`). `steps` is its flow, as the element `flow` takes it, and `rounds` says of work that goes round by round how far its number is. `off` is a sign, and `off-why` the fact, while something was off with the item that is worked on; `note` says that a model was asked in place of another, or that the work takes long.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `quest` | text | — |
+| `name` | text | — |
+| `doing` | text, optional | — |
+| `state` | text | — |
+| `steps` | text, optional | — |
+| `off` | text, optional | — |
+| `off-why` | text, optional | — |
+| `note` | text, optional | — |
+| `rounds` | text, optional | — |
+
+### loops-said, from the app
+
+What is said around the loops on the super agent's page, in the app's language. `needs` is the counted sentence, with `state` while somebody needs the person, and `stand` how many are open, how many are at work at this moment and whether anything is off; from another window it has the time of what it says. `note` is what the person has to know about where the work goes on, and `open-chat` the button that helps with it. `done` heads what is done, and `all` or `fewer` is the button for the rest of it. `nothing`, `about` and the signs stand there while there is no quest at all.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `needs` | text, optional | — |
+| `stand` | text, optional | — |
+| `state` | text, optional | — |
+| `note` | text, optional | — |
+| `open-chat` | text, optional | — |
+| `done` | text, optional | — |
+| `all` | text, optional | — |
+| `fewer` | text, optional | — |
+| `nothing` | text, optional | — |
+| `about` | text, optional | — |
+| `sign-good` | text, optional | — |
+| `sign-now` | text, optional | — |
+| `sign-again` | text, optional | — |
+| `sign-next` | text, optional | — |
+
+### low-powers, from the app
+
+When what moves by itself is drawn less often, a record each: as the system says, always, or never.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `name` | text | — |
+| `about` | text | — |
+
 ### machine-tiles, from the app
 
 The Linux machines in use, the dashboard's tiles: whose each is (a session's, or an instance's), and the memory in use inside it against the most it may use, in words and as the tile's meter. A press opens the session or the run it belongs to. There is none where no Linux machine runs. Each is a tile (`ui/components/thing-tile.md`): `name` is the thing's name, `says` one line on how it stands, `state` one of the five words of `running` where the thing runs, `meter` a number from 0 to 100 where it has a measure, `open` any words while it is the one shown, and `to` what a press opens, as the tool `go-to` takes it.
@@ -1660,6 +3063,15 @@ The Linux machines in use, the dashboard's tiles: whose each is (a session's, or
 | `meter` | text, optional | — |
 | `open` | text, optional | — |
 | `to` | text | — |
+
+### marks, from the app
+
+How freely an agent may call a tool of the app's: freely, after the person's yes each time, or never.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `name` | text | — |
+| `about` | text | — |
 
 ### model-address, from the app
 
@@ -1733,12 +3145,25 @@ A new run of the engine the home page shows, started by its first words: one box
 
 ### notices, from the app
 
-What waits for the person: a change to a page not confirmed yet, or a file that could not be used, and why. With nothing wrong there are none.
+What waits for the person: a change to a page, a component, an object or a pet not confirmed yet, or a file that could not be used, and why. With nothing wrong there are none. A change that waits says what it is a change to (`kind` and `name`) and which one it is (`change`), and `keep` and `drop` hold its two buttons' words; nothing else has them.
 
 | Value | Kind | Hint |
 |---|---|---|
 | `title` | text | — |
 | `about` | text | — |
+| `kind` | text, optional | — |
+| `name` | text, optional | — |
+| `change` | text, optional | — |
+| `keep` | text, optional | — |
+| `drop` | text, optional | — |
+
+### on-off, from the app
+
+What a switch may be: on, or off.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `name` | text | — |
 
 ### pages, from the app
 
@@ -1809,6 +3234,88 @@ The panes of the workspace, in reading order: down the tree of splits, each spli
 | `state` | text | — |
 | `focused` | text, optional | — |
 
+### part-lines, from the app
+
+What the page Every part lists: each kind of thing there is, or each thing of the one that is open. `state` is whose it is: `shipped`, `yours`, `changed`, one that ships with yours over it, or `gone`, one that ships and was taken away. A press opens `kind`, and in it `thing`.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `name` | text | — |
+| `about` | text, optional | — |
+| `state` | text | — |
+| `kind` | text | — |
+| `thing` | text, optional | — |
+
+### part-open, from the app
+
+What the page Every part has open: every kind, one kind, or one thing. `note`, or its `title` and what there is to say `about` it, and the way back (`back`, to `back-kind`). Of one thing: `shown`, its text where it is only read; `said`, what there is to say where it has none; `values`, the heading of its values; `copy`, before the button that copies its `text`. A change that waits: `waits`, its `changes`, which one it is (`change`), and `keep` and `drop`. How it is taken away: `remove`, with what that means and does, asked about first, or `take-away`, which waits; or `used`, why not now.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `title` | text, optional | — |
+| `note` | text, optional | — |
+| `about` | text, optional | — |
+| `warning` | text, optional | — |
+| `said` | text, optional | — |
+| `back` | text, optional | — |
+| `back-kind` | text, optional | — |
+| `kind` | text, optional | — |
+| `name` | text, optional | — |
+| `waits` | text, optional | — |
+| `changes` | text, optional | — |
+| `change` | text, optional | — |
+| `keep` | text, optional | — |
+| `drop` | text, optional | — |
+| `shown` | text, optional | — |
+| `values` | text, optional | — |
+| `values-about` | text, optional | — |
+| `copy` | text, optional | — |
+| `text` | text, optional | — |
+| `remove` | text, optional | — |
+| `remove-about` | text, optional | — |
+| `remove-then` | text, optional | — |
+| `take-away` | text, optional | — |
+| `used` | text, optional | — |
+| `used-by` | text, optional | — |
+
+### part-text, from the app
+
+The text of the thing that is open on the page Every part, to change and save, or that of a new one. `name` is blank where it can only be saved under another: the one that ships stays. `title` and `about` head a new one.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `title` | text, optional | — |
+| `about` | text, optional | — |
+| `name` | text, optional | a-name-for-it |
+| `text` | lines, optional | — |
+| `save` | text, optional | — |
+
+### part-values, from the app
+
+Each value of the thing that is open on the page Every part, to be set by itself: the rest of its text stays as it is. Left empty, it is taken away.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `name` | text | — |
+| `value` | text, optional | — |
+
+### permissions, from the app
+
+Every ability of the app that the system, the browser or the person decides: what it is, what does it, how it stands, and who gives it and takes it back. One of `ready`, `will-ask`, `refused` and `not-here` is there, and holds the word for it. `ask` is there when the system can be made to ask the person, and `settings` when its settings can be opened. An agent may read these; it can change none.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `group` | text, optional | — |
+| `name` | text | — |
+| `about` | text | — |
+| `source` | text | — |
+| `ready` | text, optional | — |
+| `will-ask` | text, optional | — |
+| `refused` | text, optional | — |
+| `not-here` | text, optional | — |
+| `ask` | text, optional | — |
+| `settings` | text, optional | — |
+
 ### pets, from the app
 
 Every pet there is to pick: those the app ships, those saved, then none.
@@ -1817,15 +3324,25 @@ Every pet there is to pick: those the app ships, those saved, then none.
 |---|---|---|
 | `name` | text | — |
 
+### places, from the app
+
+The places agents can work in here: a record for each that this build has.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `name` | text | — |
+| `about` | text | — |
+
 ### preferences, from the app
 
-What the person picked: the page shown, the pet and what it reacts to, the theme, the variation, the font and the language. There is one; a change shows at once, and at every start, but for the page: the app opens on the dashboard at every start.
+What the person picked: the page shown, the pet and what it reacts to, when power is saved, the theme, the variation, the font and the language. There is one; a change shows at once, and at every start, but for the page: the app opens on the dashboard at every start.
 
 | Value | Kind | Hint |
 |---|---|---|
 | `page` | one of pages | — |
 | `pet` | one of pets | — |
 | `reactions` | one of reactions | — |
+| `saving` | one of low-powers | — |
 | `theme` | one of themes | — |
 | `variation` | one of variations | — |
 | `font` | text | One installed here, or Amarante |
@@ -1840,6 +3357,35 @@ Things built on purpose: what each is called, what it is, and what it is made wi
 | `title` | text | What it is called |
 | `about` | text, optional | What it is |
 | `uses` | list | Rust, GPUI |
+
+### quest-questions, from the app
+
+What only the person can answer, one for each quest: the question that waits longest. One of them stands there whole: that of the open quest, else the oldest, unless a quest is open or the person writes; each other one is a `line` with what it asks. `quest` is the quest's name and `title` its short one; `question` the number it is answered by. `thing` is the exact command or change it is about, when it is about one. The answers are `advised-1` or `answer-1` and so on: the button of the one that is advised is the first of the two. `where` stands in place of the buttons in a window that cannot answer. `why-title` opens `why` it is needed and what each answer `leads` to; `meanwhile` is what goes on until then. A quest that went wrong stands here too: it has no question, but `go-on` and `forget`.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `quest` | text | — |
+| `title` | text, optional | — |
+| `line` | text, optional | — |
+| `line-asks` | text, optional | — |
+| `asks` | text, optional | — |
+| `thing` | text, optional | — |
+| `question` | text, optional | — |
+| `advised-1` | text, optional | — |
+| `answer-1` | text, optional | — |
+| `advised-2` | text, optional | — |
+| `answer-2` | text, optional | — |
+| `advised-3` | text, optional | — |
+| `answer-3` | text, optional | — |
+| `advised-4` | text, optional | — |
+| `answer-4` | text, optional | — |
+| `go-on` | text, optional | — |
+| `forget` | text, optional | — |
+| `where` | text, optional | — |
+| `why-title` | text, optional | — |
+| `why` | text, optional | — |
+| `leads` | text, optional | — |
+| `meanwhile` | text, optional | — |
 
 ### question, from the app
 
@@ -2014,6 +3560,22 @@ The terminal sessions this app keeps, oldest first: each a program in a terminal
 | `open` | text | — |
 | `stop` | text, optional | — |
 
+### speech-languages, from the app
+
+Every language to dictate in and be read to in, and first the app's own. Whether this device recognises one is said when it is used.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `name` | text | — |
+
+### speech-voices, from the app
+
+The voices this device has for the language spoken, and first the language's own.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `name` | text | — |
+
 ### starting, from the app
 
 Where the instances shown run, and whether a new one may be started from here: `here` says where they run; `new` holds the button's words while one may be started with no folder to choose, and `no-folder` says why there is none (with one to choose, `new-instance` asks for it); `hint`, while none is shown, what to do about it. Connected to a server that does not allow it, none may be started; removed by the server, nothing is hinted.
@@ -2047,7 +3609,7 @@ What the app keeps, counted: one line for each kind of thing.
 
 ### summary, from the app
 
-The dashboard's summary, three figures to read from across the room: how many things need the person, how many run, and the memory the Linux machines use of the most they may (with none in use, how many there are: none). `name` is the figure, `says` what it counts. Each is a tile (`ui/components/thing-tile.md`): `name` is the thing's name, `says` one line on how it stands, `state` one of the five words of `running` where the thing runs, `meter` a number from 0 to 100 where it has a measure, `open` any words while it is the one shown, and `to` what a press opens, as the tool `go-to` takes it.
+The dashboard's summary, three figures to read from across the room: how many things need the person (what runs and asks, and each change to the app that waits), how many run, and the memory the Linux machines use of the most they may (with none in use, how many there are: none). `name` is the figure, `says` what it counts. Each is a tile (`ui/components/thing-tile.md`): `name` is the thing's name, `says` one line on how it stands, `state` one of the five words of `running` where the thing runs, `meter` a number from 0 to 100 where it has a measure, `open` any words while it is the one shown, and `to` what a press opens, as the tool `go-to` takes it.
 
 | Value | Kind | Hint |
 |---|---|---|
@@ -2068,7 +3630,7 @@ Every theme the app can show: those it ships, then those saved. A new one starts
 
 ### tokens, from the app
 
-Every value the app is drawn with, as shown now: a colour, a size or a picture, and the layer it comes from. A value is read through three layers, the last that sets it winning: built in, then the picked theme, then yours. A change here is yours: it is kept in the preferences, on top of whichever theme is picked. Left empty, yours is taken away.
+Every value the app is drawn with, as shown now: a colour, a size, a part of a text style or a picture, and the layer it comes from. A value is read through three layers, the last that sets it winning: built in, then the picked theme, then yours. A change here is yours: it is kept in the preferences, on top of whichever theme is picked. Left empty, yours is taken away.
 
 | Value | Kind | Hint |
 |---|---|---|
@@ -2076,6 +3638,17 @@ Every value the app is drawn with, as shown now: a colour, a size or a picture, 
 | `about` | text | — |
 | `value` | text, optional | — |
 | `from` | text | — |
+
+### tool-marks, from the app
+
+What an agent may do in the app, and how freely: see, change and remove each kind of thing it keeps, and call each of its other tools. As the app ships them, until the person changes one. Those that are the person's alone are not here, since nothing opens them. An agent may read these; only the person changes one.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `group` | text, optional | — |
+| `name` | text | — |
+| `about` | text | — |
+| `mark` | one of marks | — |
 
 ### turns, from the app
 
@@ -2094,6 +3667,19 @@ The variations the shown theme has: light and dark, then any of its own.
 | Value | Kind | Hint |
 |---|---|---|
 | `name` | text | — |
+
+### voice, from the app
+
+How the app hears and speaks: the language, the voice that reads aloud and how fast, the wake word, how long a silence sends a command, and whether dictated words are mended. There is one; a change counts from the next word on.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `language` | one of speech-languages | — |
+| `voice` | one of speech-voices | — |
+| `speed` | text | 1 is the voice's own; 0.5 to 2 |
+| `wake-word` | text | 4 letters or more |
+| `silence` | text | Seconds, 0.5 to 10 |
+| `mending` | one of on-off | — |
 
 ### waiting, from the app
 
@@ -2116,47 +3702,58 @@ component works for every object that has the values it names.
 
 | Component | Is |
 |---|---|
+| `agents-work-card` | Where the agents work, and when a command on this computer asks, each picked in place. It is there only where agents can work on this computer: elsewhere there is nothing to pick. |
 | `app-card` | The app as it runs: its look, and how much it keeps. It changes when the app does. |
 | `artifact-card` | One artifact of an instance: its name, its kind, what that kind means, and what the model is shown of it now, as it was written: a plan's check boxes and indents line up. |
+| `asking-there-card` | The two buttons that ask something of the server this app is paired with: its sessions, and a new shell on it. They are not there where this app cannot connect. |
 | `changed-file` | One file an instance changed: how much, and the lines. |
 | `command-model-form` | Keeps a program on this computer as a model to ask. |
 | `connect-card` | The two ways to connect to a server, each a box of its own: the link its pairing card shows, or its address, to see its check words first. |
 | `connection-card` | This app's connection to a server: how it stands, what the server refused last, and the button that ends it. |
-| `device-line` | One paired device: its name, when it paired and was last seen, and the button that removes it, behind a dialog that asks first. |
-| `devices-heading` | The heading over the dashboard's section "Server and devices", with how its things stand counted on the same line. |
 | `engine-heading` | The engine the home page shows: its name, and what it is for. |
-| `engine-start` | One engine to start an instance of: a small button with its name. Resting the pointer on it says what the engine is for. The new instance works in a new folder of its own, and waits among the instances for its first words. |
-| `failures-heading` | The heading over the dashboard's section "Recent failures", with how its things stand counted on the same line. |
 | `far-server-card` | The server this app is paired with, as it last answered about its sessions: how many it has, and what this device may do there, or why it could not be asked. |
 | `far-session` | One session that runs on the server this app is paired with, and the button that attaches to it: it then shows among this app's own sessions, and is typed into from here, as by a remote control. |
 | `found-model` | One model a server has, and the button that keeps it to be asked. |
-| `instance-card` | One instance: its name, what it is doing now, and the last thing that happened in it. |
 | `instance-panel` | The instance open on its page: what it is doing, the phase of its work when its engine has phases, where its files are, a box for what to tell it next, and the buttons that stop it or try again. |
 | `kept-model` | One model kept to be asked, by the name an instance asks it by. |
-| `kernel-line` | One Linux machine a browser page runs: whose it is, the memory it uses, and the button that stops it. Stopping a session's stops the session; an instance's is made again by its next command. |
 | `key-line` | One key in force: what it does, the chord as the keys file writes it and the file it comes from, and at the other end the keys as this machine's keyboard has them. |
 | `looked-card` | A server looked at by its address: its check words, and the box for its code, to give only when its own screen shows the same words. |
-| `machines-heading` | The heading over the dashboard's section "Linux machines", with how its things stand counted on the same line. |
+| `loop-done` | A loop that is done: its name, all of its nutshell, and how much of it was seen. |
+| `loop-item` | One item of the loop that is open, beside its sign in the flow: who has it, when it is done, how it was seen or what was found wrong, the last call while somebody works on it, all that is kept of it, and, of one that is made, a box to send it back with the reason. |
+| `loop-open` | The loop that is open: its line, the person's own words, what must not happen, and what can be done with it. One that is done has a button for each depth. |
+| `loop-say` | The box at the foot of the loop that is open: what is said here is said to all of that quest, while it goes on and after its end. The box at the top of the page always gives a new one. |
+| `loop-tile` | A loop that goes on: its name, who does what and for how long, what was off, and its flow. |
+| `loop-told` | One part of what is told of a loop that is done: a heading, its words, or a line that opens to what is kept of it. |
+| `loop-went` | One thing that happened in the loop that is open, beside its sign. |
+| `loops-done-heading` | What is done, on the super agent's page: a heading with how many. |
+| `loops-stand` | How it all stands, in one sentence counted by the app, and what the person has to know about where the work goes on. |
+| `mark-line` | One thing an agent may do in the app, and how freely, picked in place. |
 | `model-address-form` | Asks a server at an address which models it has. |
 | `model-choice` | Picks the model the open instance asks from now on. Its run stays. The one it asks already may be picked again, after its file was changed. |
 | `model-form` | The box that keeps a model the instances may ask: its name, its address, the model's name there, and how many tokens it holds. An instance that failed for want of it goes on with Try again. |
-| `models-heading` | The heading over the dashboard's section "Models", with how its things stand counted on the same line. |
 | `new-instance-card` | Starts an instance, in the folder written or in a new one. |
 | `new-run-form` | Starts a run of the engine the home page shows with its first words, in one press: the box for the words, and the button. |
 | `notice-card` | One thing that waits for the person, and why. |
-| `pairing-card` | A device being paired: the code and the link, the link's picture for a phone's camera, and the words both screens must show. A button closes it; with no code open, another makes a new one. |
 | `palette-line` | One line of the command palette: a mark when the thing runs, its name, and at the other end what kind of thing it is and the keys that do the same. What a press does is the record's own (`tool`, `with`): the palette calls it, so a line here says only how it looks. |
 | `pane-empty` | What an empty pane says: that nothing is open in it, what to do about that, and the keys that open the command palette. |
 | `pane-mark` | One pane as a small mark, in the row that switches panes where the window is too narrow or too low to show them side by side: its number, and the mark of the thing it shows. The pane with the focus, which is the one shown, is marked as a picked page is. A press gives that pane the focus, and so shows it. |
 | `pane-tab` | One tab in a pane's strip: a mark for how its thing stands, its name, cut where the strip is too narrow, and a small button that closes it. The tab its pane shows is marked as a picked page is. A press on its name shows it, and gives its pane the focus. |
+| `part-end` | What else can be done with the thing that is open: copy it, put it back as it ships, or delete it, asked about first; or who uses it, while it cannot go. |
+| `part-form` | A thing's text in a box of numbered lines, and the name it is saved under. What is wrong with it is said over the button, with its line, and nothing is kept. |
+| `part-heading` | What is open on the page Every part, the way back, and a change of it that waits, with its two buttons. |
+| `part-line` | One kind of thing, or one thing, in a line: its name, whose it is, and what it is for. A press opens it. |
+| `part-value` | One value of a thing, by its name, changed in place. |
+| `part-values-heading` | What heads the values of the thing that is open, where it has some. |
+| `permission-line` | One ability of the app: its name, how it stands, who decides and what does it, and at the other end its state. A button is there only where pressing it does something: the system is made to ask, or its settings are opened. |
 | `project-card` | One project: its name, what it is, and what it uses. |
-| `project-line` | One project in a line: its name, what it is, and what it uses. |
+| `quest-question` | What only the person can answer, for one quest: the quest, what is asked, the exact command or change, and a button for each answer, the advised one filled. Under them, why it is needed and what each leads to. Only one stands there whole; each other one is a line, which opens its quest. |
 | `question-card` | A tool call that waits for the person's yes or no: what it would do, where, and the two answers. |
+| `quests-empty` | What the super agent's page says before anything was given, with the signs a flow has. |
+| `quests-more` | The rest of what is done, or only the last of it. |
 | `remote-card` | This Mac's remote control: a phone that scanned a QR picture. Two buttons open a code for one, each with what it lets the phone do: see only, or type as the person. While a code is open they are gone, and `remote-code-card` shows the code; the phone paired is `remote-phone-card`. |
 | `remote-code-card` | The code open for a remote control: its QR picture for the phone's camera, the code, until when it works and what the phone that scans it may do, whom that phone replaces, and what its browser will say the first time. One button opens a code whose link names the Mac's address instead of its name, for a phone that does not find the name; the other closes the code. |
 | `remote-phone-card` | The phone that is this Mac's remote control: its name, what it may do, the button that changes that (to watch only, or to remote control), and the button that revokes it, behind a dialog that asks first. |
 | `running-line` | One thing that runs, as a line in the window's frame: a mark for how it stands, its name, and what it is doing or wants now, cut to one line. A press opens it in the workspace: as a tab of the pane that has the focus, or where it is a tab already. |
-| `runs-heading` | The heading over the dashboard's section "Engine runs", with how its things stand counted on the same line. |
 | `server-card` | This app as a server: whether it is on and where it is reached, the buttons that turn it on or off and pair a device, and, while it is on, whether paired devices may start instances and answer their questions, and what they may do with the sessions here: see them, type into them, open them. |
 | `session-kind` | One kind of session to start: a button with its name. The new session works in the home folder (in a browser page, its Linux machine's own), and is the one the page shows. |
 | `session-line` | One session in a list (the server page lists them all): what it runs and where, how it stands, where its program runs and (in a browser page) what its Linux machine uses, and the buttons that open it, stop it, and remove it (behind a dialog that asks first, since removing one that runs ends its program). |
@@ -2167,10 +3764,10 @@ component works for every object that has the values it names.
 | `starting-line` | The line under the instances' heading: where they run, and, while none is shown, what to do about it. |
 | `stat-tile` | One figure of the dashboard's summary: a number to read from across the room, and under it what it counts. Tinted while what it counts needs the person. A press goes where the counted things are. |
 | `state-line` | One thing the app keeps, in a line: the name it is kept under, whether it is a document or a file, and how large it is. |
-| `status-card` | One kind of thing the app keeps, and how many of it. |
 | `thing-tile` | One thing as a tile, the same for every kind of thing the dashboard and the home page show: a run, a session, a Linux machine, a device, a model, an engine. Change this file and every tile changes. Its mark and tint say how the thing stands, its name and one line under it say the rest, and a press opens it (`go-to`, with what the record says it leads to). |
 | `token-row` | One value the app is drawn with: its name and what it is for on one side; on the other, the layer it comes from and the value itself, changed in place. A colour has a picker beside it. |
 | `turn-line` | One thing that happened in a run: who said or did it, what they said, and what came back. |
+| `waiting-card` | One thing that waits for the person, and why. A change that waits has two buttons: one keeps it, the other drops it; one that takes something away says so, on the button too. What only says something (`notice-card`) has none. |
 
 The workspace's panes (the element `workspace`) are drawn by the app, not by a
 page's file. Rust (`crates/app/src/workspace/`): the tree of splits and where
@@ -2201,7 +3798,7 @@ One file each in `ui/pages/`: a section per region (`header`, `left`,
 Three pages are pinned (`PINNED` in `crates/core/src/ui/check.rs`): they
 always exist, keep their names, and stand in the same places of the page
 list, the dashboard first, home second, settings last. No tool takes one
-away; what one shows is changed with `save_ui`, and `reset_page` puts it
+away; what one shows is changed with `save`, and `remove` puts it
 back as shipped.
 
 - `dashboard`: the page the app opens on, at every start. It shows how
@@ -2229,12 +3826,15 @@ be there. Where a page is gives its `breadcrumb` and its place in the list.
 | `instance` | content, right |
 | `server` | content, right |
 | `settings` | content, right |
+| `super-agent` | content |
 | `workspace` | content |
+| `settings/every-part` | content, right |
 | `settings/keys` | content, right |
 | `settings/models` | content, right |
 | `settings/pairing` | content, right |
+| `settings/permissions` | content, right |
 | `settings/state` | content, right |
 
 Pages, components and objects can also be added while the app runs
-(`save_ui`), with no build: the same files, checked the same way, kept in
+(the tool `save`), with no build: the same files, checked the same way, kept in
 `state/`.

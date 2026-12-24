@@ -44,6 +44,8 @@ extern "C" {
     fn listen(name: &str, changed: &JsValue);
     #[wasm_bindgen(catch)]
     async fn turn(name: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch, js_name = turnNow)]
+    async fn turn_now_in(name: &str) -> Result<JsValue, JsValue>;
     async fn alive(name: &str);
     #[wasm_bindgen(catch)]
     async fn gone(names: Array) -> Result<JsValue, JsValue>;
@@ -152,6 +154,25 @@ pub async fn in_turn<T>(name: &str, job: impl Future<Output = T>) -> T {
         let _ = end.call0(&JsValue::UNDEFINED);
     }
     done
+}
+
+/// This tab's turn at something: over when it is let go of, or the tab is closed.
+pub struct Turn(Option<Function>);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if let Some(end) = &self.0 {
+            let _ = end.call0(&JsValue::UNDEFINED);
+        }
+    }
+}
+
+/// The turn at this, unless another tab has it. (Where a browser cannot say, it is this tab's.)
+pub async fn turn_now(name: &str) -> Option<Turn> {
+    match turn_now_in(&store_name(name)).await {
+        Ok(end) if end.is_undefined() => None,
+        end => Some(Turn(end.ok().and_then(|end| end.dyn_into().ok()))),
+    }
 }
 
 fn store_name(name: &str) -> String {

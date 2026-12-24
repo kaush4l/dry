@@ -22,27 +22,29 @@
 
 use std::collections::BTreeMap;
 
-use base64::Engine;
-use dry_core::pet::{self, Pet};
-use dry_core::ui::{Data, File, Given, Route, Ui};
-use dry_core::{Change, Document, MOST_PICTURE_BYTES, Page, Placed, PictureName, Preferences, Record, Records, Region, Theme, plain, readable};
+use dry_core::models::{Role, SYSTEM, in_force};
+use dry_core::pet::{self};
+use dry_core::ui::{Given, Route, Ui};
+use dry_core::voice::{self, VoicePicks};
+use dry_core::{Page, Placed, Preferences, Region, plain};
 use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::describe::{self, Description};
+use crate::models::{Current, choose};
 use crate::store::Store;
 use crate::instances::kept::Kept;
 use crate::instances::steered::Steered;
-use crate::{background, components, fonts, live, network, state};
+use crate::{components, fonts, kinds, live, network, state};
 use dry_core::instances::Action;
 
-/// Every tool, described, in name order. The desktop's `--tools`: a page
-/// gets one function, `dry.call`.
-#[cfg(not(target_family = "wasm"))]
+/// Every tool, described, in name order: the desktop's `--tools`, and the
+/// page Permissions. Not the names that stay for old files alone
+/// (`kinds::OLD`). (A browser's page gets one function, `dry.call`.)
 pub fn list() -> Vec<Description> {
     let mut tools: Vec<Description> =
-        inventory::iter::<Entry>.into_iter().map(|entry| describe::describe(entry.name, (entry.schema)())).collect();
+        inventory::iter::<Entry>.into_iter().filter(|entry| !kinds::is_hidden(entry.name)).map(|entry| describe::describe(entry.name, (entry.schema)())).collect();
     tools.sort_by_key(|tool| tool.name);
     tools
 }
@@ -85,12 +87,12 @@ fn run(reach: &Reach, name: &str, arguments: Value) -> Result<String, String> {
     }
 }
 
-fn entry(name: &str) -> Option<&'static Entry> {
+pub fn entry(name: &str) -> Option<&'static Entry> {
     inventory::iter::<Entry>.into_iter().find(|entry| entry.name == name)
 }
 
 /// The names of what a tool takes.
-fn takes(entry: &Entry) -> Vec<String> {
+pub fn takes(entry: &Entry) -> Vec<String> {
     let schema = (entry.schema)();
     let properties = schema.as_object().and_then(|schema| schema.get("properties")).and_then(Value::as_object);
     properties.map(|properties| properties.keys().cloned().collect()).unwrap_or_default()
@@ -115,7 +117,7 @@ fn rust(name: &str) -> String {
 }
 
 /// The route `route` of the page `page` of `ui`.
-fn routed(ui: &Ui, page: &str, route: &str) -> Result<Route, String> {
+pub fn routed(ui: &Ui, page: &str, route: &str) -> Result<Route, String> {
     let page = ui.pages().iter().find(|one| rust(&one.name) == rust(page)).ok_or_else(|| format!("{page}: not a page this app has"))?;
     page.routes().iter().find(|one| *one.name == rust(route)).cloned().ok_or_else(|| {
         let names: Vec<&str> = page.routes().iter().map(|one| &*one.name).collect();
@@ -148,102 +150,12 @@ fn fixed(given: &Given) -> Value {
     }
 }
 
-/// What is wrong with the calls in `ui` as the app runs them: each route
-/// names a tool and fixes only what it takes, and each call reaches a tool
-/// or a route there is, giving nothing a route fixes. One line each, the
-/// file first.
-fn call_problems(ui: &Ui) -> Vec<String> {
-    let mut problems = Vec::new();
-    for page in ui.pages() {
-        for route in page.routes() {
-            let at = format!("pages/{}.md: api {}", page.name, route.name);
-            let Some(entry) = entry(&route.call.tool) else {
-                problems.push(format!("{at}: {}: no tool by that name", route.call.tool));
-                continue;
-            };
-            let takes = takes(entry);
-            for (name, _) in route.call.with.iter().filter(|(name, _)| !takes.contains(&name.to_string())) {
-                problems.push(format!("{at}: {} takes no `{name}` ({})", entry.name, takes.join(", ")));
-            }
-        }
-    }
-    for (file, call) in ui.calls() {
-        match call.tool.rsplit_once('/') {
-            None if entry(&call.tool).is_none() => problems.push(format!("{file}: a call to {}: no tool by that name", call.tool)),
-            None => {}
-            Some((page, name)) => match routed(ui, page, name) {
-                Err(problem) => problems.push(format!("{file}: a call to {problem}")),
-                Ok(route) => {
-                    for (given, _) in call.with.iter().filter(|(given, _)| route.call.with.iter().any(|(fixed, _)| fixed == given)) {
-                        problems.push(format!("{file}: a call to {}: `{given}` is fixed by the route", call.tool));
-                    }
-                }
-            },
-        }
-    }
-    problems
-}
-
-/// What a change to a pet's file does, line by line: the first few that
-/// come or go. (A page's says it in the page's own terms.)
-fn line_changes(old: &str, new: &str) -> Vec<String> {
-    const SHOWN: usize = 12;
-    let only_in = |one: &str, other: &str, sign: &str| {
-        let others: Vec<&str> = other.lines().collect();
-        one.lines().filter(|line| !line.trim().is_empty() && !others.contains(line)).map(|line| format!("{sign} {}", line.trim())).collect::<Vec<_>>()
-    };
-    let mut changes = [only_in(old, new, "no longer:"), only_in(new, old, "now:")].concat();
-    if changes.len() > SHOWN {
-        let more = changes.split_off(SHOWN).len();
-        changes.push(format!("and {more} more lines"));
-    }
-    changes
-}
-
-/// The folder `kind` is saved in: a page's, a component's, an object's or a pet's.
-fn folder_of(kind: &str) -> Result<&'static str, String> {
-    let kinds = state::SAVED.iter().find(|(_, one)| *one == kind).map(|(folder, _)| *folder);
-    kinds.ok_or_else(|| format!("{kind}: not a kind of the UI (object, component, page, pet)"))
-}
-
-/// What the app shows with `text` as the file `folder`/`name`, beside the
-/// rest of what is saved, and what it breaks elsewhere; refused when the
-/// file itself has a mistake. With no text, without that file.
-fn with_file(store: &dyn Store, folder: &str, name: &str, text: &str) -> Result<(Ui, Vec<String>), String> {
-    // A pet is no part of a page: only its own file can be wrong.
-    if folder == state::PETS {
-        pet::check_name(name)?;
-        if !text.trim().is_empty() {
-            Pet::read(&format!("{folder}/{name}.md"), text).map_err(|problems| problems.join("\n"))?;
-        }
-        return Ok((state::ui(store, &mut Vec::new()), Vec::new()));
-    }
-    let mut files = state::saved_files(store, &mut Vec::new());
-    let problems = |files: &[File]| {
-        let (ui, mut problems) = Ui::with(files);
-        problems.extend(call_problems(&ui));
-        (ui, problems)
-    };
-    let (_, before) = problems(&files);
-    files.retain(|file| (file.folder.as_str(), file.name.as_str()) != (folder, name));
-    if !text.trim().is_empty() {
-        files.push(File { folder: folder.to_string(), name: name.to_string(), text: text.to_string() });
-    }
-    let (ui, after) = problems(&files);
-    let (own, others): (Vec<String>, Vec<String>) = after.into_iter().partition(|problem| problem.starts_with(&format!("{folder}/{name}.md")));
-    match own.is_empty() {
-        true => Ok((ui, others.into_iter().filter(|problem| !before.contains(problem)).collect())),
-        false => Err(own.join("\n")),
-    }
-}
-
 /// One tool in the list. `tool!` makes one for each tool it is given.
-struct Entry {
-    name: &'static str,
+pub struct Entry {
+    pub name: &'static str,
     /// The JSON Schema of the tool's arguments, their docs included. Only
     /// `list` reads it, and a browser lists no tools; the field stays so a
     /// tool is written once for every target.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     schema: fn() -> Schema,
     /// Read the arguments from JSON, then run the tool.
     run: fn(&Reach, Value) -> Result<String, String>,
@@ -317,144 +229,139 @@ macro_rules! tool {
     };
 }
 
+// ── Everything the app keeps (`kinds.rs`) ────────────────────────────────
+
+/// Do a change to a thing of a kind, asked for by any of the calls there are for it.
+fn changed(store: &dyn Store, tool: &str, with: Value) -> Result<String, String> {
+    let asked = kinds::asked(store, tool, &with)?.ok_or_else(|| format!("{tool}: changes nothing the app keeps"))?;
+    asked.planned(store)?.run(store)
+}
+
 tool! {
-    /// Make a theme, or change a kept one, with its pictures, all of it or
-    /// none: if any one thing cannot be saved, nothing is, and every problem
-    /// is listed. The values given are set over the theme's own. The theme
-    /// keeps the pictures its values name and no other.
-    fn save_theme(
+    /// What the app is made of and keeps: with no kind, every kind and which
+    /// calls each has; with one, the names of all there are of it.
+    fn list(
         store: &dyn Store,
-        /// The theme's name as people see it, e.g. "Deep Ocean". Two names
-        /// are the same theme when their letters a-z and digits are the same.
-        /// A theme the app ships cannot be saved under its name.
-        name: String,
-        /// The format a new theme is kept in when state is kept in files:
-        /// "md" (the default) or "toml". A kept theme stays in its own.
-        format: Option<String>,
-        /// The values to set. Left out, none change.
-        #[serde(default, deserialize_with = "one_or_many")]
-        values: Option<Vec<TokenValue>>,
-        /// The pictures to keep, by file name (a name of lower-case letters,
-        /// digits and dashes, then .jpg, .jpeg or .png), each file's bytes
-        /// in base64, at most 1 MB. A value names a picture without its
-        /// extension; each picture given must be named by a value.
-        pictures: Option<BTreeMap<String, String>>,
+        /// The kind, by its name; or an object's own name, e.g. "projects",
+        /// for what is kept of it. Left out, all of them are named.
+        kind: Option<String>,
     ) -> Result<String, String> {
-        let folder = folder_for(&name)?;
-        // An unknown format is refused whatever keeps state, before anything is kept.
-        if let Some(format) = &format {
-            readable(&format!("{}.{format}", state::THEME))?;
-        }
-        let (mut theme, kept_format, made) = match state::read_theme(store, &folder) {
-            Some((kept, kept_format)) => (state::changeable(kept)?, kept_format, false),
-            None => (Theme::new(&name), None, true),
-        };
-        if let (Some(given), Some(kept)) = (&format, &kept_format)
-            && given != kept
-        {
-            return Err(format!("{name}: kept as {kept}; a theme's format is set when it is made"));
-        }
-
-        // Every problem is collected, so one refusal says them all.
-        let mut problems = Vec::new();
-        let changes: Vec<Change> = values
-            .unwrap_or_default()
-            .into_iter()
-            .map(|value| Change { variation: value.variation, token: value.token, value: value.value })
-            .collect();
-        let values_set = match theme.set_values(&changes) {
-            Ok(()) => true,
-            Err(found) => {
-                problems.extend(found);
-                false
-            }
-        };
-        // Each picture given: (its file name, its name, its bytes when good).
-        let mut given: Vec<(String, PictureName, Option<Vec<u8>>)> = Vec::new();
-        for (file, text) in pictures.unwrap_or_default() {
-            let picture = match PictureName::from_file(&file) {
-                Ok(picture) => picture,
-                Err(problem) => {
-                    problems.push(problem);
-                    continue;
-                }
-            };
-            if given.iter().any(|(_, other, _)| *other == picture) {
-                problems.push(format!("{file}: the same picture as another file given"));
-            }
-            let bytes = match picture_bytes(&file, &text) {
-                Ok(bytes) => Some(bytes),
-                Err(problem) => {
-                    problems.push(problem);
-                    None
-                }
-            };
-            given.push((file, picture, bytes));
-        }
-        let folder_name = format!("{}/{folder}", state::THEMES);
-        let in_folder = pictures_in(store, &folder_name);
-        // With the values refused, what the theme names is not known: no more to say.
-        let named = theme.pictures();
-        if values_set {
-            for (file, picture, _) in &given {
-                if !named.contains(picture) {
-                    problems.push(format!("{file}: no value in the theme names this picture"));
-                }
-            }
-            for picture in &named {
-                if !given.iter().any(|(_, other, _)| other == picture) && !in_folder.iter().any(|(_, other)| other == picture) {
-                    problems.push(format!("{picture}: named by a value, but not in the theme's folder"));
-                }
-            }
-        }
-        if !problems.is_empty() {
-            return Err(problems.join("\n"));
-        }
-
-        // The pictures first, then the values that name them, then what is
-        // no longer named: a failure part-way never leaves values naming a
-        // picture that is gone.
-        for (file, _, bytes) in &given {
-            store.write_bytes(&format!("{folder_name}/{file}"), bytes.as_deref().unwrap_or_default())?;
-        }
-        state::write(store, &state::theme_name(&folder), format.as_deref(), &theme)?;
-        for (file, picture) in &in_folder {
-            let replaced = given.iter().any(|(given_file, other, _)| other == picture && given_file != file);
-            if !named.contains(picture) || replaced {
-                store.remove_bytes(&format!("{folder_name}/{file}"))?;
-            }
-        }
-        // A kept theme keeps its own name: preferences find a theme by its exact name.
-        Ok(format!("{}: {}", theme.name, if made { "made" } else { "saved" }))
+        kinds::list(store, kind.as_deref().unwrap_or_default())
     }
 }
 
 tool! {
-    /// Take away a theme made here, with its pictures. One the app ships
-    /// stays, and so does the one shown now: show another first.
+    /// One thing as its text, or one value of it. Of pictures beside it, only
+    /// their names and sizes are told, unless they are asked for.
+    fn read(
+        store: &dyn Store,
+        /// What: its kind, "/" and its name, e.g. "page/home", "theme/Sea" or
+        /// "projects/dry"; for one value, "#" and its key after that, e.g.
+        /// "theme/Sea#dark.color-accent".
+        address: String,
+        /// "yes": as one JSON value that save takes back, with the files beside
+        /// it in base64, to copy it under another name or send it to someone.
+        with_files: Option<String>,
+    ) -> Result<String, String> {
+        let (kind, name, key) = kinds::address(&address);
+        match with_files.as_deref().map(network::yes_or_no).transpose()? {
+            Some(true) => kinds::shared(store, kind, name),
+            _ => kinds::read(store, kind, name, key),
+        }
+    }
+}
+
+tool! {
+    /// Keep a thing under its name, a new one or a changed one, from its whole
+    /// text; of a theme, only the lines that change. It is checked first, and
+    /// a mistake is said with its line. A change to a page, a component, an
+    /// object or a pet that is there waits: confirm_ui keeps it, discard_ui
+    /// drops it. When a model calls this nothing waits: the person is shown
+    /// the whole change first.
+    fn save(
+        store: &dyn Store,
+        /// Its kind, as list names it.
+        kind: String,
+        /// Its name. Left out for the prompt, and for all of the person's keys
+        /// as one file.
+        name: Option<String>,
+        /// Its text, as read gives one of the same kind.
+        text: String,
+        /// A theme's pictures, by file name (lower-case letters, digits and
+        /// dashes, then .jpg, .jpeg or .png), each in base64, at most 1 MB; a
+        /// value names a picture without its extension. Those not given stay.
+        files: Option<BTreeMap<String, String>>,
+    ) -> Result<String, String> {
+        changed(store, "save", json!({ "kind": kind, "name": name, "text": text, "files": files }))
+    }
+}
+
+tool! {
+    /// Change one value of a thing and leave the rest as it is. `list` with
+    /// nothing says of every kind whether it has this call.
+    fn set(
+        store: &dyn Store,
+        instances: &dyn Steered,
+        /// Which value: "theme/Sea#dark.color-accent", "projects/dry#title",
+        /// "preference/font".
+        address: String,
+        /// What it is from now on. Left out: its own value is taken away, and
+        /// what is under it shows again.
+        value: Option<String>,
+    ) -> Result<String, String> {
+        let (tool, with) = kinds::meant("set", json!({ "address": address, "value": value }))?;
+        if tool != "set" {
+            return call_on(store, instances, &tool, with);
+        }
+        changed(store, "set", with)
+    }
+}
+
+tool! {
+    /// Take away a thing of the person's own; where it was over one the app
+    /// ships, that one is there again. What is still as the app ships it is
+    /// refused, or itself taken away where its kind lets it. Refused while
+    /// something uses it, which is said.
+    fn remove(
+        store: &dyn Store,
+        /// Its kind, as list names it.
+        kind: String,
+        /// Its name; left out for the prompt, and for all of the person's keys.
+        name: Option<String>,
+    ) -> Result<String, String> {
+        changed(store, "remove", json!({ "kind": kind, "name": name }))
+    }
+}
+
+// The names there were before for one kind each (`kinds::OLD`): pages, routes, keys files, engine files
+// and running instances have them. They are listed nowhere.
+
+tool! {
+    /// Make a theme, or change a kept one, with its pictures, all of it or none: the values given are set over its own. (`save` does it now.)
+    fn save_theme(
+        store: &dyn Store,
+        /// The theme's name.
+        name: String,
+        /// The format a new one is kept in: "md" or "toml".
+        format: Option<String>,
+        /// The values to set.
+        #[serde(default, deserialize_with = "one_or_many")]
+        values: Option<Vec<TokenValue>>,
+        /// The pictures its values name, by file name, in base64.
+        pictures: Option<BTreeMap<String, String>>,
+    ) -> Result<String, String> {
+        changed(store, "save_theme", json!({ "name": name, "format": format, "values": values, "pictures": pictures }))
+    }
+}
+
+tool! {
+    /// Take away a theme made here, with its pictures. (`remove` does it now.)
     fn remove_theme(
         store: &dyn Store,
-        /// The theme's name, as given to save_theme.
+        /// The theme's name.
         theme: String,
     ) -> Result<String, String> {
-        if Theme::built_in().iter().any(|shipped| plain(&shipped.name) == plain(&theme)) {
-            return Err(format!("{theme}: a theme the app ships; it stays"));
-        }
-        let folder = folder_for(&theme)?;
-        let Some((kept, _)) = state::read_theme(store, &folder) else {
-            return Err(format!("{theme}: no theme by that name"));
-        };
-        let preferences: Preferences = state::read_or_new(store, state::PREFERENCES);
-        if preferences.look.theme.is_some_and(|shown| plain(&shown) == plain(&kept.name)) {
-            return Err(format!("{}: the theme shown now; show another first, then remove it", kept.name));
-        }
-        // The values first: a failure part-way leaves pictures no theme
-        // names, never a theme that names a picture that is gone.
-        store.remove(&state::theme_name(&folder))?;
-        for file in store.files(&format!("{}/{folder}", state::THEMES)) {
-            store.remove_bytes(&format!("{}/{folder}/{file}", state::THEMES))?;
-        }
-        Ok(format!("{}: removed", kept.name))
+        changed(store, "remove_theme", json!({ "theme": theme }))
     }
 }
 
@@ -472,8 +379,8 @@ struct TokenValue {
     /// starts from that one.
     token: String,
     /// The value, of the token's kind: a colour "#RRGGBB", or "#RRGGBBAA"
-    /// with alpha; a size, a number 0 or more; or a picture's name, or
-    /// "none".
+    /// with alpha; a size, a number 0 or more; a scale, "1.6x"; a weight,
+    /// "bold"; a font installed here, or "same"; or a picture's name, or "none".
     value: String,
 }
 
@@ -493,76 +400,14 @@ fn one_or_many<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Opti
     }))
 }
 
-/// A theme's whole folder as one JSON value: what `save_theme` takes back.
-#[derive(Serialize)]
-struct Share {
-    name: String,
-    /// Left out when the theme is not kept in a file.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    format: Option<String>,
-    values: Vec<TokenValue>,
-    /// Each picture's file name, and its bytes in base64.
-    pictures: BTreeMap<String, String>,
-}
-
 tool! {
-    /// The whole theme as one JSON value: its name, its format, the values
-    /// it sets, and its pictures in base64. Give it to save_theme, under
-    /// another name, to copy the theme or send it to someone else.
+    /// The whole theme as one JSON value, as save_theme takes it. (`read` does it now.)
     fn share_theme(
         store: &dyn Store,
-        /// The theme's name, as given to save_theme, or one the app ships.
+        /// The theme's name.
         theme: String,
     ) -> Result<String, String> {
-        let wanted = plain(&theme);
-        let shipped = Theme::built_in().into_iter().enumerate().find(|(_, shipped)| plain(&shipped.name) == wanted);
-        let (stored, format, pictures) = match shipped {
-            // The default theme is built, not a file: no format, no pictures.
-            Some((0, shipped)) => (shipped, None, BTreeMap::new()),
-            Some((_, shipped)) => {
-                // The format is the extension of the file the theme ships as.
-                let format = dry_core::SHIPPED
-                    .iter()
-                    .find(|entry| plain(entry.name) == wanted)
-                    .and_then(|entry| entry.file_name.rsplit_once('.'))
-                    .map(|(_, extension)| extension.to_string());
-                let pictures = dry_core::shipped_pictures(&shipped.name)
-                    .iter()
-                    .map(|&(file, bytes)| (file.to_string(), base64::engine::general_purpose::STANDARD.encode(bytes)))
-                    .collect();
-                (shipped, format, pictures)
-            }
-            None => {
-                let folder = folder_for(&theme)?;
-                let Some((kept, format)) = state::read_theme(store, &folder) else {
-                    return Err(format!("{theme}: no theme by that name"));
-                };
-                let kept = state::changeable(kept)?;
-                let named = kept.pictures();
-                let mut pictures = BTreeMap::new();
-                for (file, picture) in pictures_in(store, &format!("{}/{folder}", state::THEMES)) {
-                    if !named.contains(&picture) {
-                        continue;
-                    }
-                    if let Some(bytes) = store.read_bytes(&format!("{}/{folder}/{file}", state::THEMES))? {
-                        pictures.insert(file, base64::engine::general_purpose::STANDARD.encode(bytes));
-                    }
-                }
-                (kept, format, pictures)
-            }
-        };
-        let mut values = Vec::new();
-        for (variation, set) in values_of(&stored).as_object().into_iter().flatten() {
-            for (token, value) in set.as_object().into_iter().flatten() {
-                values.push(TokenValue {
-                    variation: variation.clone(),
-                    token: token.clone(),
-                    value: value.as_str().unwrap_or_default().to_string(),
-                });
-            }
-        }
-        let share = Share { name: stored.name, format, values, pictures };
-        serde_json::to_string_pretty(&share).map_err(|e| e.to_string())
+        serde_json::to_string_pretty(&kinds::whole_theme(store, &theme)?).map_err(|problem| problem.to_string())
     }
 }
 
@@ -585,9 +430,9 @@ tool! {
         let preferences: Preferences = state::read_or_new(store, state::PREFERENCES);
         let (look, _) = state::read_themes(store).0.with_preferences(&preferences, &fonts::installed());
         let shown = look.current();
-        let mut saved = match folder_for(&shown.name) {
+        let mut saved = match kinds::folder_for(&shown.name) {
             Ok(_) => serde_json::json!({ "name": shown.name }),
-            Err(_) => copy_of_mine(store, shown)?,
+            Err(_) => kinds::copy_of_mine(store, shown)?,
         };
         let theme = saved["name"].as_str().unwrap_or_default().to_string();
         let (values, pictures) = crate::wallpaper::in_every_variation(&picture, shown)?;
@@ -616,21 +461,27 @@ tool! {
         store: &dyn Store,
         instances: &dyn Steered,
         /// A page's name, e.g. "dashboard", "home" or "gallery", or one
-        /// given to save_ui.
+        /// given to save.
         page: Option<String>,
-        /// A pet's name: "cat", "journey", one given to save_ui, or "none".
+        /// A pet's name: "cat", "journey", one given to save, or "none".
         pet: Option<String>,
         /// What the pet reacts to: "all" its file has a hook for, "few" (the
         /// agent waits, answered or failed), or "none".
         reactions: Option<String>,
+        /// When what moves by itself (the pet, a card arriving) is drawn less
+        /// often, to save power: "system" (while the system is in its own low
+        /// power mode; in a browser that tells, on a low battery), "on" or
+        /// "off".
+        saving: Option<String>,
         /// A theme's name: one the app ships, e.g. "Default" or "Terminal",
-        /// or one given to save_theme.
+        /// or one given to save.
         theme: Option<String>,
         /// The variation, e.g. "dark": "light", "dark", or one of the
         /// theme's own.
         variation: Option<String>,
-        /// A font's family name: one installed on this machine, or
-        /// "Amarante", which the app carries.
+        /// A font's family name, shown over any theme's: one installed on
+        /// this machine, or "Amarante", which the app carries. "" gives the
+        /// theme's back.
         font: Option<String>,
         /// The language of the app's own words, by its name or code, e.g.
         /// "English" or "es".
@@ -647,13 +498,22 @@ tool! {
         /// is given, the home page shows that instance's engine.
         engine: Option<String>,
         /// The person's own values, shown on top of any theme: each a
-        /// colour or a size, in "light" or "dark". An empty value takes the
+        /// colour, a size or a part of a text style, in "light" or "dark". An empty value takes the
         /// person's own away, so the theme's shows again.
         values: Option<Vec<TokenValue>>,
+        /// How large panes are, and which are put away: of the chat, the
+        /// frame and the pages with a list beside. An empty list changes
+        /// nothing and tells every pane, its size and its bounds. (The
+        /// workspace's panes are `resize_pane`'s.)
+        panes: Option<Vec<PaneSize>>,
     ) -> Result<String, String> {
+        // An empty one takes back what was picked: it is as the app ships it again.
+        fn given(one: &Option<String>) -> Option<&String> {
+            one.as_ref().filter(|words| !words.is_empty())
+        }
         // None kept yet: everything as built in.
         let mut preferences: Preferences = state::changeable(state::read_or_new(store, state::PREFERENCES))?;
-        let changes = page.is_some() || pet.is_some() || reactions.is_some() || theme.is_some() || variation.is_some() || font.is_some() || language.is_some() || instance.is_some() || session.is_some() || engine.is_some() || values.is_some();
+        let changes = page.is_some() || pet.is_some() || reactions.is_some() || saving.is_some() || theme.is_some() || variation.is_some() || font.is_some() || language.is_some() || instance.is_some() || session.is_some() || engine.is_some() || values.is_some();
         for TokenValue { variation, token, value } in values.unwrap_or_default() {
             let base = dry_core::VARIATIONS.iter().position(|base| *base == variation).ok_or_else(|| format!("{variation}: your own values are kept in light or dark"))?;
             match value.trim() {
@@ -661,31 +521,34 @@ tool! {
                 value => preferences.own_mut(base).insert(token, value.to_string()),
             };
         }
-        if let Some(name) = &page {
+        if let Some(name) = given(&page) {
             state::ui(store, &mut Vec::new()).page(name)?;
         }
-        if let Some(name) = &pet {
+        if let Some(name) = given(&pet) {
             state::pet(store, name)?;
         }
-        if let Some(name) = &reactions {
+        if let Some(name) = given(&reactions) {
             pet::Reactions::named(name)?;
         }
-        if let Some(id) = &instance
+        if let Some(name) = given(&saving) {
+            dry_core::LowPower::named(name)?;
+        }
+        if let Some(id) = given(&instance)
             && instances.open(id).is_none()
         {
             return Err(format!("{id}: no instance by that id"));
         }
-        if let Some(name) = &engine
+        if let Some(name) = given(&engine)
             && !crate::board::engine_known(store, name)
         {
-            let names: Vec<String> = crate::instances::engines().into_iter().map(|(name, _)| name).collect();
+            let names: Vec<String> = crate::instances::engines(Some(store)).into_iter().map(|(name, _)| name).collect();
             return Err(format!("{name}: not an engine there is ({})", names.join(", ")));
         }
         // The home page shows one engine and its runs together: an
         // instance opened brings its engine, and an engine picked brings
         // the newest of its runs, or none.
         let engine_of = |id: &str| instances.open(id).map(|shown| shown.instance.engine);
-        match (&engine, &instance) {
+        match (given(&engine), given(&instance)) {
             (Some(name), None) => {
                 let open = preferences.view.instance.as_deref().and_then(engine_of);
                 if open.as_deref() != Some(name.as_str()) {
@@ -695,28 +558,44 @@ tool! {
             (None, Some(id)) => preferences.view.engine = engine_of(id).or(preferences.view.engine.take()),
             _ => {}
         }
-        preferences.view.engine = engine.or(preferences.view.engine.take());
-        preferences.view.pet = pet.or(preferences.view.pet.take());
-        preferences.view.reactions = reactions.or(preferences.view.reactions.take());
-        preferences.view.page = page.or(preferences.view.page.take());
-        preferences.view.instance = instance.or(preferences.view.instance.take());
-        if let Some(id) = &session {
+        if let Some(id) = given(&session) {
             crate::sessions::read(store, id)?;
         }
-        let opened = session.clone();
-        preferences.view.session = session.or(preferences.view.session.take());
-        let picks = &mut preferences.look;
-        picks.theme = theme.or(picks.theme.take());
-        picks.variation = variation.or(picks.variation.take());
-        picks.font = font.or(picks.font.take());
-        picks.language = language.or(picks.language.take());
+        let opened = given(&session).cloned();
+        let (view, look) = (&mut preferences.view, &mut preferences.look);
+        let picks = [
+            (engine, &mut view.engine),
+            (pet, &mut view.pet),
+            (reactions, &mut view.reactions),
+            (saving, &mut view.saving),
+            (page, &mut view.page),
+            (instance, &mut view.instance),
+            (session, &mut view.session),
+            (theme, &mut look.theme),
+            (variation, &mut look.variation),
+            (font, &mut look.font),
+            (language, &mut look.language),
+        ];
+        for (one, had) in picks.into_iter().filter(|(one, _)| one.is_some()) {
+            *had = one.filter(|words| !words.is_empty());
+        }
         // The check the app makes when it reads them: refuse what it would skip.
         let (shown, problems) = state::read_themes(store).0.with_preferences(&preferences, &fonts::installed());
         if !problems.is_empty() {
             return Err(problems.join("\n"));
         }
+        let panes = match &panes {
+            None => None,
+            Some(sizes) => {
+                let arranged = arrange::arranged(state::changeable(state::read_or_new(store, state::ARRANGED))?, sizes, &shown)?;
+                Some((arranged, !sizes.is_empty()))
+            }
+        };
         if changes {
             state::write(store, state::PREFERENCES, None, &preferences)?;
+        }
+        if let Some((arranged, true)) = &panes {
+            state::write(store, state::ARRANGED, None, arranged)?;
         }
         // Last, when all of it can be shown: an ended session that is
         // opened is asked for again.
@@ -724,7 +603,106 @@ tool! {
             crate::sessions::opened(store, id)?;
         }
         let page = preferences.view.page.as_deref().unwrap_or(crate::pages::OPENING);
-        Ok(format!("showing {page} in {}, {}, in {}", shown.current().name, shown.variation_name(), shown.font))
+        let told = panes.map(|(arranged, _)| format!("; {}", arrange::said(&arranged, &shown))).unwrap_or_default();
+        Ok(format!("showing {page} in {}, {}, in {}{told}", shown.current().name, shown.variation_name(), shown.font()))
+    }
+}
+
+tool! {
+    /// Set how the app hears and speaks, now and at every start: who does
+    /// it, and what can be set of them. Only what is given changes, and
+    /// nothing changes if any of it cannot be used. Give none to see how it
+    /// is, with every model there is and what each lets you set.
+    fn set_voice(
+        store: &dyn Store,
+        /// The language spoken, by its code or name, e.g. "en-GB"; or "By the
+        /// language", for the app's own.
+        language: Option<String>,
+        /// The voice that reads aloud, by its name, of whoever speaks; or "By
+        /// the language", for the language's own.
+        voice: Option<String>,
+        /// How fast it reads: 1 is the voice's own, from 0.5 to 2.
+        speed: Option<String>,
+        /// What is said before a command, 4 letters or more, e.g. "hey dry".
+        wake_word: Option<String>,
+        /// How many seconds of silence send a command, from 0.5 to 10.
+        silence: Option<String>,
+        /// Whether the chat's model mends dictated words: "on" or "off".
+        mending: Option<String>,
+        /// Whether sound may leave this device to be turned into words, where
+        /// nothing on it can: "yes" or "no". It is for whoever listens now,
+        /// and of a server only for the address it has now; that address
+        /// itself is a yes to it alone.
+        may_send_sound: Option<String>,
+        /// Who turns speech into words, by the model's name, e.g. "system".
+        listen: Option<String>,
+        /// Who reads aloud, by the model's name, e.g. "system".
+        speak: Option<String>,
+        /// The model that `option` or `files` is about, by its name.
+        model: Option<String>,
+        /// What is set of `model`, to `value`: as its file names it, e.g.
+        /// "speed".
+        option: Option<String>,
+        /// What `option` is set to, e.g. "1.25"; empty: its own again.
+        value: Option<String>,
+        /// What to do with the files of `model`: "fetch" them, "stop" fetching,
+        /// or "remove" them. A fetch waits until they are here, and goes on
+        /// where one was cut off.
+        files: Option<String>,
+    ) -> Result<String, String> {
+        let mut preferences: Preferences = state::changeable(state::read_or_new(store, state::PREFERENCES))?;
+        let app_language = preferences.look.language.as_deref().and_then(dry_core::ui::Language::named).unwrap_or(&dry_core::ui::LANGUAGES[0]);
+        let before = preferences.clone();
+        let current = |preferences: &Preferences| Current::read(store, preferences, &voice::Settings::read(&preferences.voice, app_language.code).0.language, &mut Vec::new());
+        for (role, id) in [(Role::Listen, &listen), (Role::Speak, &speak)] {
+            if let Some(id) = id {
+                choose::point(&mut preferences, &current(&before), role, id)?;
+            }
+        }
+        // The voice, its speed and the yes are of whoever speaks and listens: for one other than the
+        // device itself they are kept with its parameters.
+        let now = current(&preferences);
+        let (speaks, listens) = (now.picked(Role::Speak), now.picked(Role::Listen));
+        let mut given = VoicePicks { language, voice, speed, wake_word, silence, mending, may_send_sound };
+        let own = |given: Option<String>| given.map(|value| if value == voice::BY_LANGUAGE { String::new() } else { value });
+        if speaks.id != SYSTEM {
+            for (key, value) in [("voice", own(given.voice.take())), ("speed", given.speed.take())] {
+                if let Some(value) = value {
+                    choose::set(&mut preferences, speaks, key, &value)?;
+                }
+            }
+        }
+        if listens.id != SYSTEM && let Some(yes) = given.may_send_sound.take() {
+            choose::may_send(&mut preferences, &now, listens, &yes)?;
+        }
+        let problems = voice::Settings::read(&given, app_language.code).1;
+        if !problems.is_empty() {
+            return Err(problems.join("\n"));
+        }
+        preferences.voice = given.over(preferences.voice);
+        let mut done = String::new();
+        match (model, option, files) {
+            (None, None, None) => {}
+            (Some(id), Some(option), None) => {
+                let model = now.model(&id)?;
+                if model.roles.contains(&Role::Think) {
+                    return Err(format!("{id}: it thinks; change_model sets that"));
+                }
+                choose::set(&mut preferences, model, &option, value.as_deref().unwrap_or_default())?;
+            }
+            (Some(id), None, Some(what)) => done = choose::files(&now, &id, &what)?,
+            _ => return Err("model: give it with an option and its value, or with files".to_string()),
+        }
+        if preferences != before {
+            state::write(store, state::PREFERENCES, None, &preferences)?;
+        } else if done.is_empty() && listen.is_none() && speak.is_none() {
+            done = choose::all(&now, &[Role::Listen, Role::Speak]);
+        }
+        let now = current(&preferences);
+        let set = in_force(voice::Settings::read(&preferences.voice, app_language.code).0, &now.values(), now.picked(Role::Listen), now.picked(Role::Speak));
+        let mending = if set.mends { "on" } else { "off" };
+        let whole = format!("{}, speed {}, wake word {}, {} s of silence, mending {mending}, heard by {}, spoken by {}", set.language_name(), set.speed, set.wake, set.silence.as_secs_f32(), now.picked(Role::Listen).id, now.picked(Role::Speak).id);
+        Ok([whole, done].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n"))
     }
 }
 
@@ -769,13 +747,13 @@ tool! {
         let preferences: Preferences = state::read_or_new(store, state::PREFERENCES);
         let sessions = crate::sessions::shown::Shown::read(store, preferences.view.session.as_deref(), &mut Vec::new());
         let shown: Vec<dry_core::instances::Shown> = instances.list().into_iter().filter_map(|card| instances.open(&card.id)).collect();
-        let running = crate::running::records(&shown, crate::instances::shown::On::ThisMachine, &sessions, preferences.view.instance.as_deref());
+        let running = crate::running::records(&shown, crate::instances::shown::On::ThisMachine, &sessions, preferences.view.instance.as_deref(), crate::words::spoken(store));
         let page = preferences.view.page.as_deref().unwrap_or(crate::pages::OPENING);
         // On the workspace's page, the one shown is its focused pane's.
         let running = crate::workspace::act::in_front(store, instances, running, page);
         match crate::running::next_waiting(&running, page) {
             Some(id) => call_on(store, instances, "open_running", serde_json::json!({ "id": id })),
-            None => Err(crate::running::NOTHING_NEEDS_YOU.to_string()),
+            None => Err(crate::words::spoken(store).say(dry_core::ui::word::RUNNING_NOTHING_NEEDS_YOU).to_string()),
         }
     }
 }
@@ -852,7 +830,7 @@ tool! {
 /// on which server. Nothing for one that runs here.
 fn shows_there(store: &dyn Store, session: &crate::sessions::Session) -> String {
     match crate::sessions::far::read(store, &session.id) {
-        Ok(far) if session.mode == dry_core::machine::Mode::Connect => format!(". It shows {}, which runs there", far.place()),
+        Ok(far) if session.mode == dry_core::machine::Mode::Connect => format!(". It shows {}, which runs there", far.place(crate::words::spoken(store))),
         _ => String::new(),
     }
 }
@@ -998,197 +976,104 @@ tool! {
 }
 
 tool! {
-    /// Add a page, a component, an object or a pet, or change one added before,
-    /// from its Markdown: the same as a file in ui/, checked the same way.
-    /// A new one is there at once; a page shows in the page list. A change
-    /// to one that is there waits: what it takes away and adds is listed,
-    /// and confirm_ui keeps it, or discard_ui drops it. With empty text,
-    /// the change is to take it away. What the app ships cannot be changed,
-    /// but for what its three pinned pages show (dashboard, home,
-    /// settings): text saved under one of those names is shown in place of
-    /// the shipped page, after the same check and the same wait, and
-    /// reset_page puts the shipped one back. A pinned page is never taken
-    /// away or renamed, so empty text is refused for one.
-    /// When a model calls this, nothing waits: the person is shown the
-    /// whole change first, and their yes keeps it.
+    /// Add a page, a component, an object or a pet, or change one: the change waits for confirm_ui. (`save` does it now.)
     fn save_ui(
         store: &dyn Store,
-        /// What it is: "object" (what is kept), "component" (how one record
-        /// looks), "page" (what goes where) or "pet" (what lives beside it).
+        /// What it is: "object", "component", "page" or "pet".
         kind: String,
-        /// Its name: lower-case words with dashes between, e.g. "notes".
+        /// Its name.
         name: String,
-        /// Its Markdown, words on what it is first. An object: `## data`,
-        /// then each value, `- title: text` (text, optional; list; one of
-        /// some-object). A component: `## layout`, then its elements, a
-        /// record's values in braces, `- card: {title}`; `- form` inside
-        /// changes the record. A page: `## content`, then its elements,
-        /// `- note-card: notes` (a component, and the object it shows) and
-        /// `- form: notes` (adds one); `## left` and `## right` are the
-        /// columns beside it. list_components gives all there is. A pet:
-        /// its colours, its behaviour, its hooks (`- thinking: look-up`: what
-        /// it does when something happens in the app), and for land that goes
-        /// by, its layers and drawings; share_ui gives "journey" as a whole one.
+        /// Its Markdown; empty, to take it away.
         text: String,
     ) -> Result<String, String> {
-        let folder = folder_of(&kind)?;
-        // A pinned page always exists: its content changes, it never goes.
-        let pinned = folder == "pages" && crate::pages::pinned(&name);
-        if pinned && text.trim().is_empty() {
-            return Err(crate::pages::stays(&name));
-        }
-        // A file with a mistake is refused here, before anything is kept.
-        let (now, broken) = with_file(store, folder, &name, &text)?;
-        let (file, pending) = (state::ui_file(folder, &name), state::pending_file(folder, &name));
-        // What a pinned page shows until the person's own is kept is the
-        // shipped one, so their first change waits as any change does.
-        let kept = match state::read_text(store, &file)? {
-            None if pinned => crate::pages::shipped(&name).map(str::to_string),
-            kept => kept,
-        };
-        let Some(kept) = kept else {
-            if text.trim().is_empty() {
-                return Err(format!("{name}: there is no {kind} by that name to take away"));
-            }
-            // A new one is kept at once, so only when it breaks nothing
-            // that is there: a change that waits is checked when confirmed.
-            if !broken.is_empty() {
-                return Err(format!("{name}: not added: it breaks\n{}", broken.join("\n")));
-            }
-            store.write_bytes(&file, text.as_bytes())?;
-            let shows = match folder {
-                "pages" => ": it shows in the page list",
-                state::PETS => ": set_preferences picks it",
-                _ => "",
-            };
-            return Ok(format!("added {kind} {name}{shows}"));
-        };
-        if kept == text {
-            store.remove_bytes(&pending)?;
-            return Ok(format!("{name}: no change"));
-        }
-        store.write_bytes(&pending, text.as_bytes())?;
-        let changes = match folder {
-            state::PETS => line_changes(&kept, &text),
-            _ => state::ui(store, &mut Vec::new()).changes(&now, folder, &name),
-        };
-        let changes = if changes.is_empty() { "only its words are written another way".to_string() } else { changes.join("\n") };
-        if !broken.is_empty() {
-            return Ok(format!("{name}: this change waits, and cannot be kept: it breaks others; discard_ui drops it\n{changes}\nit breaks:\n{}", broken.join("\n")));
-        }
-        Ok(format!("{name}: this change waits; confirm_ui keeps it, discard_ui drops it\n{changes}"))
+        changed(store, "save_ui", json!({ "kind": kind, "name": name, "text": text }))
     }
 }
 
 tool! {
-    /// One page, component, object or pet as one JSON value: what save_ui
-    /// takes, so it can be copied under another name or sent to someone
-    /// else. Give it to save_ui as it is.
+    /// One page, component, object or pet as one JSON value, as save_ui takes it. (`read` does it now.)
     fn share_ui(
         store: &dyn Store,
-        /// What it is, as save_ui names it.
+        /// What it is: "object", "component", "page" or "pet".
         kind: String,
-        /// Its name: one given to save_ui, or one the app ships.
+        /// Its name.
         name: String,
     ) -> Result<String, String> {
-        let folder = folder_of(&kind)?;
-        let shipped = if folder == state::PETS { pet::shipped(&name) } else { dry_core::ui::shipped_text(folder, &name) };
-        // A pinned page as it is shown: the person's own, when they keep one.
-        let own = if folder == "pages" && crate::pages::pinned(&name) { state::read_text(store, &state::ui_file(folder, &name))? } else { None };
-        let text = match (own, shipped) {
-            (Some(text), _) => Some(text),
-            (None, Some(text)) => Some(text.to_string()),
-            (None, None) => state::read_text(store, &state::ui_file(folder, &name))?,
-        };
-        let text = text.ok_or_else(|| format!("{name}: there is no {kind} by that name"))?;
-        serde_json::to_string_pretty(&serde_json::json!({ "kind": kind, "name": name, "text": text })).map_err(|e| e.to_string())
+        kinds::folder_of(&kind).and_then(|_| kinds::shared(store, &kind, &name))
     }
 }
 
 tool! {
-    /// Keep the change that save_ui left waiting: it shows from now on.
+    /// Keep the change that waits: it shows from now on.
     fn confirm_ui(
         store: &dyn Store,
-        /// What it is, as given to save_ui.
+        /// What it is, as given to save.
         kind: String,
-        /// Its name, as given to save_ui.
+        /// Its name, as given to save.
         name: String,
+        /// Which change is meant, as its notice has it: refused when another
+        /// waits by now. Left out, the one that waits.
+        change: Option<String>,
     ) -> Result<String, String> {
-        let folder = folder_of(&kind)?;
-        let pending = state::pending_file(folder, &name);
-        let text = state::read_text(store, &pending)?.ok_or_else(|| format!("{name}: no change waits"))?;
-        // A pinned page is never taken away, however the change got here.
-        if folder == "pages" && crate::pages::pinned(&name) && text.trim().is_empty() {
-            return Err(crate::pages::stays(&name));
-        }
-        // Checked again: what the app has may have changed since.
-        let (_, broken) = with_file(store, folder, &name, &text)?;
-        if !broken.is_empty() {
-            return Err(format!("{name}: not kept: it breaks\n{}", broken.join("\n")));
-        }
-        let file = state::ui_file(folder, &name);
-        if text.trim().is_empty() {
-            store.remove_bytes(&file)?;
-            store.remove_bytes(&pending)?;
-            return Ok(format!("{name}: taken away"));
-        }
-        store.write_bytes(&file, text.as_bytes())?;
-        store.remove_bytes(&pending)?;
-        Ok(format!("{name}: changed"))
+        still_waits(store, &kind, &name, change)?;
+        // Planned again: what the app has may have changed since.
+        let asked = kinds::asked(store, "confirm_ui", &json!({ "kind": kind, "name": name }))?.ok_or("no change waits")?;
+        asked.planned(store)?.keep(store)
+    }
+}
+
+/// A change waits, and it is the one the person was shown, where they say which.
+fn still_waits(store: &dyn Store, kind: &str, name: &str, change: Option<String>) -> Result<(), String> {
+    let waits = kinds::waiting(store, kind, name)?;
+    match change.is_none_or(|change| change == state::change_id(&waits)) {
+        true => Ok(()),
+        false => Err(format!("{name}: another change waits by now, so nothing was done; look at it first")),
     }
 }
 
 tool! {
-    /// Drop the change that save_ui left waiting: it stays as it is.
+    /// Drop the change that waits: it stays as it is.
     fn discard_ui(
         store: &dyn Store,
-        /// What it is, as given to save_ui.
+        /// What it is, as given to save.
         kind: String,
-        /// Its name, as given to save_ui.
+        /// Its name, as given to save.
         name: String,
+        /// Which change is meant, as its notice has it: refused when another
+        /// waits by now. Left out, the one that waits.
+        change: Option<String>,
     ) -> Result<String, String> {
-        let pending = state::pending_file(folder_of(&kind)?, &name);
-        state::read_text(store, &pending)?.ok_or_else(|| format!("{name}: no change waits"))?;
-        store.remove_bytes(&pending)?;
+        still_waits(store, &kind, &name, change)?;
+        store.remove_bytes(&state::pending_file(kinds::folder_of(&kind)?, &name))?;
         Ok(format!("{name}: the change was dropped"))
     }
 }
 
 tool! {
-    /// Keep the person's own keys file, whole, or take it away: which
-    /// chord calls which tool, on top of the app's own keys and the shown
-    /// theme's. It is checked first, every chord and every tool it names,
-    /// and with one mistake nothing is kept and each mistake is said. A
-    /// chord bound here replaces the app's own, and `nothing` in place of
-    /// a tool takes a chord away. With empty text the file is taken away,
-    /// so only the app's own keys and the theme's are in force.
-    /// open_palette lists the keys in force.
+    /// Keep the person's own keys file, whole; empty, it is taken away. (`save` does it now.)
     fn save_keys(
         store: &dyn Store,
-        /// The whole file: a line of words on what it is, a blank line,
-        /// "## keys", then a line for each chord, "- cmd-k: open-palette",
-        /// with what the tool is called with inside it, indented,
-        /// "  - page: home". A chord is the keys held (cmd,
-        /// ctrl, alt, shift), then a letter, a digit, f1 to f12 or a key's
-        /// name (enter, space, comma, slash, up), with dashes between. A
-        /// tool is written with dashes: set-preferences.
+        /// The whole file.
         text: String,
     ) -> Result<String, String> {
-        let file = crate::keys::FILE;
-        if text.trim().is_empty() {
-            store.remove_bytes(file)?;
-            return Ok(format!("{file}: taken away; the app's own keys are in force"));
-        }
-        // Checked whole before anything is kept, as the app checks it when it reads it.
-        let bound = crate::keys::read(file, &text).map_err(|problems| problems.join("\n"))?;
-        store.write_bytes(file, text.as_bytes())?;
-        Ok(format!("{file}: kept, {} of your own; they are in force from the next refresh", if bound.len() == 1 { "1 chord".to_string() } else { format!("{} chords", bound.len()) }))
+        changed(store, "save_keys", json!({ "text": text }))
+    }
+}
+
+tool! {
+    /// Keep the person's own prompt, whole; empty, it is taken away. (`save` does it now.)
+    fn save_prompt(
+        store: &dyn Store,
+        /// The whole file.
+        text: String,
+    ) -> Result<String, String> {
+        changed(store, "save_prompt", json!({ "text": text }))
     }
 }
 
 tool! {
     /// Everything a page can show. `ui`: the elements, components and
-    /// objects a file given to save_ui may name, what each is and takes.
+    /// objects a file given to save may name, what each is and takes.
     /// `components`: what place_component puts on the main page, described
     /// the way a tool's arguments are.
     fn list_components(
@@ -1254,40 +1139,11 @@ tool! {
         /// one, e.g. "projects-2".
         id: Option<String>,
     ) -> Result<String, String> {
-        let ui = state::ui(store, &mut Vec::new());
-        let place = ui.place(&place)?;
-        if place.live {
-            return live::save(store, instances, place, id.as_deref(), values.as_ref());
+        match kinds::asked(store, "save_data", &json!({ "place": place, "values": values, "id": id }))? {
+            Some(asked) => asked.planned(store)?.run(store),
+            // One of the app's own places stands for another tool.
+            None => live::save(store, instances, state::ui(store, &mut Vec::new()).place(&place)?, id.as_deref(), values.as_ref()),
         }
-        let name = state::data_name(place);
-        let mut kept: Records = state::changeable(state::read_or_new(store, &name))?;
-        if let Some(id) = id.as_deref().filter(|id| id.is_empty() || *id != plain(id)) {
-            return Err(format!("{id:?}: an id is letters a-z, digits and dashes"));
-        }
-        let Some(values) = values else {
-            let id = id.ok_or("say which record to remove, or what a new one says")?;
-            let shown = Data::new(&ui, |_| kept.records.clone());
-            if !shown.records(&place.name).iter().any(|record| record.id == id) {
-                return Err(format!("{id}: no such record in {}", place.name));
-            }
-            // One the app ships is in the app: that it was removed is kept.
-            match place.ships(&id) {
-                true => kept.keep(Record { id: id.clone(), values: Vec::new() }),
-                false => kept.remove(&id),
-            };
-            state::write(store, &name, None, &kept)?;
-            return Ok(format!("{id}: removed"));
-        };
-        // A box left blank is a value not given.
-        let values: Vec<(String, String)> = values.into_iter().map(|(name, words)| (name, words.trim().to_string())).filter(|(_, words)| !words.is_empty()).collect();
-        place.check(&values)?;
-        let id = id.unwrap_or_else(|| {
-            let taken = |id: &str| place.ships(id) || kept.records.iter().any(|record| record.id == id);
-            (1..).map(|n| format!("{}-{n}", place.name)).find(|id| !taken(id)).expect("some number is free")
-        });
-        let changed = kept.keep(Record { id: id.clone(), values });
-        state::write(store, &name, None, &kept)?;
-        Ok(format!("{id}: {}", if changed { "changed" } else { "kept" }))
     }
 }
 
@@ -1350,15 +1206,15 @@ tool! {
         open: Option<String>,
     ) -> Result<String, String> {
         if words.trim().is_empty() {
-            return Err(crate::board::NO_WORDS.to_string());
+            return Err(crate::words::spoken(store).say(dry_core::ui::word::TILES_NO_WORDS).to_string());
         }
         if !instances.may_start() {
             return Err("The server this app is connected to does not let its clients start instances.".to_string());
         }
         // Asked before anything is started: a run with no model to ask
         // would only be kept to fail.
-        if instances.kept_here() && crate::instances::models::names(store).is_empty() {
-            return Err(crate::board::NO_MODEL.to_string());
+        if instances.kept_here() && crate::instances::models::to_ask(store).is_empty() {
+            return Err(crate::words::spoken(store).say(dry_core::ui::word::TILES_NO_MODEL).to_string());
         }
         let engine = engine.unwrap_or_else(|| crate::board::home_engine(store, &state::read_or_new(store, state::PREFERENCES)));
         let ids = || instances.list().into_iter().map(|instance| instance.id).collect::<Vec<String>>();
@@ -1400,15 +1256,13 @@ tool! {
 }
 
 tool! {
-    /// Put a pinned page (dashboard, home or settings) back as the app
-    /// ships it: the content saved for it with save_ui is forgotten, and
-    /// so is a change to it that still waited.
+    /// Put a pinned page back as the app ships it. (`remove` does it now.)
     fn reset_page(
         store: &dyn Store,
-        /// The pinned page's name: "dashboard", "home" or "settings".
+        /// "dashboard", "home" or "settings".
         page: String,
     ) -> Result<String, String> {
-        crate::pages::reset(store, &page)
+        changed(store, "reset_page", json!({ "page": page }))
     }
 }
 
@@ -1437,9 +1291,9 @@ tool! {
         id: String,
         /// "yes" or "no".
         answer: String,
-        /// The id of the call the person was shown, e.g. "call-2", as the
-        /// instance's question gives it: the answer is refused when another
-        /// call waits now, so a yes never reaches a call no one saw.
+        /// The id of the question the person was shown, e.g. "call-2~41", as
+        /// the instance's `asks` gives it. Each asking has its own: the answer
+        /// is refused when another question waits now, about the same call too.
         call: String,
     ) -> Result<String, String> {
         let yes = network::yes_or_no(&answer)?;
@@ -1505,40 +1359,61 @@ tool! {
 }
 
 tool! {
-    /// Change the model an instance asks, from now on; its run stays. Its
-    /// endpoint file is read again, so the same name takes in a file that
-    /// was edited. One that failed goes on. With only the address changed, a
-    /// reply already being waited for is still taken: stop it first to ask
-    /// again at once.
+    /// Change who thinks, from now on: for an instance (its run stays), or
+    /// with no id for the chat, and what is set of a model there. An endpoint
+    /// file is read again, so the same name takes in one that was edited. One
+    /// that failed goes on. With only the address changed, a reply already
+    /// being waited for is still taken: stop it first to ask again at once.
+    /// Give nothing to see who thinks in the chat, and who could.
     fn change_model(
         store: &dyn Store,
         instances: &dyn Steered,
-        /// The instance's id, e.g. "helper-1".
-        id: String,
-        /// The model, by its endpoint file's name, e.g. "local".
-        model: String,
+        /// The instance's id, e.g. "helper-1". Left out: the chat.
+        id: Option<String>,
+        /// The model, by its endpoint file's name, e.g. "local"; in the chat
+        /// also "chat", the server connected on its page.
+        model: Option<String>,
+        /// For the chat: what is set of `model`, to `value`, e.g.
+        /// "temperature"; who thinks stays.
+        option: Option<String>,
+        /// What `option` is set to, e.g. "0.3"; empty: its own again.
+        value: Option<String>,
     ) -> Result<String, String> {
-        instances.change_model(&id, &model)
+        if let Some(id) = id {
+            return match (model, option) {
+                (Some(model), None) => instances.change_model(&id, &model),
+                _ => Err(format!("{id}: give the model it asks from now on, and no option")),
+            };
+        }
+        let mut preferences: Preferences = state::changeable(state::read_or_new(store, state::PREFERENCES))?;
+        let now = Current::read(store, &preferences, voice::LANGUAGES[0].0, &mut Vec::new());
+        match (model, option) {
+            (None, None) => return Ok(choose::all(&now, &[Role::Think])),
+            (None, Some(_)) => return Err("model: give the one whose option it is".to_string()),
+            (Some(model), None) => choose::point(&mut preferences, &now, Role::Think, &model)?,
+            (Some(model), Some(option)) => {
+                let model = now.model(&model)?;
+                if !model.roles.contains(&Role::Think) {
+                    return Err(format!("{}: it does not think; set_voice sets that", model.id));
+                }
+                choose::set(&mut preferences, model, &option, value.as_deref().unwrap_or_default())?;
+            }
+        }
+        state::write(store, state::PREFERENCES, None, &preferences)?;
+        Ok(format!("{} thinks in the chat", preferences.models.of(Role::Think)))
     }
 }
 
 tool! {
-    /// Keep an endpoint file: where a model is reached, and in which API, as
-    /// models/<name>.md in the app's state (a browser page keeps it in its
-    /// own storage). start_instance asks it by that name. A file with a
-    /// mistake is refused; a key is never written in it, only the name of
-    /// the environment variable that holds one.
+    /// Keep an endpoint file: where a model is reached. (`save` does it now.)
     fn save_model(
         store: &dyn Store,
-        /// Its name, as start_instance's model takes it, e.g. "local".
+        /// Its name, e.g. "local".
         name: String,
-        /// The file: a line on what it is, then "## endpoint" and its lines,
-        /// e.g. "- api: chat", "- address: http://127.0.0.1:8873/v1",
-        /// "- model: the-models-name", and "- holds: 131072" when it is known
-        /// how many tokens the model can have in front of it at once.
+        /// The file.
         text: String,
     ) -> Result<String, String> {
-        crate::instances::save_model(store, &name, &text)
+        changed(store, "save_model", json!({ "name": name, "text": text }))
     }
 }
 
@@ -1574,18 +1449,15 @@ tool! {
 }
 
 tool! {
-    /// Keep a program on this computer as a model to ask, e.g. "claude -p"
-    /// or "codex exec": it is given the prompt on its input, and what it
-    /// writes is the answer. It uses its own tools, not this app's, and
-    /// runs as the person. Only a computer can ask it, not a browser page.
+    /// Keep a program on this computer as a model to ask. (`save` does it now.)
     fn add_command_model(
         store: &dyn Store,
-        /// The name an instance asks it by, e.g. "claude".
+        /// The name an instance asks it by.
         name: String,
         /// The command, as typed in a terminal, e.g. "claude -p".
         command: String,
     ) -> Result<String, String> {
-        crate::instances::models::keep_command(store, &name, &command)
+        changed(store, "add_command_model", json!({ "name": name, "command": command }))
     }
 }
 
@@ -1758,6 +1630,67 @@ tool! {
 }
 
 tool! {
+    /// Choose where the chat's agents work and when a command on this
+    /// computer asks first. Only what is given changes. An agent's own file
+    /// may name another place for itself.
+    fn set_agents_work(
+        store: &dyn Store,
+        /// "sandbox" (a Linux machine that reaches nothing of the person's)
+        /// or "computer" (this computer, with everything on it).
+        place: Option<String>,
+        /// When a command on this computer waits for a yes: "every command",
+        /// "once a request" or "never". With "never" an agent does whatever
+        /// the person could, unseen.
+        asks: Option<String>,
+        /// The folder on this computer that the agents' folders are in, such
+        /// as "~/dry". Blank: that one again.
+        home: Option<String>,
+        /// "on" to let an agent that works elsewhere ask for this computer:
+        /// the person is then asked each time. "off": it is told that it may not.
+        agents_may_ask: Option<String>,
+    ) -> Result<String, String> {
+        crate::place::set(store, place.as_deref(), asks.as_deref(), home.as_deref(), agents_may_ask.as_deref())
+    }
+}
+
+tool! {
+    /// Say how freely an agent may see, change or remove a kind of thing, or
+    /// call one of the app's other tools. One that is
+    /// free may be made to ask or closed, one that asks may be closed or let
+    /// run freely, and one that is the person's alone stays so.
+    fn set_mark(
+        store: &dyn Store,
+        /// "see page", "change theme", "remove theme" and so on for a kind; else the tool's
+        /// name, e.g. "start_session".
+        tool: String,
+        /// "freely", "asks" (each time) or "never".
+        mark: String,
+    ) -> Result<String, String> {
+        let mut preferences: Preferences = state::changeable(state::read_or_new(store, state::PREFERENCES))?;
+        may::mark(&mut preferences.marks, &tool, &mark)?;
+        state::write(store, state::PREFERENCES, None, &preferences)?;
+        let tool = may::as_marked(&tool);
+        Ok(format!("{tool}: an agent does it {}", may::Marks::read(store).of(&tool).picked()))
+    }
+}
+
+tool! {
+    /// Have the system, or the browser, ask the person for one permission of
+    /// the page Permissions; or open the system's settings, where it is
+    /// taken back. It gives none itself.
+    fn permission(
+        store: &dyn Store,
+        /// The row's name on that page: "microphone", "speech-to-text",
+        /// "notices" or "storage".
+        what: String,
+        /// "ask", or "settings".
+        act: String,
+    ) -> Result<String, String> {
+        crate::permissions::act(&what, &act, crate::words::spoken(store))
+    }
+}
+
+tool! {
     /// Connect to a server by the link its pairing card shows: pair with it,
     /// and show and steer its instances from here. Kept, so the next start
     /// connects again.
@@ -1813,92 +1746,16 @@ pub(crate) fn seconds_now() -> u64 {
 
 // The workspace's tools (`workspace/act.rs` does what each says).
 mod workspace;
+mod arrange;
+mod parts;
+mod quests;
+use arrange::PaneSize;
 
 // Who may call each tool (`may.rs`), a model's call of one (`model.rs`),
 // and a tool run on a store that keeps nothing (`trial.rs`).
 pub mod may;
 pub mod model;
-mod trial;
-
-/// The folder a theme's name gives: its letters a-z and digits in lower
-/// case, one `-` for each run of anything else ("Deep Ocean" → `deep-ocean`).
-/// So no name can point outside `themes`. The name of a theme the app ships
-/// is refused: a theme is saved under its own name only.
-pub fn folder_for(name: &str) -> Result<String, String> {
-    let folder = plain(name);
-    if folder.is_empty() {
-        return Err(format!("{name:?}: a theme name needs a letter a-z or a digit"));
-    }
-    if Theme::built_in().iter().any(|theme| plain(&theme.name) == folder) {
-        return Err(format!("{name}: a theme the app ships; save it under another name"));
-    }
-    Ok(folder)
-}
-
-/// What `save_theme` takes to make the person's own copy of a theme the app
-/// ships, "My Cat" of "Cat"; of one copied before, only its name. One of
-/// that name that they changed since, or that holds a picture of their own,
-/// stays as it is: the copy is then "My Cat 2".
-fn copy_of_mine(store: &dyn Store, shipped: &Theme) -> Result<Value, String> {
-    for number in 1.. {
-        let name = if number == 1 { format!("My {}", shipped.name) } else { format!("My {} {number}", shipped.name) };
-        let folder = folder_for(&name)?;
-        match state::read_theme(store, &folder) {
-            Some((kept, _)) if is_but_a_wallpaper_away(&kept, shipped) => return Ok(serde_json::json!({ "name": kept.name })),
-            Some(_) => {}
-            // (A theme that is there and cannot be read is not written over.)
-            None if store.names(state::THEMES).contains(&folder) => {}
-            None => {
-                let mut copy: Value = serde_json::from_str(&call(store, "share_theme", serde_json::json!({ "theme": shipped.name }))?).map_err(|problem| problem.to_string())?;
-                copy["name"] = name.into();
-                return Ok(copy);
-            }
-        }
-    }
-    unreachable!("a number is always free")
-}
-
-/// Whether `kept` is `shipped` with another wallpaper, and one that can be
-/// had back: the app draws it.
-fn is_but_a_wallpaper_away(kept: &Theme, shipped: &Theme) -> bool {
-    let without = |theme: &Theme| {
-        let mut values = values_of(theme);
-        for section in values.as_object_mut().into_iter().flat_map(|sections| sections.values_mut()).filter_map(Value::as_object_mut) {
-            section.remove(crate::wallpaper::TOKEN);
-        }
-        values
-    };
-    let is_the_apps = |picture: &PictureName| shipped.pictures().contains(picture) || crate::wallpaper::is_drawn_here(picture.as_str());
-    without(kept) == without(shipped) && kept.pictures().iter().all(is_the_apps)
-}
-
-/// One picture's bytes from its base64 text, or the problem with it, a line
-/// that starts with its file name: not base64, over 1 MB, or not a picture
-/// this app can draw (background.rs says which).
-fn picture_bytes(file: &str, text: &str) -> Result<Vec<u8>, String> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(text).map_err(|error| format!("{file}: not base64 ({error})"))?;
-    if bytes.len() as u64 > MOST_PICTURE_BYTES {
-        return Err(format!("{file}: {} bytes; a picture is at most 1 MB", bytes.len()));
-    }
-    background::check(&bytes).map_err(|problem| format!("{file}: {problem}"))?;
-    Ok(bytes)
-}
-
-/// A theme's tree without its name: its values, a section for each variation.
-fn values_of(theme: &Theme) -> Value {
-    let mut tree = theme.to_tree();
-    if let Some(object) = tree.as_object_mut() {
-        object.remove("name");
-    }
-    tree
-}
-
-/// The pictures in a theme's folder: each file's name and its picture's
-/// name, in file name order. A file that is no picture (a store may list a
-/// leftover) is not one.
-fn pictures_in(store: &dyn Store, folder: &str) -> Vec<(String, PictureName)> {
-    store.files(folder).into_iter().filter_map(|file| PictureName::from_file(&file).ok().map(|picture| (file, picture))).collect()
-}
+pub mod trial;
 
 // They use the disk or the OS, so they run on the desktop only.
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -1927,10 +1784,10 @@ mod tests {
 
             let said = save("## content\n- label: Notes\n- button: Add\n").unwrap();
             assert!(said.ends_with("+ content: button: Add"), "{said}");
-            assert_eq!(shown().pending, ["notes"]);
+            assert_eq!(shown().pending, [("page", "notes".to_string(), "## content\n- label: Notes\n- button: Add\n".to_string())]);
             // The dashboard says so.
             let waits: Vec<String> = shown().data.records("notices").iter().map(|notice| notice.words("title").to_string()).collect();
-            assert_eq!(waits, ["A change to notes waits"]);
+            assert_eq!(waits, ["A change to notes (page) waits"]);
             // Still drawn as it was until the change is kept.
             assert_eq!(shown().shown.unwrap().fill(&Default::default()).nodes.len(), 1);
             assert_eq!(call(store, "discard_ui", json!({ "kind": "page", "name": "notes" })), Ok("notes: the change was dropped".into()));
@@ -1948,6 +1805,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A change to any of the four that waits is a notice, and what its two
+    /// buttons send is what the tools take.
+    #[test]
+    fn whatever_waits_is_a_notice_whose_buttons_keep_and_drop_it() {
+        let store = Database::in_memory();
+        let pet = call(&store, "share_ui", json!({ "kind": "pet", "name": "cat" })).unwrap();
+        let pet = serde_json::from_str::<Value>(&pet).unwrap()["text"].as_str().unwrap().to_string();
+        let four = [
+            ("object", "Notes.\n\n## data\n- title: text\n".to_string()),
+            ("component", "One.\n\n## layout\n- label: {title}\n".to_string()),
+            ("page", "## content\n- label: A\n".to_string()),
+            ("pet", pet),
+        ];
+        let waiting = || {
+            let notices = state::load(&store, &[]).data.records("notices").to_vec();
+            notices.iter().filter(|notice| notice.some("keep").is_some() && notice.some("drop").is_some()).map(|notice| json!({ "kind": notice.words("kind"), "name": notice.words("name"), "change": notice.words("change") })).collect::<Vec<Value>>()
+        };
+        for tool in ["confirm_ui", "discard_ui"] {
+            let save = |before: &str| {
+                for (kind, text) in &four {
+                    call(&store, "save_ui", json!({ "kind": kind, "name": "mine", "text": format!("{before}{text}") })).unwrap();
+                }
+                waiting()
+            };
+            save("");
+            // A press meant for the change before it, from another window say, comes late: it is not to this one.
+            let late = save("At first.\n\n");
+            let all = save(&format!("For {tool}.\n\n"));
+            assert_eq!(all.iter().map(|one| one["kind"].as_str().unwrap()).collect::<Vec<_>>(), four.each_ref().map(|(kind, _)| *kind));
+            for one in late {
+                assert!(call(&store, tool, one).unwrap_err().contains("another change waits by now"));
+            }
+            assert_eq!(waiting(), all);
+            for one in all {
+                call(&store, tool, one).unwrap();
+            }
+            assert!(waiting().is_empty(), "{tool}");
+        }
+        // One that takes it away says so, and not that it shows from now on.
+        for (kind, text) in &four {
+            call(&store, "save_ui", json!({ "kind": kind, "name": "mine", "text": text })).unwrap();
+            call(&store, "save_ui", json!({ "kind": kind, "name": "mine", "text": "" })).unwrap();
+            let notices = state::load(&store, &[]).data.records("notices").to_vec();
+            let words = ["title", "keep", "drop"].map(|value| notices[0].words(value).to_string());
+            assert_eq!(words, [format!("Taking away mine ({kind}) waits"), "Take away".into(), "Leave it".into()]);
+            assert!(notices[0].words("about").contains("gone for good"));
+            assert_eq!(call(&store, "confirm_ui", waiting().remove(0)), Ok("mine: taken away".into()));
+        }
+    }
+
     /// A model to ask, kept as the tests need one: its endpoint file.
     const A_MODEL: &[u8] = b"Here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:8873/v1\n- model: small\n";
 
@@ -1962,7 +1869,7 @@ mod tests {
         let (files, database) = (Files::new(&root), Database::in_memory());
         for store in [&files as &dyn Store, &database] {
             for page in dry_core::ui::PINNED {
-                let stays = Err(format!("{page}: a pinned page (dashboard, home, settings), so it is never taken away or renamed, and stays in the page list. What it shows can be changed; reset_page puts it back as shipped."));
+                let stays = Err(format!("{page}: a pinned page (dashboard, home, settings), so it is never taken away or renamed, and stays in the page list. What it shows can be changed; remove puts it back as shipped, which only the person does."));
                 assert_eq!(call(store, "save_ui", json!({ "kind": "page", "name": page, "text": "" })), stays);
                 assert_eq!(call(store, "save_ui", json!({ "kind": "page", "name": page, "text": "  \n" })), stays);
                 assert!(store.all().is_empty(), "{page}: a refusal keeps nothing: {:?}", store.all());
@@ -1977,7 +1884,7 @@ mod tests {
             }
             let listed: Vec<String> = crate::pages::in_order(&state::load(store, &[]).ui).into_iter().map(|page| page.name.to_string()).collect();
             assert_eq!((listed[0].as_str(), listed[1].as_str()), ("dashboard", "home"));
-            assert_eq!(listed.iter().position(|name| name == "settings"), Some(listed.len() - 5), "settings closes the list, with the four pages under it: {listed:?}");
+            assert_eq!(listed.iter().position(|name| name == "settings"), Some(listed.len() - 7), "settings closes the list, with the six pages under it: {listed:?}");
             // A page that is not pinned is taken away as before, and is no
             // way to rename a pinned one: the pinned one is still there.
             assert_eq!(call(store, "save_ui", json!({ "kind": "page", "name": "board", "text": "## content\n- label: Mine\n" })), Ok("added page board: it shows in the page list".into()));
@@ -2024,7 +1931,7 @@ mod tests {
             assert!(said.starts_with("dashboard: this change waits; confirm_ui keeps it, discard_ui drops it\n- content: columns"), "{said}");
             assert!(said.contains("\n+ content: label.heading: Mine"), "{said}");
             assert_eq!(first(store), as_shipped, "until it is confirmed the shipped one shows");
-            assert_eq!(state::load(store, &[]).pending, ["dashboard"]);
+            assert_eq!(state::load(store, &[]).pending, [("page", "dashboard".to_string(), mine.to_string())]);
             assert_eq!(call(store, "confirm_ui", json!({ "kind": "page", "name": "dashboard" })), Ok("dashboard: changed".into()));
             assert_eq!(first(store), "Label");
             assert_eq!(names(store), listed, "its own content, in the same place of the list");
@@ -2048,7 +1955,7 @@ mod tests {
             // Only a pinned page has a shipped one to go back to.
             assert_eq!(
                 call(store, "reset_page", json!({ "page": "server" })),
-                Err("server: not a pinned page (dashboard, home, settings). Only those have a shipped page to go back to; one you saved is changed or taken away with save_ui.".into())
+                Err("server: not a pinned page (dashboard, home, settings). Only those have a shipped page to go back to; one you saved is changed with save, or taken away with remove.".into())
             );
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -2071,7 +1978,7 @@ mod tests {
         // No model: what is missing and where to add it, and no instance.
         assert_eq!(press("Count the lines"), Err("No model is kept, so a run has nothing to ask. Add one on the models page (Settings, then Models), then start the run again.".into()));
         assert!(instances::all(&store, &mut Vec::new()).is_empty());
-        assert_eq!(call(&store, "start_run", json!({ "words": "Count the lines" })), Err(crate::board::NO_MODEL.into()));
+        assert_eq!(call(&store, "start_run", json!({ "words": "Count the lines" })), Err(dry_core::ui::LANGUAGES[0].say(dry_core::ui::word::TILES_NO_MODEL).into()));
 
         store.write_bytes("models/local.md", A_MODEL).unwrap();
         assert_eq!(press(" "), Err("Say what the run should do first.".into()));
@@ -2147,6 +2054,8 @@ mod tests {
                         }
                         found(holds, empty, tiles, bare);
                     }
+                    // What need not be chosen is there, behind a press.
+                    Element::Collapsible { open: false, holds, .. } => found(holds, empty, tiles, bare),
                     Element::Card { holds, .. } | Element::Row { holds } => found(holds, empty, tiles, bare),
                     Element::Columns { holds } => holds.iter().for_each(|part| found(&part.holds, empty, tiles, bare)),
                     _ => {}
@@ -2301,6 +2210,9 @@ mod tests {
         fn files(&self, folder: &str) -> Vec<String> {
             self.0.files(folder)
         }
+        fn agents(&self) -> Result<std::sync::Arc<dyn engine::Store>, String> {
+            self.0.agents()
+        }
     }
 
     /// A real picture's bytes, `width` × `height`, in base64, as a save takes them.
@@ -2402,7 +2314,6 @@ mod tests {
         assert_eq!(
             names,
             [
-                "add_command_model",
                 "allow_answering",
                 "allow_machine_network",
                 "allow_opening_sessions",
@@ -2410,6 +2321,7 @@ mod tests {
                 "allow_starting",
                 "allow_typing",
                 "answer_instance",
+                "answer_quest",
                 "attach_session",
                 "change_model",
                 "close_tab",
@@ -2422,9 +2334,13 @@ mod tests {
                 "fetch_web_client",
                 "focus_pane",
                 "forget_device",
+                "forget_quest",
+                "give_quest",
+                "go_on_with_quest",
                 "go_to",
                 "grant_device",
                 "keep_model",
+                "list",
                 "list_components",
                 "list_mcp",
                 "look_at_models",
@@ -2434,28 +2350,31 @@ mod tests {
                 "open_in_workspace",
                 "open_next_waiting",
                 "open_palette",
+                "open_part",
+                "open_quest",
                 "open_running",
                 "pair_device",
                 "pair_with_server",
+                "permission",
                 "place_component",
+                "read",
                 "read_session",
+                "remove",
                 "remove_session",
-                "remove_theme",
-                "reset_page",
                 "resize_pane",
                 "retry_instance",
+                "save",
                 "save_data",
-                "save_keys",
-                "save_model",
-                "save_theme",
-                "save_ui",
                 "say_to_instance",
                 "serve",
+                "set",
+                "set_agents_work",
+                "set_mark",
                 "set_preferences",
+                "set_voice",
                 "set_wallpaper",
-                "share_theme",
-                "share_ui",
                 "shorten_instance",
+                "show_done_quests",
                 "show_tab",
                 "split_pane",
                 "start_instance",
@@ -2463,6 +2382,7 @@ mod tests {
                 "start_session",
                 "stop_instance",
                 "stop_kernel",
+                "stop_quest",
                 "stop_session",
                 "web_client",
             ]
@@ -2546,7 +2466,7 @@ mod tests {
         assert_eq!(titles(), [shipped.clone(), vec!["Mine".to_string()]].concat());
         assert_eq!(save(json!({ "place": "projects", "id": "projects-1", "values": { "title": "Ours" } })), Ok("projects-1: changed".into()));
         assert_eq!(save(json!({ "place": "projects", "values": { "title": "" } })), Err("projects: the title is missing".into()));
-        assert_eq!(save(json!({ "place": "nowhere", "values": {} })), Err("nowhere: not an object this app has (app-tiles, app, artifacts, asked-model, changed, command-model, connect, connection, counts, device-tiles, devices, ended-sessions, engine-runs, engine-tiles, engines, failure-tiles, far-server, far-sessions, found-models, home-engine, instance, instances, kernels, keys, languages, looked, machine-tiles, model-address, model-tiles, model-warning, model, models, new-instance, new-run, notices, pages, pairing, palette, pane-empty, pane-tabs, panes, pets, preferences, projects, question, reactions, remote-code, remote-phone, remote, run-tiles, running, server, session-kinds, session-place, session-tiles, session, sessions, starting, state, status, summary, themes, tokens, turns, variations, waiting)".into()));
+        assert_eq!(save(json!({ "place": "nowhere", "values": {} })), Err("nowhere: not an object this app has (agents-work, app-tiles, app, artifacts, asked-model, asking-there, asks-first, changed, command-model, connect, connection, counts, device-tiles, devices, ended-sessions, engine-runs, engine-tiles, engines, failure-tiles, far-server, far-sessions, found-models, home-engine, instance, instances, kernels, keys, languages, looked, loop-items, loop-opened, loop-told, loop-went, loops-done, loops-going, loops-said, low-powers, machine-tiles, marks, model-address, model-tiles, model-warning, model, models, new-instance, new-run, notices, on-off, pages, pairing, palette, pane-empty, pane-tabs, panes, part-lines, part-open, part-text, part-values, permissions, pets, places, preferences, projects, quest-questions, question, reactions, remote-code, remote-phone, remote, run-tiles, running, server, session-kinds, session-place, session-tiles, session, sessions, speech-languages, speech-voices, starting, state, status, summary, themes, tokens, tool-marks, turns, variations, voice, waiting)".into()));
         assert_eq!(save(json!({ "place": "app", "values": { "theme": "Mine" } })), Err("app: the app fills it while it runs; nothing is saved there".into()));
         assert_eq!(titles().last().unwrap(), "Ours");
         assert_eq!(save(json!({ "place": "projects", "id": "projects-1" })), Ok("projects-1: removed".into()));
@@ -2611,7 +2531,9 @@ mod tests {
         assert_eq!(shown("question", "asks"), ["terminal\n{\n  \"command\": \"wc -l notes.txt\"\n}"]);
         assert_eq!(call("answer_instance", json!({ "id": id, "answer": "maybe", "call": "a" })), Err("\"maybe\": the answer is yes or no".into()));
         assert!(call("answer_instance", json!({ "id": id, "answer": "yes" })).is_err(), "answer_instance without the call id is refused");
-        assert_eq!(call("answer_instance", json!({ "id": id, "answer": "yes", "call": "a" })), Ok(format!("{id}: it may run")));
+        assert!(call("answer_instance", json!({ "id": id, "answer": "yes", "call": "a" })).is_err(), "nor is one that says only which call");
+        let question = &shown("question", "call")[0];
+        assert_eq!(call("answer_instance", json!({ "id": id, "answer": "yes", "call": question })), Ok(format!("{id}: it may run")));
         assert!(shown("question", "asks").is_empty());
         assert_eq!(shown("instance", "doing"), ["Running terminal"]);
 
@@ -2676,16 +2598,16 @@ mod tests {
             share.as_object_mut().expect("a share is an object").remove("format");
             share
         };
-        for shipped in Theme::built_in() {
+        for shipped in dry_core::Theme::built_in() {
             let mut share: Value = serde_json::from_str(&call(&files, "share_theme", json!({ "theme": shipped.name })).unwrap()).unwrap();
             let name = format!("{} again", shipped.name);
             share["name"] = json!(name);
             for store in [&files as &dyn Store, &database] {
                 assert_eq!(call(store, "save_theme", share.clone()).unwrap(), format!("{name}: made"));
-                let folder = folder_for(&name).unwrap();
+                let folder = kinds::folder_for(&name).unwrap();
                 let (made, _) = state::read_theme(store, &folder).unwrap();
                 assert_eq!((made.name.as_str(), made.notes.len()), (name.as_str(), 0));
-                assert_eq!(values_of(&made), values_of(&shipped), "{name}");
+                assert_eq!(kinds::values_of(&made), kinds::values_of(&shipped), "{name}");
                 for &(file, bytes) in dry_core::shipped_pictures(&shipped.name) {
                     assert_eq!(store.read_bytes(&format!("themes/{folder}/{file}")).unwrap().as_deref(), Some(bytes), "{name}: {file}");
                 }
@@ -2703,10 +2625,10 @@ mod tests {
 
     #[test]
     fn a_name_gives_its_folder() {
-        assert_eq!(folder_for("Deep Ocean").unwrap(), "deep-ocean");
-        assert_eq!(folder_for("  Hi -- there! 2 ").unwrap(), "hi-there-2");
-        assert_eq!(folder_for("../../etc").unwrap(), "etc");
-        assert_eq!(folder_for("Café").unwrap(), "caf");
+        assert_eq!(kinds::folder_for("Deep Ocean").unwrap(), "deep-ocean");
+        assert_eq!(kinds::folder_for("  Hi -- there! 2 ").unwrap(), "hi-there-2");
+        assert_eq!(kinds::folder_for("../../etc").unwrap(), "etc");
+        assert_eq!(kinds::folder_for("Café").unwrap(), "caf");
     }
 
     /// Theirs is not put on, painted over or thrown away because a wallpaper was picked elsewhere.

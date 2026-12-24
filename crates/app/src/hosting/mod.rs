@@ -62,7 +62,8 @@ mod lock;
 #[cfg(target_os = "ios")]
 mod phone;
 pub mod reach;
-#[cfg(test)]
+// (They start programs and a server: a phone does neither, Windows no program yet.)
+#[cfg(all(test, unix, not(target_os = "ios")))]
 mod tests;
 mod thread;
 // Waiting is for a session's screen, and a phone has none (nor the shelf

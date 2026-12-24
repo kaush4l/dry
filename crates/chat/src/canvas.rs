@@ -19,7 +19,7 @@ use engine::inference::{Asked, Makes};
 use engine::tool::{Artifact, Call, Called, Live, Made, Part as ToolPart, Tool};
 use engine::{EngineSpec, Message, ReactEngine, Said};
 
-use crate::desk::{Desk, Wish, Work, parts, unquoted};
+use crate::desk::{Desk, Work, parts, unquoted};
 use crate::folder::{Home, Look};
 
 pub const CANVAS: &str = "canvas";
@@ -131,7 +131,9 @@ enum OnFile {
     IsNotThere,
     /// It is there, and may not be written over: a sentence on why it was not read whole.
     NotWhole(String),
-    /// Nothing could be asked: no machine runs.
+    /// The machine does not run: what was written since it did, when that is this file.
+    Asleep(Option<Vec<Part>>),
+    /// Nothing could be asked.
     Unknown(String),
 }
 
@@ -147,9 +149,7 @@ struct Change {
 #[derive(Clone)]
 struct Canvas {
     canvases: Arc<Canvases>,
-    desk: Desk,
     home: Home,
-    agent: String,
 }
 
 /// Where the agent of this canvas works, when this is one.
@@ -159,7 +159,7 @@ pub(crate) fn home(context: &dyn Any) -> Option<Home> {
 
 impl Canvas {
     fn of(canvases: &Arc<Canvases>, desk: &Desk, spec: &EngineSpec) -> Canvas {
-        Canvas { canvases: canvases.clone(), desk: desk.clone(), home: Home::of(desk, spec), agent: spec.name.clone() }
+        Canvas { canvases: canvases.clone(), home: Home::of(desk, spec) }
     }
 
     fn parts(&self) -> Vec<Part> {
@@ -195,13 +195,14 @@ impl Canvas {
             let (canvas, input) = (canvas.clone(), input.to_string());
             Box::pin(async move {
                 // The person, or the agent's own `files.write`, may have changed it since the prompt.
-                let unread = match canvas.on_file().await {
-                    OnFile::Holds(parts) => {
+                let unread = match canvas.on_file(true).await {
+                    OnFile::Holds(parts) | OnFile::Asleep(Some(parts)) => {
                         canvas.know(parts);
                         None
                     }
                     OnFile::IsNotThere => None,
                     OnFile::NotWhole(problem) => return Err(format!("nothing is changed: {problem}")),
+                    OnFile::Asleep(None) => Some("the machine does not run".to_string()),
                     OnFile::Unknown(problem) => Some(problem),
                 };
                 let Change { mut parts, said, shown } = change(&canvas, &input)?;
@@ -273,18 +274,21 @@ impl Canvas {
         Ok(Change { parts, said: format!("{} is off the canvas", gone.name), shown: None })
     }
 
-    /// What the file holds now, each picture as it was already read.
-    async fn on_file(&self) -> OnFile {
+    /// What the file holds now, each picture as it was already read. A machine is started for it only
+    /// where it is asked for.
+    async fn on_file(&self, is_asked: bool) -> OnFile {
         if let Err(problem) = self.home.settle().await {
             return OnFile::Unknown(problem);
         }
-        let asked = self.desk.ask(Wish::Instance(Work::Look { folder: self.home.folder(), expanded: Vec::new(), open: vec![FILE.into()] })).await;
+        let asked = self.home.ask(Work::Look { folder: self.home.folder(), expanded: Vec::new(), open: vec![FILE.into()], needs: is_asked.then(|| FILE.to_string()) }).await;
         let read_look = |said: Said| serde_json::from_str::<Look>(&said.words).map_err(|problem| format!("what the machine said of {FILE} could not be read: {problem}"));
         let look = match asked.and_then(read_look) {
             Ok(look) => look,
             Err(problem) => return OnFile::Unknown(problem),
         };
-        let Some(file) = look.files.into_iter().find(|file| file.path == FILE) else { return OnFile::IsNotThere };
+        let Some(file) = look.files.into_iter().find(|file| file.path == FILE) else {
+            return if look.asleep { OnFile::Asleep(None) } else { OnFile::IsNotThere };
+        };
         match file.problem {
             // As `unkernel/tools.js` says it.
             Some(problem) if problem.contains("not there") => return OnFile::IsNotThere,
@@ -296,11 +300,11 @@ impl Canvas {
         for part in &mut now {
             part.carries = before.iter().find(|old| old.name == part.name && old.text == part.text).and_then(|old| old.carries.clone());
         }
-        OnFile::Holds(now)
+        if look.asleep { OnFile::Asleep(Some(now)) } else { OnFile::Holds(now) }
     }
 
     fn write(&self, parts: &[Part]) -> Asked<'static, Result<Said, String>> {
-        self.desk.ask(Wish::Instance(Work::Write { folder: self.home.folder(), path: FILE.into(), text: written(parts) }))
+        self.home.ask(Work::Write { folder: self.home.folder(), path: FILE.into(), text: written(parts) })
     }
 
     /// A picture that is a file in the folder, when it is not read yet.
@@ -320,8 +324,7 @@ impl Canvas {
         }
         let mut whole = String::new();
         for at in (0..=MOST_PICTURE).step_by(AT_A_TIME) {
-            let command = format!("tail -c +{} '{path}' | head -c {AT_A_TIME} | base64 | tr -d '\\n'", at + 1);
-            let said = self.desk.ask(Wish::Instance(Work::Run { folder: self.home.folder(), command, by: self.agent.clone() })).await?;
+            let said = self.home.ask(Work::Piece { folder: self.home.folder(), path: path.to_string(), at, most: AT_A_TIME }).await?;
             let piece = said.words.split_whitespace().max_by_key(|word| word.len()).unwrap_or_default();
             let is_base64 = piece.len() > 8 && piece.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte));
             if is_base64 {
@@ -373,6 +376,10 @@ fn read(text: &str) -> Vec<Part> {
 }
 
 impl Live for Canvas {
+    fn missing(&self) -> Option<String> {
+        self.home.refused().err()
+    }
+
     fn context(&self) -> String {
         let said = |part: &Part| {
             let step = part.step.as_ref().map(|step| format!(", at {step}")).unwrap_or_default();
@@ -408,8 +415,10 @@ impl Live for Canvas {
         }
         let canvas = self.clone();
         Box::pin(async move {
-            let mut now = match canvas.on_file().await {
+            let mut now = match canvas.on_file(false).await {
                 OnFile::Holds(parts) => parts,
+                // (Its pictures are on the machine's disk: they are read once it runs.)
+                OnFile::Asleep(parts) => return Ok(parts.into_iter().for_each(|parts| canvas.know(parts))),
                 OnFile::IsNotThere => return Ok(()),
                 OnFile::NotWhole(problem) | OnFile::Unknown(problem) => return Err(problem),
             };
@@ -445,7 +454,7 @@ mod tests {
 
     /// A call as the engine makes it, in the folder of a stand-in for the machine.
     fn call(machine: &StandIn, canvas: &Canvas, tool: &str, input: &str) -> Result<String, String> {
-        let canvas = Canvas { desk: machine.desk.clone(), ..canvas.clone() };
+        let canvas = Canvas { home: canvas.home.behind(&machine.desk), ..canvas.clone() };
         let tool = canvas.artifact().parts.into_iter().find_map(|part| match part {
             ToolPart::Tool(one) if one.name == tool => Some(one),
             _ => None,
@@ -454,7 +463,7 @@ mod tests {
     }
 
     fn refreshed(machine: &StandIn, canvas: &Canvas) -> Result<(), String> {
-        pollster::block_on(Canvas { desk: machine.desk.clone(), ..canvas.clone() }.refresh())
+        pollster::block_on(Canvas { home: canvas.home.behind(&machine.desk), ..canvas.clone() }.refresh())
     }
 
     #[test]

@@ -13,10 +13,13 @@ mod event;
 mod format;
 pub mod instances;
 mod look;
+mod low_power;
 pub mod machine;
 pub mod mcp;
+pub mod models;
 mod page;
 pub mod pet;
+mod arranged;
 mod preferences;
 mod records;
 pub mod remote;
@@ -25,25 +28,29 @@ mod setting;
 pub mod terminal;
 mod theme;
 pub mod ui;
+pub mod voice;
 
 pub use colour::Rgba;
 pub use document::{Document, read_struct};
 pub use event::{Event, Weight};
-pub use format::{file_names, from_text, from_text_repeating, readable, to_text, to_text_repeating};
+pub use format::{amended, file_names, from_text, from_text_repeating, off_a_line, on_a_line, readable, to_text, to_text_repeating};
 pub use look::{Layer, Look};
+pub use low_power::LowPower;
 pub use page::{Page, Placed, Region};
+pub use arranged::{Arranged, Kept, Spot};
 pub use preferences::{Picks, Preferences, View};
 pub use records::{Record, Records};
-pub use setting::{MOST_PICTURE_BYTES, PictureName, Setting};
+pub use setting::{FontName, MOST_PICTURE_BYTES, PictureName, Setting};
 pub use theme::{Change, Row, Theme, Value};
 
-/// The font the app draws with unless the preferences pick another. The
-/// app carries its file, so it is there on every machine.
+/// The font the app draws with unless a theme or the preferences pick
+/// another: the default theme's `font-family-body`. The app carries its
+/// file, so it is there on every machine.
 pub const DEFAULT_FONT: &str = "Amarante";
 
 /// One token: its name, what it is for, and its default in each variation
 /// (in the order of `VARIATIONS`). Every default is of one kind, the
-/// token's: a colour, a size or a picture.
+/// token's (`Setting`).
 #[derive(Debug)]
 pub struct Token {
     pub name: &'static str,
@@ -65,6 +72,18 @@ pub struct ColourToken(pub TokenId);
 /// A size token's place in `TOKENS` (see `ColourToken`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SizeToken(pub TokenId);
+
+/// A scale token's place in `TOKENS` (see `ColourToken`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScaleToken(pub TokenId);
+
+/// A weight token's place in `TOKENS` (see `ColourToken`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeightToken(pub TokenId);
+
+/// A font token's place in `TOKENS` (see `ColourToken`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FontToken(pub TokenId);
 
 /// A picture token's place in `TOKENS` (see `ColourToken`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

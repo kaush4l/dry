@@ -17,11 +17,11 @@
 //! `mod.rs`. Every write there goes through `write`, while holding the one
 //! writer's turn (`mod.rs`, `one_writer`).
 
-use dry_core::engine::Run;
+use dry_core::engine::{Run, Want};
 use dry_core::plain;
 use serde::Serialize;
 
-use super::{Instance, Whole};
+use super::{Asking, Instance, Whole};
 use crate::store::Store;
 
 /// The folder in the store that holds one folder per instance.
@@ -89,12 +89,20 @@ pub fn next_number(store: &dyn Store) -> u32 {
 /// even when a folder is removed by hand and its id is given again: a
 /// client that remembers the old instance's version still sees the new one.
 ///
+/// A question that waits is marked with the version it was first kept at. An
+/// answer takes the mark away (`mod.rs`, `allowed`), so what is asked after
+/// it is another question, in the same words too.
+///
 /// These are three writes, not one: the store has no way to make them one.
 /// The caller holds the one writer's turn, so no other writer in this app
 /// comes between them; a reader may, and then sees a new run beside the
 /// instance document before it.
 pub fn write(store: &dyn Store, mut whole: Whole) -> Result<Whole, String> {
     whole.instance.version = whole.instance.version.max(highest_version(store)).saturating_add(1);
+    whole.instance.asked = match whole.want() {
+        Ok(Want::Person(call)) => whole.instance.asked.take().filter(|asked| asked.call == call).or(Some(Asking { call, since: whole.instance.version })),
+        _ => None,
+    };
     store.write_bytes(VERSIONS, whole.instance.version.to_string().as_bytes())?;
     let id = &whole.instance.id;
     store.write_bytes(&document(id, RUN), &json(&whole.run)?)?;

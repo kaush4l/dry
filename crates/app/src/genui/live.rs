@@ -26,7 +26,7 @@ struct AsAReply;
 impl Elements for AsAReply {
     fn check(&self, text: &str) -> Result<String, String> {
         let text = reply::dashed(text);
-        let reply = super::read(&text).map_err(|problems| problems.join(" "))?;
+        let reply = super::read_new(&text).map_err(|problems| problems.join(" "))?;
         if reply.is_plain() {
             return Err("there is no element in it: each is a line that begins with `- `, `- label: Question 1`".to_string());
         }

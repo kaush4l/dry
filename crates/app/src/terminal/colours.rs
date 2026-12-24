@@ -158,6 +158,14 @@ mod tests {
         }
     }
 
+    /// A colour of a prompt is a number to the shell, and the terminal
+    /// draws that number in the token the prompt's file names.
+    #[test]
+    fn each_colour_a_prompt_may_name_is_drawn_in_that_token() {
+        let drawn = NAMED.map(|token| dry_core::TOKENS[token.0.0].name);
+        assert_eq!(dry_core::ui::prompt::COLOURS, drawn);
+    }
+
     #[test]
     fn the_named_colours_and_the_terminals_own_come_from_the_look() {
         let mut look = look();

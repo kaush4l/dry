@@ -168,7 +168,7 @@ Only asking the browser about the permission separates the last one.
   GPL-2.0: say so, and link the exact source and build script (`scripts/kernel-web.sh`).
 - Privacy, in plain words on the start page: what stays in this browser, and that messages and files the
   agent opens go to the model's server the person named.
-- A page title and description, an icon (it is a 404 now), and the machine's limits: Python, no
+- A page title and description, and the machine's limits: Python, no
   network, no packages.
 - Remove from the shipped defaults the owner's own model name and port (`GLIMMER`, `OMLX`), and "Is oMLX running?".
 

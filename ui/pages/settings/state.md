@@ -5,10 +5,10 @@ here; it is where to look when asking what is kept, and where.
 ## content
 - breadcrumb
 - page-title
-- label: Every document and file the app keeps, by the name it is kept under
+- label: {settings-state.about}
 - card
   - state-line: state
-    - empty: Nothing is kept yet
+    - empty: {settings-state.nothing}
 
 ## right
 - app-card: app

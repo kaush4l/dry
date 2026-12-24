@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use engine::store::trial::Trial;
 use engine::store::{Key, Shape, Written, carry, checked_name, cleaned, cleaned_text};
 use engine::{ArtifactSpec, Disk, EngineSpec, Error, Files, Kind, Layered, Markdown, Memory, Message, Note, Record, Role, Skill, Sqlite, Store, read};
 
@@ -93,6 +94,48 @@ fn fill(store: &dyn Store) {
     store.append("ada", &[message(Role::Person, "hi"), message(Role::Model, "think [a]\nact [reply(\"yes\")]")]).unwrap();
     store.append("chat", &[message(Role::Person, "hello")]).unwrap();
     store.set_note("chat", Note::Person, "Likes tea.").unwrap();
+}
+
+/// Over every place, with what ships under it: a trial reads as if the change were made, says what it would
+/// be, and what is under it stays.
+#[test]
+fn a_trial_shows_what_would_change_and_writes_nothing() {
+    let scratch = Scratch::new("trial");
+    for (place, kept) in places(&scratch) {
+        let ships = Markdown::new(Arc::new(Memory::of([("skills/letters.md", "---\ndescription: As it ships.\n---\nWrite.\n"), ("agents/chat/agent.md", "Help.\n")])));
+        let under: Arc<dyn Store> = Arc::new(Layered { kept, shipped: Arc::new(ships) });
+        fill(under.as_ref());
+        under.write(SKILLS, "letters", &values(&[("description", "Mine."), ("content", "Write.")])).unwrap();
+        let before = everything(under.as_ref());
+
+        let trial = Trial::over(under.clone());
+        trial.write(SKILLS, "brief", &values(&[("description", "Shorter."), ("content", "---\nOne sentence.")])).unwrap();
+        trial.write(SKILLS, "new", &values(&[("description", "New."), ("content", "Do.")])).unwrap();
+        trial.write(SETTINGS, "settings", &values(&[("model", "m"), ("colour of tea", "green")])).unwrap();
+        trial.remove_record(SKILLS, "letters").unwrap();
+        trial.remove(AGENTS, "ada").unwrap();
+        assert_eq!(trial.names(SKILLS).unwrap(), ["brief", "letters", "new"], "{place}");
+        assert_eq!(trial.names(AGENTS).unwrap(), ["chat"], "{place}");
+        assert_eq!(kept_of(&trial, SKILLS, "letters")["description"], "As it ships.", "{place}: put back");
+        assert_eq!(kept_of(&trial, SKILLS, "brief")["description"], "Shorter.", "{place}");
+        assert_eq!((trial.messages("ada").unwrap(), trial.remembering().unwrap()), (vec![], vec!["chat".to_string()]), "{place}");
+        assert!(trial.append("chat", &[message(Role::Person, "x")]).is_err() && trial.set_note("chat", Note::Work, "x").is_err() && trial.clear("chat").is_err(), "{place}");
+
+        // (One written as it is already is no change.)
+        let changes = trial.changes().unwrap();
+        let said: Vec<(&str, bool, bool, usize)> = changes.iter().map(|change| (change.file.as_str(), change.before.is_some(), change.after.is_some(), change.forgets)).collect();
+        assert_eq!(said, [("agents/ada/agent.md", true, false, 2), ("skills/brief.md", true, true, 0), ("skills/letters.md", true, true, 0), ("skills/new.md", false, true, 0)], "{place}");
+        assert!(["hi", "8080"].iter().all(|lost| changes[0].lost.contains(lost)) && changes[1].lost.is_empty(), "{place}: {changes:?}");
+        assert_eq!(everything(under.as_ref()), before, "{place}");
+
+        // The record alone, for good: what an agent said and noted stays.
+        under.remove_record(AGENTS, "ada").unwrap();
+        assert_eq!((under.record(AGENTS, "ada").unwrap(), under.messages("ada").unwrap().len()), (None, 2), "{place}");
+    }
+}
+
+fn kept_of(store: &dyn Store, kind: Kind, name: &str) -> BTreeMap<String, String> {
+    kept(store, kind, name).unwrap()
 }
 
 #[test]
@@ -461,6 +504,11 @@ impl Store for Held {
             maps.notes.remove(name);
             maps.messages.remove(name);
         }
+        Ok(())
+    }
+
+    fn remove_record(&self, kind: Kind, name: &str) -> Result<(), Error> {
+        self.0.lock().unwrap().records.remove(&(kind.name, checked_name(name)?.to_string()));
         Ok(())
     }
 

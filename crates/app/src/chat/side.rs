@@ -11,25 +11,33 @@
 //! └─────┴────────┴──────┘  └──────────┴────────────────┘  └──────────────────────┘
 //! ```
 
-use chat::View;
-use dry_core::ui::{Word, measure, word};
+use chat::{Machine, View};
+use dry_core::ui::{Icon, Pane, Word, icon, pane, word};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div};
+use gpui::{AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Editor as EditorBox;
-use gpui_component::{Disableable, IconName, Sizable, h_flex, v_flex};
+use gpui_component::resizable::HandleEdge;
+use gpui_component::{Disableable, Sizable, h_flex, v_flex};
 
 use super::draw::{Room, on_say};
 use super::ink::Ink;
 use super::project::{Asks, Entry, Open, Project, Run};
-use super::{HAS_PREVIEW, Page, Tab, plan};
-use crate::elements::measured_px;
+use super::{Page, Tab, plan};
+use crate::panes;
 use crate::sessions::work::Stands;
 use crate::terminal;
+use crate::text::{InStyle as _, sign};
 
 /// A path's last part: the file's own name.
 fn name_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+/// The button that puts a pane away, or brings it back.
+fn folds(pane: &'static Pane, is_away: bool, icon: Icon, told: Word, ink: &Ink) -> Button {
+    let told = ink.say.say(told);
+    Button::new(SharedString::from(format!("fold-{}", pane.name))).icon(sign(icon)).xsmall().ghost().accessibility_label(told).tooltip(told).on_click(move |_, _, cx| panes::fold(pane.name, is_away, cx))
 }
 
 impl Page {
@@ -40,22 +48,28 @@ impl Page {
         self.room == Room::Project && self.project().is_some()
     }
 
+    /// Nothing is there to stand over the terminal, so it has the room of both.
+    fn is_terminal_alone(&self, view: &View) -> bool {
+        self.tabs_there(view).is_empty() && self.project().is_some_and(|project| !project.open.iter().any(|open| open.is_persons))
+    }
+
     /// The tabs there are now, in their order.
-    fn tabs_there(&self, view: &View) -> Vec<(Tab, Word)> {
+    pub(super) fn tabs_there(&self, view: &View) -> Vec<(Tab, Word)> {
         let (has_project, is_whole) = (self.project().is_some(), self.is_whole());
         let all = [
             (Tab::Chat, word::CHAT_TAB_CHAT, self.room == Room::One),
             (Tab::Design, word::CHAT_TAB_DESIGN, !view.canvas.is_empty()),
             (Tab::Work, word::CHAT_TAB_WORK, view.plan.is_some()),
-            (Tab::Preview, word::CHAT_TAB_PREVIEW, has_project && HAS_PREVIEW),
+            (Tab::Preview, word::CHAT_TAB_PREVIEW, self.has_preview()),
             (Tab::Files, word::CHAT_TAB_FILES, has_project && !is_whole),
             (Tab::Terminal, word::CHAT_TAB_TERMINAL, has_project && !is_whole),
-            (Tab::Prompt, word::CHAT_TAB_PROMPT, true),
+            (Tab::Prompt, word::CHAT_TAB_PROMPT, self.shows_prompt),
         ];
         all.into_iter().filter(|(_, _, is_there)| *is_there).map(|(tab, word, _)| (tab, word)).collect()
     }
 
-    /// The tab shown: the one picked, or the first where that one is not there.
+    /// The tab shown: the one picked, or the first where that one is not there. The messages' own, where
+    /// they are not among the tabs, says that nothing is to be shown beside them.
     pub(super) fn shown_tab(&self, view: &View) -> Tab {
         let has_file = self.project().is_some_and(|project| project.shown.is_some());
         let tab = match self.tab {
@@ -66,22 +80,27 @@ impl Page {
             tab => tab,
         };
         let there = self.tabs_there(view);
-        if there.iter().any(|(one, _)| *one == tab) { tab } else { there[0].0 }
+        let first = there.first().map_or(if self.is_whole() && has_file { Tab::File } else { Tab::Chat }, |(first, _)| *first);
+        if there.iter().any(|(one, _)| *one == tab) { tab } else { first }
     }
 
     pub(super) fn tabs(&self, shown: Tab, view: &View, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let mut row: Vec<AnyElement> = Vec::new();
         for (tab, label) in self.tabs_there(view) {
-            if tab == Tab::Prompt && self.is_whole() {
-                row.extend(self.file_tabs(shown == Tab::File, ink, cx));
-            }
             let name = ink.say.say(label);
             // Where the messages are not beside it, the tab says how far the work is.
             let at = view.plan.as_ref().filter(|_| tab == Tab::Work && self.room == Room::One).and_then(|plan| plan::at(plan, ink.say));
             let button = Button::new(SharedString::from(format!("tab-{name}"))).label(at.unwrap_or_else(|| name.to_string())).small().on_click(cx.listener(move |page, _, _, cx| page.pick_tab(tab, cx)));
             row.push(if shown == tab { button.primary() } else { button.ghost() }.into_any_element());
         }
-        self.bar(ink).children(row)
+        if self.is_whole() {
+            // The prompt stays last.
+            let at = row.len() - usize::from(self.shows_prompt);
+            row.splice(at..at, self.file_tabs(shown == Tab::File, ink, cx));
+        }
+        // The files are put away: here they are brought back.
+        let files = (self.is_whole() && panes::is_folded(&pane::CHAT_FILES, cx)).then(|| folds(&pane::CHAT_FILES, false, icon::SHOW_FILES, word::CHAT_UNFOLD_FILES, ink));
+        self.bar(ink).children(files).children(row)
     }
 
     fn pick_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -97,7 +116,8 @@ impl Page {
         let Some(project) = self.project_mut() else { return };
         project.offered = None;
         let shown = project.preview.port.filter(|port| project.listening.contains(port));
-        if let (None, Some(port)) = (shown, project.listening.first().copied()) {
+        let first = project.listening.first().copied().filter(|_| project.machine == Machine::Sandbox);
+        if let (None, Some(port)) = (shown, first) {
             self.show_port(port, cx);
         }
     }
@@ -109,7 +129,7 @@ impl Page {
             let (opens, closes) = (open.path.clone(), open.path.clone());
             let is_this = is_shown && project.shown.as_ref() == Some(&open.path);
             let name = Button::new(SharedString::from(format!("file-{}", open.path))).label(told(open)).small().on_click(cx.listener(move |page, _, window, cx| page.open_file(&opens, window, cx)));
-            let close = Button::new(SharedString::from(format!("close-{}", open.path))).icon(IconName::Close).xsmall().ghost().on_click(cx.listener(move |page, _, _, cx| page.close_file(&closes, false, cx)));
+            let close = Button::new(SharedString::from(format!("close-{}", open.path))).icon(sign(icon::CLOSE)).xsmall().ghost().on_click(cx.listener(move |page, _, _, cx| page.close_file(&closes, false, cx)));
             h_flex().flex_none().child(if is_this { name.primary() } else { name.ghost() }).child(close).into_any_element()
         };
         project.open.iter().filter(|open| open.is_persons).map(tab).collect()
@@ -132,7 +152,7 @@ impl Page {
             Tab::Preview => self.app(ink, cx),
             Tab::File => self.file(ink, cx),
             Tab::Files if self.project().is_some_and(|project| project.shown.is_some()) => {
-                let back = Button::new("all-files").icon(IconName::ArrowLeft).small().ghost().on_click(cx.listener(|page, _, _, cx| page.show_folder(cx)));
+                let back = Button::new("all-files").icon(sign(icon::BACK)).small().ghost().on_click(cx.listener(|page, _, _, cx| page.show_folder(cx)));
                 let bar = self.bar(ink).child(back).children(self.file_tabs(true, ink, cx));
                 v_flex().flex_1().min_h_0().w_full().child(bar).child(self.file(ink, cx)).into_any_element()
             }
@@ -151,11 +171,46 @@ impl Page {
     /// The files, the pane over the terminal, and the messages.
     pub(super) fn project_screen(&mut self, view: &View, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.shown_tab(view);
-        let files = v_flex().flex_none().w(measured_px(measure::CHAT_TREE, cx)).min_h_0().border_r_1().border_color(ink.line).child(self.files(ink, cx));
-        let under = v_flex().flex_none().h(measured_px(measure::CHAT_UNDER_HEIGHT, cx)).border_t_1().border_color(ink.line).child(self.terminal(ink, cx));
-        let middle = v_flex().flex_1().min_w_0().min_h_0().overflow_hidden().child(self.tabs(tab, view, ink, cx)).child(self.pane(tab, view, ink, window, cx)).child(under);
-        let talk = self.talk(view, ink, window, cx).flex_none().w(measured_px(measure::CHAT_PROJECT_TALK, cx)).border_l_1().border_color(ink.line);
-        h_flex().items_stretch().flex_1().min_h_0().w_full().child(files).child(middle).child(talk).into_any_element()
+        // Put away, the files take no room; the row of tabs brings them back.
+        let has_files = !panes::is_folded(&pane::CHAT_FILES, cx);
+        let across = if has_files { &[pane::CHAT_TALK, pane::CHAT_FILES][..] } else { &[pane::CHAT_TALK] };
+        // (`Room::of` found that they fit; while the window narrows they may not, until the next drawing.)
+        let across = panes::fit(self.size.width.into(), across, cx).unwrap_or_default();
+        let files = across.get(1).map(|fitted| {
+            let bar = self.bar(ink).child(ink.heading(ink.say.say(word::CHAT_TAB_FILES).to_string()).flex_1().min_w_0().truncate()).child(folds(&pane::CHAT_FILES, true, icon::HIDE_FILES, word::CHAT_FOLD_FILES, ink));
+            let files = v_flex().flex_none().w(px(fitted.size)).min_h_0().border_r_1().border_color(ink.line).child(bar).child(self.files(ink, cx));
+            panes::with_handle(*fitted, HandleEdge::Trailing, files, window, cx)
+        });
+        let middle = v_flex().flex_1().min_w_0().min_h_0().overflow_hidden();
+        let middle = if self.is_terminal_alone(view) {
+            // (The row above it is there only to bring the files back.)
+            middle.children((!has_files).then(|| self.tabs(tab, view, ink, cx))).child(self.terminal(ink, cx))
+        } else {
+            let under = self.under(ink, window, cx);
+            middle.child(self.tabs(tab, view, ink, cx)).child(self.pane(tab, view, ink, window, cx)).child(under)
+        };
+        let talk = self.talk(view, ink, window, cx).border_l_1().border_color(ink.line);
+        let talk = match across.first() {
+            Some(fitted) => panes::with_handle(*fitted, HandleEdge::Leading, talk.flex_none().w(px(fitted.size)), window, cx),
+            None => talk,
+        };
+        h_flex().items_stretch().flex_1().min_h_0().w_full().children(files).child(middle).child(talk).into_any_element()
+    }
+
+    /// The terminal under the pane. Put away, or where the page is too low for it, its bar alone, and
+    /// what the terminal says of an instance that does not run: nothing else here says it.
+    fn under(&mut self, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let under = v_flex().flex_none().border_t_1().border_color(ink.line);
+        let bar = match panes::fit(self.size.height.into(), &[pane::CHAT_TERMINAL], cx) {
+            Some(fitted) if !panes::is_folded(&pane::CHAT_TERMINAL, cx) => {
+                let under = under.h(px(fitted[0].size)).child(self.terminal(ink, cx));
+                return panes::with_handle(fitted[0], HandleEdge::Leading, under, window, cx);
+            }
+            Some(_) => self.terminal_bar(true, ink, cx),
+            // No button could open it here.
+            None => self.bar(ink).child(ink.heading(ink.say.say(word::CHAT_TAB_TERMINAL).to_string())),
+        };
+        under.child(bar.border_b_0()).children(self.not_running(ink, cx))
     }
 
     // ── What the panes share ─────────────────────────────────────────────
@@ -165,28 +220,33 @@ impl Page {
         let word = |word: Word| ink.say.say(word).to_string();
         let start = Some((word::CHAT_INSTANCE_START, None));
         let (said, button) = match &self.stands {
-            Stands::Runs(_) => return None,
+            Stands::Runs(_) | Stands::Here => return None,
+            Stands::Nowhere(why) => (why.clone(), None),
             Stands::Starting => (word(word::CHAT_GETTING_READY), None),
             Stands::None if self.is_waking_here() => (word(word::CHAT_GETTING_READY), None),
             Stands::None => (word(word::CHAT_NO_INSTANCE), start),
             Stands::InAnotherTab(id) => (word(word::CHAT_IN_ANOTHER_TAB), Some((word::CHAT_USE_IT_HERE, Some(id.clone())))),
             Stands::Stopped(why) => (why.clone().unwrap_or_else(|| word(word::CHAT_INSTANCE_STOPPED)), start),
         };
-        let button = button.map(|(label, id)| Button::new("use-instance").label(ink.say.say(label)).small().primary().on_click(cx.listener(move |page, _, _, cx| page.use_instance(id.clone(), cx))));
-        Some(v_flex().p(ink.inset[2]).gap(ink.gap[1]).items_start().child(div().text_sm().child(said)).children(button))
+        let button = button.map(|(label, id)| Button::new("use-instance").debug_selector(|| "use-instance".into()).label(ink.say.say(label)).small().primary().on_click(cx.listener(move |page, _, _, cx| page.use_instance(id.clone(), cx))));
+        Some(v_flex().p(ink.inset[2]).gap(ink.gap[1]).items_start().child(div().in_style(&ink.small).child(said)).children(button))
     }
 
     /// Over the box to type in: the instance is in another tab, or the app has something to show.
     pub(super) fn offered(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
         let project = self.project()?;
-        let row = |said: String| v_flex().items_start().gap(ink.gap[0]).text_sm().child(div().w_full().child(said));
+        let row = |said: String| v_flex().items_start().gap(ink.gap[0]).in_style(&ink.small).child(div().w_full().child(said));
         // (Beside the terminal, that one says it.)
         if let (Stands::InAnotherTab(id), false) = (&self.stands, self.is_whole()) {
             let id = id.clone();
             let here = Button::new("use-it-here").label(ink.say.say(word::CHAT_USE_IT_HERE)).small().primary().on_click(cx.listener(move |page, _, _, cx| page.use_instance(Some(id.clone()), cx)));
             return Some(row(ink.say.say(word::CHAT_IN_ANOTHER_TAB).to_string()).child(here));
         }
-        let port = project.offered?.to_string();
+        let port = project.offered?;
+        if project.machine == Machine::Computer {
+            return Some(row(ink.say.fill(word::CHAT_ANSWERS_HERE, &[("port", &port.to_string())]).to_string()).child(self.in_the_browser(port, ink)));
+        }
+        let port = port.to_string();
         let open = Button::new("see-app").label(ink.say.say(word::CHAT_PREVIEW_OPEN)).small().primary().on_click(cx.listener(|page, _, _, cx| page.pick_tab(Tab::Preview, cx)));
         Some(row(ink.say.fill(word::CHAT_PREVIEW_READY, &[("port", &port)])).child(open))
     }
@@ -210,7 +270,11 @@ impl Page {
                 column.push(self.open_line(open, project, ink, cx));
             }
         }
-        let folder = project.folder.trim_start_matches("/home/user/");
+        // In the sandbox every folder is in the same home; on this computer the whole path says which.
+        let folder = match project.machine {
+            Machine::Sandbox => project.folder.strip_prefix(&project.home).unwrap_or(&project.folder).trim_start_matches('/'),
+            Machine::Computer => &project.folder,
+        };
         column.push(ink.note(ink.say.fill(word::CHAT_FOLDER, &[("path", folder)])).pt(ink.inset[0]).into_any_element());
         if project.entries.is_empty() {
             column.push(ink.hint(word::CHAT_FOLDER_EMPTY).into_any_element());
@@ -255,9 +319,9 @@ impl Page {
     fn entry(&self, entry: &Entry, project: &Project, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
         let (path, is_folder) = (entry.path.clone(), entry.is_folder);
         let icon = match (is_folder, project.expanded.contains(&path)) {
-            (true, true) => IconName::ChevronDown,
-            (true, false) => IconName::ChevronRight,
-            (false, _) => IconName::File,
+            (true, true) => icon::OPEN,
+            (true, false) => icon::CLOSED,
+            (false, _) => icon::FILE,
         };
         self.row(format!("entry-{path}"), false, ink)
             // Set in as far as it is deep in the folder.
@@ -294,7 +358,7 @@ impl Page {
             .child(bar)
             .children(project.asks.clone().map(|asks| self.asks(asks, ink, cx)))
             .children(project.note.clone().map(|note| ink.note(note).px(ink.inset[1]).text_color(ink.warn)))
-            .child(div().flex_1().min_h_0().w_full().font_family(ink.mono.clone()).text_size(ink.code).children(editor))
+            .child(div().flex_1().min_h_0().w_full().in_style(&ink.code).children(editor))
             .into_any_element()
     }
 
@@ -320,21 +384,33 @@ impl Page {
             }
         };
         let keep = button("keep-editing", word::CHAT_KEEP_EDITING).ghost().on_click(cx.listener(|page, _, _, cx| page.not_asked(cx)));
-        self.bar(ink).border_color(ink.attention).text_sm().child(div().flex_1().child(said)).child(first).child(second).child(keep)
+        self.bar(ink).border_color(ink.attention).in_style(&ink.small).child(div().flex_1().child(said)).child(first).child(second).child(keep)
     }
 
     // ── The terminal, and what goes on ───────────────────────────────────
 
-    fn terminal(&mut self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+    /// The terminal's bar: what the pane shows, and the button that puts it away where it stands
+    /// under another. Put away, it shows neither, and each button brings it back.
+    fn terminal_bar(&self, is_folded: bool, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let tab = |id: &'static str, label: Word, runs: bool| {
-            let button = Button::new(id).label(ink.say.say(label)).xsmall().on_click(cx.listener(move |page, _, _, cx| {
+            let button = Button::new(id).debug_selector(|| id.into()).label(ink.say.say(label)).xsmall().on_click(cx.listener(move |page, _, _, cx| {
                 page.shows_runs = runs;
+                if is_folded {
+                    // (Once this press is done: every page is read again then, this one too.)
+                    cx.defer(|cx| panes::fold(pane::CHAT_TERMINAL.name, false, cx));
+                }
                 cx.notify();
             }));
-            if self.shows_runs == runs { button.primary() } else { button.ghost() }
+            if self.shows_runs == runs && !is_folded { button.primary() } else { button.ghost() }
         };
-        let bar = self.bar(ink).child(tab("low-terminal", word::CHAT_TAB_TERMINAL, false)).child(tab("low-runs", word::CHAT_TAB_RUNS, true));
-        let column = v_flex().flex_1().min_h_0().w_full().child(bar);
+        let (icon, told) = if is_folded { (icon::SHOW_TERMINAL, word::CHAT_UNFOLD_TERMINAL) } else { (icon::HIDE_TERMINAL, word::CHAT_FOLD_TERMINAL) };
+        let is_under = self.is_whole() && !self.view.as_ref().is_some_and(|view| self.is_terminal_alone(view));
+        let fold = is_under.then(|| folds(&pane::CHAT_TERMINAL, !is_folded, icon, told, ink));
+        self.bar(ink).child(tab("low-terminal", word::CHAT_TAB_TERMINAL, false)).child(tab("low-runs", word::CHAT_TAB_RUNS, true)).child(div().flex_1()).children(fold)
+    }
+
+    fn terminal(&mut self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let column = v_flex().debug_selector(|| "terminal".into()).flex_1().min_h_0().w_full().child(self.terminal_bar(false, ink, cx));
         if let Some(why) = self.not_running(ink, cx) {
             return column.child(why).into_any_element();
         }
@@ -371,15 +447,26 @@ impl Page {
         };
         let code = run.code.map(|code| format!(" ({code})")).unwrap_or_default();
         let ports = run.ports.iter().map(|port| ink.pill(ink.say.fill(word::CHAT_PORT, &[("port", &port.to_string())])));
-        let top = h_flex().flex_wrap().gap(ink.gap[1]).text_sm().child(run.name.clone()).child(ink.note(format!("{}{code}", ink.say.say(stands)))).children(ports).child(div().flex_1()).children(buttons);
+        // (Of this computer only: a port of the sandbox is not one of the person's browser.)
+        let opens: Vec<Button> = if self.machine() == Machine::Computer { run.ports.iter().map(|port| self.in_the_browser(*port, ink)).collect() } else { Vec::new() };
+        let top = h_flex().flex_wrap().gap(ink.gap[1]).in_style(&ink.small).child(run.name.clone()).child(ink.note(format!("{}{code}", ink.say.say(stands)))).children(ports).child(div().flex_1()).children(opens).children(buttons);
         v_flex().flex_shrink_0().gap(ink.gap[0]).child(top).child(ink.code(run.command.clone()).text_color(ink.soft)).children(run.last.iter().map(|line| ink.code(line.clone())))
     }
 
     // ── The app ──────────────────────────────────────────────────────────
 
+    /// Opens what answers on a port of this computer in the person's own browser.
+    fn in_the_browser(&self, port: u16, ink: &Ink) -> Button {
+        Button::new(("in-the-browser", port as usize)).label(ink.say.say(word::CHAT_OPEN_IN_BROWSER)).small().on_click(move |_, _, cx| cx.open_url(&format!("http://localhost:{port}")))
+    }
+
+    /// What answers on this computer: no page is shown inside this window, so each port has its button.
     #[cfg(not(target_family = "wasm"))]
-    fn app(&mut self, _: &Ink, _: &mut Context<Self>) -> AnyElement {
-        div().into_any_element()
+    fn app(&mut self, ink: &Ink, _: &mut Context<Self>) -> AnyElement {
+        let ports = self.project().map(|project| &project.listening[..]).unwrap_or_default();
+        let none = ports.is_empty().then(|| ink.hint(word::CHAT_NOTHING_LISTENS));
+        let line = |port: &u16| h_flex().flex_wrap().gap(ink.gap[1]).in_style(&ink.small).child(ink.say.fill(word::CHAT_ANSWERS_HERE, &[("port", &port.to_string())])).child(self.in_the_browser(*port, ink));
+        v_flex().id("app").flex_1().min_h_0().overflow_y_scroll().p(ink.inset[2]).gap(ink.gap[1]).children(none).children(ports.iter().map(line)).into_any_element()
     }
 
     /// The app something in the instance serves: which port, and under it the frame's own room.
@@ -415,7 +502,7 @@ impl Page {
         let note = project.note.clone().map(|note| ink.note(note).px(ink.inset[1]).text_color(ink.warn));
         let link = project.preview.link.clone().map(|address| self.link(address, ink, cx));
         let inside = match (answers, port) {
-            (true, _) => crate::host::preview::here(id, is_phone),
+            (true, _) => crate::host::preview::here(id, project.folder.clone(), is_phone),
             (false, Some(port)) => ink.note(ink.say.fill(word::CHAT_NO_ANSWER_ON, &[("port", &port.to_string())])).p(ink.inset[2]).into_any_element(),
             (false, None) => ink.hint(word::CHAT_NOTHING_LISTENS).p(ink.inset[2]).into_any_element(),
         };
@@ -431,7 +518,7 @@ impl Page {
         let said = ink.code(address.clone()).w_full();
         let open = button("leave-open", word::CHAT_LEAVE_OPEN).on_click(cx.listener(move |page, _, _, cx| page.leave(Some(&address), cx)));
         let not = button("leave-not", word::CHAT_LEAVE_NOT).ghost().on_click(cx.listener(|page, _, _, cx| page.leave(None, cx)));
-        v_flex().w_full().p(ink.inset[1]).gap(ink.gap[0]).text_sm().child(ink.say.say(word::CHAT_LEAVE)).child(said).child(h_flex().gap(ink.gap[1]).child(open).child(not))
+        v_flex().w_full().p(ink.inset[1]).gap(ink.gap[0]).in_style(&ink.small).child(ink.say.say(word::CHAT_LEAVE)).child(said).child(h_flex().gap(ink.gap[1]).child(open).child(not))
     }
 }
 

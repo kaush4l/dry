@@ -28,8 +28,8 @@
 //! of its disk (`machine.rs`).
 //!
 //! This file only reads and writes; what a session becomes is decided in
-//! `mod.rs`. Both names are in `state::KEPT_WHOLE`, so a copy between a
-//! folder and a database carries them.
+//! `mod.rs`. A copy between a folder and a database carries both, as it
+//! does all that `state::NOT_STATE` does not name.
 
 use dry_core::machine::Mode;
 use dry_core::plain;

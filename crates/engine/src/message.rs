@@ -40,6 +40,18 @@ pub struct Message {
     pub at: String,
 }
 
+/// The whole seconds since `at`, as a message has it; none for what is no such time.
+pub fn seconds_since(at: &str) -> Option<u32> {
+    let began = chrono::DateTime::parse_from_rfc3339(at).ok()?;
+    u32::try_from((chrono::Local::now().fixed_offset() - began).num_seconds()).ok()
+}
+
+/// The whole seconds from one time to another, as a message has them; none where the other was before it.
+pub fn seconds_between(from: &str, to: &str) -> Option<u32> {
+    let at = |at: &str| chrono::DateTime::parse_from_rfc3339(at).ok();
+    u32::try_from((at(to)? - at(from)?).num_seconds()).ok()
+}
+
 impl Message {
     pub fn now(role: Role, words: impl Into<String>) -> Self {
         Message { role, words: words.into(), at: chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string() }

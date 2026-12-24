@@ -1,17 +1,21 @@
 The keys in force: every chord that does something, what it does, and
-which file says so. Nothing is changed here yet: the keys are files.
+which file says so. They are changed on the page Every part, where the
+person's own are one text: on every system, also where there is no folder.
 
 ## content
 - breadcrumb
 - page-title
-- label: To change one, write it in the file `keys.md` of the app's state folder (`state/keys.md`), as `ui/keys.md` writes its own, where `- cmd-j: open-next-waiting` binds a chord and `- cmd-j: nothing` takes one away; it is read at the start and at every refresh.
+- label: {settings-keys.how}
+- button.quiet: {settings.open-every-part}
+  - call: set-preferences
+    - page: settings/every-part
 - card
   - key-line: keys
-    - empty: No key is bound
-      - about: Every chord is bound to `nothing`, or the keys file is empty.
+    - empty: {settings-keys.none}
+      - about: {settings-keys.about-none}
 
 ## right
 - app-card: app
-- card: Palette
-  - label: Everything the app does with one press, to search
-  - palette: Search and run
+- card: {settings-keys.palette}
+  - label: {settings-keys.about-palette}
+  - palette: {settings-keys.search}

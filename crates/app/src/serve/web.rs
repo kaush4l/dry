@@ -267,6 +267,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_state_folder_is_never_the_folder_nor_one_that_holds_it_or_is_inside_it() {
         let scratch = Scratch::new("state");

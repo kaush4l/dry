@@ -26,6 +26,7 @@ use std::rc::Rc;
 
 use dry_core::Record;
 use dry_core::ui::keys::{self, Binding, Does, Focus, Gets, InForce, Pressed};
+use dry_core::ui::{Language, word};
 use gpui::{App, Global, Keystroke};
 
 use crate::components::Typed;
@@ -35,10 +36,10 @@ use crate::{events, state, tools};
 /// The name the person's own keys are kept as, in the state: `state/keys.md`.
 pub const FILE: &str = "keys.md";
 
-/// Where a binding comes from, in words: the app's own file.
+/// Where a binding comes from: the app's own file. (One of a theme's says the theme's name.)
 pub const OWN: &str = "the app's own";
 
-/// Where a binding comes from, in words: the person's file.
+/// Where a binding comes from: the person's file.
 pub const YOURS: &str = "yours";
 
 /// What a terminal says it is to whoever asks what has the keyboard
@@ -73,7 +74,7 @@ pub fn in_force(store: &dyn Store, theme: &str, notes: &mut Vec<String>) -> Vec<
             Vec::new()
         }
     };
-    keys::layered(&[(OWN, &own), (&format!("the theme {theme}"), &themes), (YOURS, &yours)])
+    keys::layered(&[(OWN, &own), (theme, &themes), (YOURS, &yours)])
 }
 
 /// A keys file read and checked whole: its chords, and its tools against
@@ -84,17 +85,23 @@ pub fn read(file: &str, text: &str) -> Result<Vec<Binding>, Vec<String>> {
     if problems.is_empty() { Ok(bindings) } else { Err(problems) }
 }
 
-/// What a binding does, as one line a person reads: the tool, then what
-/// it is called with (`set-preferences page: home`).
+/// What a binding does, as its file has it: the tool, then what it is
+/// called with (`set-preferences page: home`).
 pub fn does(does: &Does) -> String {
     let with: String = does.with.iter().map(|(name, words)| format!(" {name}: {words}")).collect();
     format!("{}{with}", does.tool)
 }
 
-/// The object `keys`: each binding in force, a record each.
-pub fn records(bound: &[InForce], mac: bool) -> Vec<Record> {
+/// The object `keys`: each binding in force, a record each. What one does is in the palette's words, where it
+/// has some.
+pub fn records(bound: &[InForce], pages: &[(String, String)], mac: bool, language: &Language) -> Vec<Record> {
+    let from = |one: &InForce| match one.from.as_str() {
+        OWN => language.say(word::KEYS_OWN).to_string(),
+        YOURS => language.say(word::KEYS_YOURS).to_string(),
+        theme => language.fill(word::KEYS_THEME, &[("name", theme)]),
+    };
     let record = |one: &InForce| {
-        let values = [("chord", one.chord.written()), ("keys", one.chord.pressed(mac).shown()), ("does", does(&one.does)), ("from", one.from.clone())];
+        let values = [("chord", one.chord.written()), ("keys", one.chord.pressed(mac).shown()), ("does", crate::palette::told(&one.does, pages, language).unwrap_or_else(|| does(&one.does))), ("from", from(one))];
         Record { id: one.chord.written(), values: values.into_iter().map(|(name, words)| (name.to_string(), words)).collect() }
     };
     bound.iter().map(record).collect()
@@ -173,6 +180,26 @@ mod tests {
         assert!(!said.iter().any(|(chord, _, _)| chord == "cmd-w"));
     }
 
+    /// The page Keys says what each key of the app's own does in words, not as the call it makes, and the first
+    /// numbers open the pages in the order of their list. (Three have none: they are reached from another.)
+    #[test]
+    fn what_a_key_does_is_said_in_words() {
+        for language in dry_core::ui::LANGUAGES {
+            let ui = dry_core::ui::Ui::with(&[], language).0;
+            let pages = crate::palette::pages(&ui);
+            let bound = in_force(&Database::in_memory(), "Default", &mut Vec::new());
+            let shown = records(&bound, &pages, true, language);
+            for (one, record) in bound.iter().zip(&shown) {
+                assert_ne!(*record.words("does"), *does(&one.does), "{}: {}", language.code, one.chord.written());
+            }
+            let top: Vec<&String> = pages.iter().filter(|(name, _)| !name.contains('/') && !matches!(name.as_str(), "home" | "instance" | "workspace")).map(|(_, title)| title).collect();
+            for (at, title) in top.iter().enumerate() {
+                let opens = shown.iter().find(|record| record.id == format!("cmd-{}", at + 1)).map(|record| record.words("does").to_string());
+                assert_eq!(opens, Some(language.fill(word::KEYS_OPENS, &[("name", title)])));
+            }
+        }
+    }
+
     /// A theme the app ships may carry keys of its own: the build checked
     /// their chords, and this their calls, as it does the app's own.
     #[test]
@@ -227,9 +254,9 @@ mod tests {
         assert_eq!(bound.last(), Some(&("cmd-e".to_string(), "open-palette".to_string(), YOURS.to_string())));
         assert_eq!(bound[0].2, OWN);
         // The Keys page lists them as they are in force.
-        let listed = records(&in_force(&store, "Default", &mut Vec::new()), true);
+        let listed = records(&in_force(&store, "Default", &mut Vec::new()), &[], true, &dry_core::ui::LANGUAGES[0]);
         assert_eq!((&*listed[1].words("keys"), &*listed[1].words("from")), ("cmd-j", YOURS));
-        assert_eq!(&*records(&in_force(&store, "Default", &mut Vec::new()), false)[1].words("keys"), "ctrl-j");
+        assert_eq!(&*records(&in_force(&store, "Default", &mut Vec::new()), &[], false, &dry_core::ui::LANGUAGES[0])[1].words("keys"), "ctrl-j");
     }
 
     /// A file of the person's with a mistake binds nothing, and every

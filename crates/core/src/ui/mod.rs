@@ -11,20 +11,23 @@
 // is read the same way whether it ships or is saved while the app runs.
 // The build alone writes Rust, so that part goes unused here.
 #[allow(dead_code)]
-pub mod amend;
 mod check;
+pub mod amend;
 mod fill;
 pub mod keys;
-#[allow(dead_code)]
-pub(crate) mod outline;
+pub mod prompt;
+pub mod outline;
 // The build runs these; here they are only tested.
 #[cfg(test)]
 mod layout;
 #[cfg(test)]
+mod panes;
+#[cfg(test)]
 mod reference;
 pub mod reply;
+mod saves;
 
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use serde_json::{Map, Value, json};
 
@@ -32,6 +35,7 @@ use crate::{Record, Region};
 use fill::Made;
 
 pub use check::{File, PINNED};
+pub use saves::Save;
 
 /// Words on the screen: written on a page, or a record's.
 pub type Words = Arc<str>;
@@ -51,6 +55,8 @@ pub struct Source {
     /// Where its file is: `home`, the one the app opens on, or another;
     /// `settings/general` for one in a folder.
     pub name: Words,
+    /// What a person reads it as.
+    title: String,
     /// Its elements, checked: what `fill` makes them from.
     placed: Vec<check::Placed>,
     /// The routes it names in `## api`.
@@ -222,6 +228,55 @@ pub enum Fit {
     Folded,
 }
 
+/// A pane inside a page whose edge the person can drag, from `ui/panes.md`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pane {
+    /// Its name, the same in every theme: what its size is kept under.
+    pub name: &'static str,
+    /// It stands over or under another pane, so its size is a height.
+    pub is_height: bool,
+    /// The size it opens at: px, or hundredths of the room it is in.
+    pub size: f32,
+    pub is_share: bool,
+    /// How small and how large the person may make it (px).
+    pub min: f32,
+    pub max: f32,
+    /// The least that stays for what is beside it (px).
+    pub leaves: f32,
+    /// Whether it can be put away, and brought back.
+    pub folds: bool,
+}
+
+impl Pane {
+    /// The pane named `name`.
+    pub fn named(name: &str) -> Option<&'static Pane> {
+        PANES.iter().find(|pane| pane.name == name)
+    }
+
+    /// The size it wants in `room` px: the person's own (`kept`), or the
+    /// one it opens at; either inside its bounds.
+    pub fn wants(&self, kept: Option<f32>, room: f32) -> f32 {
+        let first = if self.is_share { (room * self.size / 100.).round() } else { self.size };
+        kept.unwrap_or(first).clamp(self.min, self.max)
+    }
+}
+
+/// How large the panes of one screen are in `room` px, each given as its
+/// least size and the one it wants, while `leaves` px stay for what is
+/// beside them. The last narrows first, as the frame's right column does
+/// (`Layout::fit`). `None`: not even their least sizes fit.
+pub fn fit_panes(room: f32, leaves: f32, panes: &[(f32, f32)]) -> Option<Vec<f32>> {
+    let mut sizes: Vec<f32> = panes.iter().map(|(_, wants)| *wants).collect();
+    let mut over = leaves + sizes.iter().sum::<f32>() - room;
+    for (size, (min, _)) in sizes.iter_mut().zip(panes).rev() {
+        let narrower = (*size - over.max(0.)).max(min.min(*size));
+        over -= *size - narrower;
+        *size = narrower;
+    }
+    // (Less than half a pixel is rounding.)
+    (over < 0.5).then_some(sizes)
+}
+
 /// Where an object's records are: what each holds, and those that ship.
 #[derive(Debug)]
 pub struct Place {
@@ -296,7 +351,8 @@ impl Measure {
     }
 }
 
-/// One language of the app's own words (`ui/words/en.md`).
+/// One language of the app's own words (`ui/words/en.md`), as it ships or
+/// with the person's own over it (`over`).
 #[derive(Debug, PartialEq)]
 pub struct Language {
     /// `en`.
@@ -317,15 +373,103 @@ impl Language {
         self.words[word.0]
     }
 
-    /// The word with its `{places}` filled in: each one's name, and what goes there.
+    /// Every word, by its key: `chat.send`, and what it says.
+    pub fn every(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        WORD_KEYS.iter().copied().zip(self.words.iter().copied())
+    }
+
+    /// What it says under `key`, `chat.send`.
+    pub fn of(&self, key: &str) -> Option<&'static str> {
+        self.every().find(|(known, _)| *known == key).map(|(_, words)| words)
+    }
+
+    /// All of it, as its file in `ui/words/` is written.
+    pub fn text(&self) -> String {
+        let mut text = format!("{}\n", self.name);
+        let mut under = "";
+        for (section, name, words) in self.every().filter_map(|(key, words)| key.split_once('.').map(|(section, name)| (section, name, words))) {
+            if section != under {
+                text += &format!("\n## {section}\n");
+                under = section;
+            }
+            text += &format!("- {name}: {words}\n");
+        }
+        text
+    }
+
+    /// Its words, for the files of `ui/` that point at them.
+    fn for_files(&self) -> check::Words {
+        self.every().map(|(key, words)| (key.to_string(), words.to_string())).collect()
+    }
+
+    /// The person's own words, `text`, read and checked as the build checks
+    /// ours: each line that holds, by its place among ours, and what is wrong
+    /// with every other. `file` is what a problem calls it.
+    fn read_over(&self, file: &str, text: &str) -> (Vec<(usize, String)>, Vec<String>) {
+        let (own, mut problems) = check::language(file, self.code, text);
+        let mut held = Vec::new();
+        for one in own.words {
+            let at = WORD_KEYS.iter().position(|key| *key == one.key);
+            match (at, check::misfit(file, &one, at.map(|at| self.words[at]))) {
+                (Some(at), None) => held.push((at, one.words)),
+                (_, problem) => problems.extend(problem),
+            }
+        }
+        (held, problems)
+    }
+
+    /// What is wrong with the person's own words, `text`, each with its line.
+    pub fn check(&self, file: &str, text: &str) -> Vec<String> {
+        self.read_over(file, text).1
+    }
+
+    /// This language with the person's own words, `text`, over it, and what
+    /// is wrong with the lines that were left out. Words are held for as long
+    /// as the app runs, so that `say` can hand them out; the same changes are
+    /// made once, however often they are read.
+    pub fn over(&'static self, file: &str, text: &str) -> (&'static Language, Vec<String>) {
+        type Made = (&'static str, Vec<(usize, String)>, &'static Language);
+        static MADE: Mutex<Vec<Made>> = Mutex::new(Vec::new());
+        let (held, problems) = self.read_over(file, text);
+        if held.is_empty() {
+            return (self, problems);
+        }
+        let mut made = MADE.lock().unwrap_or_else(|broken| broken.into_inner());
+        if let Some((_, _, known)) = made.iter().find(|(code, own, _)| (*code, own) == (self.code, &held)) {
+            return (known, problems);
+        }
+        let mut words = self.words.to_vec();
+        for (at, own) in &held {
+            words[*at] = own.clone().leak();
+        }
+        let language: &'static Language = Box::leak(Box::new(Language { code: self.code, name: self.name, words: words.leak() }));
+        made.push((self.code, held, language));
+        (language, problems)
+    }
+
+    /// The word with its `{places}` filled in: each one's name, and what goes
+    /// there. Once: what is filled in is never read as a place itself.
     pub fn fill(&self, word: Word, with: &[(&str, &str)]) -> String {
-        with.iter().fold(self.say(word).to_string(), |words, (name, value)| words.replace(&format!("{{{name}}}"), value))
+        let mut rest = self.say(word);
+        let mut said = String::new();
+        while let Some((before, from)) = rest.find('{').map(|at| rest.split_at(at)) {
+            said += before;
+            let place = with.iter().find(|(name, _)| from[1..].strip_prefix(name).is_some_and(|after| after.starts_with('}')));
+            said += place.map_or("{", |(_, value)| value);
+            rest = &from[place.map_or(1, |(name, _)| name.len() + 2)..];
+        }
+        said + rest
     }
 }
 
 /// One of the app's own words, whatever the language (`word::CHAT_SEND`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Word(usize);
+
+/// The parts of the prompt the app ships, as `ui/prompt.md` lists them.
+pub fn shipped_prompt() -> Vec<prompt::Part> {
+    prompt::read("ui/prompt.md", PROMPT).expect("the build checks ui/prompt.md")
+}
 
 /// The keys the app ships, as `ui/keys.md` binds them, in order.
 pub fn shipped_keys() -> Vec<keys::Binding> {
@@ -362,15 +506,22 @@ impl Ui {
     }
 
     /// What ships, and `saved` beside it, each read and checked as a shipped
-    /// file is. One with a mistake is left out, and each mistake is said.
-    pub fn with(saved: &[File]) -> (Ui, Vec<String>) {
-        let mut read = fill::SHIPPED.clone();
+    /// file is, in `language`. One with a mistake is left out, and each
+    /// mistake is said.
+    pub fn with(saved: &[File], language: &'static Language) -> (Ui, Vec<String>) {
+        let mut read = fill::shipped_in(language);
         let problems = read.add("", saved);
         (Ui::of(read), problems)
     }
 
     fn of(read: check::Ui) -> Ui {
-        let page = |page: &check::Page| Arc::new(Source { name: page.name.as_str().into(), placed: page.placed.clone(), routes: fill::routes(&page.routes) });
+        // A page's title is a word too, under its own name: `pages.home`. One
+        // that has none, as a page the person made, is called by its name.
+        let title = |page: &check::Page| {
+            let key = format!("pages.{}", check::last(&page.name));
+            read.words.iter().find(|(known, _)| *known == key).map_or_else(|| check::titled(check::last(&page.name)), |(_, words)| words.clone())
+        };
+        let page = |page: &check::Page| Arc::new(Source { name: page.name.as_str().into(), title: title(page), placed: page.placed.clone(), routes: fill::routes(&page.routes) });
         let place = |object: &check::Object| {
             let shipped = read.records.iter().find(|(name, _)| *name == object.name).map(|(_, records)| records.as_slice()).unwrap_or_default();
             Arc::new(Place {
@@ -423,6 +574,20 @@ impl Ui {
         let pages = self.read.pages.iter().map(|page| (format!("pages/{}.md", page.name), &page.placed));
         let components = self.read.components.iter().map(|component| (format!("components/{}.md", component.name), &component.layout));
         pages.chain(components).flat_map(|(file, placed)| fill::own_calls(placed).into_iter().map(move |call| (file.clone(), call))).collect()
+    }
+
+    /// Every call a press makes on a component the page `name` shows, which
+    /// is none of the page's own (`calls`).
+    pub fn calls_shown_on(&self, name: &str) -> Vec<Call> {
+        let page = self.read.pages.iter().find(|page| page.name == name);
+        let shown = page.into_iter().flat_map(|page| check::everything(&page.placed)).filter_map(|one| one.shows.as_ref());
+        shown.flat_map(|shows| fill::own_calls(&shows.layout)).collect()
+    }
+
+    /// Every element of a page or a component that saves records, and every
+    /// route that does, with the object they are of (`saves.rs`).
+    pub fn saves(&self) -> Vec<Save> {
+        saves::every(self)
     }
 
     /// Every call the pages make with `data` in them, by what makes it;
@@ -505,7 +670,7 @@ impl Ui {
 impl Source {
     /// Its own name, as a person reads it: `Workspace folder`.
     pub fn title(&self) -> String {
-        check::titled(check::last(&self.name))
+        self.title.clone()
     }
 
     /// The routes it names in `## api`, in order.
@@ -624,6 +789,10 @@ impl Record {
 
 // Element, each element's looks, `element` and the files of ui/
 // (UI_FILES): written by build.rs from ui/.
+/// A sign of the app: its picture's name. `icon` has one for each line of `ui/icons.md`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Icon(pub &'static str);
+
 include!(concat!(env!("OUT_DIR"), "/ui.rs"));
 
 #[cfg(test)]
@@ -636,6 +805,98 @@ mod tests {
 
     fn values(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs.iter().map(|&(name, words)| (name.to_string(), words.to_string())).collect()
+    }
+
+    #[test]
+    fn panes_keep_what_they_want_until_the_room_runs_out_then_the_last_narrows_first() {
+        // The talk, then the files: 360 stay for what is between them.
+        let sizes = |room: f32| fit_panes(room, 360., &[(320., 500.), (140., 200.)]);
+        assert_eq!(sizes(1200.), Some(vec![500., 200.]));
+        assert_eq!(sizes(1020.), Some(vec![500., 160.]));
+        assert_eq!(sizes(900.), Some(vec![400., 140.]));
+        assert_eq!(sizes(820.), Some(vec![320., 140.]));
+        assert_eq!(sizes(819.), None);
+    }
+
+    #[test]
+    fn a_pane_opens_at_its_share_of_the_room_and_keeps_the_persons_size_within_its_bounds() {
+        let talk = Pane { name: "talk", is_height: false, size: 40., is_share: true, min: 320., max: 900., leaves: 360., folds: false };
+        assert_eq!([600., 1000., 4000.].map(|room| talk.wants(None, room)), [320., 400., 900.]);
+        assert_eq!([Some(100.), Some(444.), Some(5000.)].map(|kept| talk.wants(kept, 1000.)), [320., 444., 900.]);
+        // Every pane the app ships is found by its name.
+        assert!(PANES.iter().all(|pane| Pane::named(pane.name) == Some(pane)));
+    }
+
+    #[test]
+    fn the_persons_own_words_go_over_ours_and_a_line_that_does_not_fit_is_left_out_with_its_number() {
+        let [english, ..] = LANGUAGES else { panic!() };
+        let text = "Mine.\n\n## chat\n- send: Go\n- reading: Reading it…\n- sned: Off\n- stop: Halt\n";
+        let (mine, problems) = english.over("words/en.md", text);
+        assert_eq!([word::CHAT_SEND, word::CHAT_READING, word::CHAT_STOP, word::CHAT_CLEAR].map(|word| mine.say(word)), ["Go", english.say(word::CHAT_READING), "Halt", english.say(word::CHAT_CLEAR)]);
+        assert_eq!(problems, ["words/en.md, line 5: `chat.reading` fills in nothing; it must fill in {name}", "words/en.md, line 6: `chat.sned`: no word of the app has this key"]);
+        assert_eq!(english.check("words/en.md", text), problems);
+        // Read again, it is the same one; with nothing of the person's, ours.
+        assert!(std::ptr::eq(english.over("words/en.md", text).0, mine));
+        assert!(std::ptr::eq(english.over("words/en.md", "").0, english));
+        assert!(!std::ptr::eq(english.over("words/en.md", "## chat\n- send: Off\n").0, mine));
+        // The keys are in the order of the words.
+        assert!(english.every().any(|one| one == ("chat.send", "Send")));
+    }
+
+    #[test]
+    fn what_fills_a_place_of_a_word_is_not_read_as_a_place() {
+        let said = LANGUAGES[0].fill(word::INSTANCES_IN_ITS_FOLDER, &[("folder", "{place} {x"), ("place", "here"), ("sealed", "Shut.")]);
+        assert_eq!(said, "Works in the folder {place} {x, here. Shut.");
+    }
+
+    #[test]
+    fn a_page_says_its_words_in_the_language_asked_for_and_the_persons_own_first() {
+        let first = |language: &'static Language| {
+            let (ui, problems) = Ui::with(&[file("pages", "mine", "## content\n- label: {chat.send}\n- label: Plain\n")], language);
+            assert_eq!(problems, Vec::<String>::new());
+            fill::lines(&ui.page("mine").unwrap().placed)
+        };
+        let spanish = Language::named("es").unwrap();
+        assert_eq!(first(&LANGUAGES[0]), ["content: label: Send", "content: label: Plain"]);
+        assert_eq!(first(spanish), ["content: label: Enviar", "content: label: Plain"]);
+        assert_eq!(first(spanish.over("words/es.md", "## chat\n- send: Ya\n").0), ["content: label: Ya", "content: label: Plain"]);
+        assert_eq!(first(spanish), ["content: label: Enviar", "content: label: Plain"]);
+    }
+
+    /// Every word is asked for: by the app's code (`word::CHAT_SEND`), by a
+    /// file of `ui/` that points at it, or as a page's title. One nobody asks
+    /// for is a line to take away, in every language.
+    #[test]
+    fn every_word_is_used() {
+        fn texts(folder: &std::path::Path, ending: &str, found: &mut String) {
+            for entry in std::fs::read_dir(folder).unwrap().flatten().map(|entry| entry.path()) {
+                match entry.is_dir() {
+                    true => texts(&entry, ending, found),
+                    false if entry.extension().is_some_and(|known| known == ending) => found.push_str(&std::fs::read_to_string(&entry).unwrap()),
+                    false => {}
+                }
+            }
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut code = String::new();
+        for one in std::fs::read_dir(crates).unwrap().flatten().map(|entry| entry.path().join("src")).filter(|source| source.is_dir()) {
+            texts(&one, "rs", &mut code);
+        }
+        let in_code: std::collections::HashSet<&str> = code.split("word::").skip(1).map(|rest| rest.split(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')).next().unwrap()).collect();
+        let in_files: std::collections::HashSet<&str> = UI_FILES.iter().flat_map(|(_, _, text)| check::values_in(text)).collect();
+        // What a kind of thing is called is looked up by the kind's own name (`parts.rs`), so its declaration asks.
+        let kinds = std::fs::read_to_string(crates.join("app/src/kinds.rs")).unwrap();
+        let is_of_a_kind = |key: &str| key.strip_prefix("kinds.").is_some_and(|name| kinds.contains(&format!("\n        name: \"{}\",\n", name.strip_prefix("about-").unwrap_or(name))));
+        // So is what is offered to pick from (`frame.rs`), by the name it has in the code.
+        let names = code.to_lowercase();
+        let is_offered = |key: &str| key.strip_prefix("values.").is_some_and(|name| names.contains(&format!("\"{}\"", name.replace('-', " "))));
+        // And a model's file points at why it is not run in a page.
+        let mut models = String::new();
+        texts(&crates.join("../models"), "md", &mut models);
+        let is_of_a_model = |key: &str| models.contains(&format!("in-a-page: {key}\n"));
+        let titles: Vec<String> = Ui::shipped().pages().iter().map(|page| format!("pages.{}", check::last(&page.name))).collect();
+        let unused: Vec<&str> = WORD_KEYS.iter().copied().filter(|key| !in_code.contains(&*key.to_uppercase().replace(['-', '.'], "_")) && !in_files.contains(key) && !titles.iter().any(|title| title == key) && !is_of_a_kind(key) && !is_offered(key) && !is_of_a_model(key)).collect();
+        assert_eq!(unused, Vec::<&str>::new(), "nobody asks for these words of ui/words/");
     }
 
     #[test]
@@ -682,9 +943,26 @@ mod tests {
 
     /// The elements on the page `name`, which `files` add, with `data`.
     fn drawn(files: &[File], name: &str, data: impl FnOnce(&Ui) -> Data) -> Vec<Node> {
-        let (ui, problems) = Ui::with(files);
+        let (ui, problems) = Ui::with(files, &LANGUAGES[0]);
         assert!(problems.is_empty(), "{problems:?}");
         ui.page(name).unwrap().fill(&data(&ui)).nodes
+    }
+
+    /// A card or a row with nothing in it is not drawn; one with a title is.
+    #[test]
+    fn a_card_whose_every_part_is_left_out_is_no_gap() {
+        let files = [
+            file("objects", "notes", "Notes.\n## data\n- title: text\n- body: lines, optional\n"),
+            file("pages", "notes", "## content\n- card\n  - part-line: part-lines\n- row\n  - part-line: part-lines\n- card: Parts\n  - part-line: part-lines\n- form: notes\n"),
+        ];
+        let drawn = drawn(&files, "notes", |_| Data::default());
+        let [Node { element: Element::Card { title: Some(_), .. }, .. }, Node { element: Element::Form { holds, .. }, .. }] = &drawn[..] else { panic!("{drawn:?}") };
+        // And a value of many lines is asked for in a box of lines.
+        let looks = holds.iter().map(|field| match &field.holds[0].element {
+            Element::Input { look, .. } => *look,
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(looks.collect::<Vec<_>>(), [InputLook::Line, InputLook::Lines]);
     }
 
     /// An object, a component that shows it and a page, all added while the
@@ -715,7 +993,7 @@ mod tests {
         assert!(matches!(&empty[0].element, Element::Empty { title, .. } if &**title == "No notes yet"), "{empty:?}");
 
         // What ships keeps its name, and a page names only what there is.
-        let wrong = |folder: &str, name: &str, text: &str| Ui::with(&[file(folder, name, text)]).1;
+        let wrong = |folder: &str, name: &str, text: &str| Ui::with(&[file(folder, name, text)], &LANGUAGES[0]).1;
         assert_eq!(wrong("pages", "server", "## content\n- label: A\n"), ["pages/server.md: `server` is a page the app ships: another name"]);
         assert!(wrong("pages", "y", "## content\n- project-card: themes\n")[0].contains("project-card cannot show themes"));
     }
@@ -732,13 +1010,13 @@ mod tests {
         assert_eq!(PINNED, ["dashboard", "home", "settings"]);
         for pinned in PINNED {
             assert!(shipped.contains(&pinned.to_string()), "{pinned}: {shipped:?}");
-            let (ui, problems) = Ui::with(&[file("pages", pinned, "## content\n- label: Mine\n")]);
+            let (ui, problems) = Ui::with(&[file("pages", pinned, "## content\n- label: Mine\n")], &LANGUAGES[0]);
             assert!(problems.is_empty(), "{problems:?}");
             assert_eq!(names(&ui), shipped, "{pinned}");
             let nodes = ui.page(pinned).unwrap().fill(&Data::default()).nodes;
             assert!(matches!(&nodes[..], [Node { element: Element::Label { text, .. }, .. }] if &**text == "Mine"), "{nodes:?}");
 
-            let (ui, problems) = Ui::with(&[file("pages", pinned, "## content\n- nothing-like-it: A\n")]);
+            let (ui, problems) = Ui::with(&[file("pages", pinned, "## content\n- nothing-like-it: A\n")], &LANGUAGES[0]);
             assert!(problems.len() == 1 && problems[0].starts_with(&format!("pages/{pinned}.md, line 2: `nothing-like-it`: not an element")), "{problems:?}");
             assert_eq!(names(&ui), shipped);
             assert_eq!(ui.page(pinned).unwrap().fill(&Data::default()), Ui::shipped().page(pinned).unwrap().fill(&Data::default()), "{pinned}: the shipped one still shows");
@@ -804,7 +1082,7 @@ mod tests {
         assert!(matches!(&holds[0].element, Element::Label { text, .. } if &**text == "Buy milk (one), an open { brace"), "{holds:?}");
         assert!(matches!(&nodes[1].element, Element::Label { text, .. } if &**text == "On a page {title} is only letters"), "{nodes:?}");
 
-        let wrong = Ui::with(&[object, file("components", "note-line", "One note.\n## layout\n- card: Note {nothing}\n"), page]).1;
+        let wrong = Ui::with(&[object, file("components", "note-line", "One note.\n## layout\n- card: Note {nothing}\n"), page], &LANGUAGES[0]).1;
         assert!(wrong.iter().any(|problem| problem.contains("{nothing}: notes has only")), "{wrong:?}");
     }
 
@@ -838,7 +1116,7 @@ mod tests {
     fn a_change_says_what_it_takes_away_and_adds() {
         let changes = |folder: &str, was: &str, now: &str| {
             let [was, now] = [was, now].map(|text| {
-                let (ui, problems) = Ui::with(&[file(folder, "change-a", text)]);
+                let (ui, problems) = Ui::with(&[file(folder, "change-a", text)], &LANGUAGES[0]);
                 assert!(problems.is_empty(), "{problems:?}");
                 ui
             });

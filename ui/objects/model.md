@@ -10,9 +10,9 @@ too long for the model. `about` says where it is kept.
 - address: text, optional
   - hint: http://127.0.0.1:1234/v1
 - model: text, optional
-  - hint: the-models-name
+  - hint: {hints.model-name}
 - holds: text, optional
-  - hint: The most tokens it reads at once, such as 131072
+  - hint: {hints.holds}
 
 ## source
 - app

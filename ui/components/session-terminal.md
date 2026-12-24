@@ -13,8 +13,8 @@ asks first, since taking away one that runs ends its program).
   - button.danger.small: {stop}
     - call: stop-session
       - id: {id}
-  - dialog: Remove {name}?
+  - dialog: {session-line.ask-remove}
     - row
-      - button.danger.small: Remove
+      - button.danger.small: {session-line.remove}
         - call: remove-session
           - id: {id}

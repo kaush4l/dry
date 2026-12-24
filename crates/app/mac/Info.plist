@@ -24,5 +24,9 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>dry lets the devices you pair connect to it on your home network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>To hear you while you dictate, or while you have it always listen. Nothing of the sound is kept or leaves this Mac.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>To turn what you say into words, on this Mac alone. The chat's model, which may run on another computer, is given the words you dictate, to mend them before you send them (Settings turn this off), and what you say after the wake word.</string>
 </dict>
 </plist>

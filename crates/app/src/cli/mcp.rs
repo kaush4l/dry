@@ -15,7 +15,7 @@
 //! of tools, and does each one. Stdout carries the protocol and nothing
 //! else, a line a message; nothing is logged anywhere.
 //!
-//! A SMALL table, on purpose: eight tools, each one command of the command
+//! A SMALL table, on purpose: eleven tools, each one command of the command
 //! line, so what an agent can do here is what a person can type, checked
 //! by the same code.
 //!
@@ -29,10 +29,19 @@
 //! | `read`           | `dry read`           | refuses |
 //! | `wait`           | `dry wait`           | starts one |
 //! | `stop`           | `dry stop`           | refuses |
+//! | `save`, `set`, `remove`, and `list` of a kind and `read` of an address | `dry call` of the same name | starts one |
+//!
+//! The last are of what the app keeps: its pages, themes, records and the
+//! rest (`kinds.rs`). They are judged by the marks of their kind as a call
+//! of the app's own models is; but nobody can be asked here, so what asks
+//! is refused (`model::runs_unasked`), until the person lets it run freely.
+//!
+//! What the person closed to agents on the page Permissions is closed here
+//! too (`closed`).
 //!
 //! What is left out, and why. Nothing here quits the host, switches what
 //! the server lets other devices do, pairs a device, removes a session,
-//! keeps a model's endpoint or a key, or calls any other tool of the app
+//! keeps a model's endpoint or its key, or calls any other tool of the app
 //! (`dry call`): each of those changes what the person set up, or who may
 //! reach it. And nothing here answers the question an instance asks before
 //! it runs a command: that yes is the person's, and an agent that could
@@ -51,6 +60,10 @@ use std::path::Path;
 
 use dry_core::mcp::{Outcome, Server, Tool};
 use serde_json::{Value, json};
+
+use crate::{kinds, state};
+use crate::tools::may::{Marks, May};
+use crate::tools::model;
 
 use super::parse::{self, Command};
 use super::{DONE, REFUSED, Says, ask_the_host};
@@ -72,10 +85,10 @@ struct Offered {
 }
 
 /// What the agent's model is told about the server as a whole.
-const INSTRUCTIONS: &str = "dry runs things for the person on their machine and keeps them running: sessions (a program in a real terminal: a shell, or an agent's own terminal program) and instances (an agent of dry's own that does a task by itself). Everything has an id, such as shell-1 or helper-1; list gives them. To run a command in a terminal: start_session, then send the command, then wait until its output shows or it is quiet, then read the screen. To hand over a whole task: start_instance with the task in say, then wait until it replies. An instance that asks the person before it runs a command waits for the person; you cannot answer for them.";
+const INSTRUCTIONS: &str = "dry runs things for the person on their machine and keeps them running: sessions (a program in a real terminal: a shell, or an agent's own terminal program) and instances (an agent of dry's own that does a task by itself). Everything has an id, such as shell-1 or helper-1; list gives them. What the app itself is made of and keeps (pages, themes, records, preferences) has an address, such as page/home: list with a kind, read with an address, save, set and remove. To run a command in a terminal: start_session, then send the command, then wait until its output shows or it is quiet, then read the screen. To hand over a whole task: start_instance with the task in say, then wait until it replies. An instance that asks the person before it runs a command waits for the person; you cannot answer for them.";
 
 /// The tools, in the order they are listed.
-const TOOLS: [Offered; 8] = [
+const TOOLS: [Offered; 11] = [
     Offered {
         name: "start_session",
         about: "Starts a terminal session: a program in a real terminal that stays open on the person's machine, with their own rights. Use it when the work needs a terminal over several steps: a long build, a program that asks questions, another agent's terminal program. Gives back the new session's id, such as shell-1, which send, key, read, wait and stop take.",
@@ -91,9 +104,9 @@ const TOOLS: [Offered; 8] = [
     },
     Offered {
         name: "list",
-        about: "Lists every session and every instance the host keeps, a line each: its id, its kind or engine, how it stands (running, ended and how, waiting, asking the person), then a session's folder or an instance's last words. Use it to find an id, or to see what still runs before you start something new.",
-        takes: &[],
-        words: |_| Ok(vec!["ls".to_string()]),
+        about: "Lists every session and every instance the host keeps, a line each: its id, its kind or engine, how it stands (running, ended and how, waiting, asking the person), then a session's folder or an instance's last words. Use it to find an id, or to see what still runs before you start something new. With a kind, the names of all the app keeps of it instead.",
+        takes: &[("kind", "string", "A kind of what the app keeps: {kinds}; or an object's own name for its records. Left out: what runs.", false)],
+        words: |given| if given.value("kind").is_some() { given.as_a_call() } else { Ok(vec!["ls".to_string()]) },
     },
     Offered {
         name: "send",
@@ -122,12 +135,16 @@ const TOOLS: [Offered; 8] = [
     },
     Offered {
         name: "read",
-        about: "Gives back what a session's terminal shows now, as plain text a line each; given an instance's id, its run turn by turn: what it was told, what its model answered, each tool it called and what came back. Use it after wait, to see what a command printed or what an instance did. It only looks: nothing is typed or changed.",
+        about: "Gives back what a session's terminal shows now, as plain text a line each; given an instance's id, its run turn by turn: what it was told, what its model answered, each tool it called and what came back. Use it after wait, to see what a command printed or what an instance did. Given an address instead, one thing the app keeps, as its text. It only looks: nothing is typed or changed.",
         takes: &[
-            ("id", "string", "The session's or the instance's id: shell-1, helper-1.", true),
+            ("id", "string", "The session's or the instance's id: shell-1, helper-1.", false),
+            ("address", "string", "In place of an id: what of the app, as its kind, a slash and its name, such as page/home; for one value of it, # and its key after that, such as theme/Sea#dark.color-accent.", false),
             ("lines", "integer", "Only the last this many lines of the screen, or turns of the run. Left out: all of it.", false),
         ],
         words: |given| {
+            if given.value("address").is_some() {
+                return given.as_a_call();
+            }
             let mut words = vec!["read".to_string()];
             words.extend(given.flag("--lines", "lines")?);
             Ok([words, vec!["--".to_string(), given.text("id")?]].concat())
@@ -166,6 +183,24 @@ const TOOLS: [Offered; 8] = [
             words.extend(given.flag("--folder", "folder")?);
             Ok(words)
         },
+    },
+    Offered {
+        name: "save",
+        about: "Keeps a thing of the app under its name, a new one or a changed one, from its whole text; of a theme, only the lines that change. Use it to add or change a page, a component, a theme or a record, after you read one of the same kind for the form of its text. A mistake is said with its line and nothing is kept; a change to a page that is there waits until the person keeps it in the app.",
+        takes: &[("kind", "string", "Its kind, as list takes it.", true), ("name", "string", "Its name. Left out for the prompt, and for all the person's keys as one file.", false), ("text", "string", "Its text, as read gives one of the same kind.", true)],
+        words: |given| given.as_a_call(),
+    },
+    Offered {
+        name: "set",
+        about: "Changes one value of a thing of the app and leaves the rest as it is: of a theme, of a record, or one of the preferences. Use it for a small change, in place of save. Gives back what it is now.",
+        takes: &[("address", "string", "Which value: theme/Sea#dark.color-accent, projects/dry#title, preference/font.", true), ("value", "string", "What it is from now on. Left out: its own value is taken away, and what is under it shows again.", false)],
+        words: |given| given.as_a_call(),
+    },
+    Offered {
+        name: "remove",
+        about: "Takes away a thing of the person's own that the app keeps; what the app ships under that name, if anything, is there again. Use it only for what you were asked to remove. It is refused while something else uses it, and says what does.",
+        takes: &[("kind", "string", "Its kind, as list takes it.", true), ("name", "string", "Its name; left out for the prompt, and for all the person's keys.", false)],
+        words: |given| given.as_a_call(),
     },
 ];
 
@@ -214,6 +249,14 @@ impl Given<'_> {
             }
         }
         Ok(Given { tool, with })
+    }
+
+    /// The app's own tool of the same name, with what was given.
+    fn as_a_call(&self) -> Result<Vec<String>, String> {
+        if let Some((name, ..)) = self.tool.takes.iter().find(|(name, ..)| self.value(name).is_some_and(|value| !value.is_string())) {
+            return Err(self.wrong(name, "a text"));
+        }
+        Ok(vec!["call".to_string(), self.tool.name.to_string(), self.with.to_string()])
     }
 
     /// A value that is not given, or given as null.
@@ -281,10 +324,12 @@ impl Given<'_> {
 
 /// The server, with its tools as the protocol lists them.
 pub fn server() -> Server {
+    // (Which kinds there are is said where they are declared.)
+    let kinds = kinds::EVERY.iter().map(|kind| kind.name).collect::<Vec<_>>().join(", ");
     let tools = TOOLS.iter().map(|tool| {
         let mut properties = serde_json::Map::new();
         for (name, kind, about, _) in tool.takes {
-            let mut property = json!({ "type": kind, "description": about });
+            let mut property = json!({ "type": kind, "description": about.replace("{kinds}", &kinds) });
             if *kind == "array" {
                 property["items"] = json!({ "type": "string" });
             }
@@ -311,8 +356,13 @@ fn done(folder: &Path, tool: &str, with: &Value) -> Result<String, String> {
     // a key's name or a number is the command line's own.
     let command = parse::parse(&words).map_err(|wrong| format!("{tool}: {}", wrong.sentence))?;
     // Only the commands of the table, whatever the words came to.
-    if !matches!(command, Command::New { .. } | Command::Ls { .. } | Command::Send { .. } | Command::Key { .. } | Command::Read { .. } | Command::Wait { .. } | Command::Stop { .. }) {
+    let is_of_the_apps = matches!(&command, Command::Call { tool: called, .. } if called == tool);
+    if !is_of_the_apps && !matches!(command, Command::New { .. } | Command::Ls { .. } | Command::Send { .. } | Command::Key { .. } | Command::Read { .. } | Command::Wait { .. } | Command::Stop { .. }) {
         return Err(format!("{tool}: that is not something this server does."));
+    }
+    match is_of_the_apps {
+        true => model::runs_unasked(state::open(folder)?.as_ref(), tool, with)?,
+        false => closed(folder, tool, with["id"].as_str().unwrap_or_default())?,
     }
     let (mut result, mut notes) = (Vec::new(), Vec::new());
     let came = ask_the_host(&command, folder, &mut Says { result: &mut result, notes: &mut notes });
@@ -320,6 +370,28 @@ fn done(folder: &Path, tool: &str, with: &Value) -> Result<String, String> {
     match came {
         Ok(()) => Ok(joined(&[&result, &notes]).unwrap_or_else(|| "Done.".to_string())),
         Err(failed) => Err(joined(&[&result, &failed.sentence, &notes]).unwrap_or_else(|| format!("{tool}: it did not work."))),
+    }
+}
+
+/// Refused, when the person closed the app's own tool for the same to every
+/// agent (the page Permissions). One made to ask is not asked about here:
+/// the person gave this server to that program themself.
+fn closed(folder: &Path, tool: &str, id: &str) -> Result<(), String> {
+    let store = state::open(folder)?;
+    let is_session = crate::sessions::read(store.as_ref(), id).is_ok();
+    let own = match (tool, is_session) {
+        ("start_session", _) => "start_session",
+        ("start_instance", _) => "start_instance",
+        ("read", true) => "read_session",
+        ("send", false) => "say_to_instance",
+        ("stop", true) => "stop_session",
+        ("stop", false) => "stop_instance",
+        // Typing into a session is no tool of the app's own.
+        _ => return Ok(()),
+    };
+    match Marks::read(store.as_ref()).of(own) {
+        May::Person => Err(format!("{tool}: not done. The person keeps this to themself (the page Permissions, {own}). Say what you wanted done, and they can do it in the app.")),
+        May::Open | May::Asks => Ok(()),
     }
 }
 
@@ -396,6 +468,20 @@ pub fn config(from: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is told of the server stays what it is: `dry help mcp` names each tool, and `list` each kind.
+    #[test]
+    fn the_help_names_every_tool_and_the_list_every_kind() {
+        let said = super::super::help::of("mcp");
+        let named = said.split_once("these tools: ").and_then(|(_, rest)| rest.split_once('.')).map(|(names, _)| names).unwrap();
+        assert_eq!(named.split(", ").collect::<Vec<_>>(), TOOLS.iter().map(|tool| tool.name).collect::<Vec<_>>());
+        let server = server();
+        let list = server.tools.iter().find(|tool| tool.name == "list").unwrap();
+        let about = list.schema["properties"]["kind"]["description"].as_str().unwrap();
+        let named = about.split_once("keeps: ").and_then(|(_, rest)| rest.split_once(';')).map(|(names, _)| names).unwrap();
+        assert_eq!(named.split(", ").collect::<Vec<_>>(), kinds::EVERY.iter().map(|kind| kind.name).collect::<Vec<_>>());
+    }
+
     use dry_core::mcp::Message;
     use dry_core::terminal::keys;
 
@@ -412,11 +498,11 @@ mod tests {
 
     /// The list is the contract: these names, in this order, and no other.
     #[test]
-    fn the_server_offers_eight_tools_and_none_that_changes_what_the_person_set_up() {
+    fn the_server_offers_eleven_tools_and_none_that_changes_what_the_person_set_up() {
         let server = server();
         let names: Vec<&str> = server.tools.iter().map(|tool| tool.name.as_str()).collect();
-        assert_eq!(names, ["start_session", "list", "send", "key", "read", "wait", "stop", "start_instance"]);
-        for left_out in ["quit", "rm", "remove_session", "call", "serve", "pair", "pair_device", "forget_device", "save_model", "keep_model", "answer", "answer_instance", "allow_typing", "allow_starting", "web", "fetch_web_client", "web_client"] {
+        assert_eq!(names, ["start_session", "list", "send", "key", "read", "wait", "stop", "start_instance", "save", "set", "remove"]);
+        for left_out in ["quit", "rm", "remove_session", "call", "serve", "pair", "pair_device", "forget_device", "save_model", "keep_model", "answer", "answer_instance", "allow_typing", "allow_starting", "set_agents_work", "web", "fetch_web_client", "web_client"] {
             assert!(!names.contains(&left_out), "{left_out}");
         }
         assert_eq!((server.name.as_str(), server.version.as_str()), ("dry", env!("CARGO_PKG_VERSION")));
@@ -484,7 +570,7 @@ mod tests {
         let refused = |tool: &str, with: Value| done(Path::new("/nonexistent/dry-mcp-test"), tool, &with).unwrap_err();
         assert_eq!(refused("send", json!({ "id": "shell-1" })), "send: it needs text. It takes id, text, no_return.");
         assert_eq!(refused("send", json!({ "id": "shell-1", "text": "ls", "enter": true })), "send: it takes id, text, no_return, and `enter` is none of them.");
-        assert_eq!(refused("list", json!({ "all": true })), "list: it takes nothing, and `all` is none of them.");
+        assert_eq!(refused("list", json!({ "all": true })), "list: it takes kind, and `all` is none of them.");
         assert_eq!(refused("send", json!({ "id": "shell-1", "text": ["ls"] })), "send: text is a text.");
         assert_eq!(refused("send", json!({ "id": "shell-1", "text": "ls", "no_return": "maybe" })), "send: no_return is true or false.");
         assert_eq!(refused("key", json!({ "id": "shell-1", "keys": [] })), "key: keys is a list of names, one at least.");
@@ -496,6 +582,25 @@ mod tests {
         assert_eq!(refused("wait", json!({ "id": "shell-1", "until": "ended", "seconds": "soon" })), "wait: seconds is a number.");
         // A tool that is not in the table is not done, whatever it is called.
         assert_eq!(refused("quit", json!({})), "quit: no tool by that name.");
+    }
+
+    #[test]
+    fn what_the_person_closed_to_agents_is_closed_here_too() {
+        let folder = std::env::temp_dir().join(format!("dry-mcp-closed-{}", std::process::id()));
+        let store = state::open(&folder).unwrap();
+        let mark = |tool: &str, mark: &str| crate::tools::call(store.as_ref(), "set_mark", json!({ "tool": tool, "mark": mark })).unwrap();
+        for tool in ["start_session", "start_instance", "say_to_instance", "stop_instance"] {
+            mark(tool, "never");
+        }
+        let calls = [("start_session", json!({ "kind": "shell" })), ("start_instance", json!({})), ("send", json!({ "id": "helper-1", "text": "Go" })), ("stop", json!({ "id": "helper-1" }))];
+        for (tool, with) in calls {
+            let why = done(&folder, tool, &with).unwrap_err();
+            assert!(why.starts_with(&format!("{tool}: not done. The person keeps this to themself")), "{why}");
+        }
+        assert!(closed(&folder, "list", "").is_ok() && closed(&folder, "read", "helper-1").is_ok());
+        mark("start_session", "asks");
+        assert!(closed(&folder, "start_session", "").is_ok());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// The whole protocol over the pipes it is given, with no host: the
@@ -519,11 +624,11 @@ mod tests {
         assert_eq!(lines.len(), 5, "one line for each request and for the line that was none; none for the notification");
         assert_eq!(lines[0]["result"]["protocolVersion"], "2025-06-18");
         assert_eq!(lines[0]["result"]["serverInfo"]["name"], "dry");
-        assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 11);
         // With no host, a tool that only looks refuses, as `dry ls` does, and says what to do.
         assert_eq!(lines[2]["result"]["isError"], true);
         assert_eq!(lines[2]["result"]["content"][0]["text"], format!("No host runs the state in {}. Start one with `dry serve`, or in the background with `dry serve --detached`.", folder.display()));
-        assert_eq!(lines[3]["error"]["message"], "Unknown tool: quit. The tools are: start_session, list, send, key, read, wait, stop, start_instance.");
+        assert_eq!(lines[3]["error"]["message"], "Unknown tool: quit. The tools are: start_session, list, send, key, read, wait, stop, start_instance, save, set, remove.");
         assert_eq!(lines[4]["error"]["code"], -32700);
         assert!(!folder.exists(), "refusing leaves nothing behind");
     }

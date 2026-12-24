@@ -50,7 +50,7 @@ The design below is complete enough to build from. I did not edit any file. Fact
 | `GET /v1/events` | yes | – | `text/event-stream` (below) |
 | `POST /v1/instances/{id}/say` | yes | `{"words":"also fix the tests"}` | `{"done":"Said."}` |
 | `POST /v1/instances/{id}/stop` | yes | `{}` | `{"done":"Stopped."}` |
-| `POST /v1/instances/{id}/allow` | yes | `{"call":"call-3","yes":true}` | `{"done":"Allowed."}`. If the waiting call's id ≠ `call`, the answer is `409 stale`. This keeps a phone from approving a different command than the one it showed. |
+| `POST /v1/instances/{id}/allow` | yes | `{"call":"call-3","yes":true}` | `{"done":"Allowed."}`. `call` is the `id` in the card's `asks`: it names one question, not only one call (`call-3~41`). If another waits, the answer is `409 stale`. This keeps a phone from approving something else than what it showed. |
 | `POST /v1/instances` | yes | `{"engine":"helper","words":"optional first message"}` | `Done`, or `403 start_off`. A client never names a folder: the Mac makes a new one. |
 
 `{id}` must match `[a-z0-9-]{1,40}`, otherwise `400`. POSTs must carry `content-type: application/json`; actix's `web::Json` already returns 400 otherwise.

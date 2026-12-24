@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,8 @@ use crate::{Answer, Desk, Request, Target, Wish, Work, desk};
 
 const HOME: &str = "/home/user";
 const MOST_SECONDS: u64 = 120;
+/// As in `unkernel/tools.js`.
+const MOST_BACK: usize = 16 * 1024;
 /// How wide a page is shown when nothing is said.
 const WIDE: u32 = 1024;
 
@@ -32,15 +35,16 @@ pub struct StandIn {
 impl StandIn {
     /// `name`: a word of the test's own, since tests run side by side.
     pub fn new(name: &str) -> Self {
-        Self::start(name, false)
+        Self::beside(name, false, nothing_else)
     }
 
     /// One whose pages are shown by a real browser.
     pub fn with_browser(name: &str) -> Self {
-        Self::start(name, true)
+        Self::beside(name, true, nothing_else)
     }
 
-    fn start(name: &str, with_browser: bool) -> Self {
+    /// One beside an app that does what is asked of the app itself.
+    pub fn beside(name: &str, with_browser: bool, mut does: impl FnMut(&Wish) -> Result<String, String> + Send + 'static) -> Self {
         let home = std::env::temp_dir().join(format!("dry-stand-in-{}-{name}", std::process::id()));
         std::fs::create_dir_all(home.join("tmp/bin")).unwrap();
         let home = home.canonicalize().unwrap();
@@ -57,14 +61,14 @@ impl StandIn {
         let (place, heard) = (home.clone(), asked.clone());
         let answering = std::thread::spawn(move || {
             let browser = with_browser.then(|| Browser::new(&place.join("tmp/chrome")));
-            let mut machine = Machine { home: place, started: BTreeMap::new(), groups: Vec::new(), browser };
-            while let Ok(Request { wish, answer }) = pollster::block_on(wishes.recv()) {
-                let Wish::Instance(work) = wish else {
-                    answer.give(Err("only an instance stands in here".to_string()));
+            let mut machine = Machine { home: place, started: BTreeMap::new(), given: BTreeMap::new(), groups: Vec::new(), browser };
+            while let Ok(Request { wish, answer, .. }) = pollster::block_on(wishes.recv()) {
+                let Wish::Work(crate::Machine::Sandbox, work) = &wish else {
+                    answer.give(does(&wish).map(engine::Said::from));
                     continue;
                 };
                 heard.lock().unwrap().push(work.clone());
-                let came = machine.done(&work, &answer);
+                let came = machine.done(work, &answer);
                 answer.give(came.map(engine::Said::from));
             }
         });
@@ -81,23 +85,33 @@ impl StandIn {
     pub fn end(mut self) {
         self.desk = Desk::closed();
         self.answering.take().map(JoinHandle::join);
-        std::fs::remove_dir_all(&self.home).unwrap();
+        // (A Chrome that was just closed may still write in its folder for a moment.)
+        let is_gone = (0..50).any(|_| std::fs::remove_dir_all(&self.home).is_ok() || { std::thread::sleep(Duration::from_millis(100)); !self.home.exists() });
+        assert!(is_gone, "{} is not removed", self.home.display());
     }
+}
+
+fn nothing_else(_: &Wish) -> Result<String, String> {
+    Err("only an instance stands in here".to_string())
 }
 
 struct Machine {
     home: PathBuf,
-    started: BTreeMap<String, Started>,
+    /// By the folder and the name there.
+    started: BTreeMap<Key, Started>,
+    /// The port that is a folder's own.
+    given: BTreeMap<String, u16>,
     /// The process group of every command, so that nothing it left behind goes on after the test.
     groups: Vec<u32>,
     browser: Option<Browser>,
 }
 
+type Key = (String, String);
+
 /// A command that goes on by itself.
 struct Started {
     child: Child,
     command: String,
-    folder: String,
     began: Instant,
     is_suspended: bool,
 }
@@ -113,6 +127,12 @@ impl Drop for Machine {
     }
 }
 
+/// As much of what a command wrote as a machine says at once: the end of it.
+fn end_of(words: String) -> String {
+    let over = words.chars().count().saturating_sub(MOST_BACK);
+    if over == 0 { words } else { format!("[the first {over} letters are left out]\n{}", words.chars().skip(over).collect::<String>()) }
+}
+
 /// To a command and all that it started. One that has ended is there no more, which is fine.
 fn signal(name: &str, group: u32) {
     let _ = Command::new("kill").args([format!("-{name}"), "--".into(), format!("-{group}")]).stderr(Stdio::null()).status();
@@ -122,13 +142,14 @@ impl Machine {
     fn done(&mut self, work: &Work, answer: &Answer) -> Result<String, String> {
         let problem = |problem: std::io::Error| problem.to_string();
         match work {
-            Work::Look { folder, expanded, open } => {
+            Work::Look { folder, expanded, open, .. } => {
                 let folder = self.made(folder)?;
                 let mut tree = Vec::new();
                 listed(&folder, "", expanded, &mut tree);
                 let files: Vec<Value> = open.iter().map(|path| read(&folder, path)).collect();
                 Ok(json!({ "words": "", "failed": false, "tree": tree, "files": files }).to_string())
             }
+            Work::Wake { folder } => self.made(folder).map(|_| "instance 1".to_string()),
             Work::Write { folder, path, text } => {
                 let full = self.made(folder)?.join(path);
                 full.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&full, text)).map_err(|problem| format!("instance 1: {path}: not written: {problem}"))?;
@@ -144,30 +165,37 @@ impl Machine {
                 }
             }
             Work::Run { folder, command, .. } => self.ran(folder, command, answer),
-            Work::Start { folder, name, command } => self.start(folder, name, command),
-            Work::Runs => {
-                let names: Vec<String> = self.started.keys().cloned().collect();
-                let runs: Vec<Value> = names.iter().map(|name| self.told(name)).collect();
-                Ok(json!({ "words": "", "failed": false, "runs": runs }).to_string())
+            Work::Start { folder, name, command, .. } => self.start(folder, name, command),
+            Work::Copy { folder, .. } | Work::TakeIn { folder, .. } | Work::Compare { folder, .. } | Work::Room { folder } | Work::Remove { folder, .. } => self.ran(folder, &crate::desk::with_copies(work).unwrap()?, answer),
+            Work::Piece { folder, path, at, most } => self.ran(folder, &crate::desk::piece(path, *at, *most), answer),
+            Work::Runs { folder } => {
+                let port = self.port_of(folder);
+                let keys: Vec<Key> = self.started.keys().filter(|(of, _)| of == folder).cloned().collect();
+                let runs: Vec<Value> = keys.iter().map(|key| self.told(key)).collect();
+                Ok(json!({ "words": "", "failed": false, "runs": runs, "port": port }).to_string())
             }
-            Work::Output { name } => self.known(name).map(drop).map(|()| self.written(name)),
-            Work::Suspend { name } => self.signalled(name, "STOP", "suspended"),
-            Work::Resume { name } => self.signalled(name, "CONT", "goes on"),
-            Work::Stop { name } => {
-                let said = self.signalled(name, "KILL", "stopped")?;
-                self.known(name)?.child.wait().map_err(problem)?;
+            Work::Output { folder, name } => self.known(folder, name).map(drop).map(|()| self.written(&key(folder, name))),
+            Work::Suspend { folder, name } => self.signalled(folder, name, "STOP", "suspended"),
+            Work::Resume { folder, name } => self.signalled(folder, name, "CONT", "goes on"),
+            Work::Stop { folder, name } => {
+                let said = self.signalled(folder, name, "KILL", "stopped")?;
+                self.known(folder, name)?.child.wait().map_err(problem)?;
                 Ok(said)
             }
-            Work::Preview { port, path, width } => {
-                let port = port.or_else(|| self.first_port()).ok_or("instance 1: nothing answers on a port: start a server with terminal.start first")?;
+            Work::Preview { folder, port, path, width } => {
+                let own = self.ports_in(folder);
+                if let Some(port) = port.filter(|port| !own.contains(port)) {
+                    return Err(format!("instance 1: nothing of your folder answers on port {port}"));
+                }
+                let port = port.or(own.first().copied()).ok_or("instance 1: nothing answers on a port: start a server with terminal.start first")?;
                 let url = format!("http://127.0.0.1:{port}{}", path.as_deref().unwrap_or("/"));
                 match &mut self.browser {
                     Some(browser) => browser.asked(json!({ "url": url, "width": width.unwrap_or(WIDE) })),
                     None => fetched(&url),
                 }
             }
-            Work::Press { on } => self.on_page(json!({ "press": target(on) })),
-            Work::Fill { on, text } => self.on_page(json!({ "fill": target(on), "text": text })),
+            Work::Press { on, .. } => self.on_page(json!({ "press": target(on) })),
+            Work::Fill { on, text, .. } => self.on_page(json!({ "fill": target(on), "text": text })),
         }
     }
 
@@ -180,6 +208,7 @@ impl Machine {
 
     /// Starts a shell command as the machine runs it, in a process group of its own.
     fn spawned(&mut self, folder: &str, command: &str, written_to: &Path) -> Result<Child, String> {
+        let port = self.port_of(folder);
         let folder = self.made(folder)?;
         let here = self.home.to_str().unwrap();
         let only_here = format!(
@@ -195,6 +224,7 @@ impl Machine {
             .env("PATH", format!("{here}/tmp/bin:/usr/bin:/bin:/usr/sbin:/sbin"))
             .env("TMPDIR", self.home.join("tmp"))
             .env("PYTHONUNBUFFERED", "1")
+            .env("PORT", port.to_string())
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(Stdio::null())
@@ -227,7 +257,7 @@ impl Machine {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        let words = self.read_back(&written);
+        let words = end_of(self.read_back(&written));
         match code {
             Some(0) => Ok(format!("instance 1: {words}[exit 0]")),
             Some(code) => Err(format!("instance 1: {words}[exit {code}]")),
@@ -235,8 +265,14 @@ impl Machine {
         }
     }
 
-    fn log(&self, name: &str) -> PathBuf {
-        self.home.join(format!("tmp/run-{name}"))
+    /// A free one, when the folder has none yet.
+    fn port_of(&mut self, folder: &str) -> u16 {
+        let free = || TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        *self.given.entry(folder.to_string()).or_insert_with(free)
+    }
+
+    fn log(&self, (folder, name): &Key) -> PathBuf {
+        self.home.join(format!("tmp/run-{}-{name}", folder.replace('/', "-")))
     }
 
     fn start(&mut self, folder: &str, name: &str, command: &str) -> Result<String, String> {
@@ -244,41 +280,42 @@ impl Machine {
         if !is_name {
             return Err(format!("instance 1: {name:?} is not a name: letters, digits, - and _"));
         }
-        if self.started.get_mut(name).is_some_and(|before| before.child.try_wait().is_ok_and(|ended| ended.is_none())) {
+        let key = key(folder, name);
+        if self.started.get_mut(&key).is_some_and(|before| before.child.try_wait().is_ok_and(|ended| ended.is_none())) {
             return Err(format!("instance 1: {name} runs already: stop it first"));
         }
-        let child = self.spawned(folder, command, &self.log(name))?;
-        self.started.insert(name.into(), Started { child, command: command.into(), folder: folder.into(), began: Instant::now(), is_suspended: false });
+        let child = self.spawned(folder, command, &self.log(&key))?;
+        self.started.insert(key.clone(), Started { child, command: command.into(), began: Instant::now(), is_suspended: false });
         std::thread::sleep(Duration::from_millis(700));
-        match self.told(name)["code"].as_i64() {
-            Some(code) => Err(format!("instance 1: {name} ended at once with exit code {code}:\n{}", self.written(name))),
+        match self.told(&key)["code"].as_i64() {
+            Some(code) => Err(format!("instance 1: {name} ended at once with exit code {code}:\n{}", self.written(&key))),
             None => Ok(format!("instance 1: {name} runs")),
         }
     }
 
-    fn known(&mut self, name: &str) -> Result<&mut Started, String> {
-        let names = self.started.keys().cloned().collect::<Vec<_>>().join(", ");
-        self.started.get_mut(name).ok_or(format!("instance 1: nothing was started as {name} (there is: {names})"))
+    fn known(&mut self, folder: &str, name: &str) -> Result<&mut Started, String> {
+        let names = self.started.keys().filter(|(of, _)| of == folder).map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", ");
+        self.started.get_mut(&key(folder, name)).ok_or(format!("instance 1: nothing was started as {name} (there is: {names})"))
     }
 
-    fn written(&self, name: &str) -> String {
-        let words = self.read_back(&self.log(name));
+    fn written(&self, key: &Key) -> String {
+        let words = self.read_back(&self.log(key));
         let lines: Vec<&str> = words.lines().collect();
         lines[lines.len().saturating_sub(100)..].join("\n")
     }
 
-    fn signalled(&mut self, name: &str, with: &str, said: &str) -> Result<String, String> {
-        let started = self.known(name)?;
+    fn signalled(&mut self, folder: &str, name: &str, with: &str, said: &str) -> Result<String, String> {
+        let started = self.known(folder, name)?;
         started.is_suspended = with == "STOP";
         signal(with, started.child.id());
         Ok(format!("instance 1: {name} {said}"))
     }
 
     /// One started command as the machine tells of it.
-    fn told(&mut self, name: &str) -> Value {
-        let words = self.written(name);
+    fn told(&mut self, key: &Key) -> Value {
+        let words = self.written(key);
         let lines: Vec<&str> = words.lines().collect();
-        let started = self.started.get_mut(name).unwrap();
+        let started = self.started.get_mut(key).unwrap();
         // One ended by a signal has no code of its own: a shell says 128 and the signal's number.
         let code = started.child.try_wait().unwrap().map(|ended| ended.code().unwrap_or(137));
         let state = match code {
@@ -287,16 +324,20 @@ impl Machine {
             None => "running",
         };
         let ports = if code.is_none() { ports(started.child.id()) } else { Vec::new() };
-        json!({ "name": name, "command": started.command, "folder": started.folder, "state": state, "code": code, "ports": ports, "seconds": started.began.elapsed().as_secs(), "last": lines[lines.len().saturating_sub(5)..] })
+        json!({ "name": key.1, "command": started.command, "folder": key.0, "state": state, "code": code, "ports": ports, "seconds": started.began.elapsed().as_secs(), "last": lines[lines.len().saturating_sub(5)..] })
     }
 
-    fn first_port(&self) -> Option<u16> {
-        self.started.values().flat_map(|started| ports(started.child.id())).next()
+    fn ports_in(&self, folder: &str) -> Vec<u16> {
+        self.started.iter().filter(|((of, _), _)| of == folder).flat_map(|(_, started)| ports(started.child.id())).collect()
     }
 
     fn on_page(&mut self, asked: Value) -> Result<String, String> {
         self.browser.as_mut().ok_or("instance 1: this preview gives a page's text only: nothing can be pressed or filled in")?.asked(asked)
     }
+}
+
+fn key(folder: &str, name: &str) -> Key {
+    (folder.to_string(), name.to_string())
 }
 
 fn target(on: &Target) -> Value {

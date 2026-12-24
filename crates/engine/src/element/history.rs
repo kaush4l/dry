@@ -12,19 +12,19 @@ use std::sync::Arc;
 
 use crate::Error;
 use crate::compact;
+use crate::cycle::Request;
 use crate::element::Element;
 use crate::message::{Message, Role};
 use crate::store::Store;
 use crate::tool::Called;
 
-/// How many of the last messages are written whole, and how many characters an older one may have.
-const WHOLE: usize = 12;
-const LONG: usize = 800;
-
 pub struct History {
     pub store: Arc<dyn Store>,
     pub engine: String,
     pub messages: Vec<Message>,
+    /// How many of the last messages are written whole, and how many characters an older one may have.
+    pub whole: usize,
+    pub long: usize,
     /// Which message is this request's quest.
     pub quest_at: Option<usize>,
     /// No older message can be summed up and the prompt is still nearly full: only what came after the
@@ -33,9 +33,9 @@ pub struct History {
 }
 
 impl History {
-    pub fn load(store: Arc<dyn Store>, engine: &str) -> Result<Self, Error> {
+    pub fn load(store: Arc<dyn Store>, engine: &str, cycle: &Request) -> Result<Self, Error> {
         let messages = store.messages(engine)?;
-        Ok(History { store, engine: engine.to_string(), messages, quest_at: None, is_tight: false })
+        Ok(History { store, engine: engine.to_string(), messages, whole: cycle.whole, long: cycle.long, quest_at: None, is_tight: false })
     }
 
     pub fn add(&mut self, role: Role, words: impl Into<String>) -> Result<(), Error> {
@@ -63,7 +63,7 @@ impl History {
         let from = compact::last(&self.messages).map_or(0, |(_, covered)| covered);
         let line = |(n, message): (usize, &Message)| {
             let words = in_prompt(message);
-            format!("[{}] {}", message.role.word(), if is_whole(n) { words } else { shortened(&words) })
+            format!("[{}] {}", message.role.word(), if is_whole(n) { words } else { shortened(&words, self.long) })
         };
         let messages = self.messages.iter().enumerate().take(end).skip(from);
         messages.filter(|(_, message)| !matches!(message.role, Role::Summary | Role::Ended)).filter(|(n, _)| Some(*n) != self.quest_at).map(line).collect()
@@ -81,7 +81,7 @@ impl History {
 
     fn is_whole(&self, n: usize) -> bool {
         let answered = self.messages.iter().rposition(|message| message.role == Role::Model);
-        if self.is_tight { answered.is_none_or(|answered| n > answered) } else { n + WHOLE >= self.messages.len() }
+        if self.is_tight { answered.is_none_or(|answered| n > answered) } else { n + self.whole >= self.messages.len() }
     }
 }
 
@@ -105,13 +105,13 @@ fn in_prompt(message: &Message) -> String {
     called.map_or_else(|| message.words.clone(), |called| called.brief())
 }
 
-/// Its first and last characters, when it has more than LONG.
-fn shortened(words: &str) -> String {
+/// Its first and last characters, when it has more than `long`.
+fn shortened(words: &str, long: usize) -> String {
     let length = words.chars().count();
-    if length <= LONG {
+    if length <= long {
         return words.to_string();
     }
-    let first: String = words.chars().take(LONG / 2).collect();
-    let last: String = words.chars().skip(length - LONG / 2).collect();
-    format!("{first}\n[… {} characters left out here …]\n{last}", length - LONG)
+    let first: String = words.chars().take(long / 2).collect();
+    let last: String = words.chars().skip(length - long / 2).collect();
+    format!("{first}\n[… {} characters left out here …]\n{last}", length - long / 2 * 2)
 }

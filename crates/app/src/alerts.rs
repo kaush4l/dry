@@ -19,13 +19,14 @@
 //!
 //! | built for      | how |
 //! |----------------|-----|
-//! | a computer     | the system's notices. macOS shows them only for an app in a bundle (`mac/build-app.sh`); started with `cargo run` it shows none, and `begin` says so |
+//! | a computer     | the system's notices. macOS shows them only for an app in a bundle (`mac/build-app.sh`); started with `cargo run` it shows none, and `begin` says so. Windows shows them only for a program that says who it is (`IDENTITY`) |
 //! | a browser page | the tab's title counts the instances that need the person: `(1) dry` |
 //! | a phone        | none: a phone pauses the app when it leaves the screen, so it could not know |
 //!
 //! Whether notices show at all, and how, is the system's own setting for
 //! the app; this app keeps no second switch for it.
 
+use dry_core::ui::{Language, word};
 use dry_core::instances::{Doing, Summary};
 use gpui::{App, Global};
 
@@ -47,7 +48,7 @@ impl Global for Before {}
 /// What happened between two looks at the instances that the person should
 /// know. An instance not seen before tells nothing: when the app starts,
 /// or connects to a server, what was already so is no news.
-pub fn news(before: &[Summary], now: &[Summary]) -> Vec<Alert> {
+pub fn news(before: &[Summary], now: &[Summary], language: &Language) -> Vec<Alert> {
     let mut alerts = Vec::new();
     for card in now {
         let Some(was) = before.iter().find(|one| one.id == card.id) else { continue };
@@ -55,9 +56,9 @@ pub fn news(before: &[Summary], now: &[Summary]) -> Vec<Alert> {
             continue;
         }
         let (title, body) = match &card.doing {
-            Doing::Asking => (format!("{} asks", card.name), asked(card)),
-            Doing::Failed { why } => (format!("{} failed", card.name), why.clone()),
-            Doing::Waiting if was_busy(&was.doing) => (format!("{} is done", card.name), card.last.clone()),
+            Doing::Asking => (language.fill(word::ALERTS_ASKS, &[("name", &card.name)]), asked(card, language)),
+            Doing::Failed { why } => (language.fill(word::ALERTS_FAILED, &[("name", &card.name)]), why.clone()),
+            Doing::Waiting if was_busy(&was.doing) => (language.fill(word::ALERTS_DONE, &[("name", &card.name)]), card.last.clone()),
             Doing::Waiting | Doing::Thinking | Doing::Working { .. } | Doing::Stopped => continue,
         };
         alerts.push(Alert { id: card.id.clone(), title, body });
@@ -73,10 +74,10 @@ fn was_busy(doing: &Doing) -> bool {
 /// What an instance asks, in a line: the tool, never what it would do. A
 /// notice is cut short by the system, and half a command must not look like
 /// the whole: the window shows all of it, and the yes is given there.
-fn asked(card: &Summary) -> String {
+fn asked(card: &Summary, language: &Language) -> String {
     match &card.asks {
-        Some(call) => format!("May it run {}? Open it to read what, and to answer.", call.name),
-        None => "It waits for a yes or no.".to_string(),
+        Some(call) => language.fill(word::ALERTS_MAY_DO, &[("do", &crate::tools::may::does(&call.name, language))]),
+        None => language.say(word::ALERTS_WAITS).to_string(),
     }
 }
 
@@ -90,14 +91,20 @@ fn in_need(cards: &[Summary]) -> usize {
 pub fn tell(cx: &mut App, cards: &[Summary]) {
     let before = cx.try_global::<Before>().map(|before| before.0.clone()).unwrap_or_default();
     cx.set_global(Before(cards.to_vec()));
-    let alerts = news(&before, cards);
+    let alerts = news(&before, cards, crate::chat::ink::language(cx));
     show(cx, cards, &alerts);
 }
+
+/// What the app calls itself to the system: Windows shows no notice of a
+/// program that does not say. As in `mac/Info.plist`, where a Mac reads it.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+const IDENTITY: (&str, &str) = ("local.dry.desktop", "dry");
 
 /// Have a click on a notice bring the app forward on the notice's instance,
 /// and say when no notice can be shown. Once, as the window opens.
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 pub fn begin(cx: &mut App) {
+    cx.set_app_identity(IDENTITY.0, IDENTITY.1);
     if !in_a_bundle() {
         eprintln!("notices outside the window are off: macOS shows them only for an app in a bundle (crates/app/mac/build-app.sh)");
         return;
@@ -114,7 +121,7 @@ pub fn begin(cx: &mut App) {
 /// Whether the app may show notices: on macOS, when the program lies in an
 /// app bundle (`dry.app/Contents/MacOS/dry`). Other systems ask nothing.
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-fn in_a_bundle() -> bool {
+pub fn in_a_bundle() -> bool {
     if !cfg!(target_os = "macos") {
         return true;
     }
@@ -157,6 +164,7 @@ fn show(_cx: &mut App, _cards: &[Summary], _alerts: &[Alert]) {}
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    use dry_core::ui::LANGUAGES;
     use super::*;
     use dry_core::instances::fixture;
 
@@ -171,7 +179,7 @@ mod tests {
     }
 
     fn titles(was: Doing, is: Doing) -> Vec<String> {
-        news(&[card(was)], &[card(is)]).into_iter().map(|alert| alert.title).collect()
+        news(&[card(was)], &[card(is)], &LANGUAGES[0]).into_iter().map(|alert| alert.title).collect()
     }
 
     #[test]
@@ -179,6 +187,16 @@ mod tests {
         assert_eq!(titles(Doing::Thinking, Doing::Asking), ["first asks"]);
         assert_eq!(titles(Doing::Working { tool: "read".into() }, Doing::Failed { why: "down".into() }), ["first failed"]);
         assert_eq!(titles(Doing::Thinking, Doing::Waiting), ["first is done"]);
+    }
+
+    /// Without it Windows shows none, and Linux shows them as from nobody.
+    #[cfg(not(target_os = "ios"))]
+    #[gpui::test]
+    fn the_system_is_told_whose_the_notices_are(cx: &mut gpui::TestAppContext) {
+        cx.update(begin);
+        let (identifier, name) = cx.app_identity().expect("the app says who it is");
+        let plist = include_str!("../mac/Info.plist");
+        assert!([identifier, name].iter().all(|words| plist.contains(&format!("<string>{words}</string>"))), "as the Mac app calls itself");
     }
 
     #[test]
@@ -191,7 +209,7 @@ mod tests {
 
     #[test]
     fn what_was_so_before_the_app_looked_is_no_news() {
-        assert!(news(&[], &[card(Doing::Asking)]).is_empty());
+        assert!(news(&[], &[card(Doing::Asking)], &LANGUAGES[0]).is_empty());
     }
 
     /// A yes, then at once another question, with no step seen between.
@@ -202,13 +220,13 @@ mod tests {
         if let Some(call) = &mut is.asks {
             call.id = "call-2".into();
         }
-        assert_eq!(news(&[was], &[is]).len(), 1);
+        assert_eq!(news(&[was], &[is], &LANGUAGES[0]).len(), 1);
     }
 
     /// A notice is cut by the system, so it never shows part of a command.
     #[test]
     fn a_notice_names_the_tool_and_never_the_command() {
-        let alerts = news(&[card(Doing::Thinking)], &[card(Doing::Asking)]);
+        let alerts = news(&[card(Doing::Thinking)], &[card(Doing::Asking)], &LANGUAGES[0]);
         assert!(alerts[0].body.starts_with("May it run shell?"), "{}", alerts[0].body);
         assert!(!alerts[0].body.contains("ls"), "{}", alerts[0].body);
     }

@@ -32,10 +32,10 @@ use dry_core::ui::{Fit, Layout, Skeleton, Source, ThemeParts, Ui, Words};
 use dry_core::{Look, Page, Region, id};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, Axis, BoxShadow, Bounds, Context, Corners, Div, DragMoveEvent, Edges, Entity, Global, InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
+    AnyElement, App, AppContext as _, BoxShadow, Bounds, Context, Corners, Div, Edges, Entity, Global, InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
     Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, point, px,
 };
-use gpui_component::resizable::{HandleEdge, resize_handle};
+use gpui_component::resizable::HandleEdge;
 use gpui_component::{h_flex, v_flex};
 
 use crate::background::CurrentBackground;
@@ -44,7 +44,9 @@ use crate::components::{self, Typed};
 use crate::elements;
 use crate::glass::Glass;
 use crate::events;
+use crate::panes::{self, Fitted};
 use crate::pet::{CurrentPet, CurrentReactions, PetView, Place};
+use crate::text::{self, InStyle as _, style};
 
 /// The least the columns keep beside a pet's lane, in px: enough to read and
 /// click a few rows. With less than this left, the lane is not shown: what
@@ -136,7 +138,7 @@ impl From<AnyElement> for Drawn {
 /// While a whole page is laid out for its picture (`Probe::whole`), it
 /// scrolls by a handle of its own, from its top, which also says how much
 /// of it did not fit; the person's own place in it stays as it was.
-fn column(name: &'static str, gap: Pixels, drawn: Vec<Drawn>, scroll: Option<&ScrollHandle>, cx: &mut App) -> Stateful<Div> {
+fn column(name: &'static str, gap: Pixels, drawn: Vec<Drawn>, scroll: &ScrollHandle, cx: &mut App) -> Stateful<Div> {
     let whole = cx.try_global::<Probe>().is_some_and(|probe| probe.whole).then(ScrollHandle::new);
     if let Some(whole) = &whole {
         cx.global_mut::<Probe>().columns.push(whole.clone());
@@ -149,7 +151,7 @@ fn column(name: &'static str, gap: Pixels, drawn: Vec<Drawn>, scroll: Option<&Sc
         .relative()
         .min_h_0()
         .overflow_y_scroll()
-        .when_some(whole.as_ref().or(scroll), |column, scroll| column.track_scroll(scroll))
+        .track_scroll(whole.as_ref().unwrap_or(scroll))
         .gap(gap)
         .children(drawn.into_iter().map(place))
         // Room under the last row for a pet behind the page, so what is
@@ -181,17 +183,6 @@ struct Floating {
     shadow: BoxShadow,
 }
 
-/// A column's edge being dragged: which column. Also what shows under the
-/// pointer while it is: nothing, the column itself moves.
-#[derive(Clone, Copy)]
-struct Dragging(Region);
-
-impl Render for Dragging {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
 impl Main {
     /// The left, content and right columns, between the rows, as `frame`
     /// says, in the `room` the canvas gives them across. An empty left or
@@ -200,8 +191,8 @@ impl Main {
     /// `Layout::fit` leaves them: narrower, or folded into the content, when
     /// the window is too narrow for all three. One that is resizable has a
     /// handle on its inner edge, and keeps the width the person drags it to,
-    /// within its bounds, until the app closes.
-    fn columns(&self, drawn: [Vec<Drawn>; 3], room: f32, inset: Pixels, gap: Pixels, floating: &Floating, cx: &mut Context<Self>) -> Div {
+    /// within its bounds, at the next start too (`panes.rs`).
+    fn columns(&self, drawn: [Vec<Drawn>; 3], room: f32, inset: Pixels, gap: Pixels, floating: &Floating, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let [left, mut content, right] = drawn;
         let layout = frame(cx);
         let hairline = hsla(cx.global::<bridge::CurrentLook>().0.color(id::COLOR_BORDER));
@@ -209,17 +200,31 @@ impl Main {
         // do, so its floor is their bottom edge, over the footer when there
         // is one. The pet itself is painted behind the page (`Stage`).
         let place = self.pet_place.clone();
-        let place = gpui::canvas(move |bounds, _, _| place.set(bounds), |_, _, _, _| {}).absolute().inset_0().bottom(inset);
+        let columns = place.columns.clone();
+        columns.borrow_mut().clear();
+        let place = gpui::canvas(move |bounds, _, _| place.bounds.set(bounds), |_, _, _, _| {}).absolute().inset_0().bottom(inset);
         let middle = h_flex().relative().flex_1().min_h_0().items_stretch().px(inset).pb(inset).gap(gap).child(place);
-        let beside = |region: Region, drawn: &[Drawn]| (!drawn.is_empty() && !layout.area(region).overlay).then(|| self.width(layout, region));
-        let (left_fit, right_fit) = layout.fit(room, f32::from(gap), beside(Region::Left, &left), beside(Region::Right, &right));
+        let beside = |region: Region, drawn: &[Drawn], cx: &App| (!drawn.is_empty() && !layout.area(region).overlay).then(|| own_width(layout, region, cx));
+        let wanted = (beside(Region::Left, &left, cx), beside(Region::Right, &right, cx));
+        let (left_fit, right_fit) = layout.fit(room, f32::from(gap), wanted.0, wanted.1);
+        // How wide a column could be here: as it is laid out when it asks
+        // for all its bounds allow.
+        let most = |region: Region| {
+            let asked = Some(layout.area(region).max);
+            let fits = match region {
+                Region::Left => layout.fit(room, f32::from(gap), asked, wanted.1).0,
+                _ => layout.fit(room, f32::from(gap), wanted.0, asked).1,
+            };
+            if let Some(Fit::Beside(width)) = fits { width } else { layout.area(region).min }
+        };
         let mut floats = Vec::new();
-        let mut side = |region: Region, drawn: Vec<Drawn>, fit: Option<Fit>, cx: &mut Context<Self>| -> Option<Div> {
+        let mut side = |region: Region, drawn: Vec<Drawn>, fit: Option<Fit>, window: &mut Window, cx: &mut Context<Self>| -> Option<Div> {
             let area = layout.area(region);
             if drawn.is_empty() {
                 return None;
             }
             let name = region.name();
+            let scroll = self.sides[usize::from(region == Region::Right)].clone();
             if area.overlay {
                 floats.push(
                     div()
@@ -228,44 +233,30 @@ impl Main {
                         .bottom(inset)
                         .when(region == Region::Left, |this| this.left(inset))
                         .when(region == Region::Right, |this| this.right(inset))
-                        .w(px(self.width(layout, region).min(room)))
+                        .w(px(own_width(layout, region, cx).min(room)))
                         .p(inset)
                         .bg(floating.fill)
                         .rounded(floating.radius)
                         .shadow(vec![floating.shadow.clone()])
-                        .child(column(name, gap, drawn, None, cx).size_full()),
+                        .child(column(name, gap, drawn, &scroll, cx).size_full()),
                 );
                 return None;
             }
             let Some(Fit::Beside(width)) = fit else { return None };
+            columns.borrow_mut().push(scroll.clone());
             let edge = if region == Region::Left { HandleEdge::Trailing } else { HandleEdge::Leading };
-            let handle = area.resizable.then(|| {
-                resize_handle::<Dragging, Dragging>((name, 1usize), Axis::Horizontal)
-                    .inside(edge)
-                    .on_drag(Dragging(region), |dragging, _, _, cx| cx.new(|_| *dragging))
-            });
-            Some(
-                div()
-                    .relative()
-                    .flex_none()
-                    .w(px(width))
-                    // The left column, like the header, sits on the canvas;
-                    // a hairline on its inner edge sets it apart.
-                    .when(region == Region::Left, |column| column.pr(gap).border_r_1().border_color(hairline))
-                    .when(region == Region::Right, |column| column.pl(gap).border_l_1().border_color(hairline))
-                    .child(column(name, gap, drawn, None, cx).size_full())
-                    .children(handle)
-                    .on_drag_move(cx.listener(move |this: &mut Main, moved: &DragMoveEvent<Dragging>, _, cx| {
-                        let Dragging(dragged) = *moved.drag(cx);
-                        if dragged != region {
-                            return;
-                        }
-                        let (x, bounds) = (moved.event.position.x, moved.bounds);
-                        let wanted = if region == Region::Left { x - bounds.left() } else { bounds.right() - x };
-                        this.resize(frame(cx), region, f32::from(wanted));
-                        cx.notify();
-                    })),
-            )
+            let drawn = div()
+                .flex_none()
+                .w(px(width))
+                // The left column, like the header, sits on the canvas;
+                // a hairline on its inner edge sets it apart.
+                .when(region == Region::Left, |column| column.pr(gap).border_r_1().border_color(hairline))
+                .when(region == Region::Right, |column| column.pl(gap).border_l_1().border_color(hairline))
+                .child(column(name, gap, drawn, &scroll, cx).size_full());
+            Some(match area.resizable {
+                true => panes::with_handle(Fitted { pane: panes::of_the_frame(region, area), size: width, most: most(region) }, edge, drawn, window, cx),
+                false => drawn,
+            })
         };
         // A folded column's components join the content's: the left's
         // before them, the right's after.
@@ -274,20 +265,30 @@ impl Main {
                 content.splice(0..0, left);
                 None
             }
-            fit => side(Region::Left, left, fit, cx),
+            fit => side(Region::Left, left, fit, window, cx),
         };
         let right = match right_fit {
             Some(Fit::Folded) => {
                 content.extend(right);
                 None
             }
-            fit => side(Region::Right, right, fit, cx),
+            fit => side(Region::Right, right, fit, window, cx),
         };
+        self.pet_place.columns.borrow_mut().push(self.content.clone());
         middle
             .children(left)
-            .child(column("content", gap, content, Some(&self.content), cx).flex_1().min_w_0())
+            .child(column("content", gap, content, &self.content, cx).flex_1().min_w_0())
             .children(right)
             .children(floats)
+    }
+
+    /// Another loop was opened: it stands at the top, so the page is shown from there.
+    fn show_the_opened(&mut self, cx: &App) {
+        let opened = crate::follow::opened(cx);
+        if opened.is_some() && opened != self.opened {
+            self.content.set_offset(point(px(0.), px(0.)));
+        }
+        self.opened = opened;
     }
 
     /// On the page of a run, keep the content at its end when the person left
@@ -305,23 +306,16 @@ impl Main {
             self.content.scroll_to_bottom();
         }
     }
+}
 
-    /// How wide the column in `region` is now: as dragged, or as laid out.
-    /// A width dragged in another theme's frame is held to this one's bounds.
-    fn width(&self, layout: &Layout, region: Region) -> f32 {
-        let area = layout.area(region);
-        let dragged = if region == Region::Left { self.widths.0 } else { self.widths.1 };
-        dragged.map_or(area.size, |width| width.clamp(area.min, area.max))
-    }
-
-    /// Make the column in `region` `wanted` wide, within its bounds.
-    fn resize(&mut self, layout: &Layout, region: Region, wanted: f32) {
-        let area = layout.area(region);
-        let width = Some(wanted.clamp(area.min, area.max));
-        match region {
-            Region::Left => self.widths.0 = width,
-            _ => self.widths.1 = width,
-        }
+/// How wide the column in `region` wants to be: as the person dragged it,
+/// or as laid out. A width dragged in another theme's frame is held to this
+/// one's bounds.
+fn own_width(layout: &Layout, region: Region, cx: &App) -> f32 {
+    let area = layout.area(region);
+    match area.resizable {
+        true => panes::of_the_frame(region, area).wants(panes::own_size(region.name(), cx), 0.),
+        false => area.size,
     }
 }
 
@@ -348,6 +342,11 @@ pub struct Probe {
     pub up: f32,
     /// Every column is laid out from its top, however far it is scrolled.
     pub whole: bool,
+    /// What a press opens is drawn open, so the check sees what is in it.
+    pub opens: bool,
+    /// What has too little room, in words: a box to type in too narrow for its value, a control over the words
+    /// beside it.
+    pub cramped: Vec<String>,
     /// How far each column scrolls, while `whole`.
     pub columns: Vec<ScrollHandle>,
 }
@@ -360,6 +359,11 @@ impl Probe {
 }
 
 impl Global for Probe {}
+
+/// Whether what a press opens is drawn open now, pressed or not: only for `dry --check`.
+pub fn opens_all(cx: &App) -> bool {
+    cx.try_global::<Probe>().is_some_and(|probe| probe.opens)
+}
 
 /// How far up the page is drawn: nothing, but for a picture of a long one.
 fn up(cx: &App) -> Pixels {
@@ -387,7 +391,7 @@ impl Global for CurrentSource {}
 /// pages with a change waiting to be confirmed. Each reload reads them.
 pub struct CurrentUi {
     pub ui: Ui,
-    pub pending: Vec<String>,
+    pub pending: Vec<crate::state::Pending>,
 }
 
 impl Global for CurrentUi {}
@@ -408,14 +412,16 @@ impl Global for CurrentSkeleton {}
 #[derive(Default)]
 pub struct Main {
     kept: Typed,
-    /// The left and right columns' widths, once the person drags them.
-    widths: (Option<f32>, Option<f32>),
     /// Where a pet that walks behind the page lives: written as the page is
     /// laid out.
     pet_place: Place,
     /// How far the content column is scrolled.
     // (`ScrollHandle`: the column writes its place in it, and reads it back.)
     content: ScrollHandle,
+    /// And the left column's and the right one's.
+    sides: [ScrollHandle; 2],
+    /// The loop that was open on the super agent's page in the drawing before.
+    opened: Option<String>,
     /// The page drawn last, by name.
     drawn: Words,
 }
@@ -443,6 +449,7 @@ impl Stage {
     pub fn new(cx: &mut Context<Stage>) -> Stage {
         let place = Place::default();
         let main = cx.new(|_| Main { pet_place: place.clone(), ..Main::default() });
+        cx.observe_global::<crate::voice::Listening>(|_, cx| cx.notify()).detach();
         Stage { glass: cx.new(|_| Backdrop), main, pet: None, place }
     }
 
@@ -473,6 +480,7 @@ impl Stage {
 
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::motion::keep_up(cx);
         self.keep_pet(cx);
         let look = &cx.global::<bridge::CurrentLook>().0;
         // Inside the canvas's rim, in its corners.
@@ -493,6 +501,8 @@ impl Render for Stage {
         // room the window has (`room`), so it is placed as the page is.
         let covered = covered(window);
         let palette = crate::palette::overlay::open_one(cx).map(|palette| div().absolute().left(covered.left).top(covered.top).w(across).h(down).child(palette));
+        let margin = px(look_margin(cx));
+        let listening = crate::voice::mark(cx).map(|mark| div().absolute().bottom(margin * 2.).right(margin * 2.).child(mark));
         // A move of the pointer anywhere is the person's, while anyone asks.
         let moves = events::is_heard(cx).then(|| {
             gpui::canvas(
@@ -513,8 +523,13 @@ impl Render for Stage {
         // The live preview of a chat's app is a page of its own over this one, where its pane was drawn.
         #[cfg(target_family = "wasm")]
         let stage = stage.child(crate::web::preview::laid(palette.is_some()));
-        stage.children(palette).children(moves)
+        stage.children(listening).children(palette).children(moves)
     }
+}
+
+/// How far the canvas is in from the window.
+fn look_margin(cx: &App) -> f32 {
+    cx.global::<bridge::CurrentLook>().0.size(id::SPACE_MARGIN)
 }
 
 /// The work canvas's place in the window: in from its edges by a margin.
@@ -587,6 +602,7 @@ impl Render for Main {
         #[cfg(target_family = "wasm")]
         crate::web::preview::forget(cx);
         self.stay_at_the_end(cx);
+        self.show_the_opened(cx);
         let page = cx.global::<CurrentPage>().0.clone();
         let look = &cx.global::<bridge::CurrentLook>().0;
         let hairline = hsla(look.color(id::COLOR_BORDER));
@@ -613,7 +629,7 @@ impl Render for Main {
         // frame shows there is laid out: down the column, or across.
         let skeleton = cx.global::<CurrentSkeleton>().0.clone();
         let has = |region: Region| !layout.area(region).shows.is_empty() || skeleton.in_region(region).next().is_some() || page.in_region(region).next().is_some();
-        let beside = |region: Region| (has(region) && !layout.area(region).overlay).then(|| self.width(layout, region));
+        let beside = |region: Region| (has(region) && !layout.area(region).overlay).then(|| own_width(layout, region, cx));
         let folded = layout.fit(room, f32::from(gap), beside(Region::Left), beside(Region::Right));
         // What sits in the content is told, before it is drawn: the
         // workspace shows one pane at a time in a window this narrow.
@@ -631,12 +647,12 @@ impl Render for Main {
             // The header sits straight on the canvas (no tint: cards are the
             // one tint over the glass); a hairline sets it apart.
             .child(div().flex_none().mx(inset).mb(gap).h(px(1.)).bg(hairline))
-            .child(self.columns([left, content, right], room, inset, gap, &floating, cx))
+            .child(self.columns([left, content, right], room, inset, gap, &floating, window, cx))
             .children((!footer.is_empty()).then(|| row(layout.footer.size, inset, gap, footer, cx)))
             // Room for a pet's lane, inside the rim: the stage draws it there.
             .children(lane.map(|height| div().flex_none().h(px(height + 1.))));
 
-        div().size_full().relative().child(canvas)
+        div().size_full().relative().in_style(&style(text::BODY, cx)).child(canvas)
     }
 }
 

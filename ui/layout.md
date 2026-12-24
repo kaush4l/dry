@@ -25,6 +25,11 @@ element fills the width it is given, and a row wraps what does not fit. A
 row's `height` is its least: when what it holds wraps, it grows, and the
 columns take what is left.
 
+A column the person dragged keeps that width in every theme, within that
+theme's bounds, and at the next start (`state/window.md`, beside where the
+window is); a double click on its edge gives the width here back. The panes
+inside a page are in `ui/panes.md`.
+
 ## header
 - height: 44
 - shows: palette, themes, variations

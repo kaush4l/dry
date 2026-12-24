@@ -20,13 +20,15 @@ pub struct Themes {
     pub current: (String, String),
     /// A tool picked `current` in this request: the app is to show it.
     pub picked: bool,
+    /// Why no tool may pick one now: the person wants to be asked, or not have it done.
+    pub closed: Option<String>,
 }
 
 impl Themes {
     /// The themes, with the first theme's first variation shown.
     pub fn of(themes: Vec<(String, Vec<String>)>) -> Self {
         let current = themes.first().map(|(name, variations)| (name.clone(), variations.first().cloned().unwrap_or_default())).unwrap_or_default();
-        Themes { themes, current, picked: false }
+        Themes { themes, current, picked: false, closed: None }
     }
 
     pub fn current(&self) -> String {
@@ -63,6 +65,9 @@ impl Themes {
     }
 
     fn pick(&mut self, theme: String, variation: String) -> Result<String, String> {
+        if let Some(why) = &self.closed {
+            return Err(why.clone());
+        }
         self.current = (theme, variation);
         self.picked = true;
         Ok(format!("showing {}", self.current()))
@@ -103,4 +108,16 @@ pub fn artifact(themes: Arc<Mutex<Themes>>) -> Artifact {
     let shown = themes.clone();
     let context = move || shown.lock().map(|themes| themes.current()).unwrap_or_default();
     Artifact { name: "theme".into(), description: "The app's look: its themes, and the one it shows.".into(), parts, context: Some(Arc::new(context)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn while_the_person_keeps_it_to_themself_no_tool_picks_a_theme() {
+        let mut themes = Themes { closed: Some("ask them".into()), ..Themes::of(vec![("Default".into(), vec!["light".into()]), ("Terminal".into(), vec!["dark".into()])]) };
+        assert_eq!((themes.apply("Terminal"), themes.apply_specific("Terminal", "dark")), (Err("ask them".into()), Err("ask them".into())));
+        assert!(!themes.picked && themes.current() == "Default, light");
+    }
 }

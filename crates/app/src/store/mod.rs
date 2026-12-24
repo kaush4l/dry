@@ -31,6 +31,8 @@ pub use saved::{Restore, Saved, restore};
 pub use database::Database;
 
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 /// A document as a store gives it.
@@ -53,6 +55,51 @@ pub struct Entry {
     pub kind: &'static str,
     /// How many bytes it is kept as.
     pub bytes: u64,
+}
+
+/// A store with nothing in it, and none that anything can be put in: what is read through it is as the app ships it.
+pub struct Nothing;
+
+impl Store for Nothing {
+    fn all(&self) -> Vec<Entry> {
+        Vec::new()
+    }
+
+    fn read(&self, _: &str) -> Option<Found> {
+        None
+    }
+
+    fn write(&self, name: &str, _: Option<&str>, _: &Value, _: &Value) -> Result<(), String> {
+        Err(format!("{name}: nothing is kept here"))
+    }
+
+    fn remove(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn names(&self, _: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn read_bytes(&self, _: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+
+    fn write_bytes(&self, name: &str, _: &[u8]) -> Result<(), String> {
+        Err(format!("{name}: nothing is kept here"))
+    }
+
+    fn remove_bytes(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn files(&self, _: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn agents(&self) -> Result<Arc<dyn engine::Store>, String> {
+        Err("no agent is kept here".to_string())
+    }
 }
 
 /// What every store does.
@@ -111,6 +158,10 @@ pub trait Store {
     fn every_file(&self, folder: &str) -> Vec<String> {
         self.files(folder)
     }
+
+    /// What the agents are made of and what was said to them: the chat's own store, kept beside this one.
+    /// Every tool reaches it here, so a trial of a tool is a trial of this too.
+    fn agents(&self) -> Result<Arc<dyn engine::Store>, String>;
 
     /// The state folder on this machine's disk, when the store is kept in
     /// one: the instances' own folders are in it. `None` for a store that is

@@ -9,14 +9,22 @@ English
 - say: Say something. Enter sends.
 - send: Send
 - thinking: thinking…
+- turn-chat: Waits for the chat with {who}, which changes the app now
+- turn-quest: Waits for the quest {who}, which changes the app now
+- turn-elsewhere: Waits for another window, which changes the app now
 - reading: Reading {name}…
 - prompt-length: Prompt length: {length}
+- length-counted: {tokens} tokens
+- length-guessed: about {tokens} tokens
+- length-of: {length} of {window}
+- length-unknown: unknown
 - prompts-sent: Prompts sent for the last request: {count}
 - engine-stopped: It stopped: {problem}
+- file-refused: Your own file is not used until this is put right; the one that comes with the app is. {problem}
 - you-stopped: You stopped it.
 - allow: Allow
 - refuse: Refuse
-- asks: The model wants to use {tool}. Nothing is done before you say so.
+- asks: The model asks for this: {tool}. Nothing is done before you say so.
 - pin: Keep in view
 - unpin: Put back
 - pinned: {name} is kept in view above.
@@ -51,16 +59,15 @@ English
 - folder: Its folder: {path}
 - folder-empty: Nothing in it yet.
 - in-the-prompt: open
-- about-open: A file marked open is in every prompt.
-- getting-ready: Getting its Linux machine ready…
+- getting-ready: Getting the place it works in ready…
 - tab-chat: Chat
 - tab-preview: Preview
 - tab-files: Files
 - tab-terminal: Terminal
 - tab-runs: Running
 - open-files: Open files
-- no-instance: It has no instance yet. Say something, and one is started.
-- instance-stopped: The instance does not run.
+- no-instance: No instance runs yet. The first command starts one; files wait for it here.
+- instance-stopped: The instance does not run. The next command starts it.
 - instance-start: Start it
 - in-another-tab: Another tab of this browser runs the instance, and only one tab can.
 - use-it-here: Use it here
@@ -76,6 +83,8 @@ English
 - leave-not: Do not open
 - preview-ready: Something answers on port {port}.
 - preview-open: Open the preview
+- answers-here: Something answers on port {port} of this computer.
+- open-in-browser: Open in your browser
 - download: Download project
 - upload: Upload files
 - uploaded: Files put there: {count}
@@ -93,6 +102,14 @@ English
 - suspend: Suspend
 - resume: Resume
 - new-terminal: New terminal
+- fold-files: Put the files away
+- unfold-files: Show the files
+- fold-terminal: Put the terminal away
+- unfold-terminal: Show the terminal
+- sent: What the model is sent
+- about-sent: The whole prompt as it would go out now, its template, the system prompt, who answers, and the tools. With the chat it follows what you type.
+- show-prompt: Show it with the chat
+- hide-prompt: Put it away
 
 ## canvas
 - step: Step {at} of {all}: {what}
@@ -108,7 +125,8 @@ English
 
 ## connect
 - title: Connect a model
-- what-dry-is: dry is a chat with an agent that writes files, runs small programs in a Linux machine of its own, and changes this app's pages when you ask.
+- what-dry-is: dry is a chat with an agent that writes files, runs programs in a sandbox (or on this computer, if you choose that in Settings), and changes this app's pages when you ask.
+- what-dry-is-in-a-sandbox: dry is a chat with an agent that writes files, runs programs in a sandbox, and changes this app's pages when you ask.
 - about: It needs a model to think with, and brings none: connect one you have, on a server you have a key for or on your own computer.
 - kind: Kind of API
 - chat-api: Chat completions
@@ -160,9 +178,15 @@ English
 - about-answers: What is not set is not sent: many servers refuse what they do not know.
 - not-set: not set
 - temperature: Temperature, 0 to 2. Empty when not set
+- not-asked: {model} answers in the chat now: it was picked in Settings, under Thinking. The server here is not asked.
+- ask-this: Let the server here answer again
+- set-elsewhere: {model} answers in the chat now, and what is set here is not used for it. Its own is in Settings, under Thinking.
+- look-here: Look for a model on this computer
+- more: More
+- about-more: Another server, a key, the kind of API
+- none-here: No model's server answers on this computer, at the ports {ports}. Start one and look again, or give its address under More.
 
 ## agents
-- title: Agents
 - new: New agent
 - about-new: An agent of its own: what it is told, what it may use, its chat and its memory.
 - new-name: Its name: letters, digits, - and _
@@ -174,6 +198,10 @@ English
 - about-no-server: Nothing answers at {server}, so no agent can think. Start it, or name another in the chat page's Model and server.
 - try-again: Try again
 - unreadable: Its file cannot be read
+- cannot-start: It cannot start: you are to see a phase before it goes on, and that phase cannot be read
+- without: It works without what cannot be read
+- not-given: Some of what an agent can be given cannot be read
+- gone: It is not there, or its file cannot be read.
 - unknown-tools: It names tools the app does not have
 - about-unknown-tools: It cannot start with them: {names}. Turn them off under Tools.
 - who: Who it is
@@ -216,13 +244,1179 @@ English
 - retries: Second tries
 - about-retries: How often it may answer again when an answer cannot be read.
 - folder: Folder
-- about-folder: Where its files and commands are, from the home folder of its Linux machine.
+- about-folder: Where its files and commands are, from the home folder of the place it works in.
+- place: Works in
+- about-place: A sandbox reaches nothing of yours. On this computer it has all of it: its files stay in its folder, but a command can do whatever you can, so it asks you first unless Settings say never.
+- about-place-sandbox: A sandbox reaches nothing of yours. Agents work in no other place here.
+- the-apps-place: As in Settings ({name})
+- place-sandbox: Sandbox
+- place-computer: This computer
 - saved: Kept
 - chat: Chat with it
 - duplicate: Duplicate
 - about-duplicate: The same agent under another name, with an empty chat and an empty memory.
 - delete: Delete
-- about-delete: Delete {name}? It goes, with its chat and its memory, and so does every agent on its team. Its files stay in the Linux machine. This cannot be undone.
-- about-delete-shipped: Delete {name}? It goes, with its chat, its memory and your changes, and so does every agent on its team. Its files stay in the Linux machine. This cannot be undone. It ships with the app, so it is there again as it was shipped.
+- about-delete: Delete {name}? It goes, with its chat and its memory, and so does every agent on its team. Its files stay in its folder. This cannot be undone.
+- about-delete-shipped: Put {name} back as it came with the app? What you changed goes, and this cannot be undone. Its chat, its memory and its files stay.
 - keep: Keep it
 - is-working: It is working now. Stop it on the chat page first.
+- in-a-quest: The quest {quest} needs it. It can be deleted once that has ended.
+- more: More
+- about-more: How it thinks, what it can use, how it works
+
+## quests
+- say: What do you want done?
+- give: Give
+- needs-you: Needs you ({count})
+- done: Done ({count})
+- show-all: Show all {count}
+- show-fewer: Show fewer
+- nothing: Nothing is being worked on
+- about: Say what you want in your own words. It is made, tried by somebody else, and told to you in two sentences. You are asked only what nobody else can answer.
+- no-model: No model is connected, so nothing is worked on yet. Connect one on the Chat page.
+- open-chat: Open the Chat page
+- elsewhere: Another window works on these. Answer and stop them there.
+- while-open: This works while the page is open. Closed, it goes on where it was at the next visit.
+- begins: the super agent reads it
+- of: {done} of {items}
+- decides: the super agent looks at it
+- waits: waits for you
+- waits-folder: waits for another quest in the same folder
+- long: {calls} calls on this one item, and nothing is handed in yet. It goes on until you stop it.
+- stopped: stopped by you
+- stopping: stops after this step
+- rests: goes on in a moment
+- wrong: It could not go on: {why}
+- may: May this be done?
+- stuck: “{item}” could not go on. Try again?
+- untried: “{item}” was made, and could not be tried. Try again?
+- yes: Yes
+- yes-quest: Yes, for this quest
+- no: No
+- again: Try again
+- leave: Leave it
+- advised: Advised: {answer}
+- why: Why
+- needs-it: “{item}” needs it.
+- needs-it-all: The work on it needs this.
+- to-yes: it is done, this once
+- to-yes-quest: it is done, and nobody asks again to {kind} until this quest ends
+- to-no: it is not done, and the work goes on without it
+- to-again: the item begins anew
+- to-try-again: somebody tries what was made
+- to-leave: the item stays undone, and is told as undone
+- to-leave-untried: it is told as made and not tried
+- meanwhile: Meanwhile the work goes on with “{item}”.
+- meanwhile-nothing: Meanwhile this quest waits. Others go on.
+- nutshell: Nutshell
+- dive: Dive
+- deep-dive: Deep dive
+- close: Close
+- stop: Stop
+- go-on: Go on
+- forget: Forget it
+- answer: The answer
+- made: What was made
+- proved: How it was proved
+- chosen: What was chosen for you
+- open: What is open
+- you-asked: What you asked
+- no-work: What needed no work
+- decided: What the super agent decided
+- you-were-asked: What you were asked
+- taken-out: Taken out of what was told
+- counted: Items: {items}. Done {done}, not tried {untried}, stuck {stuck}, open {open}. Answers of models: {calls}. Letters sent: {sent}. Time: {minutes} min {seconds} s.
+- counted-none: Nothing was made or changed for this. Answers of models: {calls}. Letters sent: {sent}. Time: {seconds} s.
+- needs-none: Nothing needs you.
+- needs-one: 1 needs you.
+- needs-many: {count} need you.
+- open-one: 1 is open
+- open-many: {count} are open
+- at-work-none: none is at work now
+- at-work-one: 1 is at work now
+- at-work-many: {count} are at work now
+- off-none: nothing is off
+- off-one: 1 was off, and was seen to
+- off-many: {count} were off, and were seen to
+- as-of: as of {time}
+- not-known: what goes on now is not known
+- where: Another window works on this. Answer it there.
+- makes: the {who} makes it
+- tries-it: the {who} tries it
+- waits-model: waits for the model
+- minutes: {minutes} min
+- given: given {minutes} min ago
+- is-measured: is measured
+- in-round: round {round}
+- before: before
+- rounds: {number}: {best} at best, {before} before
+- rounds-wanted: {rounds}, {wanted} wanted
+- bar-kept: {round}: {number}, kept
+- bar-aside: {round}: {number}, not kept
+- bar-none: {round}: no number, not kept
+- bar-going: {round}: goes on, no number yet
+- bar-best: {round}: {number}, the best so far
+- bar-seen: {round}: {number}, the best, seen and good
+- bar-wanted: {number} is wanted
+- to-leave-best: it ends with the best there is, and somebody tries that
+- went-measured: “{item}”, {round}: {number}
+- went-no-number: “{item}”, {round}: no number
+- kept: better, and kept
+- not-better: not better, and not kept
+- put-aside: not kept: {why}
+- made-step: made
+- is-made: is made
+- made-again: is made again
+- tried: tried
+- is-tried: is tried
+- not-tried: not tried
+- as-said: as you said
+- never: Must not happen: {what}
+- done-when: Done when: {when}
+- since: You said since, and that counts first: “{what}”
+- goes-on-from: It was begun, and goes on from what is there.
+- seen: Seen by the {who}: {saw}
+- found: Found wrong: {what}
+- none-yet: no call yet
+- runs: {call} runs
+- all-of-it: All of it
+- seen-of: {done} of {items} seen
+- went: How it went
+- went-given: You gave it
+- went-lead: The super agent looked at it
+- went-made: “{item}” was worked on
+- went-tried: “{item}” was tried
+- went-off: “{item}” was off
+- went-answered: You were asked: {what}
+- went-before: {count} things before that are in “All of it”
+- sign-good: seen and good
+- sign-now: at work
+- sign-waits: waits its turn
+- sign-untried: made, and not tried
+- sign-stuck: could not go on
+- sign-again: put to it again
+- sign-next: to come
+- say-more: What should be different?
+- tell: Say it
+- send-back: Send back
+- send-back-say: What is not good enough about it?
+- sent-back: You sent it back: “{what}”
+- helper: The {who} is a {role}, made for this quest.
+- helper-told: It was told: {told}
+- helper-without: It has no {calls}.
+- left-out: Left out, as you wanted: {why}
+- side-by-side: {count} side by side
+- own-copy: own copy
+- in-turn: One after another: {why}.
+- in-turn-model: the model answers one at a time
+- in-turn-folder: one works in the folder itself
+- in-turn-asks: each command asks you, and side by side they would ask more
+- in-turn-size: the folder is too large to be copied
+- in-turn-room: the disk has no room for copies
+- in-turn-measure: something is measured, and others at work would change the number
+- went-joined: “{item}” came into the folder
+- went-beside: {files}, beside what others had changed there
+- went-said: You said: “{what}”
+- went-sent-back: You sent “{item}” back: “{what}”
+- went-put-to: put to {items}
+- went-not-read: the super agent has not seen to it yet
+- sign-left: left out, as you wanted
+- sign-said: your own words
+- seen-itself: Seen by what it answered itself: {saw}
+- role-app: app
+- role-builder: builder
+- role-designer: designer
+- role-summary: summary
+- role-super-agent: super agent
+- role-tester: tester
+- off-same-result: The same came again and again, and nothing was changed in between: {what}
+- off-same-error: After each change the same error came again: {what}
+- off-more-than-one: {what} was changed again and again in one round.
+- off-nothing-moves: {what} calls, and nothing was handed in.
+- off-outside: {what} was changed, and this is not about it.
+- off-only-said: It was called right, and no tool showed it: {what}
+- off-full: What was said no longer fitted, and was summed up {what} times.
+- off-no-answer: The model gave no answer that could be used: {what}
+- came-handed-in: handed in
+- came-right: said it is right
+- came-wrong: said it is wrong
+- came-cannot: said it cannot be tried
+- came-stopped: stopped by you
+- came-closed: the app was closed
+- came-broke-off: let go of, as the work broke off
+- came-decided: it decided
+- came-said: it said: {what}
+- came-told: it was told: {what}
+- came-split: it was split into parts
+- came-new: someone new goes on with it
+- came-again: it was asked again a little later
+- came-given-up: it was given up
+- came-asked: you are asked
+- came-taken-back: you took it back meanwhile
+- came-role: the {who} goes on with it
+- came-model: the model {who} goes on with it
+
+## panes
+- edge: Edge of {name}: arrows move it, Backspace gives the first size back
+- state-needs-you: needs you
+- state-working: working
+- state-waiting: waiting
+- state-failed: failed
+- state-ended: ended
+
+## voice
+- not-built: This system cannot do it in this app yet.
+- not-an-app: The app runs outside an app folder, where the system lets no program use the microphone. Build it with scripts/app.sh and open that one.
+- not-said: This build does not say what it wants the microphone for ({given} is missing), so the system would close it. Build it with scripts/app.sh.
+- not-in-this-browser: This browser cannot do it.
+- not-trusted: The browser lets a page use the microphone only on this computer or over https.
+- microphone-off: The microphone is not allowed. It can be allowed in the privacy settings of the system or of the browser.
+- recognition-off: Turning speech into words is not allowed. It can be allowed in the privacy settings of the system.
+- no-microphone: There is no microphone.
+- not-this-language: {given} is not turned into words on this device. Pick another language in the settings, or add it in the system's dictation settings.
+- no-voice: There is no voice on this device.
+- not-agreed: You have not said yes to your sound going to {given}. Press the microphone again to be asked.
+- not-reached: What turns speech into words was not reached.
+- not-fetched: {given} is not on this device yet. It is fetched in the settings, under Hearing, speaking and thinking.
+- no-key: The key it needs is to be in the variable {given}, and it holds none. Set it, and start the app again.
+- not-in-a-page: Not in a page: {given}
+- slow-to-hear: a page has one thread, so 12 seconds of speech take 2.5 seconds, and the page stands still meanwhile. The browser's own listener stays.
+- slow-to-speak: a page has one thread, so speech is made slower than it is said (0.8 times), and there would be gaps. The browser's own voice stays.
+- failed: It stopped: {given}.
+- will-ask: The system asks for the microphone the first time.
+- dictate: Dictate
+- stop-dictating: Stop dictating
+- listening: Listening. Press again or Escape to stop.
+- who-mends: The chat's model, at {server}, is given your words to mend them before you send them. The settings turn this off.
+- level: How loud it is
+- always-listen: Always listen
+- about-always-listen: Say “{wake}”, then what you want. Nothing is kept until then.
+- waiting: Listening for “{wake}”
+- taking: Say what you want. Silence sends it, Escape drops it.
+- command: Command: {words}
+- stop-listening: Stop listening
+- read-aloud: Read replies aloud
+- stop-reading: Stop reading
+- slower: Slower
+- faster: Faster
+- speed: {speed} times
+- voice: Voice
+- by-language: the language's own
+- mended: The dictated words were mended.
+- take-back: Take it back
+- sends-away: This browser sends the sound to its maker to turn it into words, so what you say leaves this computer. It asks only this once.
+- sends-to: The sound goes to {server} to be turned into words, so what you say leaves this device. For that server it asks only this once.
+- listen-anyway: Listen
+- not-now: Not now
+
+## permissions
+- hearing: Hearing and speaking
+- device: This device
+- agents: Agents
+- others: Other machines
+- microphone: Microphone
+- speech-to-text: Speech to text
+- speaking: Speaking
+- models: Models in the app
+- notices: Notices
+- screen: Pictures of this app
+- storage: What the app keeps
+- run-agents: Agents on this device
+- sandbox: Sandbox
+- commands: Commands on this computer
+- files: Files on this computer
+- programs: Programs an agent brings
+- terminal: Terminal
+- calls: What agents may call
+- network: Network
+- machine-network: Network of a sandbox
+- server: Being a server
+- connect: Using another computer
+- preview: A served page, shown here
+- ready: Ready
+- will-ask: Will ask
+- refused: Not allowed
+- not-here: Not here
+- source-system: From this device's system.
+- source-browser: From the browser.
+- source-model: From the model {name}.
+- source-sandbox: From the sandbox.
+- source-app: From this app.
+- ask-now: Ask now
+- open-settings: Open the system's settings
+- system-gives: The system gives this, and only its settings take it back.
+- browser-gives: The browser gives this, and only the browser takes it back: beside the page's address, in its settings for this page.
+- you-give: You decide it in the app.
+- not-told: It does not tell this app whether it is allowed. You are asked when it is first used.
+- microphone-ready: It is opened only while you dictate, or while the chat always listens.
+- microphone-asks: You are asked the first time you dictate.
+- microphone-unused: The app uses the microphone only to turn speech into words, which this browser cannot do.
+- speech-stays: What you dictate is turned into words on this device. The sound does not leave it.
+- speech-leaves: The browser sends the sound to its maker to turn it into words. The app asks you before it does so.
+- speech-asks: You are asked the first time you dictate.
+- speaking-ready: Replies are read aloud only when you ask for it. It takes no permission.
+- models-ready: A model that hears or speaks can run in the app itself, so the sound stays on this device. You pick it in Settings; its files are fetched only after your yes.
+- notices-ready: The app tells you outside its window when an agent asks, is done or failed.
+- notices-asks: You are asked the first time an agent needs you while you look elsewhere.
+- notices-off: No notice is shown outside the window. The app itself still says what waits for you.
+- notices-not-an-app: The system shows notices only for an app in a folder of its own. Build it with scripts/app.sh and open that one.
+- notices-in-a-tab: The page shows no notices of the browser's. The tab's name counts the agents that need you.
+- notices-on-a-phone: A phone pauses the app when it leaves the screen, so the app could not know what to tell you.
+- screen-ready: An agent may look at this app's own pages, never at the rest of your screen. A page with a terminal or a pairing code asks you first.
+- storage-folder: It is in the app's folder on this device, and stays until you delete it.
+- storage-page: It is in this page's storage, and the browser keeps it when the disk runs short.
+- storage-asks: It is in this page's storage, and the browser may clear it when the disk runs short. Asked, it may promise to keep it; some browsers decide without asking you.
+- run-agents-ready: They run in the app itself. What one may do outside it is in the rows below.
+- sandbox-ready: A Linux machine that reaches none of your files. A command in it runs without asking you.
+- commands-every: A command can do all that you can. You see each one whole, and it waits for your yes.
+- commands-once: A command can do all that you can. Your first yes holds until the agent has answered.
+- commands-never: A command can do all that you can, and nobody asks you: you see it afterwards.
+- commands-elsewhere: Agents work in the sandbox now, but for one whose own page says otherwise.
+- commands-nowhere: There is no sandbox here, so an agent works only once you pick this computer, under Where agents work, or on its own page.
+- files-ready: An agent is given the folder you name for it, and its file tools stay in it. A command reaches everything.
+- programs-asks: An agent's file may name a program to start for its tools. You see it whole, and it waits for your yes.
+- terminal-ready: It is your own shell, with all your rights. An agent opens one only after your yes.
+- terminal-sandbox: It is in the sandbox, and reaches none of your files.
+- calls-asks: Of the app's own tools an agent calls {open} freely, {asks} after your yes and {never} never. Those you may change are listed below.
+- network-ready: The app reaches the models' addresses you gave and the computer you pair it with. What a sandbox reaches is in the next row.
+- machine-network-on: These may fetch software from the package hosts on your list, from their next start: {names}. A command there asks nobody. The tool allow_machine_network, on the command line, takes it back.
+- machine-network-off: No sandbox reaches a network until you let it, each by itself, with the tool allow_machine_network on the command line.
+- server-on: It is on: the devices you paired reach this app. The page Pairing turns it off.
+- server-starting: It is switched on and has not started yet, so no other device reaches this app.
+- server-failed: It is switched on and could not start, so no other device reaches this app: {why} Turn it off and on to try again, on the page Pairing.
+- server-off: It is off, so no other device reaches this app. The page Pairing turns it on.
+- connect-ready: The app reaches another computer once you pair it with one, on the page Pairing.
+- nearby: The system may ask you once about devices on your network. It tells no app the answer; it is in the system's privacy settings.
+- preview-ready: What a program in the sandbox serves is shown beside the chat, in a frame that cannot reach the app.
+- preview-elsewhere: What a program serves is opened in your own browser.
+- marks-ask: Asks you, as shipped
+- marks-open: Free, as shipped
+
+## waiting
+- title: A change to {name} ({kind}) waits
+- about: Keep it, and it shows from now on. Drop it, and all stays as it is.
+- keep: Keep
+- drop: Drop
+- gone-title: Taking away {name} ({kind}) waits
+- gone-about: Take it away, and it is gone for good. Leave it, and all stays as it is.
+- gone-keep: Take away
+- gone-drop: Leave it
+- page: page
+- component: component
+- object: object
+- pet: pet
+
+## models
+- ready: Ready
+- loading: Being read into memory…
+- loaded: In memory; it is let go after two minutes with nothing to do
+- set-up: Set up; whether it answers is seen when it is asked
+- not-connected: No server is connected yet
+- not-fetched: Not on this device: {bytes} to fetch
+- halted: {have} of {bytes} is here; it goes on from there
+- fetching: Fetching: {have} of {bytes}
+- listen: Hearing
+- speak: Speaking
+- think: Thinking
+- about-listen: Turns what you say into words. The wake word is always heard by this device itself.
+- about-speak: Reads replies aloud.
+- about-think: Answers in the chat.
+- of-system: of this device
+- of-here: in this app
+- of-server: a server
+- of-command: a program
+- use: Use
+- used: In use
+- fetch: Fetch {bytes}
+- go-on: Go on
+- stop: Stop
+- remove: Remove
+- yes: Fetch it
+- no: Not now
+- ask: {bytes} from {hosts}, under {licences}. The files are kept in this app’s own folder, checked against their SHA-256, and can be removed here. That site sees your address and what is fetched. Working, it takes up to {memory}.
+- goes-to: What you give it goes to {server}
+- languages: Languages: {languages}
+- set-there: Its answers are set on the chat’s page.
+- open-chat: Open the chat
+- less: Less
+- more: More
+- default: as it comes
+- own: the language’s own
+- on: On
+- off: Off
+
+## parts
+- about: What this app is made of and what it keeps, by kind. Open a kind to see its things.
+- all: All kinds
+- shipped: As shipped
+- yours: Yours
+- changed: Changed by you
+- count: {count} of yours
+- broken: It cannot be read: {why}
+- new: A new one
+- new-about: It begins as an example. Change it, give it a name and save it.
+- copy-only: The one that came with the app stays as it is. Save yours under another name
+- only-read: It is only read here
+- save: Save
+- needs-a-name: Give it a name.
+- taken: {name} is there already. Open that one to change it, or write another name.
+- waits: A change waits
+- waits-gone: It is to be taken away
+- keep: Keep it
+- drop: Drop it
+- values: Its values
+- values-about: Each is kept at once; Enter sets it. Empty a box to take the value away.
+- copy: Copy its text
+- put-back: Put back
+- put-back-about: What you changed in {name} goes, and the one that came with the app is used again.
+- delete: Delete
+- delete-about: {name} goes for good.
+- delete-shipped-about: {name} goes. It came with the app: you can put it back here whenever you like.
+- goes-too: Its chat and its memory go with it.
+- goes-too-team: Its chat and its memory go with it, and those it made for its team: {names}.
+- gone: Taken away by you
+- gone-about: It came with the app, and you took it away. Put it back as it came, or change it first.
+- used: It cannot be deleted now
+- nothing-set: Nothing is set here
+
+## kinds
+- page: Pages
+- about-page: What stands where on a page of this app.
+- component: Components
+- about-component: How one record looks on a page.
+- object: Objects
+- about-object: What a record holds.
+- element: Elements
+- about-element: What the app itself draws, and pages are made of.
+- pet: Pets
+- about-pet: What lives beside the page.
+- theme: Themes
+- about-theme: Colours, sizes and pictures.
+- key: Keys
+- about-key: What each key does.
+- prompt: Prompt
+- about-prompt: What the terminal of the app’s own Linux machine writes before a command.
+- word: Words
+- about-word: What the app says, in each language. Yours has only the lines you change.
+- model: Models
+- about-model: Where a model is reached, and how.
+- preference: Preferences
+- about-preference: What you chose, one by one.
+- agent: Agents
+- about-agent: Who you chat with: its tools, its skills and how it works.
+- role: Roles
+- about-role: Who the super agent gives work to.
+- skill: Skills
+- about-skill: What an agent reads when it needs it.
+- artifact: Artifacts
+- about-artifact: Tools, skills and a text that belong together.
+- phase: Phases
+- about-phase: One stage of an agent’s work, with what is ticked before it ends.
+- response: Responses
+- about-response: The parts of a model’s answer.
+- cycle: Cycles
+- about-cycle: The numbers and sentences by which work goes round.
+- shape: Shapes of work
+- about-shape: How the work on one item of a quest goes: once, round by round, or side by side.
+- engine: Engines
+- about-engine: What an instance runs, beside the chat.
+- record: Records
+- about-record: What the objects hold, such as your projects.
+
+## pages
+- dashboard: Dashboard
+- home: Home
+- chat: Chat
+- super-agent: Super agent
+- agents: Agents
+- instance: Instance
+- server: Server
+- workspace: Workspace
+- gallery: Gallery
+- settings: Settings
+- keys: Keys
+- models: Models
+- pairing: Pairing
+- permissions: Permissions
+- every-part: Every part
+- state: State
+
+## dashboard
+- needs-you: Needs you
+- nothing-needs-you: Nothing that runs needs you
+- no-sessions: None yet
+- open-server: Open the server
+- this-app: This app
+- projects: Projects
+- about-projects: What you are building, in one place
+- no-projects: No projects yet
+- add-below: Add the first one below.
+- add-project: Add a project
+- add: Add
+
+## home
+- its-runs: Its runs
+- engine-unread: Its file cannot be read:
+- about-runs: Newest first; a press opens one here
+- no-run: No run yet
+- type-above: Type its first words above.
+- changed: What it changed
+- about-changed: With its own tools. Files changed by commands it ran in the terminal are not listed.
+- nothing-changed: Nothing was changed yet
+- none-open: No run is open
+- open-one: Start one with its first words, or press one of its runs.
+- artifacts: Its artifacts
+- about-artifacts: Texts it keeps in front of itself, such as its plan. Its model is shown each of them at every step, as it is then.
+- no-artifact: No artifact yet
+- more: More: another engine, a folder of yours
+
+## instance
+- none-open: No instance is open
+- open-one: Open one from its tile on the home page.
+- back: Back to its engine
+
+## server
+- none-open: No instance is open
+- open-one: Make one, or open one from the list.
+- no-kinds: No other instance can be made on this device.
+- instances: Instances
+- no-instances: None yet
+
+## settings
+- kept-at-once: A change shows at once, and is kept
+- look: Look
+- theme: Theme
+- about-theme: Its colours, sizes and picture
+- variation: Variation
+- about-variation: Light, dark, or one of the theme's own
+- font: Font
+- about-font: Enter sets one installed here; empty, the theme's
+- language: Language
+- about-language: What the app and its pages speak
+- wallpaper: Wallpaper
+- company: Company
+- pet: Pet
+- about-pet: The cat walks behind the page; the journey has its own lane
+- reactions: Reactions
+- about-reactions: To all that happens in the app, to few things (the agent waits, answered or failed), or to none
+- low-power: Low power
+- about-low-power: Fewer pictures of the pet, and no motion; the pet still answers. On, off, or as the system says
+- senses: Hearing, speaking and thinking
+- voice: Voice
+- spoken-language: Spoken language
+- about-spoken-language: What you dictate in, and what replies are read in
+- wake-word: Wake word
+- about-wake-word: What you say before a command, while the chat always listens; Enter sets it
+- silence: Silence
+- about-silence: How many seconds of it send a command; Enter sets it
+- mending: Mending
+- about-mending: The chat's model is given what you dictate, before you send it, to mend misheard words and punctuation; Undo takes it back
+- own-themes: Themes of your own
+- new-theme: A new theme
+- name: Name
+- make: Make
+- values: Values
+- about-values: Each is the theme's until you change it; yours stays on top of any theme. Empty a box to give it back.
+- chats-model: The chat's model
+- about-chats-model: Which model the agents think with, at which server and with which key. It is under Model and server, on the chat's page
+- open-chat: Open the chat
+- permissions: Permissions
+- about-permissions: What this app may do here and who decides it, where agents work, and what they may call
+- open-permissions: Open the permissions
+- models: Models
+- about-models: The models an instance may ask, by address or by command
+- open-models: Open the models
+- pairing: Pairing
+- about-pairing: Use this app from a phone, or another computer from here
+- open-pairing: Open pairing
+- keys: Keys
+- about-keys: Which keys do what, and which file says so
+- open-keys: Open the keys
+- state: State
+- about-state: Every document and file the app keeps, by name
+- open-state: Open the state
+- every-part: Every part
+- about-every-part: All this app is made of and keeps, by kind: read one, change it, put it back, copy it
+- open-every-part: Open every part
+
+## settings-keys
+- how: To change one, open Every part, then Keys. A line there is a key and what it calls: “cmd-j: open-next-waiting” gives cmd-j that, and “cmd-j: nothing” takes it away.
+- none: No key is bound
+- about-none: Every key was taken away, or your keys are empty.
+- palette: Palette
+- about-palette: Everything the app does with one press, to search
+- search: Search and run
+
+## settings-models
+- about: A model is reached at an address, or is a program on this computer
+- by-address: By its address
+- none-looked: No server looked at yet
+- written-out: Written out
+- by-command: By a command
+- kept: Kept
+- none-kept: No model kept yet
+
+## settings-pairing
+- sessions-there: Sessions on the server
+- pair-first: Pair with a server first, then ask it for its sessions. They run there, and show here once attached.
+- none-listed: None listed
+- about-none-listed: The server's sessions are listed here once it was asked.
+- shell-there: + shell there
+
+## settings-permissions
+- only-looks: Looking at this page asks you nothing. An agent may read it, and change nothing on it.
+- agents-may-call: What agents may call
+- about-tools: You may close any of these to agents, have it ask you, or let one that asks run freely. Pairing, keys, models, the answers to an agent's questions and this page stay yours alone.
+- still-ask: Whatever you pick, these still ask: a program on this computer, work in a folder of yours, and a file with a button for something that asks.
+- each-tool: Each kind of thing, and each tool
+
+## settings-state
+- about: Every document and file the app keeps, by the name it is kept under
+- nothing: Nothing is kept yet
+
+## agents-work-card
+- place: Agents work in
+- about-place: The sandbox, a Linux machine that reaches nothing of yours, or this computer. An agent's own page may say otherwise for it
+- asks: Ask before a command
+- about-asks: On this computer a command can do all that you can. With never, an agent may delete, send or install anything of yours and you see it only afterwards
+- home: Folder on this computer
+- about-home: Each agent has one of its own in it, and its file tools stay there; Enter sets it
+- may-ask: Agents may ask for this computer
+- about-may-ask: One that works in the sandbox may then ask you for a folder here, and you say yes or no each time. Off, it is told that it may not
+
+## app-card
+- title: The app
+- theme: Theme
+- variation: Variation
+- font: Font
+- pet: Pet
+- projects: Projects
+
+## command-model-form
+- title: A command as a model
+- name: Name
+- command: Command
+- keep: Keep
+
+## connect-card
+- link: Link
+- connect: Connect
+- address: Address
+- look: Look
+
+## connection-card
+- title: Connection
+
+## far-session
+- attach: Attach
+
+## found-model
+- keep: Keep
+
+## instance-panel
+- message: Message
+- send: Send
+
+## looked-card
+- title: Check the words
+- code: Code
+- pair: The words match: pair
+
+## model-address-form
+- title: A server's models
+- address: Address
+- key: Key
+- look: Look
+
+## model-choice
+- title: Its model
+- when: Changes from its next step on
+- again: Pick the same one again after you change its file.
+- model: Model
+- ask: Ask this one
+
+## model-form
+- title: A model to ask
+- name: Name
+- address: Address
+- model: Model
+- holds: Holds
+- keep: Keep
+
+## new-instance-card
+- title: Start an instance
+- folder: Folder
+- new: + New instance
+
+## new-run-form
+- title: A new run
+- words: Words
+- start: Start the run
+
+## pane-mark
+- name: Pane {name}
+
+## part-form
+- name: Name
+- text: Text
+
+## project-card
+- title: Title
+- about: About
+- uses: Uses
+- edit: Edit
+- remove: Remove
+
+## question-card
+- no: No
+
+## remote-card
+- title: Remote control
+
+## remote-code-card
+- title: Scan with your phone
+- close: Close
+
+## remote-phone-card
+- ask-revoke: Revoke {name}?
+- revoke: Revoke
+
+## server-card
+- title: Server
+
+## session-kind
+- new: New {name}
+
+## session-line
+- ask-remove: Remove {name}?
+- remove: Remove
+
+## session-place
+- start: Start
+
+## hints
+- part-name: a-name-for-it
+- message: What it should do next
+- key-variable: The variable that holds the key, such as OPENAI_API_KEY
+- model-name: the-models-name
+- holds: The most tokens it reads at once, such as 131072
+- new-run: What it should do
+- font: One installed here, or Amarante
+- project-title: What it is called
+- project-about: What it is
+- theme-name: Its name
+- speed: 1 is the voice's own; 0.5 to 2
+- wake-word: 4 letters or more
+- silence: Seconds, 0.5 to 10
+
+## running
+- heading: Running
+- one-needs-you: 1 needs you
+- need-you: {count} need you
+- rang: Rang the bell: it may wait for you
+- nothing-needs-you: Nothing needs you now.
+- ended: {count} ended
+- on: On {name}
+
+## sessions
+- starting: Starting
+- running: Running
+- ended: Ended
+- ended-with: Ended with exit code {code}
+- ended-by-a-signal: Ended by a signal
+- stopped: Stopped by you
+- failed: Could not start: {why}
+- closed: Ended when the app was closed
+- machine-starting: Starting its Linux machine
+- page-closed: Ended with the page: a reload ends its Linux machine. Started again, it gets a new one, on the disk it had
+- here: On this computer
+- in-this-page: In this page
+- in-a-machine: In a Linux machine
+- elsewhere: On another dry
+- page-shell: a Linux shell inside this page
+- login-shell: your login shell
+- kind-gone: {kind}, a kind this app no longer has
+- about: {runs}, in {folder}
+- open: Open
+- stop: Stop
+- use-here: Use it here
+- again: Start again
+- its-machine: Its Linux machine: {uses}
+- machine-of-session: The Linux machine of the session {name}
+- machine-of-instance: The Linux machine of the instance {name}
+- memory: {used} MB in use, of at most {limit} MB
+- memory-used: {used} MB in use
+- memory-limit: At most {limit} MB; how much is in use is not known yet
+- memory-unknown: How much it uses is not known yet
+- disk: {kept} MB kept on its disk
+- no-network: No network
+- may-fetch: May fetch from the hosts on your list
+- fetched: {down} fetched, {up} sent
+- refused: refused: {hosts}
+- there: {id} on {name}
+- about-there: {runs}, in {folder} there
+- attach-again: Attach again
+- attaching: Attaching
+- not-attached: Not attached: {why}
+- connecting: Connecting to {name}
+- reconnecting: Reconnecting to {name}: {why}
+- not-taken: Running. Not taken by {name}: {why}.
+- runs-on: Running.
+- byte-unsent: 1 byte typed here was not sent.
+- bytes-unsent: {count} bytes typed here were not sent.
+
+## instances
+- ready: Ready for its first words
+- done: Done; say more to go on
+- thinking: Asking the model
+- working: Running {tool}
+- asks: Waiting for your yes or no
+- asks-to: Waiting for your yes or no to {tool}
+- stopped: Stopped
+- failed: Failed: {why}
+- stop: Stop
+- retry: Try again
+- shorten: Shorten the run
+- nothing-yet: Nothing has happened yet: tell it what to do, in the box below.
+- phase: Phase: {phase}
+- model-there: The model it asks is picked on {name}.
+- model-chat: Asks the server connected on the chat's page.
+- model-here: Asks the model in {file}.
+- changed-there: What it changed is shown only on {name}, in the app's own window there.
+- changed-unknown: What it changed cannot be shown: {why}
+- artifacts-there: Its artifacts are shown only on {name}, in the app's own window there.
+- artifacts-unknown: Its artifacts cannot be shown: {why}
+- artifact-text: Kept as written, in {file}.
+- artifact-live: Live: {about}, looked at again each time the model is asked.
+- new-file: new file
+- removed: removed
+- edited: changed
+- lines-hidden: {title}. Its lines are not shown: {why}
+- lines-same: no lines changed
+- lines-added: {count} lines added
+- one-line-added: 1 line added
+- lines-removed: {count} lines removed
+- one-line-removed: 1 line removed
+- lines-both: {count} lines added, {removed} removed
+- one-line-both: 1 line added, {removed} removed
+- used: Read {read} tokens, wrote {wrote}
+- full: Read {read} tokens, wrote {wrote}; {full}% of what the model holds
+- comma: ,
+- you: You
+- shortened: The run was shortened; the model goes on from its notes
+- model: The model
+- model-thinks: The model is thinking
+- step-failed: {call} (failed)
+- allowed-from: {call}; allowed from {name} ({id})
+- told-no-from: {call}; told no from {name} ({id})
+- question: May it {do} on {place}?
+- run: run {tool}
+- see: see {kind}
+- change: change {kind}
+- remove: remove {kind}
+- this-machine: this machine
+- yes: Yes, run it
+- yes-there: Yes, run it there
+- in-your-folder: Works in your folder {folder}. {sealed}
+- in-its-folder: Works in the folder {folder}, {place}. {sealed}
+- in-a-folder-there: Works in the folder {folder}, on {name}. {sealed}
+- lacks: {folder} Has no {tools} here: it is told so if it asks for one.
+- lacks-there: {folder} Has no {tools} there: it is told so if it asks for one.
+- sealed-there: Its steps are decided inside a sealed file; what it reads, writes and runs is done by {name}'s app on that machine, commands only after a yes.
+- sealed-here: Its steps are decided inside a sealed file; what it reads, writes and runs is done by this app on this machine, commands only after a yes.
+- sealed-page: Its steps are decided inside a sealed file; what it reads and writes is done by this page, and what it runs, runs in a Linux machine of its own inside the page, which reaches nothing outside itself, so nobody is asked.
+- sealed-elsewhere: Its steps are decided inside a sealed file; what it reads, writes and runs is done by another dry on its own machine, commands only after a yes there.
+- more-in-run: … {count} more lines in the run
+- more-in-file: … {count} more lines in {file}
+- more-hidden: … {count} more lines not shown here
+
+## tiles
+- no-model: No model is kept, so a run has nothing to ask. Add one on the models page (Settings, then Models), then start the run again.
+- no-words: Say what the run should do first.
+- says: {doing} · {place}
+- one-needs-you: 1 needs you
+- need-you: {count} need you
+- working: {count} working
+- waiting: {count} waiting
+- failed: {count} failed
+- ended: {count} ended
+- none-yet: None yet
+- nothing-kept: Nothing is kept yet
+- database: A database: {size} in {count} things
+- database-one: A database: {size} in 1 thing
+- files: Files: {size} in {count} things
+- files-one: Files: {size} in 1 thing
+- off: Off
+- on: On
+- on-at: On at {address}
+- could-not-start: Could not start
+- could-not-start-why: Could not start: {why}
+- starting: Starting
+- memory: {used} of {limit} MB in use
+- memory-used: {used} MB in use
+- memory-limit: Not known yet, of {limit} MB
+- memory-unknown: Not known yet
+- need: need you
+- need-one: needs you
+- run: run
+- run-one: runs
+- no-machines: Linux machines in use
+- machine-unknown: Linux machine; its memory is not known yet
+- machines-unknown: Linux machines; their memory is not known yet
+- of-one: of {limit} MB, in 1 Linux machine
+- of-many: of {limit} MB, in {count} Linux machines
+- runs-ended: Stopped; each is on the home page
+- sessions-ended: Start one again, or take it away
+- this-server: This app as a server
+- asked-by-new: A new run asks it, unless its engine names another
+- asked-by-none: Kept; no run asks it now
+- asked-by: In use: {names} asks it
+- theme: Theme
+- font: Font
+- pet: Pet
+- state: State
+- in-use: {count} in use
+- none-in-use: None in use
+- paired: {server}, {count} paired
+- none-paired: {server}, none paired
+- kept: {count} kept
+- none-kept: None kept
+- to-look-at: {count} to look at
+- none: None
+- no-starting: The server this app is connected to does not let its clients start runs.
+- new-run: Say what a new {engine} should do: one press starts it and tells it.
+- warning: No model is kept
+- about-warning: Nothing can run until one is: an instance has no model to ask. Add one on the models page (Settings, then Models).
+
+## live
+- projects: Projects
+- about-projects: on the go
+- pages: Pages
+- about-pages: to open
+- themes: Themes
+- about-themes: to wear
+- pets: Pets
+- about-pets: to pick from
+- more: and {count} more
+- not-shown: not shown
+- not-used: Could not be used
+- model-address: Its address, up to the version; it is asked at <address>/models.
+- models-found: Looked at {address}: {count} models. Keep one below, or look at another.
+- command-model: A program that takes the prompt on its input and writes the answer: claude -p, codex exec. It runs on this computer, as you, with its own tools.
+- the-server: the server
+- built-in: built in
+- from-theme: theme
+- yours: yours
+
+## palette
+- hint: Search and run
+- nothing-matches: Nothing matches
+- search: Search
+- next-waiting: Next that needs you
+- split-right: Split right
+- split-down: Split down
+- close-tab: Close tab
+- next-tab: Next tab
+- previous-tab: Previous tab
+- next-pane: Next pane
+- previous-pane: Previous pane
+- move-tab: Move tab to the next pane
+- grow: Give this pane more room
+- shrink: Give this pane less room
+- only: Only this pane
+- new: New {name}
+- reset: Put {title} back as shipped
+- page: page
+- instance: instance
+- session: session
+- go: go
+- workspace: workspace
+- start-session: start a session
+- start-instance: start an instance
+- engine-unread: its file cannot be read
+- open-instance: the open instance
+- open-session: the open session
+- variation: variation
+- theme: theme
+- key: key
+
+## workspace
+- nothing-open: Nothing is open here
+- about-nothing: Open something from the list of what runs, find it in the command palette, or start a session here.
+- no-artifact: No artifact called {name} is kept now.
+- not-inside: The workspace is not shown inside one of its own panes.
+
+## places
+- heading: Where agents work
+- sandbox: A Linux machine that reaches nothing of yours, with Python and Bun
+- computer: This computer itself, at full speed, with everything you installed
+- every-command: Each command is shown whole and waits for your yes
+- once-a-request: Your first yes holds until the agent has answered
+- never: An agent deletes, sends or installs whatever it likes, with your rights, and you see it afterwards
+
+## host
+- page-no-server: A browser page cannot listen on the network, so it cannot be a server.
+- phone-no-server: A phone pauses the app when it leaves the screen, so it would drop its clients: on a phone, connect to a server instead.
+- page-no-connecting: A browser page will connect through its own client, which is not built yet.
+- phone-no-instance: On a phone, instances run on a server: connect to one to start them.
+- phone-no-terminal: A terminal of the machine runs on a computer, and a phone lets an app start no program.
+- windows-no-terminal: A terminal of the machine runs on a computer, and the one for Windows is not built yet.
+- page-sessions: This browser has one instance: a Linux machine inside this page, which every agent works in. It reaches nothing outside itself but the package indexes of Python and npm: not your files, and not the network.
+- mac-sessions: An instance is a Linux machine of its own, and reaches nothing outside itself until you let it reach a network. The others run on this computer, as you, in your home folder.
+- computer-sessions: It runs on this computer, as you, in your home folder.
+- no-machine: No Linux machine runs on this device.
+- page-no-network: A browser page cannot reach package hosts itself: it opens no connection of its own, and the hosts do not answer a page from another site. So a Linux machine in a page has no network but the package indexes, which the page asks for it; in the Mac app the app carries it.
+- page-no-computer: A page in a browser starts no programs on your computer: here agents work in the sandbox. The app for a Mac can do both.
+- phone-no-computer: A phone lets an app start no program, so no agent works on it.
+- other-no-computer: Agents do not work on a computer with this system yet.
+- no-looking: This system's window cannot be read, so no picture is taken of it.
+- page-no-folder: A browser page cannot reach your folders, so each instance gets a new one of its own, in this page's storage.
+- phone-no-folder: On a phone no folder can be chosen: that is done on the computer the instances run on.
+- page-state: in this page's own storage
+- app-state: in the app's state folder
+- page-models: Kept in this page's own storage, by its name; start an instance to ask it.
+- app-models: Kept as models/<name>.md in the app's state folder; start an instance to ask it.
+
+## pairing
+- off: Off: no other device can reach this one.
+- on: On: devices on your home network reach it at {address}.
+- failed: It could not start: {why} Turn it off and on to try again.
+- starting: Starting.
+- may-start: Paired devices may start instances here, and steer them.
+- only-steer: Paired devices may steer the instances here, but not start new ones.
+- may-answer: They may answer an instance's questions too: a yes from a device runs the command on this machine.
+- only-here-answers: Only this machine answers an instance's questions.
+- may-see: They may see the sessions here: the list, and each terminal's screen as its program writes.
+- may-not-see: Paired devices do not see the sessions here.
+- may-type: They may type into the sessions here. That is a shell on this machine, as you, from every paired device: as powerful as SSH.
+- only-here-types: Only this machine types into the sessions here. Letting paired devices type gives each of them a shell on this machine, as you: as powerful as SSH.
+- may-open: They may open sessions here, of the kinds this app has, in your home folder.
+- only-here-opens: Only this machine opens sessions here.
+- turn-on: Turn on
+- turn-off: Turn off
+- pair: Pair a device
+- let-start: Let them start instances
+- let-steer: Let them only steer
+- let-answer: Let them answer questions
+- answer-here: Answer only here
+- let-see: Let them see sessions
+- see-here: Show sessions only here
+- let-type: Let them type, as you
+- type-here: Type only here
+- let-open: Let them open sessions
+- open-here: Open sessions only here
+- no-code: No code is open: it was used, it ran out, or too many wrong ones were tried. To pair a device, choose Pair a device again.
+- pair-again: Pair a device again
+- about-code: On the other device, open the link, or type the address {address} and then the code. Pair only if it shows these same words.
+- code: Code: {code}
+- check: Check words: {words}
+- seen: Paired {paired}; last seen {seen}.
+- remote-may: Your remote control: {may}.
+- grant: Given a grant: {may}.
+- remote-no-grant: Your remote control, with no grant: it may do what the switches for paired devices say.
+- may-watch: it may watch, and changes nothing
+- may-control: it may see and type, as you
+- watch-only: Watch only: it sees and changes nothing.
+- remote-control: Remote control: it types as you. A shell is as powerful as SSH: whoever holds the unlocked phone can run anything you can.
+- certificate: The phone's browser will warn once that it does not know this Mac: go on, that first time. After that, a warning means stop.
+- new-watch: New phone: watch only
+- new-control: New phone: remote control
+- watch: Watch only
+- control: Remote control
+- listens: This Mac now listens on your home network, port {port}, on every interface, until you switch the server off.
+- will-listen: Either button switches the server on: this Mac then listens on your home network, port {port}, on every interface, until you switch the server off.
+- about-remote: Scan a QR picture with your phone, and the phone is this Mac's remote control. One phone at a time.
+- replaces: A new phone replaces {name}: it stops working the moment the new one pairs.
+- by-address: Show the address instead
+- waiting: Waiting for the phone until {time}: the code works once. The phone that scans it is let in so that {may}.
+- make-watch: Make it watch only
+- make-control: Make it the remote control
+- connecting-to: Connecting to {address}.
+- live: Connected to {server} at {address}: the instances shown are its own.
+- lost: The connection to {address} was lost: {why} It is tried again by itself.
+- removed: {address} removed this device. Disconnect, then pair again to come back.
+- disconnect: Disconnect
+- agents-here: Agents at work on this machine, each in a folder of its own or one of yours.
+- agents-gone: {address} removed this device, so its agents are not shown here.
+- agents-there: Agents at work on {server}, each in a folder there.
+- start-one: Start one, open it, and tell it what to do.
+- no-starting: {server} lets this device steer its instances, not start them.
+- folder-there: It gets a new folder of its own: another can be chosen only on {server} itself.
+- about-folder: Left empty, it gets a new folder of its own. In a folder of yours, its file tools stay inside; a command it runs in the terminal can reach further, and asks you first.
+- connect: Connect to a server
+- connect-another: Connect to another server
+- about-looked: {name} at {address} shows these words. Give its code only if its own screen shows the same.
+- a-while-ago: a while ago
+- soon: soon
+- connecting: Connecting…
+- looking: Looking at the server…
+- pairing: Pairing…
+- asking: Asking the server…
+- attaching: Attaching…
+- opening-there: Opening it on the server…
+- stopping-there: Stopping it on the server…
+- unreached: Could not reach {name}: {why} Connect again to try once more.
+
+## elements
+- choose: Choose…
+- save: Save
+- picture-broken: This picture could not be read.
+- picture-on: A picture on {host}
+- loading: Loading…
+- load: Load the picture
+
+## alerts
+- done: {name} is done
+- may-do: May it {do}? Open it to read what, and to answer.
+- waits: It waits for a yes or no.
+- asks: {name} asks
+- failed: {name} failed
+
+## picks
+- freely: An agent does it without asking you
+- asks: You are shown what it would do, each time
+- never: No agent does it; you still can
+- power-system: while the system is in its own low power mode, or, in a browser that tells, on a low battery
+- power-on: always
+- power-off: never
+- react-all: to everything its file has a hook for
+- react-few: only to what matters: the agent waits, answered or failed
+- react-none: to nothing; it lives by itself
+- own-picture: Choose a picture…
+- no-picture: None
+
+## dates
+- days: Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday
+- months: January, February, March, April, May, June, July, August, September, October, November, December
+- short-months: Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec
+- today: {weekday}, {day} {month}
+- moment: {day} {month}, {time}
+
+## keys
+- opens: Open {name}
+- palette: Open the palette
+- own: the app's own
+- theme: the theme {name}
+- yours: yours
+
+## values
+- light: Light
+- dark: Dark
+- all: All
+- few: A few
+- none: None
+- system: As the system
+- on: On
+- off: Off
+- freely: Freely
+- asks: Asks
+- never: Never
+- every-command: Every command
+- once-a-request: Once a request
+- sandbox: Sandbox
+- computer: Computer
+- by-the-language: By the language
+- dawn: Dawn
+- hills: Hills
+- aurora: Aurora
+- dots: Dots

@@ -10,7 +10,7 @@
 //! |---------------------------|------------------------------------------|--------------|
 //! | `Say { id, words }`       | `steer(Say)`                             | `not_found`, `not_now` |
 //! | `Stop { id }`             | `steer(Stop)`                            | `not_found`, `not_now` |
-//! | `Allow { id, call, yes }` | `steer(Allow)`, only while `call` is the one waiting; who answered is kept | `not_found`, `stale`, `not_now` |
+//! | `Allow { id, call, yes }` | `steer(Allow)`, only while `call` names the question that waits; who answered is kept | `not_found`, `stale`, `not_now` |
 //! | `Again { id }`            | `steer(Again)`                           | `not_found`, `not_now` |
 //! | `Shorten { id }`          | `steer(Shorten)`                         | `not_found`, `not_now` |
 //! | `Start { engine, words }` | `start`, then `steer(Say)` with the words | `bad_request`, `not_now` |
@@ -68,8 +68,8 @@ impl Kept<'_> {
         steer(self.store, id, steer_as, &host::offered()).map_err(|why| Problem::new(Code::NotNow, &why))
     }
 
-    /// Answer the question an instance asks, only while `call` is still the
-    /// call it waits on: a yes never reaches a call the person was not shown.
+    /// Answer the question an instance asks, only while `call` still names the
+    /// question that waits: a yes never reaches one the person was not shown.
     /// `steer` checks that in the same turn as it writes the answer; a
     /// refusal for that reason is `stale`, any other `not_now`.
     fn allowed(&self, id: &str, call: &str, yes: bool, by: &Who) -> Result<String, Problem> {
@@ -191,7 +191,7 @@ mod tests {
     }
 
     /// Start `helper-1` and make its model ask to run `wc` in the terminal,
-    /// which waits for the person's yes or no. Gives back the call's id.
+    /// which waits for the person's yes or no. Gives back the question's id.
     fn asking(kept: &Kept, store: &dyn Store) -> String {
         // (`Steered::start(kept, …)`: the interface's `start`, named in full,
         // since this module also has the function `start`.)
@@ -201,7 +201,7 @@ mod tests {
         let count = json!({ "id": "call-7", "type": "function", "function": { "name": "terminal", "arguments": "{\"command\":\"wc -l notes.txt\"}" } });
         let body = json!({ "choices": [{ "message": { "content": "", "tool_calls": [count] } }] });
         heard(store, "helper-1", &asked, Ok(Heard::Replied { status: 200, body: body.to_string() })).unwrap();
-        "call-7".to_string()
+        kept.open("helper-1").unwrap().instance.asks.unwrap().id
     }
 
     fn words_of(run: &Run) -> Vec<String> {
@@ -259,7 +259,7 @@ mod tests {
         let kept = Kept::new(&store);
         let call = asking(&kept, &store);
         let before = kept.version();
-        let stale = kept.act(Action::Allow { id: "helper-1".into(), call: "call-1".into(), yes: true }).unwrap_err();
+        let stale = kept.act(Action::Allow { id: "helper-1".into(), call: "call-7".into(), yes: true }).unwrap_err();
         assert_eq!(stale.code, Code::Stale);
         assert_eq!(kept.version(), before, "nothing was changed");
         assert_eq!(kept.act(Action::Allow { id: "helper-1".into(), call, yes: true }), Ok("helper-1: it may run".into()));
@@ -331,7 +331,7 @@ mod tests {
         let from_phone = Action::Allow { id: "helper-1".into(), call: call.clone(), yes: true };
         let phone = Who::Device { id: "d1".into(), name: "dry on a phone".into() };
         assert_eq!(kept.act_from(from_phone, &phone), Ok("helper-1: it may run".into()));
-        assert_eq!(kept.answered_by("helper-1").get(&call), Some(&phone));
+        assert_eq!(kept.answered_by("helper-1").get("call-7"), Some(&phone));
     }
 
     #[test]
@@ -340,7 +340,7 @@ mod tests {
         let kept = Kept::new(&store);
         let call = asking(&kept, &store);
         kept.act(Action::Allow { id: "helper-1".into(), call: call.clone(), yes: false }).unwrap();
-        assert_eq!(kept.answered_by("helper-1").get(&call), Some(&Who::Here));
+        assert_eq!(kept.answered_by("helper-1").get("call-7"), Some(&Who::Here));
     }
 
     /// A device may call itself anything, `here` too; it is still kept as
@@ -352,7 +352,7 @@ mod tests {
         let call = asking(&kept, &store);
         let named_here = Who::Device { id: "d2".into(), name: "here".into() };
         kept.act_from(Action::Allow { id: "helper-1".into(), call: call.clone(), yes: true }, &named_here).unwrap();
-        assert_eq!(kept.answered_by("helper-1").get(&call), Some(&named_here));
+        assert_eq!(kept.answered_by("helper-1").get("call-7"), Some(&named_here));
     }
 
     #[test]

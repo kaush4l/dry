@@ -32,7 +32,7 @@
 import { bunBytes, bunDisk, offerBun } from "./bun.mjs";
 import { programs } from "./guest.mjs";
 import { preview } from "./preview.mjs";
-import { listening, Runs } from "./runs.mjs";
+import { Runs } from "./runs.mjs";
 import { checkSupport, createKernel, dataDiskInfo, MemoryFs, resetDataDisk } from "./vendor/unkernel/dist/web.mjs";
 import { ask, packages } from "./web.mjs";
 
@@ -151,7 +151,7 @@ const closing = new Map(); // a disk's name → Promise: a machine on it is stop
 let carrier = null; // (id) → a network backend for the machine of id, where this page's host carries one
 const terminals = new Map(); // terminal's name → { pty, ended }
 const opening = new Map(); // terminal's name → the open() last asked for it
-const previews = new Map(); // id → the preview of what its machine serves
+const previews = new Map(); // id → Map: folder → the preview of what is served there
 
 // The host of this page carries a machine's network: `make(id)` gives the
 // backend (`connect` and `lookup`) for the machine of that id. Called once
@@ -224,6 +224,10 @@ async function boot(id, files, { network, disk, take }) {
   await mustRun();
   const [tools, bun] = [toolsDisk(), bunDisk()];
   const how = { distro: readOnly(await image(DISTRO)), mounts: { [WORK]: files }, disks: [tools, bun] };
+  // What goes wrong with a machine is written to the console as an error. That its disk was made or grew is
+  // not that, nor that a disk is not there yet: Linux looks at every disk as it starts, and the tools and
+  // Bun are fetched at their first use.
+  how.log = (line) => (/ (is|are) fetched when |data disk: (created|grew) from /.test(line) ? console.debug : console.error)(line);
   const net = network && carrier ? carrier(id) : undefined;
   // (A host that has a carrier and gave none said no: then there is nothing.)
   how.net = net ?? (carrier ? undefined : packages());
@@ -341,7 +345,7 @@ export function stop(id) {
   booted.delete(id);
   // Not waited for: the kernel's end closes its terminals too.
   for (const name of [...terminals.keys(), ...opening.keys()]) if (idOf(name) === id) close(name);
-  previews.get(id)?.close();
+  previews.get(id)?.forEach((one) => one.close());
   previews.delete(id);
   if (!made) return Promise.resolve();
   const ending = end(made);
@@ -429,19 +433,27 @@ export async function disks() {
 // the machine has more than one: "shell-1", "shell-1@builder".
 const idOf = (name) => name.split("@")[0];
 
+// What every shell reads as it starts, after the image's own prompt. (By
+// their names: `_` comes after the `.` of `kw-prompt.sh`; and the image has
+// a shell started inside a shell read each `kw-*.sh` again.)
+const PROFILE = "/etc/profile.d/kw-prompt_parts.sh";
+
 // A terminal: a login shell on a pty of its own, at this size, in the kernel
 // of the name's id (booted now when there is none), in `folder` when one is
 // given. Every chunk the shell writes is given to `wrote`, as bytes; when it
 // ends by itself, `ended` is told how, once: "exit" with its exit code,
 // "signal" with the signal's number, "lost" when its kernel went from under
 // it, or "taken" when another tab runs its machine from now on. Neither is
-// called after close() or stop(). Done when the shell runs.
-export async function open(name, cols, rows, wrote, ended, folder) {
+// called after close() or stop(). `profile` is what the shell reads as it
+// starts: the prompt, made by the app. Done when the shell runs.
+export async function open(name, cols, rows, wrote, ended, folder, profile) {
   const mine = Symbol(name);
   opening.set(name, mine);
   const booting = machine(idOf(name)); // made at once, so it is listed while it boots
   await hangUp(name); // opened again, a terminal is a new one
   const one = await booting;
+  // (One that is not put there costs the prompt only: the image has its own.)
+  if (profile) await one.vm.exec("sh", ["-c", 'cat > "$1"', "sh", PROFILE], { user: "root", input: profile, signal: AbortSignal.timeout(QUICK) }).catch(() => {});
   const [file, args] = folder ? ["sh", scriptIn(folder, "exec sh -l", [])] : [undefined, undefined];
   const pty = await one.vm.spawn(file, args, { cols, rows });
   if (opening.get(name) !== mine) {
@@ -691,14 +703,15 @@ const NEVER_EXPANDED = [".git", "__pycache__", "node_modules"];
 //   act("shell-1", "halt",  { by })               end what `run` runs now for this one, and all it started
 //                                                 (`by`: any name; left out: for everybody)
 //
-// A command that goes on, as a server does (runs.mjs):
+// A command that goes on, as a server does (runs.mjs). It is the folder's: no other one's is reached.
 //   "start"   { name, command }                   started, and left running
-//   "runs"    {}                                  all that were started: { runs: [{ name, command, folder, state,
-//                                                 code, ports, seconds, last }] }, and `listening`, every port
+//   "runs"    {}                                  those started in the folder: { runs: [{ name, command, folder, state,
+//                                                 code, ports, seconds, last }] }; `listening`, the ports it may look
+//                                                 at; and `port`, its own, which its commands have as $PORT
 //   "output"  { name, lines }                     the last lines it wrote
 //   "suspend", "resume", "stop" { name }
 //
-// The web app such a server serves (preview.mjs):
+// The web app such a server serves, a page for each folder (preview.mjs):
 //   "preview" { port, path, width, picture }      open it: what it says, its errors, its outline, its picture
 //   "press"   { selector, text }                  press a button or link: the same of what follows
 //   "fill"    { selector, label, text }           put text in a field: the same
@@ -714,11 +727,14 @@ const ACTS = {
   edit,
   run: work,
   halt,
-  ...Object.fromEntries(RUNS.map((name) => [name, (one, given) => runsOf(one)[name]({ ...given, folder: given.folder || HOME })])),
+  ...Object.fromEntries(RUNS.map((name) => [name, (one, given) => runsOf(one)[name]({ ...given, folder: folderOf(given) })])),
   preview: (one, given) => seeing(one, given, () => visit(one, given)),
-  press: (one, given) => seeing(one, { picture: false, ...given }, () => previewOf(one).act("press", given)),
-  fill: (one, given) => seeing(one, { picture: false, ...given }, () => previewOf(one).act("fill", given)),
+  press: (one, given) => seeing(one, { picture: false, ...given }, () => previewOf(one, given).act("press", given)),
+  fill: (one, given) => seeing(one, { picture: false, ...given }, () => previewOf(one, given).act("fill", given)),
 };
+
+// The folder that something is done in, always written the same.
+const folderOf = ({ folder }) => folder?.replace(/(.)\/+$/, "$1") || HOME;
 
 // What `sh` is given to run a script in `folder`, with these as $1, $2, …
 const scriptIn = (folder, script, given) => ["-c", `mkdir -p -- "$1" && cd -- "$1" || exit 1; shift; ${script}`, "sh", folder || HOME, ...given];
@@ -729,38 +745,49 @@ const inFolder = (vm, folder, script, given, how) => vm.exec("sh", scriptIn(fold
 const refused = (words) => ({ words, failed: true });
 
 function runsOf(one) {
-  one.runs ??= new Runs(one.vm, async (folder, command) => {
+  one.runs ??= new Runs(one.vm, async (folder, command, port) => {
     // (It may not need Python: then it runs without. What is missing, it says itself.)
     await withTools(one).catch(() => {});
-    return one.vm.spawn("sh", scriptIn(folder, 'exec sh -lc "$1" 2>&1', [command]), { cwd: HOME, pty: false });
+    return one.vm.spawn("sh", scriptIn(folder, 'exec sh -lc "$1" 2>&1', [command]), { cwd: HOME, pty: false, env: { PORT: String(port) } });
   });
   return one.runs;
 }
 
-function previewOf(one) {
-  if (!previews.has(one.id)) previews.set(one.id, preview((port, request) => ask(one.vm, port, request)));
-  return previews.get(one.id);
+function previewOf(one, given) {
+  const folder = folderOf(given);
+  if (!previews.has(one.id)) previews.set(one.id, new Map());
+  const its = previews.get(one.id);
+  if (!its.has(folder)) {
+    const made = preview(async (port, request) => {
+      // (The page's own server is its folder's. Any other that it names may be another's.)
+      if (port !== made.state.port && (await runsOf(one).ports(folder)).others.includes(port)) throw new Error(`port ${port} is another folder's`);
+      return ask(one.vm, port, request);
+    });
+    its.set(folder, made);
+  }
+  return its.get(folder);
 }
 
-// The port a web server is on when nobody says which.
-const PORT = 8000;
-
-// Open a page of what the machine serves: at the port given, else where the
-// preview is, else where something listens.
-async function visit(one, { port, path }) {
-  const { state, go } = previewOf(one);
-  const ports = (await listening(one.vm)).map((socket) => socket.port);
-  const wanted = Number(port) || (ports.includes(state.port) ? state.port : null) || (ports.includes(PORT) ? PORT : ports[0]) || PORT;
-  if (!ports.includes(wanted)) {
-    throw new Error(`nothing listens on port ${wanted} of the machine. ${ports.length ? `Something listens on ${ports.join(", ")}.` : "Start the app's server first, and leave it running."}`);
+// Open a page of what the folder serves: at the port given, else where its
+// preview is, else where a run of it listens. Never what another folder's does.
+async function visit(one, given) {
+  const { port, path } = given;
+  const { state, go } = previewOf(one, given);
+  const { mine, others } = await runsOf(one).ports(folderOf(given));
+  const wanted = Number(port) || (mine.includes(state.port) ? state.port : mine[0]);
+  if (!wanted) throw new Error("nothing was started here that listens on a port. Start the app's server first, and leave it running.");
+  if (others.includes(wanted)) throw new Error(`port ${wanted} is another folder's: what it shows was not made here. ${mine.length ? `Look at ${mine.join(", ")}.` : "Start your own server on $PORT, and leave it running."}`);
+  if (!mine.includes(wanted)) {
+    throw new Error(`nothing listens on port ${wanted} of the machine. ${mine.length ? `Something of yours listens on ${mine.join(", ")}.` : "Start the app's server first, and leave it running."}`);
   }
   await go(wanted, path || (wanted === state.port ? state.path : "/"));
   return "";
 }
 
 // Do something with the preview, and tell what is in it then.
-async function seeing(one, { picture, width }, does) {
-  const { state, seen } = previewOf(one);
+async function seeing(one, given, does) {
+  const { picture, width } = given;
+  const { state, seen } = previewOf(one, given);
   try {
     const said = await does();
     const came = await seen({ picture, width });
@@ -783,31 +810,34 @@ const running = (id) => {
 
 // The person opens a page in the preview, or loads it again: "" when it is
 // shown, else why it is not.
-export async function show(id, port, path) {
+export async function show(id, folder, port, path) {
   try {
-    return await visit(running(id), { port, path });
+    return await visit(running(id), { folder, port, path });
   } catch (problem) {
     return problem.message;
   }
 }
 
-// Where the preview's pane is on the page now, as JSON { left, top, width,
-// height, phone }; "null": it is not to be seen.
-export function lay(id, place) {
-  previews.get(id)?.lay(JSON.parse(place));
+// The preview of this folder, when there is one.
+const shownIn = (id, folder) => previews.get(id)?.get(folderOf({ folder }));
+
+// Where the pane of a folder's preview is on the page now, as JSON { left,
+// top, width, height, phone }; "null": it is not to be seen.
+export function lay(id, folder, place) {
+  shownIn(id, folder)?.lay(JSON.parse(place));
 }
 
 // What the preview shows, as JSON: { port, path, status, errors, link }.
 // `link`: the address of another site, whose link the person pressed in it.
-export function shown(id) {
-  const { port = null, path = "/", status = null, errors = [], link = null } = previews.get(id)?.state ?? {};
+export function shown(id, folder) {
+  const { port = null, path = "/", status = null, errors = [], link = null } = shownIn(id, folder)?.state ?? {};
   return JSON.stringify({ port, path, status, errors, link });
 }
 
 // The person has seen that address, whole, and pressed dry's own button: a
 // new tab opens it, which knows nothing of this one. "": they do not want it.
-export function leave(id, address) {
-  const state = previews.get(id)?.state;
+export function leave(id, folder, address) {
+  const state = shownIn(id, folder)?.state;
   if (state) state.link = null;
   if (/^https?:\/\//.test(address)) window.open(address, "_blank", "noopener,noreferrer");
 }
@@ -879,7 +909,8 @@ async function work(one, { folder, command, seconds, by = "" }) {
     if (stopped) return refused(stopped);
     const most = Math.min(Math.max(Number(seconds) || SECONDS, 1), MOST_SECONDS);
     const mark = `dry-${crypto.randomUUID()}:`;
-    program = await one.vm.spawn("sh", scriptIn(folder, RUN, [command, mark]), { cwd: HOME, pty: false });
+    const port = await runsOf(one).portOf(folderOf({ folder }));
+    program = await one.vm.spawn("sh", scriptIn(folder, RUN, [command, mark]), { cwd: HOME, pty: false, env: { PORT: String(port) } });
     program.stdin.close().catch(() => {}); // it may have ended already
     if (stopped) await doing.end(stopped);
     timer = setTimeout(() => doing.end(`[stopped: it was given ${most} s]`), most * 1000);

@@ -38,6 +38,14 @@ impl Store for Layered {
         self.kept.remove(kind, name)
     }
 
+    fn remove_record(&self, kind: Kind, name: &str) -> Result<(), Error> {
+        self.kept.remove_record(kind, name)
+    }
+
+    fn shipped(&self, kind: Kind, name: &str) -> Result<Option<Written>, Error> {
+        self.shipped.record(kind, name)
+    }
+
     fn note(&self, agent: &str, note: Note) -> Result<String, Error> {
         self.kept.note(agent, note)
     }

@@ -63,12 +63,45 @@ impl Reached {
         Ok(LocalHost { port: self.port, pin, token: self.token.clone() })
     }
 
-    /// Whether the process that wrote the file is still there. (`kill -0`
-    /// only asks; it is the system's own command, as the terminals use.)
+    /// Whether the process that wrote the file is still there.
     pub fn still_there(&self) -> bool {
-        let asked = Command::new("kill").args(["-0", &self.pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        asked.is_ok_and(|status| status.success())
+        is_there(self.pid)
     }
+}
+
+/// Whether a process with this id runs. (`kill -0` only asks; it is the
+/// system's own command, as the terminals use.)
+#[cfg(not(windows))]
+pub fn is_there(pid: u32) -> bool {
+    let asked = Command::new("kill").args(["-0", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    asked.is_ok_and(|status| status.success())
+}
+
+/// Windows has no `kill`: its own command lists the processes, here the one
+/// with this id. It ends well either way, so what it wrote is read.
+#[cfg(windows)]
+pub fn is_there(pid: u32) -> bool {
+    let only_it = format!("PID eq {pid}");
+    let asked = Command::new("tasklist").args(["/FI", &only_it, "/FO", "CSV", "/NH"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
+    asked.is_ok_and(|asked| lists(&String::from_utf8_lossy(&asked.stdout), pid))
+}
+
+/// Whether a list of Windows processes has this one: a line for each,
+/// `"dry.exe","4242","Console","1","12,345 K"`. With none it is a sentence
+/// in the person's language, so the id is looked for only in its place.
+#[cfg(any(windows, test))]
+fn lists(said: &str, pid: u32) -> bool {
+    said.lines().any(|line| line.split("\",\"").nth(1) == Some(pid.to_string().as_str()))
+}
+
+/// The id of a process that has ended: no longer anybody's. (This test's
+/// own program, asked what it takes: it is on every system.)
+#[cfg(test)]
+pub fn one_that_ended() -> u32 {
+    let mut ended = Command::new(std::env::current_exe().unwrap()).arg("--help").stdout(Stdio::null()).spawn().unwrap();
+    let pid = ended.id();
+    ended.wait().unwrap();
+    pid
 }
 
 /// Write the host's file in the state folder, for its user alone to read.
@@ -91,14 +124,16 @@ pub fn remove(folder: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn reached() -> Reached {
         Reached { pid: std::process::id(), port: 50123, pin: Pin([7; 32]).to_link(), token: "a".repeat(64) }
     }
 
+    // (Permissions as a Mac and Linux have them.)
+    #[cfg(unix)]
     #[test]
     fn the_hosts_file_is_read_back_as_written_and_only_its_user_may_read_it() {
+        use std::os::unix::fs::PermissionsExt;
         let folder = std::env::temp_dir().join(format!("dry-hosts-own-file-{}", std::process::id()));
         assert_eq!(read(&folder), Ok(None));
         write(&folder, &reached()).unwrap();
@@ -135,10 +170,16 @@ mod tests {
     #[test]
     fn this_process_is_there_and_one_that_ended_is_not() {
         assert!(reached().still_there());
-        // A process that has ended: its id is no longer anybody's.
-        let mut ended = Command::new("true").spawn().unwrap();
-        let pid = ended.id();
-        ended.wait().unwrap();
-        assert!(!Reached { pid, ..reached() }.still_there());
+        assert!(!Reached { pid: one_that_ended(), ..reached() }.still_there());
+    }
+
+    #[test]
+    fn a_list_of_windows_processes_has_only_the_one_whose_id_it_names() {
+        let one = "\"dry.exe\",\"4242\",\"Console\",\"1\",\"12,345 K\"\r\n";
+        assert!(lists(one, 4242));
+        // Neither a part of the id, nor a number in another place.
+        assert!(!lists(one, 42) && !lists(one, 1) && !lists(one, 345));
+        assert!(!lists("INFO: No tasks are running which match the specified criteria.\r\n", 4242));
+        assert!(!lists("", 4242));
     }
 }

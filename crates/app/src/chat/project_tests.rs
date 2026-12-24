@@ -22,7 +22,7 @@ fn page(cx: &mut TestAppContext) -> (Entity<Page>, &mut VisualTestContext) {
 }
 
 fn folder(path: &str) -> chat::Folder {
-    chat::Folder { path: path.into(), entries: Vec::new(), runs: Vec::new() }
+    chat::Folder { home: "/home/user".into(), path: path.into(), ..chat::Folder::default() }
 }
 
 /// A file open in the editor of the agent shown, with a letter typed in it.
@@ -52,7 +52,33 @@ fn an_agents_new_folder_is_the_one_shown_and_what_was_typed_comes_along(cx: &mut
         let project = page.project().unwrap();
         assert_eq!(project.folder, "/home/user/dev/other");
         assert_eq!(project.open.iter().map(|open| open.path.as_str()).collect::<Vec<_>>(), ["app.py"]);
-        assert_eq!((project.shown.as_deref(), &project.terminal, &project.listening), (Some("app.py"), &None, &vec![8000]));
+        assert_eq!((project.shown.as_deref(), &project.terminal, &project.listening), (Some("app.py"), &None, &Vec::new()), "what goes on is of the folder before");
+    });
+}
+
+#[gpui::test]
+fn an_agent_that_moves_to_this_computer_leaves_the_sandboxs_runs_behind(cx: &mut TestAppContext) {
+    let (page, window) = page(cx);
+    page.update(window, |page, _| {
+        page.see_folder(Some(&folder("dev/ada")));
+        assert_eq!(page.machine(), chat::Machine::Sandbox);
+        page.project_mut().unwrap().listening = vec![8000];
+        let here = chat::Folder { machine: chat::Machine::Computer, home: "/Users/pat/dry".into(), path: "dev/ada".into(), ..chat::Folder::default() };
+        page.see_folder(Some(&here));
+        let project = page.project().unwrap();
+        assert_eq!((project.folder.as_str(), &project.listening), ("/Users/pat/dry/dev/ada", &Vec::new()));
+        assert_eq!(page.machine(), chat::Machine::Computer);
+    });
+}
+
+#[gpui::test]
+fn an_agent_of_a_place_that_is_not_here_has_its_reason_shown_and_nothing_is_asked_of_a_machine(cx: &mut TestAppContext) {
+    let (page, window) = page(cx);
+    page.update_in(window, |page, _, cx| {
+        let nowhere = chat::Folder { problem: Some("a page in a browser starts no programs".into()), ..folder("dev/ada") };
+        page.see_folder(Some(&nowhere));
+        assert!(!page.sees_instance(cx));
+        assert_eq!(page.stands, Stands::Nowhere("a page in a browser starts no programs".into()));
     });
 }
 
@@ -76,7 +102,7 @@ fn a_request_that_ends_while_another_agent_is_shown_leaves_its_own_files_to_be_r
     let (page, window) = page(cx);
     page.update_in(window, |page, _, cx| {
         page.see_folder(Some(&folder("dev/ada")));
-        page.running = Some(Running { agent: "ada".into(), stop: Stop::default(), number: 1, said: String::new(), kept_before: 0 });
+        page.running = Some(Running { agent: "ada".into(), stop: Stop::default(), number: 0, said: String::new(), kept_before: 0 });
         page.open = "bob".into();
         page.see_folder(Some(&folder("dev/bob")));
         page.ended(Sent { reply: Err(Error::Model("no model".into())), steps: Vec::new() }, cx);

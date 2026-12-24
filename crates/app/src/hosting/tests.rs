@@ -19,20 +19,17 @@
 //! and up); the remote control, in `tests/remote.rs`.
 
 // What only a computer's host has: a server for a local program to reach.
-#[cfg(not(target_os = "ios"))]
 mod local;
 // And for a paired device: the sessions, through that server.
-#[cfg(not(target_os = "ios"))]
 mod wire;
 // And two hosts, one paired with the other: a session of one shown and
 // typed into from the other (the connect mode; 22100 and up).
-#[cfg(not(target_os = "ios"))]
 mod far;
 // And for the phone that is the remote control: let in with a grant by
 // the app's own tools, changed, replaced and revoked (24100 and up).
-#[cfg(not(target_os = "ios"))]
 mod remote;
 
+use dry_core::ui::LANGUAGES;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -263,7 +260,7 @@ fn a_job_that_comes_back_starts_the_next_step_without_anyone_asking() {
     }
     let whole = instances::read(&scratch.store(), "helper-1").unwrap();
     assert_eq!(whole.run.reply(), Some("It says one, then two."));
-    let lines = shown::turns(&whole.run, &Default::default());
+    let lines = shown::turns(&whole.run, &Default::default(), &LANGUAGES[0]);
     let said: Vec<String> = lines.iter().map(|line| format!("{} | {}{}", line.words("who"), line.words("said"), line.words("back"))).collect();
     assert_eq!(said, ["You | What is in notes.txt?", "The model | I will read it.", "read: notes.txt |    1  one\n   2  two", "The model | It says one, then two."]);
     // It waits for the person now: no job is left, and nothing more is told.

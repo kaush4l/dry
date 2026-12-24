@@ -20,9 +20,12 @@
 //! `dry --page gallery` opens another page of `ui/pages/` (in a browser,
 //! `?page=gallery`): the gallery has every element, in every look.
 //! `dry --check` draws the gallery in every theme, and quits.
+//! `dry --check-senses` says whether this app can listen and speak here, or
+//! why not. It asks the person nothing, and what a voice says there nobody hears.
 //! `dry --check-kernel` (on a Mac) starts a Linux machine inside the program
 //! with no window, uses it as a session does, says what happened, and quits;
-//! `dry --check-kernel bun` does what a project of JavaScript does in one.
+//! `dry --check-kernel bun` does what a project of JavaScript does in one;
+//! `dry --check-kernel speed` times an agent's small job there and on the computer.
 //! `dry --check-installs` does so with the machine's network on: it fetches a
 //! package from Alpine's mirror, stops, starts, and still has it.
 //! `dry --tools` prints the tools, described as MCP lists them, and quits.
@@ -78,6 +81,8 @@
 //! `kernel_host` is the Mac app's own Linux machines, in a hidden web view; `cli` is
 //! what the program does when given a command instead of opening a window;
 //! `staying` decides whether the app goes on once its window is closed;
+//! `opening` is where the window opens, and keeps where it was left;
+//! `panes` is every other edge that can be dragged, and what is kept of it;
 //! `workspace` is the panes: several things open side by side, each pane
 //! with its tabs, as data, as a document, and drawn.
 
@@ -90,9 +95,13 @@ mod bridge;
 mod canvas;
 mod chat;
 mod components;
+#[cfg(all(unix, not(target_os = "ios")))]
+mod computer;
 mod describe;
 mod desk;
 mod picture;
+mod place;
+mod opening;
 mod elements;
 mod follow;
 mod events;
@@ -104,23 +113,36 @@ mod host;
 mod instances;
 mod keyboard;
 mod keys;
+mod kinds;
 mod live;
+mod models;
 mod motion;
 mod network;
 mod pages;
 mod palette;
+mod panes;
+mod parts;
+mod permissions;
 mod pet;
 mod pictures;
+mod prompt;
+mod quests;
 mod running;
 mod sessions;
 mod state;
 mod staying;
 mod store;
+// What each system is expected to do, held against `host` by its tests.
+#[cfg(test)]
+mod targets;
 mod terminal;
 mod terminals;
+mod text;
 mod tools;
 mod view;
+mod voice;
 mod wallpaper;
+mod words;
 mod workspace;
 // This app as a server: a computer's only (host.rs says why).
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
@@ -144,6 +166,11 @@ mod wake;
 // where a session in the embedded mode has its shell on a Mac.
 #[cfg(target_os = "macos")]
 mod kernel_host;
+// The Mac's own microphone, recogniser and voices.
+#[cfg(target_os = "macos")]
+mod mac_voice;
+#[cfg(target_os = "macos")]
+mod mac_permissions;
 // The browser's own: its storage, and later its start.
 #[cfg(target_family = "wasm")]
 mod web;
@@ -153,8 +180,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, AppContext, Bounds, Global, KeyBinding, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, point, px, size};
-use gpui_component::input::InputState;
+use gpui::{App, AppContext, Global, KeyBinding, TitlebarOptions, Window, WindowOptions, actions, point, px};
+use gpui_component::input::{EditorState, InputState};
 use gpui_component::notification::Notification;
 use gpui_component::{Root, WindowExt};
 use dry_core::ui::{Call, Given, Source, Words};
@@ -220,21 +247,37 @@ fn main() {
             // Beside the tools: who may call each (`tools/may.rs`). A person
             // calls any; a model the `open` ones, the `asks` ones after the
             // person's yes, and never a `person` one.
-            let may: serde_json::Map<String, serde_json::Value> = tools::list().iter().map(|tool| (tool.name.to_string(), json!(tools::may::of(tool.name).word()))).collect();
-            let list = json!({ "tools": tools::list(), "a model may call": may });
+            // As the person has them, in the state here.
+            let marks = state::open(Path::new(state::FOLDER)).map(|store| tools::may::Marks::read(store.as_ref())).unwrap_or_default();
+            // (Of what the app keeps, by its kind: `see page`, `change page`.)
+            let tools = tools::list();
+            let names = tools.iter().map(|tool| tool.name.to_string()).chain(tools::may::every());
+            let may: serde_json::Map<String, serde_json::Value> = names.map(|name| (name.clone(), json!(marks.of(&name).word()))).collect();
+            let list = json!({ "tools": tools, "a model may call": may });
             println!("{}", serde_json::to_string_pretty(&list).expect("a description is JSON"));
             return;
         }
         Some("--call") => std::process::exit(call_from_terminal(&arguments[1..])),
         Some("--copy-to") => std::process::exit(copy_from_terminal(&arguments[1..])),
+        // What the microphone, the recogniser and the voices can do here.
+        // It asks the person nothing.
+        Some("--check-senses") => match state::open(Path::new(state::FOLDER)) {
+            Ok(store) => return println!("{}", voice::check::from_terminal(store.as_ref())),
+            Err(problem) => {
+                eprintln!("{problem}");
+                std::process::exit(1);
+            }
+        },
         // Start a real Linux machine inside this program, with no window,
         // use it as a session does, and say what happened.
         #[cfg(target_os = "macos")]
-        Some("--check-kernel") if arguments.len() == 1 => std::process::exit(kernel_host::check::from_terminal(false)),
+        Some("--check-kernel") if arguments.len() == 1 => std::process::exit(kernel_host::check::from_terminal(kernel_host::check::What::Everything)),
         // Only what Bun does in such a machine: its disk is 52 MB, and the
         // check above goes without it.
         #[cfg(target_os = "macos")]
-        Some("--check-kernel") if arguments[1..] == ["bun"] => std::process::exit(kernel_host::check::from_terminal(true)),
+        Some("--check-kernel") if arguments[1..] == ["bun"] => std::process::exit(kernel_host::check::from_terminal(kernel_host::check::What::Bun)),
+        #[cfg(target_os = "macos")]
+        Some("--check-kernel") if arguments[1..] == ["speed"] => std::process::exit(kernel_host::check::from_terminal(kernel_host::check::What::Speed)),
         // The same, with its network on: it fetches a package from
         // Alpine's mirror, is stopped, and still has it. With a file: each
         // of its lines run as a command in such a machine.
@@ -260,7 +303,7 @@ fn main() {
             Some(name)
         }
         _ => {
-            eprintln!("usage: dry [--page <name> | --picture <file.png> <page> [<width>] | --check | --tools | --call ... | --copy-to ...], or a command: `dry help` lists them");
+            eprintln!("usage: dry [--page <name> | --picture <file.png> <page> [<width>] | --check | --check-senses | --tools | --call ... | --copy-to ...], or a command: `dry help` lists them");
             std::process::exit(2);
         }
     };
@@ -293,6 +336,7 @@ fn main() {
             connect::begin(cx);
             #[cfg(not(target_os = "ios"))]
             alerts::begin(cx);
+            voice::begin(cx);
             host_here(cx, Path::new(state::FOLDER));
         }
     });
@@ -303,6 +347,40 @@ fn main() {
 #[cfg(not(target_family = "wasm"))]
 const CHECK_SIZES: [(f32, f32); 9] =
     [(1280., 860.), (1024., 860.), (768., 860.), (600., 860.), (375., 860.), (1280., 420.), (375., 420.), (1280., 300.), (375., 300.)];
+
+/// What of the super agent's page is not where it was once those who work
+/// are some steps further, twenty times. The sample's times are read off the
+/// clock at each drawing, so only drawings of one minute are compared: if it
+/// turned meanwhile, all are drawn again.
+#[cfg(not(target_family = "wasm"))]
+fn moved(sample: &quests::sample::Sample, (width, height): (f32, f32), (source, data): (&dry_core::ui::Source, &mut dry_core::ui::Data), window: gpui::AnyWindowHandle, cx: &mut App) -> Vec<String> {
+    let minute = || chrono::Local::now().timestamp() / 60;
+    loop {
+        let began = minute();
+        let mut boxes: Vec<(String, gpui::Bounds<gpui::Pixels>)> = Vec::new();
+        let mut moved = std::collections::BTreeSet::new();
+        // (First and at last as it was.)
+        for step in 0..=21 {
+            sample.shown_at(step % 21).objects().into_iter().for_each(|(object, records)| data.replace(object, records));
+            cx.set_global(view::CurrentSkeleton(Rc::new(source.fill(&data))));
+            cx.set_global(view::Probe::of(width, height));
+            let _ = window.update(cx, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            let now = cx.remove_global::<view::Probe>().boxes;
+            if step == 0 {
+                boxes = now;
+                continue;
+            }
+            // (A mark or a sign is another then, in the same place: the same elements are there.)
+            moved.extend(boxes.iter().filter(|(id, place)| now.iter().find(|(known, _)| known == id).is_none_or(|(_, now)| now != place)).map(|(id, _)| id.clone()));
+        }
+        if minute() == began {
+            return moved.into_iter().collect();
+        }
+    }
+}
 
 /// Draw every page in every theme and every variation, at each of
 /// `CHECK_SIZES`, then quit. An element that cannot be drawn panics; one
@@ -393,10 +471,25 @@ fn draw_in_every_theme(cx: &mut App) {
             if &*source.name == "server" {
                 samples.extend(network::samples_of_the_remote().map(|network| (network, running::sample(1), 2, local.clone())));
             }
+            // The super agent's page, in each way it can stand.
+            let quests: Vec<quests::shown::Shown> = if &*source.name == quests::ask::PAGE {
+                samples.extend((samples.len()..quests::sample::EVERY.len()).map(|_| (network::sample_here(), running::sample(1), 2, local.clone())));
+                quests::sample::EVERY.iter().map(|(_, sample)| sample.shown()).collect()
+            } else {
+                vec![quests::shown::Shown::default()]
+            };
+            // The page Every part, at each of its depths.
+            let parts: Vec<parts::Shown> = if &*source.name == parts::PAGE {
+                let parts = parts::samples(store.as_ref());
+                samples.extend((samples.len()..parts.len()).map(|_| (network::sample_here(), running::sample(1), 2, local.clone())));
+                parts
+            } else {
+                vec![parts::Shown::default()]
+            };
             for at in 0..variations * samples.len() {
                 let (variation, (network, (shown_instances, shown_sessions), panes, models)) = (at % variations, &samples[at / variations]);
                 boards.push((source.name.to_string(), shown_instances.len() + shown_sessions.sessions.len(), shown_sessions.kernels.len()));
-                let panes_read = workspace::shown::sample(*panes, shown_instances);
+                let panes_read = workspace::shown::sample(*panes, shown_instances, crate::chat::ink::language(cx));
                 let look = &mut cx.global_mut::<bridge::CurrentLook>().0;
                 (look.theme, look.variation) = (theme, variation);
                 let shown = format!("{}, {}, {}", source.name, look.current().name, look.variation_name());
@@ -409,13 +502,16 @@ fn draw_in_every_theme(cx: &mut App) {
                     pet: dry_core::pet::DEFAULT_PET,
                     pets: &state::pet_names(store.as_ref()),
                     reactions: dry_core::pet::Reactions::default(),
-                    pending: &[],
+                    low_power: dry_core::LowPower::default(),
+                    // A change that waits and one that takes away, so each notice and its two buttons are measured.
+                    pending: &[("component", "project-card".to_string(), "One.".to_string()), ("page", "notes".to_string(), String::new())],
                     notes: &[],
                     instances: shown_instances,
                     opened: Some("helper-1"),
                     answered_by: &std::collections::BTreeMap::new(),
                     known_here: Some(&instances::shown::sample_here()),
                     models,
+                    new_asks: instances::models::MODEL,
                     may_start: true,
                     // A server on, pairing a device, with one paired; and a
                     // connection, with a server looked at.
@@ -429,10 +525,19 @@ fn draw_in_every_theme(cx: &mut App) {
                     sessions: shown_sessions,
                     keys: &bound,
                     workspace: &panes_read.layout,
+                    engines: &crate::instances::engines(None),
                     engine: instances::ENGINE,
                     asks: &shown_instances.iter().map(|one| (one.instance.id.clone(), "local".to_string())).collect::<Vec<_>>(),
+                    agents_work: &place::Wish::default(),
+                    marks: &tools::may::Marks::default(),
+                    voice: &dry_core::voice::Settings::default(),
+                    voices: &[],
+                    who: &models::Current::default(),
+                    speaks_as_the_app: true,
+                    quests: &quests[at / variations % quests.len()],
+                    parts: &parts[at / variations % parts.len()],
                 };
-                let data = state::shown_data(store.as_ref(), now, &mut Vec::new());
+                let mut data = state::shown_data(store.as_ref(), now, &mut Vec::new());
                 let panes_drawn = Rc::new(workspace::drawn::Drawn::of(&ui, &data, &panes_read));
                 cx.set_global(workspace::drawn::CurrentWorkspace(panes_drawn.clone()));
                 if on_the_workspace {
@@ -449,7 +554,7 @@ fn draw_in_every_theme(cx: &mut App) {
                 // when it lists the most. Closed first, then open.
                 let opens = if &*source.name == state::HOME && data.records(frame::RUNNING).len() >= 12 && shown_sessions.kernels.is_empty() { &[false, true][..] } else { &[false][..] };
                 for (&open, (width, height)) in opens.iter().flat_map(|open| CHECK_SIZES.iter().map(move |size| (open, *size))) {
-                    cx.set_global(view::Probe::of(width, height));
+                    cx.set_global(view::Probe { opens: true, ..view::Probe::of(width, height) });
                     let result = window.update(cx, |_, window, cx| {
                         match open {
                             true => palette::overlay::open(window, cx),
@@ -492,9 +597,20 @@ fn draw_in_every_theme(cx: &mut App) {
                         }
                         terminals_told += workspace::drawn::told(&panes_drawn);
                     }
+                    // On the super agent's page, what goes on changes with every
+                    // step, and nothing moves for it.
+                    if &*source.name == quests::ask::PAGE && (theme, variation) == (0, 0) && height > 800. {
+                        let sample = quests::sample::EVERY[at / variations].1;
+                        outside.extend(moved(&sample, (width, height), (&source, &mut data), window, cx).into_iter().map(|id| format!("{shown}, {width} px: {id} moves while the last call changes")));
+                    }
                     let held = [probe.holders.clone(), probe.over.clone()].concat();
                     outside.extend(leaving(&probe.boxes, margin, width).into_iter().map(|id| format!("{shown}, {width} px: {id} leaves the canvas")));
                     outside.extend(unheld(&probe.boxes, &held).into_iter().map(|id| format!("{shown}, {width} px: {id} leaves its column")));
+                    outside.extend(probe.cramped.iter().map(|problem| format!("{shown}, {width} px: {problem}")));
+                    // (Elsewhere a column may float over the content, cards and all.)
+                    if &*source.name == quests::ask::PAGE {
+                        outside.extend(crossing(&probe.boxes).into_iter().map(|(one, other)| format!("{shown}, {width} px: {one} lies over {other}")));
+                    }
                     let end = probe.lane.map_or(px(height - margin), |lane| lane.top());
                     if probe.holders.iter().any(|holder| holder.bottom() > end + px(0.5)) {
                         outside.push(format!("{shown}, {width} by {height} px: a column or row goes under the {}", if probe.lane.is_some() { "lane" } else { "canvas's foot" }));
@@ -584,6 +700,22 @@ fn off_window(over: &[gpui::Bounds<gpui::Pixels>], margin: f32, width: f32, heig
     problems
 }
 
+/// The cards that lie over each other, neither of which holds the other.
+#[cfg(not(target_family = "wasm"))]
+fn crossing(boxes: &[(String, gpui::Bounds<gpui::Pixels>)]) -> Vec<(String, String)> {
+    let cards: Vec<_> = boxes.iter().filter(|(id, _)| id.ends_with("(card)")).collect();
+    let holds = |one: &gpui::Bounds<gpui::Pixels>, other: &gpui::Bounds<gpui::Pixels>| other.is_contained_within(one);
+    let cross = |one: &gpui::Bounds<gpui::Pixels>, other: &gpui::Bounds<gpui::Pixels>| {
+        let shared = one.intersect(other);
+        shared.size.width > px(0.5) && shared.size.height > px(0.5) && !holds(one, other) && !holds(other, one)
+    };
+    let mut crossing = Vec::new();
+    for (at, (one, first)) in cards.iter().enumerate() {
+        crossing.extend(cards[at + 1..].iter().filter(|(_, second)| cross(first, second)).map(|(other, _)| (one.clone(), other.clone())));
+    }
+    crossing
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn leaving(boxes: &[(String, gpui::Bounds<gpui::Pixels>)], margin: f32, width: f32) -> Vec<String> {
     let (left, right) = (margin - 0.5, width - margin + 0.5);
@@ -629,6 +761,7 @@ pub fn run(source: StateSource, page: Option<Arc<Source>>, on_ready: impl FnOnce
         cx.set_global(view::Asked(page));
         // Reduced motion, if the system asks for it, before anything moves.
         motion::follow_system(cx);
+        host::follow_power(cx);
 
         // Read state and show it, as a refresh does. State that cannot be
         // opened at all stops the start: there would be nothing to show.
@@ -675,8 +808,18 @@ fn open_window(cx: &mut App) {
     // changes the margin later moves the canvas, and the buttons only
     // at the next start (the platform takes their place at opening).
     let buttons = cx.global::<bridge::CurrentLook>().0.size(dry_core::id::SPACE_MARGIN) + 14.;
+    // The check and a picture only look: they leave no trace of a window,
+    // and draw the same however the person left theirs.
+    let only_looks = cx.has_global::<OnceOpen>();
+    let left = if only_looks { dry_core::Spot::default() } else { cx.global::<panes::CurrentArranged>().0.window.clone() };
+    let (bounds, display) = opening::place(&left, cx);
+    let is_kept = host::HAS_WINDOWS && !only_looks;
+    // (`WindowOptions::default`: it can be made larger and smaller, put
+    // away, and be full screen.)
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1120.), px(860.)), cx))),
+        window_bounds: Some(bounds),
+        display_id: display,
+        window_min_size: Some(opening::LEAST),
         // The page draws under the title bar; the window's buttons stay.
         titlebar: Some(TitlebarOptions {
             title: Some("dry".into()),
@@ -685,8 +828,11 @@ fn open_window(cx: &mut App) {
         }),
         ..Default::default()
     };
-    let opening = cx.open_window(options, |window, cx| {
+    let opening = cx.open_window(options, move |window, cx| {
         let view = cx.new(view::Stage::new);
+        if is_kept {
+            opening::keep_up(&view, window, cx);
+        }
         // gpui-component's components need its `Root` as the window's top view, wrapping ours.
         cx.new(|cx| Root::new(view, window, cx))
     });
@@ -715,7 +861,7 @@ impl Global for NoWindow {}
 fn alive(cx: &App) -> usize {
     #[cfg(not(target_family = "wasm"))]
     if let Some(hosted) = cx.try_global::<Hosted>() {
-        return hosted.0.alive();
+        return hosted.0.alive() + quests::alive();
     }
     let _ = cx;
     0
@@ -863,10 +1009,15 @@ fn show_change((tool, with): &(String, Value), cx: &mut App) -> Result<(), Strin
         cx.set_global(view::Asked(None));
     }
     look_and_reload(cx)?;
-    // A browser's store is in memory until its bytes are saved.
-    #[cfg(target_family = "wasm")]
-    web::save_in_line(cx);
+    have_kept(cx);
     Ok(())
+}
+
+/// What was just written in the state is to outlive the app. A browser's store is in memory until its
+/// bytes are saved; any other has it already.
+fn have_kept(_cx: &mut App) {
+    #[cfg(target_family = "wasm")]
+    web::save_in_line(_cx);
 }
 
 /// What a value picked or typed in place does: as a press, but a refusal
@@ -886,6 +1037,12 @@ fn make(call: Call, kept: &Typed, back: bool, window: &mut Window, cx: &mut App)
         return;
     }
     palette::overlay::close(window, cx);
+    // A button of a chat's reply does no more than its model may now.
+    if kept.hears().is_some()
+        && let Err(why) = genui::may_press(&call)
+    {
+        return refused(&why, &call, kept, back, window, cx);
+    }
     let arguments = arguments(&call.with, &|id| typed(id, kept, cx));
     #[cfg(not(target_family = "wasm"))]
     if let Some(doing) = connect::press::over_the_network(&call) {
@@ -895,7 +1052,7 @@ fn make(call: Call, kept: &Typed, back: bool, window: &mut Window, cx: &mut App)
     #[cfg(not(target_family = "wasm"))]
     match call_and_show(&call.tool, arguments, cx) {
         Ok(()) => sent(&call, kept, window, cx),
-        Err(problem) => refused(&problem, back.then_some((&call, kept)), window, cx),
+        Err(problem) => refused(&problem, &call, kept, back, window, cx),
     }
     // In a browser a call waits for the one before, and is saved.
     #[cfg(target_family = "wasm")]
@@ -908,7 +1065,7 @@ fn make(call: Call, kept: &Typed, back: bool, window: &mut Window, cx: &mut App)
 /// doing (`doing`, `Connecting…`); then the window says how it went and
 /// reads the state again, which connects to a server just paired with.
 #[cfg(not(target_family = "wasm"))]
-fn over_the_network(call: Call, kept: &Typed, arguments: Value, doing: &'static str, window: &mut Window, cx: &mut App) {
+fn over_the_network(call: Call, kept: &Typed, arguments: Value, doing: dry_core::ui::Word, window: &mut Window, cx: &mut App) {
     let Some(StateSource::Folder(folder)) = cx.try_global::<StateSource>() else { return };
     let folder = folder.clone();
     let tool = call.tool.clone();
@@ -933,7 +1090,7 @@ fn over_the_network(call: Call, kept: &Typed, arguments: Value, doing: &'static 
             connect::working(cx, None);
             match done {
                 Ok(_) => sent(&call, &kept, window, cx),
-                Err(problem) => refused(&problem, None, window, cx),
+                Err(problem) => refused(&problem, &call, &kept, false, window, cx),
             }
             if let Err(problem) = look_and_reload(cx) {
                 report(&format!("state not read again: {problem}"));
@@ -948,13 +1105,17 @@ fn over_the_network(call: Call, kept: &Typed, arguments: Value, doing: &'static 
 fn typed(id: &str, kept: &Typed, cx: &App) -> String {
     let typed = kept.find::<InputState>(id).map(|input| input.read(cx).value().to_string());
     let picked = || kept.find::<elements::Picked>(id)?.read(cx).selected_value().map(|value| value.to_string());
-    typed.or_else(picked).unwrap_or_default()
+    let written = || kept.find::<EditorState>(id).map(|lines| lines.read(cx).value().to_string());
+    typed.or_else(written).or_else(picked).unwrap_or_default()
 }
 
 /// A press was taken: what it sent is asked for again as it is kept now (a
 /// form that adds one is empty), and the dialog it was in, if any, closes.
 fn sent(call: &Call, kept: &Typed, window: &mut Window, cx: &mut App) {
     inputs(&call.with).into_iter().for_each(|id| kept.forget(id));
+    if let Some(form) = form_of(call) {
+        kept.forget(&elements::refusal(form));
+    }
     if window.has_active_dialog(cx) {
         window.close_dialog(cx);
     }
@@ -971,14 +1132,30 @@ fn inputs(with: &[(Words, Given)]) -> Vec<&str> {
         .collect()
 }
 
-/// Say in the window why a press did nothing. `back`: what it sent shows
-/// again as it is kept.
-fn refused(problem: &str, back: Option<(&Call, &Typed)>, window: &mut Window, cx: &mut App) {
-    report(problem);
-    if let Some((call, kept)) = back {
+/// The form whose words are sent: each of its inputs is inside it.
+fn form_of(call: &Call) -> Option<&str> {
+    inputs(&call.with).first()?.rsplit_once('/').map(|(form, _)| form)
+}
+
+/// Say why a press did nothing: in the form it was made in, which keeps what was typed, else in the
+/// window. `back`: what it sent shows again as it is kept.
+fn refused(problem: &str, call: &Call, kept: &Typed, back: bool, window: &mut Window, cx: &mut App) {
+    if back {
         inputs(&call.with).into_iter().for_each(|id| kept.forget(id));
         window.refresh();
+    } else if let Some(form) = form_of(call) {
+        let id = elements::refusal(form);
+        kept.forget(&id);
+        kept.clone().get_or_make(&id, || cx.new(|_| problem.to_string()));
+        window.refresh();
+        return report(problem);
     }
+    say_why(problem, window, cx);
+}
+
+/// Say in the window why something was not done.
+fn say_why(problem: &str, window: &mut Window, cx: &mut App) {
+    report(problem);
     window.push_notification(Notification::error(problem.to_string()), cx);
 }
 
@@ -1033,6 +1210,10 @@ impl Global for Hosted {}
 /// another window), this window only shows the state.
 #[cfg(not(target_family = "wasm"))]
 fn host_here(cx: &mut App, folder: &Path) {
+    // Before a host is started, which may be refused: the chat's agents work
+    // on this computer from a window with none too.
+    host::look_round_the_computer();
+    end_all_at_quit(cx);
     // The end a local program's quit is heard on (`dry quit`): the app
     // quits, which stops the host.
     let (quit, asked) = std::sync::mpsc::channel();
@@ -1044,6 +1225,7 @@ fn host_here(cx: &mut App, folder: &Path) {
     let host = match hosting::Host::start(folder, hosting::Setup::here(folder, quit)) {
         Ok(host) => host,
         Err(hosting::NotStarted::Held(held)) => {
+            quests::elsewhere();
             report(&format!("{} This window shows the state, and runs nothing.", held.sentence(folder)));
             return;
         }
@@ -1055,9 +1237,18 @@ fn host_here(cx: &mut App, folder: &Path) {
     wake::reload_when_woken(cx, host.subscribe());
     wake::quit_when_asked(cx, asked);
     cx.set_global(Hosted(host));
-    // A command, a model call or a terminal still running when the app
-    // quits is stopped, not left behind, and nothing that comes back now is
-    // written in a run: the next start asks the model again.
+    quests::hear(cx);
+    quests::begin(cx);
+    if let Err(problem) = look_and_reload(cx) {
+        report(&format!("state not read again: {problem}"));
+    }
+}
+
+/// A command, a model call or a terminal still running when the app quits
+/// is stopped, not left behind, and nothing that comes back now is written
+/// in a run: the next start asks the model again.
+#[cfg(not(target_family = "wasm"))]
+fn end_all_at_quit(cx: &mut App) {
     // (`on_app_quit` gives back a task to keep, here let go of with
     // `detach`; the app waits for the work it returns before it ends: here
     // nothing, since `stop` has waited for the host to have stopped.)
@@ -1067,6 +1258,7 @@ fn host_here(cx: &mut App, folder: &Path) {
         }
         // Whatever terminal this program still has open is closed with it,
         // and every MCP server an instance started is ended.
+        host::end_computers_programs();
         #[cfg(not(target_os = "ios"))]
         dry_agent::ptys::close_all();
         #[cfg(not(target_os = "ios"))]
@@ -1074,9 +1266,6 @@ fn host_here(cx: &mut App, folder: &Path) {
         async {}
     })
     .detach();
-    if let Err(problem) = look_and_reload(cx) {
-        report(&format!("state not read again: {problem}"));
-    }
 }
 
 /// Have the host look, then read state again and show it: after a tool may
@@ -1102,6 +1291,12 @@ fn look_and_reload(cx: &mut App) -> Result<(), String> {
 /// `save_data`, which names no page: the home page's box starts its run
 /// on the home page, where the box is.)
 fn picks_page(tool: &str, arguments: &Value) -> bool {
+    // (A preference set by its address is set by the tool that has it.)
+    if let ("set", Ok((meant, arguments))) = (tool, kinds::meant(tool, arguments.clone()))
+        && meant != tool
+    {
+        return picks_page(&meant, &arguments);
+    }
     match tool {
         "open_running" | "open_next_waiting" | "open_in_workspace" | "go_to" => true,
         "set_preferences" => arguments["page"].is_string(),
@@ -1146,6 +1341,15 @@ fn reload(cx: &mut App) -> Result<(), String> {
     cx.set_global(Said(loaded.notes.clone()));
     let theme = format!("{} {}", loaded.look.current().name, loaded.look.variation_name());
     cx.set_global(bridge::CurrentLook(loaded.look));
+    // Who hears, speaks and thinks: first, for what follows the voice asks it.
+    let models = cx.try_global::<models::CurrentModels>().cloned().unwrap_or_default();
+    let before = models.0.replace(loaded.models);
+    let now = models.0.borrow().clone();
+    cx.set_global(models);
+    models::follow(&before, &now, cx);
+    cx.set_global(voice::CurrentVoice(loaded.voice));
+    tools::may::keep_in_force(loaded.marks);
+    cx.set_global(panes::CurrentArranged(loaded.arranged));
     // The page asked for at the start, as it is now, until a page is picked
     // (`picks_page`); then the one the preferences pick; else the page the
     // app opens on, the dashboard.
@@ -1167,6 +1371,7 @@ fn reload(cx: &mut App) -> Result<(), String> {
     cx.set_global(view::CurrentPage(if home { loaded.page } else { dry_core::Page::default() }));
     cx.set_global(pet::CurrentPet(loaded.pet));
     cx.set_global(pet::CurrentReactions(loaded.reactions));
+    motion::save_power(loaded.low_power, cx);
     events::reloaded(&source.name, theme, &loaded.data, cx);
     // The background first: copying the look into the library redraws every
     // window, and the redraw then shows the new picture too.
@@ -1187,6 +1392,10 @@ fn reload(cx: &mut App) -> Result<(), String> {
     // While the server page is shown, the page's kernels are asked for.
     #[cfg(target_family = "wasm")]
     web::kernels::keep_looking(cx);
+    // A quest was given, answered, stopped or let go on.
+    quests::look(cx);
+    // While the page of the permissions is shown, the system is asked how each stands.
+    permissions::keep_looking(cx);
     Ok(())
 }
 
@@ -1243,6 +1452,47 @@ mod tests {
 
     fn load(store: &dyn store::Store) -> Loaded {
         state::load(store, &fonts::installed())
+    }
+
+    /// (The end of the app ends every program an agent started, those of the other tests too: so this
+    /// one runs in a process of its own.)
+    #[cfg(unix)]
+    #[gpui::test]
+    fn what_an_agent_started_ends_at_quit_also_in_a_window_beside_another_host(cx: &mut gpui::TestAppContext) {
+        const ALONE: &str = "DRY_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let name = "tests::what_an_agent_started_ends_at_quit_also_in_a_window_beside_another_host";
+            let came = std::process::Command::new(std::env::current_exe().unwrap()).args([name, "--exact", "--nocapture"]).env(ALONE, "yes").output().unwrap();
+            let said = String::from_utf8_lossy(&came.stdout).into_owned() + &String::from_utf8_lossy(&came.stderr);
+            assert!(came.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("dry-quit-{}", std::process::id()));
+        let (state, home) = (root.join("state"), root.join("home"));
+        let folder = home.join("dev/ada");
+        let (quit, _asked) = std::sync::mpsc::channel();
+        let other = hosting::Host::start(&state, hosting::Setup::here(&state, quit)).unwrap_or_else(|_| panic!("the other host starts"));
+        cx.update(|cx| {
+            cx.set_global(StateSource::Folder(state.clone()));
+            host_here(cx, &state);
+            assert!(!cx.has_global::<Hosted>(), "another program is the host");
+        });
+        let start = json!({ "folder": folder, "name": "web", "command": "echo $$ > pid; exec sleep 300" }).to_string();
+        let came = pollster::block_on(host::on_this_computer(home.to_str().unwrap(), None, "start", &start)).unwrap();
+        assert!(came.contains("\"failed\":false"), "{came}");
+        let pid = std::fs::read_to_string(folder.join("pid")).unwrap().trim().to_string();
+        let runs = || std::process::Command::new("kill").args(["-0", &pid]).output().is_ok_and(|came| came.status.success());
+        assert!(runs());
+        let until = |is_so: &dyn Fn() -> bool| (0..200).any(|_| is_so() || { std::thread::sleep(std::time::Duration::from_millis(50)); false });
+        assert!(until(&|| host::computer("~/dry").unwrap().has.contains("It has ")), "an agent is told what is installed");
+        cx.quit();
+        let is_gone = until(&|| !runs());
+        if !is_gone {
+            let _ = std::process::Command::new("kill").arg(&pid).status(); // the test leaves none behind
+        }
+        other.stop();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(is_gone, "what the agent started went on after the app");
     }
 
     /// A theme picked on the page asked for at the start stays on it; the
@@ -1306,6 +1556,31 @@ mod tests {
         assert_eq!(after_refusal, before_refusal);
     }
 
+    /// Why a form's press was refused stands in the form, and what was typed stays; the next that is
+    /// taken takes both away. A value changed in place goes back to what is kept.
+    #[gpui::test]
+    fn a_refused_form_keeps_what_was_typed_and_says_why(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        cx.update(gpui_component::init);
+        cx.add_window(|window, cx| Root::new(cx.new(|_| gpui::Empty), window, cx))
+            .update(cx, |_, window, cx| {
+                let mut kept = Typed::default();
+                let text = kept.get_or_make("page/form/text", || cx.new(|cx| EditorState::new(window, cx).default_value("one\ntwo")));
+                let call = Call { tool: "save-data".into(), with: vec![("text".into(), Given::Typed("page/form/text".into()))].into() };
+                assert_eq!(typed("page/form/text", &kept, cx), "one\ntwo");
+                let why = |kept: &Typed, cx: &App| kept.find::<String>(&elements::refusal("page/form")).map(|why| why.read(cx).clone());
+                refused("line 2: no", &call, &kept, false, window, cx);
+                assert_eq!(why(&kept, cx).as_deref(), Some("line 2: no"));
+                assert!(kept.find::<EditorState>("page/form/text") == Some(text));
+                sent(&call, &kept, window, cx);
+                assert_eq!((why(&kept, cx), kept.find::<EditorState>("page/form/text").is_none()), (None, true));
+                kept.get_or_make("page/form/text", || cx.new(|cx| EditorState::new(window, cx)));
+                refused("no", &call, &kept, true, window, cx);
+                assert_eq!((why(&kept, cx), kept.find::<EditorState>("page/form/text").is_none()), (None, true));
+            })
+            .unwrap();
+    }
+
     /// Every button and form on every page: what its press calls is a tool
     /// the app has, given what that tool takes. Each is called, on a state
     /// of its own, with a record of every object there.
@@ -1327,10 +1602,11 @@ mod tests {
             let problem = problem.filter(|problem| !problem.lines().all(|line| line.starts_with("typed: ") || line.starts_with("typed, line") || line.contains("\"typed\"") || line.contains(": typed: ")));
             // So is one that says this app is paired with no server: the
             // server page's buttons that ask one about its sessions.
+            #[cfg(not(target_os = "ios"))]
             let problem = problem.filter(|problem| problem != sessions::there::NOT_PAIRED);
             // And one that says no model is kept: the home page's box, on
             // a state with none, starts nothing and says where to add one.
-            let problem = problem.filter(|problem| problem != board::NO_MODEL);
+            let problem = problem.filter(|problem| problem != dry_core::ui::LANGUAGES[0].say(dry_core::ui::word::TILES_NO_MODEL));
             refused.extend(problem.map(|problem| format!("{id}: {problem}")));
             // What one press changed is not the next one's to find.
             let _ = std::fs::remove_dir_all(&root);
@@ -1395,6 +1671,8 @@ mod tests {
                 }
                 // It keeps a theme of the person's own (`set_wallpaper`).
                 Element::Wallpaper => found.push(("wallpaper".to_string(), Vec::new())),
+                // It keeps who does what (`set_voice`, `change_model`).
+                Element::Models => found.extend(["voice", "speed"].map(|name| (format!("voice.{name}"), Vec::new()))),
                 // What shows a value: it changes nothing itself.
                 Element::Label { .. } | Element::Tag { .. } | Element::Separator => {}
                 other => panic!("not a settings element: {other:?}"),
@@ -1429,18 +1707,31 @@ mod tests {
                 choices.insert(value, choice);
             }
         }
-        assert_eq!(titles, ["Look", "Wallpaper", "Company", "A new theme", "Values"]);
+        assert_eq!(titles, ["Look", "Wallpaper", "Company", "Hearing, speaking and thinking", "Voice", "A new theme", "Values"]);
 
         // Every preference set_preferences takes has its card: a new one
         // fails here until it does. But the page, which the list of pages
         // sets, the instance, which an instance's card sets, the session,
         // which a session's line sets, the engine the home page shows,
-        // which an engine's tile sets, and the person's own values, which
-        // the rows below set one by one.
+        // which an engine's tile sets, the person's own values, which the
+        // rows below set one by one, and the panes' sizes, which each
+        // pane's own edge sets.
         let tools = tools::list();
         let set_preferences = tools.iter().find(|tool| tool.name == "set_preferences").unwrap();
-        for name in set_preferences.input_schema["properties"].as_object().unwrap().keys().filter(|name| !["page", "instance", "session", "engine", "values"].contains(&name.as_str())) {
+        for name in set_preferences.input_schema["properties"].as_object().unwrap().keys().filter(|name| !["page", "instance", "session", "engine", "values", "panes"].contains(&name.as_str())) {
             assert!(owner.contains_key(&format!("preferences.{name}")), "set_preferences takes {name}, and no card sets it");
+        }
+        // Every choice of set_voice has its row, but whether sound may leave
+        // the device: that is asked where it would.
+        let set_voice = tools.iter().find(|tool| tool.name == "set_voice").unwrap();
+        for name in set_voice.input_schema["properties"].as_object().unwrap().keys().filter(|name| *name != "may_send_sound") {
+            // Who does it, and what is set of each, the models' own card draws.
+            let card = match name.as_str() {
+                "listen" | "speak" | "model" | "option" | "value" | "files" => continue,
+                "voice" | "speed" => "Hearing, speaking and thinking",
+                _ => "Voice",
+            };
+            assert_eq!(owner.get(&format!("voice.{}", name.replace('_', "-"))).map(String::as_str), Some(card), "{name}");
         }
         // Every colour and size has its row, in one card; a picture is its
         // theme's, so it has none.
@@ -1452,7 +1743,7 @@ mod tests {
         let variations: Vec<String> = look.current().variations().iter().map(|name| name.to_string()).collect();
         assert_eq!(choices["preferences.theme"], themes);
         assert_eq!(choices["preferences.variation"], variations);
-        assert_eq!(choices["preferences.language"], ["English", "Español"]);
+        assert_eq!(choices["preferences.language"], dry_core::ui::LANGUAGES.iter().map(|language| language.name).collect::<Vec<_>>());
         // Typed, not picked.
         assert!(choices["preferences.font"].is_empty() && choices["themes.name"].is_empty());
     }

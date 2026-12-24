@@ -43,6 +43,7 @@
 
 pub mod press;
 
+use dry_core::ui::{Word, word};
 use std::sync::mpsc::channel;
 
 use dry_client::{Remote, SavedPairing};
@@ -77,7 +78,7 @@ pub struct Showing {
     failed: Option<(SavedPairing, String)>,
     /// What a press is doing on another machine, while it runs
     /// (`Connecting…`): said on the connection card until it is done.
-    working: Option<&'static str>,
+    working: Option<Word>,
 }
 
 /// A far server shown: its mirror, and what was paired with to reach it.
@@ -218,7 +219,7 @@ fn leave(cx: &mut App) {
 
 /// Say on the connection card what a press is doing on another machine,
 /// or, with `None`, that it is done. Does nothing until `begin` was called.
-pub fn working(cx: &mut App, doing: Option<&'static str>) {
+pub fn working(cx: &mut App, doing: Option<Word>) {
     if cx.has_global::<Showing>() {
         cx.global_mut::<Showing>().working = doing;
     }
@@ -234,11 +235,11 @@ pub fn card(cx: &App, store: &dyn Store) -> LinkCard {
     });
     let showing = cx.try_global::<Showing>();
     if let Some(doing) = showing.and_then(|showing| showing.working) {
-        return LinkCard { cannot: None, looked, working: Some(doing.to_string()), ..LinkCard::default() };
+        return LinkCard { cannot: None, looked, working: Some(doing), ..LinkCard::default() };
     }
     if let Some((paired, why)) = showing.and_then(|showing| showing.failed.as_ref()) {
         let link = Link::Lost { to: paired.to(), why: why.clone() };
-        let notes = vec![format!("Could not reach {}: {why} Connect again to try once more.", paired.name)];
+        let notes = vec![crate::words::spoken(store).fill(word::PAIRING_UNREACHED, &[("name", &paired.name), ("why", why)])];
         return LinkCard { cannot: None, link, name: paired.name.clone(), notes, looked, working: None };
     }
     let far = showing.and_then(|showing| showing.far.as_ref());

@@ -28,6 +28,7 @@
 //! refused, is counted by the Mac app, which carries it (`reach`: a page
 //! says none, since a machine in a page has no network).
 
+use dry_core::ui::{Language, word};
 use serde::Deserialize;
 
 /// One Linux machine the page runs.
@@ -74,35 +75,37 @@ pub fn read(json: &str) -> Result<Vec<Kernel>, String> {
 }
 
 /// What a kernel uses, in words.
-pub fn memory(kernel: &Kernel) -> String {
-    match (kernel.used, kernel.limit) {
-        (Some(used), Some(limit)) => format!("{used} MB in use, of at most {limit} MB"),
-        (Some(used), None) => format!("{used} MB in use"),
-        (None, Some(limit)) => format!("At most {limit} MB; how much is in use is not known yet"),
-        (None, None) => "How much it uses is not known yet".to_string(),
-    }
+pub fn memory(kernel: &Kernel, language: &Language) -> String {
+    let said = match (kernel.used, kernel.limit) {
+        (Some(_), Some(_)) => word::SESSIONS_MEMORY,
+        (Some(_), None) => word::SESSIONS_MEMORY_USED,
+        (None, Some(_)) => word::SESSIONS_MEMORY_LIMIT,
+        (None, None) => word::SESSIONS_MEMORY_UNKNOWN,
+    };
+    let number = |known: Option<u64>| known.map(|known| known.to_string()).unwrap_or_default();
+    language.fill(said, &[("used", &number(kernel.used)), ("limit", &number(kernel.limit))])
 }
 
 /// What a kernel's disk keeps, in words: nothing for one with no disk.
-pub fn disk(kernel: &Kernel) -> String {
-    kernel.disk.map(|kept| format!("{kept} MB kept on its disk")).unwrap_or_default()
+pub fn disk(kernel: &Kernel, language: &Language) -> String {
+    kernel.disk.map(|kept| language.fill(word::SESSIONS_DISK, &[("kept", &kept.to_string())])).unwrap_or_default()
 }
 
 /// What a kernel may reach, in words, with what it fetched and what it
 /// was refused when that is known.
-pub fn network(kernel: &Kernel) -> String {
+pub fn network(kernel: &Kernel, language: &Language) -> String {
     if !kernel.network {
-        return "No network".to_string();
+        return language.say(word::SESSIONS_NO_NETWORK).to_string();
     }
     let megabytes = |bytes: u64| format!("{:.1} MB", bytes as f64 / 1e6);
-    let mut said = "May fetch from the hosts on your list".to_string();
+    let mut said = language.say(word::SESSIONS_MAY_FETCH).to_string();
     if let Some(reach) = &kernel.reach {
         if reach.down + reach.up > 0 {
-            said += &format!(": {} fetched, {} sent", megabytes(reach.down), megabytes(reach.up));
+            said += &format!(": {}", language.fill(word::SESSIONS_FETCHED, &[("down", &megabytes(reach.down)), ("up", &megabytes(reach.up))]));
         }
         if !reach.refused.is_empty() {
             let refused: Vec<String> = reach.refused.iter().map(|(name, times)| format!("{name} ({times})")).collect();
-            said += &format!("; refused: {}", refused.join(", "));
+            said += &format!("; {}", language.fill(word::SESSIONS_REFUSED, &[("hosts", &refused.join(", "))]));
         }
     }
     said
@@ -110,6 +113,7 @@ pub fn network(kernel: &Kernel) -> String {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    use dry_core::ui::LANGUAGES;
     use super::*;
 
     #[test]
@@ -125,25 +129,25 @@ mod tests {
     #[test]
     fn what_a_kernel_uses_is_said_with_what_is_known() {
         let kernel = |used, limit| Kernel { id: "shell-1".into(), used, limit, ..Kernel::default() };
-        assert_eq!(memory(&kernel(Some(41), Some(2048))), "41 MB in use, of at most 2048 MB");
-        assert_eq!(memory(&kernel(Some(41), None)), "41 MB in use");
-        assert_eq!(memory(&kernel(None, Some(2048))), "At most 2048 MB; how much is in use is not known yet");
-        assert_eq!(memory(&kernel(None, None)), "How much it uses is not known yet");
+        assert_eq!(memory(&kernel(Some(41), Some(2048)), &LANGUAGES[0]), "41 MB in use, of at most 2048 MB");
+        assert_eq!(memory(&kernel(Some(41), None), &LANGUAGES[0]), "41 MB in use");
+        assert_eq!(memory(&kernel(None, Some(2048)), &LANGUAGES[0]), "At most 2048 MB; how much is in use is not known yet");
+        assert_eq!(memory(&kernel(None, None), &LANGUAGES[0]), "How much it uses is not known yet");
     }
 
     #[test]
     fn a_kernels_disk_and_network_are_read_and_said_and_a_page_says_nothing_of_what_was_fetched() {
         let listed = read(r#"[{"id":"shell-1","usedMiB":30,"limitMiB":2048,"network":true,"disk":"dry-shell-1-18b2","diskMiB":52,"jit":true},{"id":"shell-2","diskMiB":null,"network":false}]"#).unwrap();
         assert_eq!(listed[0], Kernel { id: "shell-1".into(), used: Some(30), limit: Some(2048), disk: Some(52), network: true, reach: None });
-        assert_eq!((disk(&listed[0]), disk(&listed[1])), ("52 MB kept on its disk".to_string(), String::new()));
-        assert_eq!((network(&listed[0]), network(&listed[1])), ("May fetch from the hosts on your list".to_string(), "No network".to_string()));
+        assert_eq!((disk(&listed[0], &LANGUAGES[0]), disk(&listed[1], &LANGUAGES[0])), ("52 MB kept on its disk".to_string(), String::new()));
+        assert_eq!((network(&listed[0], &LANGUAGES[0]), network(&listed[1], &LANGUAGES[0])), ("May fetch from the hosts on your list".to_string(), "No network".to_string()));
         let mut fetched = listed[0].clone();
         fetched.reach = Some(Reach { down: 16_300_000, up: 12_000, refused: vec![("example.com".into(), 2), ("1.1.1.1".into(), 1)] });
-        assert_eq!(network(&fetched), "May fetch from the hosts on your list: 16.3 MB fetched, 0.0 MB sent; refused: example.com (2), 1.1.1.1 (1)");
+        assert_eq!(network(&fetched, &LANGUAGES[0]), "May fetch from the hosts on your list: 16.3 MB fetched, 0.0 MB sent; refused: example.com (2), 1.1.1.1 (1)");
         fetched.reach = Some(Reach { down: 0, up: 0, refused: vec![("example.com".into(), 1)] });
-        assert_eq!(network(&fetched), "May fetch from the hosts on your list; refused: example.com (1)");
+        assert_eq!(network(&fetched, &LANGUAGES[0]), "May fetch from the hosts on your list; refused: example.com (1)");
         // What it was refused is never said of a machine whose network is off: it asks for nothing.
         fetched.network = false;
-        assert_eq!(network(&fetched), "No network");
+        assert_eq!(network(&fetched, &LANGUAGES[0]), "No network");
     }
 }

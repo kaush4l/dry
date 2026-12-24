@@ -98,6 +98,21 @@ fn the_same_server_asked_as_another_model_is_shown_the_same_key() {
     assert!(came.body.to_string().contains("high"), "{}", came.body);
 }
 
+/// On this computer nobody ends a request that was let go of, and until it is answered the server is busy.
+#[test]
+fn a_request_that_was_let_go_of_has_its_place_until_the_server_is_done_with_it() {
+    let server = Server::answering(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        hello()
+    });
+    let model = server.model();
+    let mut asked = model.ask("hi", None);
+    assert!(asked.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+    drop(asked);
+    drop(pollster::block_on(model.stand.turn(&server.base)));
+    assert_eq!(server.came().len(), 1, "the next was let in while the first was answered");
+}
+
 #[test]
 fn what_a_model_makes_is_what_its_servers_list_says_and_is_never_guessed() {
     let entries = json!([

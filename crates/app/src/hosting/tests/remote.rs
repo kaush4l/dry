@@ -17,6 +17,7 @@
 //! test program. Everything else is as it runs: TLS, the pairing code, the
 //! documents on disk. Sessions here are numbered 24100 and up.
 
+use dry_core::ui::LANGUAGES;
 use std::io::Read;
 
 use base64::Engine;
@@ -66,7 +67,7 @@ fn said(reply: &dry_client::Reply) -> (u16, Option<Code>, String) {
 /// would be filled now: how many of each, and the words of some.
 fn cards(scratch: &Scratch, host: &Host) -> (network::ServerCard, usize, usize) {
     let card = serve::card(Some(host.server()), &scratch.store(), network::wish(&scratch.store()).unwrap());
-    let (codes, phones) = (network::remote_code(&card).len(), network::remote_phones(&card).len());
+    let (codes, phones) = (network::remote_code(&card, &LANGUAGES[0]).len(), network::remote_phones(&card, &LANGUAGES[0]).len());
     (card, codes, phones)
 }
 
@@ -89,7 +90,7 @@ fn a_phone_is_let_in_as_the_card_said_changed_on_the_mac_replaced_by_the_next_an
     let phone = a_phone_paired_as(&scratch, &host, "watch", "Sam's phone");
     let (card, codes, phones) = cards(&scratch, &host);
     assert_eq!((codes, phones), (0, 1), "the code was used: the phone is the remote control");
-    assert_eq!(network::remote_phones(&card)[0].words("may").to_string(), "Your remote control: it may watch, and changes nothing.");
+    assert_eq!(network::remote_phones(&card, &LANGUAGES[0])[0].words("may").to_string(), "Your remote control: it may watch, and changes nothing.");
     let kept = serve::devices::read(&scratch.store()).unwrap();
     assert_eq!(kept.iter().map(|device| (device.id.as_str(), device.name.as_str(), device.remote, device.grant)).collect::<Vec<_>>(), [("d1", "Sam's phone", true, Some(Grant::Watch))]);
 
@@ -131,7 +132,7 @@ fn a_phone_is_let_in_as_the_card_said_changed_on_the_mac_replaced_by_the_next_an
     host.look();
     let (card, codes, phones) = cards(&scratch, &host);
     assert_eq!((codes, phones), (1, 1));
-    assert_eq!(network::remote_code(&card)[0].words("replaces").to_string(), "A new phone replaces Sam's phone: it stops working the moment the new one pairs.");
+    assert_eq!(network::remote_code(&card, &LANGUAGES[0])[0].words("replaces").to_string(), "A new phone replaces Sam's phone: it stops working the moment the new one pairs.");
     assert_eq!(phone.get("/v1/sessions").unwrap().status, 200, "a code only shown replaces nobody");
     let shown = host.server().invite.unwrap();
     let second = dry_client::pair(&Invite::read(&shown.link).unwrap(), "new phone").unwrap();

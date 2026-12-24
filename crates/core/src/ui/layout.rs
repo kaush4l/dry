@@ -73,46 +73,20 @@ pub fn layout(file: &str, text: &str) -> Result<Vec<Area>, Vec<String>> {
             add(section.number, format!("`## {region}` is here twice"));
             continue;
         }
-        let (allowed, needed) = keys(region);
-        let mut area = Area { region: region.to_string(), size: 0., min: 0., max: 0., resizable: false, overlay: false, shows: Vec::new() };
-        let (mut min, mut max) = (None, None);
+        let mut area = Area { region: region.to_string(), size: 0., min: f32::NAN, max: f32::NAN, resizable: false, overlay: false, shows: Vec::new() };
         let mut seen: Vec<&str> = Vec::new();
-        for line in &section.lines {
-            if !allowed.contains(&line.key.as_str()) {
-                add(line.number, format!("`{}`: {region} says only {}", line.key, allowed.join(", ")));
-                continue;
-            }
-            if seen.contains(&line.key.as_str()) {
-                add(line.number, format!("`{}` is here twice", line.key));
-            }
-            seen.push(&line.key);
-            if let Some(inner) = line.inside.first() {
-                add(inner.number, "nothing sits inside a line here".to_string());
-            }
-            match line.key.as_str() {
-                "resizable" | "overlay" => match yes_or_no(line) {
-                    Ok(yes) if line.key == "resizable" => area.resizable = yes,
-                    Ok(yes) => area.overlay = yes,
-                    Err(problem) => add(line.number, problem),
-                },
-                "shows" => match shows(line) {
-                    Ok(shown) => area.shows = shown,
-                    Err(problem) => add(line.number, problem),
-                },
-                key => match px(line) {
-                    Ok(size) if key == "min" => min = Some(size),
-                    Ok(size) if key == "max" => max = Some(size),
-                    Ok(size) => area.size = size,
-                    Err(problem) => add(line.number, problem),
-                },
-            }
-        }
+        said(&mut area, &section.lines, &mut seen).into_iter().for_each(|(number, problem)| add(number, problem));
+        let needed = keys(region).1;
         if !needed.is_empty() && !seen.contains(&needed) {
             add(section.number, format!("`## {region}` needs `- {needed}: ...`"));
         }
         // Left out, a column keeps its width: min and max are the width.
-        area.min = min.unwrap_or(if region == "content" { 0. } else { area.size });
-        area.max = max.unwrap_or(area.size);
+        if area.min.is_nan() {
+            area.min = if region == "content" { 0. } else { area.size };
+        }
+        if area.max.is_nan() {
+            area.max = area.size;
+        }
         for problem in bounds(&area) {
             add(section.number, problem);
         }
@@ -125,6 +99,36 @@ pub fn layout(file: &str, text: &str) -> Result<Vec<Area>, Vec<String>> {
     }
     areas.sort_by_key(|area| REGIONS.iter().position(|region| *region == area.region));
     if problems.is_empty() { Ok(areas) } else { Err(problems) }
+}
+
+/// Put what `lines` say in `area`; what is wrong with them, by line.
+fn said<'a>(area: &mut Area, lines: &'a [Line], seen: &mut Vec<&'a str>) -> Vec<(usize, String)> {
+    let mut problems = Vec::new();
+    let (allowed, _) = keys(&area.region);
+    for line in lines {
+        let key = line.key.as_str();
+        if !allowed.contains(&key) {
+            problems.push((line.number, format!("`{key}`: {} says only {}", area.region, allowed.join(", "))));
+            continue;
+        }
+        if seen.contains(&key) {
+            problems.push((line.number, format!("`{key}` is here twice")));
+        }
+        seen.push(key);
+        if let Some(inner) = line.inside.first() {
+            problems.push((inner.number, "nothing sits inside a line here".to_string()));
+        }
+        let read = match key {
+            "resizable" => yes_or_no(line).map(|yes| area.resizable = yes),
+            "overlay" => yes_or_no(line).map(|yes| area.overlay = yes),
+            "shows" => shows(line).map(|shown| area.shows = shown),
+            "min" => px(line).map(|size| area.min = size),
+            "max" => px(line).map(|size| area.max = size),
+            _ => px(line).map(|size| area.size = size),
+        };
+        problems.extend(read.err().map(|problem| (line.number, problem)));
+    }
+    problems
 }
 
 /// What must hold of an area however it was written: a column starts
@@ -169,35 +173,8 @@ pub fn over(file: &str, text: &str, base: &[Area]) -> Result<Vec<Area>, Vec<Stri
             continue;
         }
         seen_regions.push(region);
-        let (allowed, _) = keys(region);
         let mut seen: Vec<&str> = Vec::new();
-        for line in &section.lines {
-            if !allowed.contains(&line.key.as_str()) {
-                add(line.number, format!("`{}`: {region} says only {}", line.key, allowed.join(", ")));
-                continue;
-            }
-            if seen.contains(&line.key.as_str()) {
-                add(line.number, format!("`{}` is here twice", line.key));
-            }
-            seen.push(&line.key);
-            match line.key.as_str() {
-                "resizable" | "overlay" => match yes_or_no(line) {
-                    Ok(yes) if line.key == "resizable" => area.resizable = yes,
-                    Ok(yes) => area.overlay = yes,
-                    Err(problem) => add(line.number, problem),
-                },
-                "shows" => match shows(line) {
-                    Ok(shown) => area.shows = shown,
-                    Err(problem) => add(line.number, problem),
-                },
-                key => match px(line) {
-                    Ok(size) if key == "min" => area.min = size,
-                    Ok(size) if key == "max" => area.max = size,
-                    Ok(size) => area.size = size,
-                    Err(problem) => add(line.number, problem),
-                },
-            }
-        }
+        said(area, &section.lines, &mut seen).into_iter().for_each(|(number, problem)| add(number, problem));
         let bounded = seen.contains(&"min") || seen.contains(&"max");
         if region != "content" && !area.resizable && !bounded {
             (area.min, area.max) = (area.size, area.size);

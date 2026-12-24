@@ -39,6 +39,9 @@ pub struct Section {
 pub struct Line {
     pub key: String,
     pub value: Option<String>,
+    /// The key of the app's word that `value` is, when the file points at
+    /// one instead of writing it (`check::worded`).
+    pub word: Option<String>,
     pub number: usize,
     pub inside: Vec<Line>,
 }
@@ -46,7 +49,7 @@ pub struct Line {
 /// Read a file's text. Never fails: what cannot be read is a problem, and
 /// the rest still reads, so one build shows every mistake.
 pub fn read(text: &str) -> Outline {
-    read_with(text, false)
+    read_with(text, false, false)
 }
 
 /// As `read`, where a key may also have `_` between words: a file that
@@ -55,10 +58,17 @@ pub fn read(text: &str) -> Outline {
 /// file too and never reads an endpoint, hence `allow`.)
 #[allow(dead_code)]
 pub fn read_with_underscores(text: &str) -> Outline {
-    read_with(text, true)
+    read_with(text, true, false)
 }
 
-fn read_with(text: &str, underscores: bool) -> Outline {
+/// As `read`, where a section may come more than once: a model's file has
+/// a `## file` for each of its files.
+#[allow(dead_code)]
+pub fn read_repeating(text: &str) -> Outline {
+    read_with(text, false, true)
+}
+
+fn read_with(text: &str, underscores: bool, repeats: bool) -> Outline {
     let mut outline = Outline::default();
     for (index, raw) in text.lines().enumerate() {
         let number = index + 1;
@@ -66,7 +76,7 @@ fn read_with(text: &str, underscores: bool) -> Outline {
         if line.is_empty() || (line.starts_with("<!--") && line.ends_with("-->")) {
             continue;
         }
-        if let Err(problem) = read_line(&mut outline, raw, line, number, underscores) {
+        if let Err(problem) = read_line(&mut outline, raw, line, number, underscores, repeats) {
             outline.problems.push((number, problem));
         }
     }
@@ -74,10 +84,10 @@ fn read_with(text: &str, underscores: bool) -> Outline {
 }
 
 /// Add one line to the outline, or say why it cannot be.
-fn read_line(outline: &mut Outline, raw: &str, line: &str, number: usize, underscores: bool) -> Result<(), String> {
+fn read_line(outline: &mut Outline, raw: &str, line: &str, number: usize, underscores: bool, repeats: bool) -> Result<(), String> {
     if let Some(name) = raw.strip_prefix("## ") {
         let name = name.trim().to_string();
-        if outline.sections.iter().any(|section| section.name == name) {
+        if !repeats && outline.sections.iter().any(|section| section.name == name) {
             return Err(format!("`## {name}` is here twice"));
         }
         outline.sections.push(Section { name, number, lines: Vec::new() });
@@ -113,7 +123,7 @@ fn read_line(outline: &mut Outline, raw: &str, line: &str, number: usize, unders
         return Err("put two spaces before a line for each line it sits inside".to_string());
     }
     let lines = inside(&mut section.lines, before.len() / 2).ok_or("there is no line above for it to sit inside")?;
-    lines.push(Line { key: key.to_string(), value: value.map(str::to_string), number, inside: Vec::new() });
+    lines.push(Line { key: key.to_string(), value: value.map(str::to_string), word: None, number, inside: Vec::new() });
     Ok(())
 }
 
@@ -124,6 +134,36 @@ fn inside(lines: &mut Vec<Line>, depth: usize) -> Option<&mut Vec<Line>> {
         lines = &mut lines.last_mut()?.inside;
     }
     Some(lines)
+}
+
+/// `text` with `lines` in place of the one line of `## section` whose key
+/// `is`, and of all inside it; with none, without it. A key not there yet
+/// comes last in its section, and a section not there yet after them all.
+/// Every other line stays as it is written, a blank one or a comment between
+/// the lines inside it too.
+#[allow(dead_code)]
+pub fn set(text: &str, section: &str, is: impl Fn(&str) -> bool, lines: Option<&str>) -> String {
+    let mut every: Vec<&str> = text.lines().collect();
+    let next = |from: usize, is: &dyn Fn(&str) -> bool| (from..every.len()).find(|at| is(every[*at])).unwrap_or(every.len());
+    let heading = next(0, &|line| line.strip_prefix("## ").is_some_and(|name| name.trim() == section));
+    if heading == every.len() {
+        let before = if text.is_empty() { String::new() } else { every.join("\n") + "\n\n" };
+        return lines.map_or(text.to_string(), |lines| format!("{before}## {section}\n{lines}\n"));
+    }
+    let first = heading + 1;
+    let end = next(first, &|line| line.starts_with("## "));
+    let old = next(first, &|line| line.strip_prefix("- ").is_some_and(|item| is(item.split(':').next().unwrap_or(item).trim())));
+    let place = match old < end {
+        true => old..next(old + 1, &|line| line.starts_with("- ") || line.starts_with("## ")),
+        // After the last line of the section that says something.
+        false => {
+            let last = (0..end).rfind(|at| !every[*at].trim().is_empty()).map_or(0, |last| last + 1);
+            last..last
+        }
+    };
+    let stay: Vec<&str> = every[place.clone()].iter().skip(1).filter(|line| !line.starts_with(' ')).copied().collect();
+    every.splice(place, lines.into_iter().chain(stay));
+    every.join("\n") + "\n"
 }
 
 /// Lower-case letters and digits, starting with a letter, with one dash
@@ -158,6 +198,26 @@ mod tests {
         let numbers: Vec<usize> = outline.problems.iter().map(|(number, _)| *number).collect();
         assert_eq!(numbers, [1, 3, 6, 7, 8, 9, 10, 12]);
         assert_eq!(outline.sections[0].lines.len(), 2);
+    }
+
+    #[test]
+    fn one_line_is_set_and_all_the_others_stay() {
+        let text = "Mine.\n\n## keys\n- cmd-e: go\n  - page: notes\n<!-- by hand -->\n- cmd-j: nothing\n\n## more\n- cmd-e: other\n";
+        let set = |key: &str, lines| set(text, "keys", |one| one == key, lines);
+        assert_eq!(set("cmd-e", Some("- cmd-e: stop")), text.replacen("- cmd-e: go\n  - page: notes", "- cmd-e: stop", 1));
+        assert_eq!(set("cmd-e", None), text.replacen("- cmd-e: go\n  - page: notes\n", "", 1));
+        assert_eq!(set("cmd-k", Some("- cmd-k: go\n  - page: home")), text.replace("nothing\n", "nothing\n- cmd-k: go\n  - page: home\n"));
+        assert_eq!(set("cmd-k", None), text);
+        // A section there is not yet.
+        assert_eq!(super::set("Mine.\n", "keys", |_| false, Some("- cmd-k: go")), "Mine.\n\n## keys\n- cmd-k: go\n");
+        assert_eq!(super::set("", "keys", |_| false, Some("- cmd-k: go")), "## keys\n- cmd-k: go\n");
+        assert_eq!(super::set("Mine.\n", "keys", |_| false, None), "Mine.\n");
+        // What stands between the lines inside does not end them.
+        for between in ["", "<!-- home -->"] {
+            let text = format!("## keys\n- cmd-y: go\n- cmd-e: go\n{between}\n  - page: home\n- cmd-j: nothing\n");
+            assert_eq!(super::set(&text, "keys", |one| one == "cmd-e", None), format!("## keys\n- cmd-y: go\n{between}\n- cmd-j: nothing\n"));
+            assert_eq!(super::set(&text, "keys", |one| one == "cmd-e", Some("- cmd-e: go\n  - pet: cat")), format!("## keys\n- cmd-y: go\n- cmd-e: go\n  - pet: cat\n{between}\n- cmd-j: nothing\n"));
+        }
     }
 
     #[test]

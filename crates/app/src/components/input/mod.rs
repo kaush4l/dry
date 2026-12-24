@@ -27,15 +27,8 @@ impl Component for Input {
     fn draw(self, id: &str, kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
         // The text, cursor and selection live between frames, so they are
         // kept by id: made once, then the same state every frame.
-        let state = kept.get_or_make(id, || {
-            cx.new(|cx| {
-                let state = InputState::new(window, cx);
-                match self.placeholder {
-                    Some(placeholder) => state.placeholder(placeholder),
-                    None => state,
-                }
-            })
-        });
+        let state = kept.get_or_make(id, || cx.new(|cx| InputState::new(window, cx)));
+        crate::chat::ink::hint!(state, self.placeholder.unwrap_or_default(), window, cx);
         let template = Template::current(cx);
         let focused = state.read(cx).focus_handle(cx).is_focused(window);
         // The plate is the field's surface, so the box draws none of its own.

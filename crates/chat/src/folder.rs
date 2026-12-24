@@ -1,5 +1,5 @@
-//! folder.rs: an agent's own folder in the instance, the Linux machine the person sees too. Two
-//! artifacts work in it: `files` shows what is there and holds files open, `terminal` runs commands.
+//! folder.rs: an agent's own folder in the machine it works in (`machine.rs`), which the person sees too.
+//! Two artifacts work in it: `files` shows what is there and holds files open, `terminal` runs commands.
 //!
 //! ```text
 //! files.open(app.py) ─► one look: is it there? a file, or a folder? ─► kept in `opened`
@@ -11,14 +11,16 @@
 //! opens in the page's list is such a line too (`open_for`). The last look is kept while the app runs,
 //! so a page shows the folder without starting the machine.
 //!
-//! The machine takes a while to start, and most chats never need it. So a folder is looked at before
-//! a prompt only when it is worked in: from the start for an agent whose file says `folder: …`, and for
-//! any other once one of these tools was called in its chat.
+//! The machine takes a while to start, and most chats never need it. So no look starts one: a command, a
+//! server and its page do, and a file that is on its disk alone. A file written before that waits for
+//! it (the app keeps it), and is shown as any other. A folder is looked at before a prompt only when it
+//! is worked in: from the start for an agent whose file says `folder: …`, and for any other once one of
+//! these tools was called in its chat.
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use engine::format::block;
 use engine::inference::Asked;
@@ -27,11 +29,10 @@ use engine::{EngineSpec, Error, Message, ReactEngine, Role, Said, Store, Toolbox
 use serde::Deserialize;
 
 use crate::desk::{Desk, Wish, Work, as_file, parts, unquoted};
+use crate::machine::{Known, Machine, Machines, inside};
 use crate::team::as_it_works;
 use crate::{Entry, Folder, agents, canvas, preview};
 
-/// The home folder of the person's terminal in the instance.
-const HOME: &str = "/home/user";
 /// The folders of one name that are looked at before the person is asked for one.
 const MOST_FOLDERS: usize = 50;
 /// The most characters of open files one prompt holds.
@@ -46,6 +47,13 @@ pub struct Look {
     /// The files asked for.
     #[serde(default)]
     pub files: Vec<Text>,
+    /// The machine does not run: this is how the folder was when it last did, with what was written
+    /// since. A file it cannot give now is left out of `files`.
+    #[serde(default)]
+    pub asleep: bool,
+    /// The same, and something was done in the folder: there may be more in it than is known.
+    #[serde(default)]
+    pub used: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -88,15 +96,18 @@ pub struct Run {
     pub last: Vec<String>,
 }
 
-/// What the machine answers to `Work::Runs`.
-#[derive(Debug, Default, Deserialize)]
-struct Runs {
+/// What the machine answers to `Work::Runs`: those of the folder, and no other's.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub(crate) struct Runs {
     #[serde(default)]
     runs: Vec<Run>,
+    /// The port that is this folder's own; none while no machine gave it one.
+    #[serde(default)]
+    port: Option<u16>,
 }
 
 /// How each folder was at the last look, and why a later one failed.
-pub(crate) type Looks = Arc<Mutex<BTreeMap<String, (Look, Option<String>)>>>;
+pub(crate) type Looks = Arc<Mutex<BTreeMap<(Machine, String), (Look, Option<String>)>>>;
 
 /// One agent's folder, as its engine works in it.
 #[derive(Clone)]
@@ -104,8 +115,8 @@ struct Place {
     desk: Desk,
     agent: String,
     home: Home,
-    /// What is open, the last opened last.
-    opened: Arc<Mutex<Vec<Open>>>,
+    /// What is open, the last opened last, and the folder it is in: in another, nothing is.
+    opened: Arc<Mutex<(String, Vec<Open>)>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,7 +131,7 @@ pub fn made(desk: &Desk) -> Vec<Made> {
     vec![
         Made { name: "files".into(), make: Arc::new(move |spec| Place::of(&files, spec).files().into()) },
         Made { name: "terminal".into(), make: Arc::new(move |spec| Place::of(&terminal, spec).terminal().into()) },
-        Made { name: "preview".into(), make: Arc::new(move |_| preview::artifact(&preview).into()) },
+        Made { name: "preview".into(), make: Arc::new(move |spec| preview::artifact(&Home::of(&preview, spec)).into()) },
     ]
 }
 
@@ -147,7 +158,11 @@ fn keep_for(files: &Arc<dyn Store>, toolbox: &Toolbox, agent: &str, call: &str, 
 /// What a page shows of an engine's folder; none for an engine without `files`.
 pub fn shown(engine: &ReactEngine) -> Option<Folder> {
     let place = place_of(engine)?;
-    Some(Folder { path: place.home.name(), entries: place.entries(&place.last().0), runs: place.runs() })
+    let (machine, home, problem) = match place.home.site() {
+        Ok(site) => (site.machine, site.known.home, None),
+        Err(problem) => (Machine::default(), String::new(), Some(problem)),
+    };
+    Some(Folder { machine, home, problem, path: place.home.name(), entries: place.entries(&place.last().0), runs: place.runs().runs })
 }
 
 fn place_of(engine: &ReactEngine) -> Option<&Place> {
@@ -159,31 +174,81 @@ fn place_of(engine: &ReactEngine) -> Option<&Place> {
     (files as &dyn Any).downcast_ref::<Place>()
 }
 
-/// Where an agent works, from the home folder. A new agent's folder may hold what a deleted one of its
+/// The machine of one agent, and what is known of it.
+#[derive(Clone)]
+struct Site {
+    machine: Machine,
+    known: Known,
+}
+
+/// Where an agent works, from its machine's home folder. A new agent's folder may hold what a deleted one of its
 /// name left there: then it takes the next that is free, `dev/ada-2`, and its file says so. That is
 /// looked at when it first needs the machine; until then this is the folder it would have.
 #[derive(Clone)]
 pub(crate) struct Home {
     desk: Desk,
     agent: String,
+    /// Or why it can work nowhere. It stays the same as long as the engine, unless the agent itself goes
+    /// to another (`env.rs`): a machine chosen meanwhile is the next engine's.
+    site: Arc<Mutex<Result<Site, String>>>,
     name: Arc<Mutex<String>>,
     is_new: Arc<AtomicBool>,
+    /// How often agents had moved when this was last read (`Desk::moves`).
+    moves: Arc<AtomicUsize>,
 }
 
 impl Home {
     pub fn of(desk: &Desk, spec: &EngineSpec) -> Self {
-        Home { desk: desk.clone(), agent: spec.name.clone(), name: Arc::new(Mutex::new(name_of(spec))), is_new: Arc::new(AtomicBool::new(spec.new_folder)) }
+        let (site, name) = Home::said_by(desk, spec);
+        let moves = Arc::new(AtomicUsize::new(desk.moves()));
+        Home { desk: desk.clone(), agent: spec.name.clone(), site: Arc::new(Mutex::new(site)), name: Arc::new(Mutex::new(name)), is_new: Arc::new(AtomicBool::new(spec.new_folder)), moves }
+    }
+
+    fn said_by(desk: &Desk, spec: &EngineSpec) -> (Result<Site, String>, String) {
+        match site_of(&desk.machines(), spec) {
+            Ok((site, name)) => (Ok(site), name),
+            Err(problem) => (Err(problem), name_of(spec)),
+        }
+    }
+
+    /// An agent went to another place since this was read: its file says whether it is this one.
+    fn follow(&self) {
+        let moves = self.desk.moves();
+        if self.moves.swap(moves, Ordering::Relaxed) == moves {
+            return;
+        }
+        let Some(spec) = self.desk.files().and_then(|files| as_it_works(&files, &self.agent, &mut Vec::new()).ok()) else { return };
+        (*self.site.lock().unwrap(), *self.name.lock().unwrap()) = Home::said_by(&self.desk, &spec);
+        self.is_new.store(spec.new_folder, Ordering::Relaxed);
+    }
+
+    /// Why it can work nowhere: its file names a place that is not here. Only the person mends that.
+    pub fn refused(&self) -> Result<(), String> {
+        self.site().map(|_| ())
+    }
+
+    fn site(&self) -> Result<Site, String> {
+        self.follow();
+        self.site.lock().unwrap().clone()
+    }
+
+    /// The same, asking another desk.
+    #[cfg(test)]
+    pub fn behind(&self, desk: &Desk) -> Home {
+        Home { desk: desk.clone(), ..self.clone() }
     }
 
     /// Nobody has looked yet whether it is free. Another tool of the agent, or the page, may have
     /// settled it meanwhile: the agent's file says so.
     pub fn is_new(&self) -> bool {
+        self.follow();
         if self.is_new.load(Ordering::Relaxed)
             && let Some(files) = self.desk.files()
             && let Ok(spec) = as_it_works(&files, &self.agent, &mut Vec::new())
             && !spec.new_folder
         {
-            *self.name.lock().unwrap() = name_of(&spec);
+            let named = self.site().ok().and_then(|site| name_in(&spec, &site.known).ok());
+            *self.name.lock().unwrap() = named.unwrap_or_else(|| name_of(&spec));
             self.is_new.store(false, Ordering::Relaxed);
         }
         self.is_new.load(Ordering::Relaxed)
@@ -196,20 +261,49 @@ impl Home {
 
     /// The same, whole: `/home/user/dev/builder`.
     pub fn folder(&self) -> String {
-        format!("{HOME}/{}", self.name())
+        let site = self.site();
+        let home = site.as_ref().map_or("", |site| site.known.home.trim_end_matches('/'));
+        format!("{home}/{}", self.name())
+    }
+
+    /// Two agents in two machines may each have a `dev/ada`: what is known of one is not of the other.
+    fn key(&self) -> (Machine, String) {
+        (self.site().map(|site| site.machine).unwrap_or_default(), self.name())
+    }
+
+    pub fn machine(&self) -> Machine {
+        self.key().0
+    }
+
+    /// Asks the machine this agent works in, or says why there is none.
+    pub fn ask(&self, work: Work) -> Asked<'static, Result<Said, String>> {
+        match self.site() {
+            Ok(site) => self.desk.ask(Wish::Work(site.machine, work)),
+            Err(problem) => failed(problem),
+        }
+    }
+
+    async fn holds_files(&self, name: &str) -> Result<bool, String> {
+        let home = self.site()?.known.home;
+        let look = Work::Look { folder: format!("{}/{name}", home.trim_end_matches('/')), expanded: Vec::new(), open: Vec::new(), needs: Some(String::new()) };
+        let came = self.ask(look).await?;
+        let look: Look = serde_json::from_str(&came.words).map_err(|problem| format!("what the machine said of {name} could not be read: {problem}"))?;
+        Ok(!look.tree.is_empty() || look.used)
     }
 
     /// Before the machine is used for this agent: from here on its folder stays the same.
     pub async fn settle(&self) -> Result<(), String> {
         let Some(files) = self.desk.files().filter(|_| self.is_new()) else { return Ok(()) };
-        let own = self.name();
+        let (machine, own) = (self.site()?.machine, self.name());
+        let machines = self.desk.machines();
+        let is_at = |spec: &EngineSpec, folder: &String| site_of(&machines, spec).is_ok_and(|(site, name)| site.machine == machine && name == *folder);
         let every: Vec<EngineSpec> = agents::agents(&files).iter().filter_map(|name| agents::agent(&files, name).ok()).collect();
         // One on a team works in its maker's: that one is new.
-        let Some(owner) = every.iter().find(|spec| spec.new_folder && name_of(spec) == own).map(|spec| spec.name.clone()) else { return Ok(()) };
-        let is_others = |folder: &String| every.iter().any(|spec| spec.name != owner && spec.team.is_none() && name_of(spec) == *folder);
+        let Some(owner) = every.iter().find(|spec| spec.new_folder && is_at(spec, &own)).map(|spec| spec.name.clone()) else { return Ok(()) };
+        let is_others = |folder: &String| every.iter().any(|spec| spec.name != owner && spec.maker().is_none() && is_at(spec, folder));
         for number in 1..=MOST_FOLDERS {
             let folder = if number == 1 { own.clone() } else { format!("{own}-{number}") };
-            if is_others(&folder) || holds_files(&self.desk, &folder).await? {
+            if is_others(&folder) || self.holds_files(&folder).await? {
                 continue;
             }
             // While the machine was asked, another may have settled it, and written there since.
@@ -233,13 +327,14 @@ pub async fn settle(files: &Arc<dyn Store>, toolbox: &Toolbox, agent: &str) -> R
 }
 
 /// The person starts the machine for an agent, also for one that never worked there: its folder is
-/// settled, and looked at, and any look starts a machine that does not run.
+/// settled, and looked at.
 pub async fn start(files: &Arc<dyn Store>, toolbox: &Toolbox, agent: &str) -> Result<(), Error> {
     let engine = crate::engine(files, toolbox, agent, crate::inference(&crate::Settings::default()))?;
     let home = homes(&engine).next();
     let Some(home) = home else { return Ok(()) };
+    home.ask(Work::Wake { folder: home.folder() }).await.map_err(Error::Machine)?;
     home.settle().await.map_err(Error::Machine)?;
-    holds_files(&home.desk, &home.name()).await.map(|_| ()).map_err(Error::Machine)
+    home.holds_files(&home.name()).await.map(|_| ()).map_err(Error::Machine)
 }
 
 /// What an engine works in the machine with knows where its agents are kept.
@@ -259,18 +354,32 @@ fn homes(engine: &ReactEngine) -> impl Iterator<Item = Home> {
     })
 }
 
-async fn holds_files(desk: &Desk, folder: &str) -> Result<bool, String> {
-    let look = Work::Look { folder: format!("{HOME}/{folder}"), expanded: Vec::new(), open: Vec::new() };
-    let came = desk.ask(Wish::Instance(look)).await?;
-    let look: Look = serde_json::from_str(&came.words).map_err(|problem| format!("what the machine said of {folder} could not be read: {problem}"))?;
-    Ok(!look.tree.is_empty())
+/// The machine an agent works in, and its folder from the home folder there.
+fn site_of(machines: &Machines, spec: &EngineSpec) -> Result<(Site, String), String> {
+    let machine = machines.of(spec)?;
+    let known = machines.known(machine).clone()?;
+    let name = name_in(spec, &known)?;
+    Ok((Site { machine, known }, name))
 }
 
-/// An agent's folder, from the home folder: the one its file names, else one of its own.
+/// An agent's folder: the one its file names, as it is written there, else one of its own.
 pub fn name_of(spec: &EngineSpec) -> String {
-    let given = spec.folder.as_deref().unwrap_or_default();
-    let given = given.trim().trim_start_matches(HOME).trim_start_matches('~').trim_matches('/');
+    let given = spec.folder.as_deref().unwrap_or_default().trim();
     if given.is_empty() { own_name(&spec.name) } else { given.to_string() }
+}
+
+/// The same from a machine's home folder. A whole path may name it too, when it is in there.
+fn name_in(spec: &EngineSpec, known: &Known) -> Result<String, String> {
+    let given = name_of(spec);
+    let whole = given.strip_prefix('~').map_or(given.clone(), |rest| format!("{}{rest}", known.tilde));
+    let name = match whole.starts_with('/') {
+        true => inside(&whole, &known.home).ok_or_else(|| format!("folder: {given} is not in {}, where the agents' folders are", known.home))?,
+        false => whole.trim_matches('/'),
+    };
+    if name.split('/').any(|step| step == ".." || step == ".") {
+        return Err(format!("folder: {given} is not a plain path: write it without . and .."));
+    }
+    Ok(if name.is_empty() { own_name(&spec.name) } else { name.to_string() })
 }
 
 /// The folder of an agent whose file names none.
@@ -278,10 +387,28 @@ pub(crate) fn own_name(agent: &str) -> String {
     format!("dev/{agent}")
 }
 
+/// Whether an agent made this one with `env.create`: `env/ada/two`.
+pub(crate) fn is_made(agent: &str, folder: &str) -> bool {
+    folder.strip_prefix("env/").and_then(|rest| rest.strip_prefix(agent)).is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// Whether this is the folder an agent has when nobody chose one: `dev/ada`, or `dev/ada-2`.
 pub(crate) fn is_own(agent: &str, folder: &str) -> bool {
     let Some(rest) = folder.strip_prefix(&own_name(agent)) else { return false };
     rest.is_empty() || rest.strip_prefix('-').is_some_and(|number| number.parse::<usize>().is_ok())
+}
+
+impl Look {
+    /// What is kept once this was seen: of a machine that does not run, a file it cannot give now is as
+    /// it was when it last could.
+    fn after(&self, before: &Look) -> Look {
+        let mut now = self.clone();
+        if self.asleep {
+            let is_new = |file: &&Text| !self.files.iter().any(|now| now.path == file.path);
+            now.files.extend(before.files.iter().filter(is_new).cloned());
+        }
+        now
+    }
 }
 
 impl Place {
@@ -295,26 +422,25 @@ impl Place {
 
     /// From now on it is looked at before every prompt.
     fn use_it(&self) {
-        self.desk.in_use.lock().unwrap().insert(self.home.name());
+        self.desk.in_use.lock().unwrap().insert(self.home.key());
     }
 
     fn is_in_use(&self) -> bool {
         // What is known of a folder of its name is of another's work.
-        !self.home.is_new() && self.desk.in_use.lock().unwrap().contains(&self.home.name())
+        !self.home.is_new() && self.desk.in_use.lock().unwrap().contains(&self.home.key())
     }
 
-    /// The commands started in this folder, or in one inside it.
-    fn runs(&self) -> Vec<Run> {
-        let is_here = |run: &Run| run.folder.strip_prefix(&self.folder()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
-        self.desk.runs.lock().unwrap().iter().filter(|run| is_here(run)).cloned().collect()
+    /// The commands started in this folder, as the machine last said.
+    fn runs(&self) -> Runs {
+        self.desk.runs.lock().unwrap().get(&self.home.key()).cloned().unwrap_or_default()
     }
 
     /// Asks the machine for the commands started in it.
     fn look_at_runs(&self) -> Asked<'static, Result<(), String>> {
-        let (asked, runs) = (self.desk.ask(Wish::Instance(Work::Runs)), self.desk.runs.clone());
+        let (asked, runs, key) = (self.home.ask(Work::Runs { folder: self.folder() }), self.desk.runs.clone(), self.home.key());
         Box::pin(async move {
             let answer: Runs = serde_json::from_str(&asked.await?.words).map_err(|problem| format!("what the machine said of its commands could not be read: {problem}"))?;
-            *runs.lock().unwrap() = answer.runs;
+            runs.lock().unwrap().insert(key, answer);
             Ok(())
         })
     }
@@ -327,40 +453,50 @@ impl Place {
         if self.home.is_new() {
             return Default::default();
         }
-        self.desk.looks.lock().unwrap().get(&self.home.name()).cloned().unwrap_or_default()
+        self.desk.looks.lock().unwrap().get(&self.home.key()).cloned().unwrap_or_default()
     }
 
     fn opened(&self) -> Vec<Open> {
-        self.opened.lock().unwrap().clone()
+        self.in_this_folder().1.clone()
+    }
+
+    fn in_this_folder(&self) -> MutexGuard<'_, (String, Vec<Open>)> {
+        let folder = self.folder();
+        let mut opened = self.opened.lock().unwrap();
+        if opened.0 != folder {
+            *opened = (folder, Vec::new());
+        }
+        opened
     }
 
     /// One opened again is the last opened.
     fn open(&self, path: &str, is_folder: bool) {
         self.close(path);
-        self.opened.lock().unwrap().push(Open { path: path.to_string(), is_folder });
+        self.in_this_folder().1.push(Open { path: path.to_string(), is_folder });
     }
 
     fn close(&self, path: &str) {
-        self.opened.lock().unwrap().retain(|open| open.path != path);
+        self.in_this_folder().1.retain(|open| open.path != path);
     }
 
-    /// Looks at the folder, with `also` as if it were open, and keeps what was seen.
+    /// Looks at the folder, with `also` as if it were open, and keeps what was seen. Only for `also` is a
+    /// machine started, when it alone has the file.
     fn look(&self, also: Option<&str>) -> Asked<'static, Result<Look, String>> {
         let opened = self.opened();
         let folders = opened.iter().filter(|open| open.is_folder).map(|open| open.path.clone());
         let holding = opened.iter().map(|open| open.path.as_str()).chain(also).flat_map(folders_above);
         let expanded: BTreeSet<String> = folders.chain(holding).collect();
         let open = opened.iter().filter(|open| !open.is_folder).map(|open| open.path.clone()).collect();
-        let asked = self.desk.ask(Wish::Instance(Work::Look { folder: self.folder(), expanded: expanded.into_iter().collect(), open }));
+        let asked = self.home.ask(Work::Look { folder: self.folder(), expanded: expanded.into_iter().collect(), open, needs: also.map(str::to_string) });
         let place = self.clone();
         Box::pin(async move {
             let read = |said: Said| serde_json::from_str::<Look>(&said.words).map_err(|problem| format!("what the machine said of it could not be read: {problem}"));
             let came = asked.await.and_then(read);
-            let name = place.home.name();
+            let key = place.home.key();
             let mut looks = place.desk.looks.lock().unwrap();
-            let kept = looks.entry(name).or_default();
+            let kept = looks.entry(key).or_default();
             match &came {
-                Ok(look) => *kept = (look.clone(), None),
+                Ok(look) => *kept = (look.after(&kept.0), None),
                 Err(problem) => kept.1 = Some(problem.clone()),
             }
             came
@@ -371,7 +507,8 @@ impl Place {
     /// The folder itself is empty.
     fn path(&self, written: &str) -> Result<String, String> {
         let written = unquoted(written).trim();
-        let whole = written.strip_prefix('~').map_or(written.to_string(), |rest| format!("{HOME}{rest}"));
+        let tilde = self.home.site().map_or(String::new(), |site| site.known.tilde);
+        let whole = written.strip_prefix('~').map_or(written.to_string(), |rest| format!("{tilde}{rest}"));
         let inside = match whole.strip_prefix(&self.folder()).filter(|rest| rest.is_empty() || rest.starts_with('/')) {
             Some(rest) => rest,
             None if whole.starts_with('/') => return Err(format!("{written} is not in your folder {}", self.folder())),
@@ -414,8 +551,16 @@ impl Place {
             self.tool("write", &["path", "text"], "Writes a whole file, with the folders it needs, and opens it: write(app.py, the text as a block).", |place, input| place.writes(input)),
             self.tool("edit", &["path", "old", "new"], "Changes one place in a file: old is text that the file holds once, to the letter; new goes in its place. edit(app.py, a block, a block).", |place, input| place.edits(input)),
         ];
-        let description = "Your folder in a Linux machine: what is in it, and the text of the files you open. A path is from this folder. Nothing there reaches the person's computer, so nobody is asked first.";
-        Artifact { name: "files".into(), description: description.into(), parts, context: Some(Arc::new(self.clone())) }
+        Artifact { name: "files".into(), description: self.about_files(), parts, context: Some(Arc::new(self.clone())) }
+    }
+
+    /// Of the machine it works in now.
+    fn about_files(&self) -> String {
+        let whose = match self.home.machine() {
+            Machine::Sandbox => "Your folder in a Linux machine: what is in it, and the text of the files you open. A path is from this folder. Nothing there reaches the person's computer, so nobody is asked first.",
+            Machine::Computer => "Your folder on the person's own computer: what is in it, and the text of the files you open. A path is from this folder, and nothing outside it can be opened or written, nor what a link leads to. In it nobody is asked first.",
+        };
+        self.home.site().map_or_else(|problem| format!("There is no folder to work in: {problem}"), |_| whose.to_string())
     }
 
     fn terminal(&self) -> Artifact {
@@ -426,22 +571,28 @@ impl Place {
             if command.is_empty() {
                 return failed("give the command to run: run(ls -l)".to_string());
             }
-            place.desk.ask(Wish::Instance(Work::Run { folder: place.folder(), command: command.to_string(), by: place.agent.clone() }))
+            place.home.ask(Work::Run { folder: place.folder(), command: command.to_string(), by: place.agent.clone() })
         });
         let named = |name: &str, description: &str, work: fn(&Place, &str) -> Asked<'static, Result<Said, String>>| self.tool(name, &["name"], description, work);
         let parts = vec![
             run,
-            self.tool("start", &["name", "command"], "Starts a command that goes on by itself, such as a server, under a name you give it: start(web, python3 -m http.server 8000 --bind 127.0.0.1). It runs until you stop it, and # Context shows how it is.", |place, input| match parts(input, "start(web, python3 app.py)") {
-                Ok([name, command]) => place.desk.ask(Wish::Instance(Work::Start { folder: place.folder(), name: name.text, command: command.lines().trim().to_string() })),
+            self.tool("start", &["name", "command"], "Starts a command that goes on by itself, such as a server, under a name you give it: start(web, python3 -m http.server $PORT --bind 127.0.0.1). Let a server listen on $PORT: that port is your folder's own, and so is the name. It runs until you stop it, and # Context shows how it is.", |place, input| match parts(input, "start(web, python3 app.py)") {
+                Ok([name, command]) => place.home.ask(Work::Start { folder: place.folder(), name: name.text, command: command.lines().trim().to_string(), by: place.agent.clone() }),
                 Err(why) => failed(why),
             }),
-            named("output", "The last hundred lines that one wrote.", |place, name| place.of_run(name, |name| Work::Output { name })),
-            named("suspend", "Holds one where it is; resume lets it go on.", |place, name| place.of_run(name, |name| Work::Suspend { name })),
-            named("resume", "Lets a suspended one go on.", |place, name| place.of_run(name, |name| Work::Resume { name })),
-            named("stop", "Ends one. To start it anew after a change: stop it, then start it.", |place, name| place.of_run(name, |name| Work::Stop { name })),
+            named("output", "The last hundred lines that one wrote.", |place, name| place.of_run(name, |folder, name| Work::Output { folder, name })),
+            named("suspend", "Holds one where it is; resume lets it go on.", |place, name| place.of_run(name, |folder, name| Work::Suspend { folder, name })),
+            named("resume", "Lets a suspended one go on.", |place, name| place.of_run(name, |folder, name| Work::Resume { folder, name })),
+            named("stop", "Ends one. To start it anew after a change: stop it, then start it.", |place, name| place.of_run(name, |folder, name| Work::Stop { folder, name })),
         ];
-        let description = "Runs commands in a Linux machine: Alpine Linux, with a BusyBox sh and Python 3 with its standard library. It has Bun too, for JavaScript and TypeScript; no other compiler. Of the network it reaches only the package indexes, of Python and of npm.";
-        Artifact { name: "terminal".into(), description: description.into(), parts, context: Some(Arc::new(Ready(self.clone()))) }
+        Artifact { name: "terminal".into(), description: self.about_commands(), parts, context: Some(Arc::new(Ready(self.clone()))) }
+    }
+
+    fn about_commands(&self) -> String {
+        match self.home.site() {
+            Ok(site) => format!("Runs commands {}", site.known.has),
+            Err(problem) => format!("There is no machine to run a command in: {problem}"),
+        }
     }
 
     fn tool(&self, name: &str, args: &[&str], description: &str, work: fn(&Place, &str) -> Asked<'static, Result<Said, String>>) -> Part {
@@ -466,10 +617,10 @@ impl Place {
         Part::Tool(Tool { name: name.into(), description: description.into(), args: args.iter().map(|arg| arg.to_string()).collect(), call })
     }
 
-    fn of_run(&self, name: &str, work: fn(String) -> Work) -> Asked<'static, Result<Said, String>> {
+    fn of_run(&self, name: &str, work: fn(String, String) -> Work) -> Asked<'static, Result<Said, String>> {
         match unquoted(name).trim() {
             "" => failed("give the name it was started with; # Context lists them".to_string()),
-            name => self.desk.ask(Wish::Instance(work(name.to_string()))),
+            name => self.home.ask(work(self.folder(), name.to_string())),
         }
     }
 
@@ -499,7 +650,7 @@ impl Place {
             Err(why) => return failed(why),
         };
         let place = self.clone();
-        let asked = self.desk.ask(Wish::Instance(Work::Write { folder: self.folder(), path: path.clone(), text }));
+        let asked = self.home.ask(Work::Write { folder: self.folder(), path: path.clone(), text });
         Box::pin(async move {
             let said = asked.await?;
             place.open(&path, false);
@@ -511,7 +662,7 @@ impl Place {
         let read = parts(input, "edit(app.py, the old text as a block, the new text as a block)").and_then(|[path, old, new]| Ok((self.file(&path.text)?, old.lines(), new.lines())));
         match read {
             Ok((_, old, new)) if old.is_empty() || old == new => failed("give the old text, then another in its place".to_string()),
-            Ok((path, old, new)) => self.desk.ask(Wish::Instance(Work::Edit { folder: self.folder(), path, old, new })),
+            Ok((path, old, new)) => self.home.ask(Work::Edit { folder: self.folder(), path, old, new }),
             Err(why) => failed(why),
         }
     }
@@ -529,7 +680,18 @@ fn folders_above(path: &str) -> Vec<String> {
 }
 
 impl Live for Place {
+    fn missing(&self) -> Option<String> {
+        self.home.refused().err()
+    }
+
+    fn description(&self) -> Option<String> {
+        Some(self.about_files())
+    }
+
     fn context(&self) -> String {
+        if let Err(problem) = self.home.site() {
+            return format!("there is no folder to work in: {problem}. The person can change that on the Agents page or in Settings");
+        }
         let (look, problem) = self.last();
         if !self.is_in_use() {
             return format!("your folder is {}; what is in it is shown here once you open, write or run something", self.folder());
@@ -542,6 +704,9 @@ impl Live for Place {
         // texts before it as the model's server has them.
         let opened: Vec<Open> = self.opened().into_iter().filter(|open| !open.is_folder).collect();
         said.extend(texts(&opened, &look.files));
+        if look.asleep {
+            said.push("\nThe machine does not run yet; what you wrote waits for it here. It starts with your first command, by itself.".to_string());
+        }
         said.push("\nIn the folder:".to_string());
         let line = |entry: &Entry| match entry {
             Entry { path, is_folder: true, .. } => format!("{path}/"),
@@ -550,7 +715,7 @@ impl Live for Place {
         let entries = self.entries(&look);
         said.extend(entries.iter().map(line));
         if entries.is_empty() {
-            said.push("(empty)".to_string());
+            said.push(if look.used { "(not known until the machine runs)" } else { "(empty)" }.to_string());
         }
         said.join("\n")
     }
@@ -564,6 +729,12 @@ impl Live for Place {
     fn replay(&self, messages: &[Message]) {
         if messages.iter().any(|message| message.role == Role::Tool && ["files.", "terminal."].iter().any(|artifact| message.words.starts_with(artifact))) {
             self.use_it();
+        }
+        // What was open in the place before is not in this one.
+        let since = messages.iter().rposition(|message| Called::done_in(message, "env").is_some_and(|called| called.name == "create"));
+        let messages = &messages[since.map_or(0, |at| at + 1)..];
+        if since.is_some() {
+            self.in_this_folder().1.clear();
         }
         for called in Called::done(messages, "files") {
             // The path of `write` is the first of its parts; the others have only a path.
@@ -632,9 +803,18 @@ fn texts(opened: &[Open], files: &[Text]) -> Vec<String> {
 struct Ready(Place);
 
 impl Live for Ready {
+    fn missing(&self) -> Option<String> {
+        self.0.missing()
+    }
+
+    fn description(&self) -> Option<String> {
+        Some(self.0.about_commands())
+    }
+
     fn context(&self) -> String {
-        let here = format!("commands start in {}", self.0.folder());
-        let runs = self.0.runs();
+        let Runs { runs, port } = self.0.runs();
+        let port = port.map_or(String::new(), |port| format!("; $PORT is {port} there, the port of your folder and of no other"));
+        let here = format!("commands start in {}{port}", self.0.folder());
         if runs.is_empty() {
             return here;
         }
@@ -651,7 +831,7 @@ impl Live for Ready {
         if !self.0.is_in_use() {
             return Box::pin(async { Ok(()) });
         }
-        let is_known = self.0.desk.looks.lock().unwrap().contains_key(&self.0.home.name());
+        let is_known = self.0.desk.looks.lock().unwrap().contains_key(&self.0.home.key());
         let place = self.0.clone();
         Box::pin(async move {
             if !is_known {
@@ -662,7 +842,7 @@ impl Live for Ready {
     }
 }
 
-/// `web: running, on port 8000: python3 -m http.server 8000`, then the last it wrote. Not for how
+/// `web: running, on port 8000: python3 -m http.server $PORT`, then the last it wrote. Not for how
 /// long: that would be another text at every step.
 fn told(run: &Run) -> String {
     let ports = run.ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");

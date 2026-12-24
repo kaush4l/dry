@@ -52,6 +52,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use dry_client::{LocalHost, answered};
+use dry_core::ui::{LANGUAGES, word};
 use dry_core::remote::{Done, Grant, ListedDevices, OpenPairing, PairedDevice};
 use serde_json::json;
 
@@ -133,7 +134,7 @@ pub fn pair_as(host: &LocalHost, folder: &Path, asked: Asked, as_json: bool, say
     if !asked.qr {
         return Ok(());
     }
-    says.note(&format!("Waiting for the device until {}. Ctrl-C stops waiting; the code stays open until then, or `dry pair --close`.", network::time(open.until)));
+    says.note(&format!("Waiting for the device until {}. Ctrl-C stops waiting; the code stays open until then, or `dry pair --close`.", network::time(open.until, &LANGUAGES[0])));
     waited(&host, folder, &before, open, asked.waits, says)
 }
 
@@ -221,7 +222,7 @@ fn lines(open: &OpenPairing) -> Vec<String> {
         Some(grant) => {
             lines.push(format!("For:         this machine's remote control: {}", grant.says()));
             lines.push("Scan the picture with the phone's camera, or open the link on it. The code works once, for 5 minutes. The phone that pairs takes the place of the remote control there was, the moment it pairs.".to_string());
-            lines.push(network::CERTIFICATE.to_string());
+            lines.push(LANGUAGES[0].say(word::PAIRING_CERTIFICATE).to_string());
         }
     }
     lines
@@ -255,7 +256,7 @@ pub fn devices(host: &LocalHost, as_json: bool, says: &mut Says) -> Result<(), F
 /// page says them; then, of the remote control and of any device with a
 /// grant, what it is and what it may do.
 fn device_line(device: &PairedDevice) -> String {
-    let line = format!("{}  {}  paired {}; last seen {}", device.id, device.name, network::time(device.paired), network::time(device.seen));
+    let line = format!("{}  {}  paired {}; last seen {}", device.id, device.name, network::time(device.paired, &LANGUAGES[0]), network::time(device.seen, &LANGUAGES[0]));
     match (device.remote, device.grant) {
         (true, Some(grant)) => format!("{line}  [remote control: {}]", grant.says()),
         (true, None) => format!("{line}  [remote control, with no grant: the switches for paired devices decide]"),
@@ -406,7 +407,7 @@ mod tests {
         // The picture is above the link, and reads back as its squares.
         assert_eq!(qr::tests::read_back(&lines[..at]), dry_server::qr::squares(&link).unwrap());
         assert_eq!(lines[at + 4], "For:         this machine's remote control: it may watch, and changes nothing");
-        assert_eq!(lines[at + 6], network::CERTIFICATE);
+        assert_eq!(lines[at + 6], LANGUAGES[0].say(word::PAIRING_CERTIFICATE));
         // The link is the one the server's own page shows, and carries a
         // code and a pin after its `#`, and nothing else.
         let shown = host.server().invite.expect("the code is open on the server");

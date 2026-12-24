@@ -148,8 +148,9 @@ fn look(cx: &mut App) -> bool {
 /// Put the answer so far in the page, and draw the window again if the page
 /// shows it (the home page, say, does not).
 fn show(cx: &mut App, now: Option<Growing>) {
+    let language = crate::chat::ink::language(cx);
     let following = cx.global_mut::<Following>();
-    let lines = shown::with_growing(following.data.records(TURNS).to_vec(), now.as_ref());
+    let lines = shown::with_growing(following.data.records(TURNS).to_vec(), now.as_ref(), language);
     following.data.replace(TURNS, lines.clone());
     following.seen = now;
     let id = following.id.clone();
@@ -163,9 +164,10 @@ fn show(cx: &mut App, now: Option<Growing>) {
 /// Look at the open instance's artifacts as they are now, and put them in
 /// the page when they are not as it shows them.
 fn show_artifacts(cx: &mut App) {
+    let language = crate::chat::ink::language(cx);
     let following = cx.global_mut::<Following>();
     let Some(files) = &following.artifacts else { return };
-    let cards = artifact_cards(files, seeing::now());
+    let cards = artifact_cards(files, seeing::now(), language);
     if cards == following.data.records(ARTIFACTS) {
         return;
     }
@@ -174,8 +176,28 @@ fn show_artifacts(cx: &mut App) {
 }
 
 /// The artifact cards of an instance kept here, as its files are at `clock`.
-fn artifact_cards(files: &Looking, clock: dry_core::engine::Clock) -> Vec<dry_core::Record> {
-    shown::artifacts(shown::On::ThisMachine, Some(&Ok(files.seen(clock))))
+fn artifact_cards(files: &Looking, clock: dry_core::engine::Clock, language: &dry_core::ui::Language) -> Vec<dry_core::Record> {
+    shown::artifacts(shown::On::ThisMachine, Some(&Ok(files.seen(clock))), language)
+}
+
+/// The loop that is open on the page shown.
+pub fn opened(cx: &App) -> Option<String> {
+    let is_there = &*cx.global::<crate::view::CurrentSource>().0.name == crate::quests::ask::PAGE;
+    let following = cx.try_global::<Following>().filter(|_| is_there)?;
+    following.data.records("loop-opened").first().map(|one| one.id.clone())
+}
+
+/// The records of the super agent's page as they are now, where they are not as the page has them: what
+/// goes on at this moment is in no document, so no reload brings it.
+pub fn loops(cx: &mut App, shown: &crate::quests::shown::Shown) {
+    let Some(following) = cx.try_global::<Following>() else { return };
+    let changed: Vec<_> = shown.objects().into_iter().filter(|(object, records)| following.data.records(object) != records.as_slice()).collect();
+    if changed.is_empty() {
+        return;
+    }
+    let following = cx.global_mut::<Following>();
+    changed.into_iter().for_each(|(object, records)| following.data.replace(object, records));
+    draw_if_changed(cx);
 }
 
 /// Fill the page shown from the records as they are now, and draw the
@@ -203,6 +225,7 @@ fn written(cx: &App, id: &str) -> Option<Growing> {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    use dry_core::ui::LANGUAGES;
     use super::*;
     use crate::instances::{ENGINE, Steer, start, steer};
     use crate::store::{Files, Database, Store};
@@ -276,13 +299,13 @@ mod tests {
         let loaded = state::load(&store, &[]);
         let files = loaded.looking.expect("the open instance is kept here, and has a folder");
         let shows = |cards: &[dry_core::Record], name: &str| cards.iter().find(|card| &*card.words("name") == name).map(|card| card.words("shows").to_string()).unwrap();
-        let first = artifact_cards(&files, SUNDAY);
+        let first = artifact_cards(&files, SUNDAY, &LANGUAGES[0]);
         assert_eq!(shows(&first, "draft"), "#### story.txt\nstory.txt: no such file.");
-        assert_eq!(artifact_cards(&files, SUNDAY), first, "nothing changed, so the page is left as it is");
+        assert_eq!(artifact_cards(&files, SUNDAY, &LANGUAGES[0]), first, "nothing changed, so the page is left as it is");
 
         // A minute passes, and a command writes the file the artifact shows: no step ended, no reload.
         disk.write("story.txt", "Once upon a time\n");
-        let later = artifact_cards(&files, dry_core::engine::Clock { unix: SUNDAY.unix + 60, offset: 0 });
+        let later = artifact_cards(&files, dry_core::engine::Clock { unix: SUNDAY.unix + 60, offset: 0 }, &LANGUAGES[0]);
         assert_ne!(later, first);
         assert_eq!(shows(&later, "draft"), "#### story.txt\nOnce upon a time");
         assert_eq!(shows(&later, "now"), "2026-11-22 Sunday 14:06 UTC");
@@ -328,7 +351,7 @@ mod tests {
         let source = loaded.shown.clone().unwrap();
         let answer = Growing { words: "word ".repeat(4000), ..Growing::default() };
         let began = Instant::now();
-        let lines = shown::with_growing(loaded.data.records(TURNS).to_vec(), Some(&answer));
+        let lines = shown::with_growing(loaded.data.records(TURNS).to_vec(), Some(&answer), &LANGUAGES[0]);
         loaded.data.replace(TURNS, lines);
         let page = source.fill(&loaded.data);
         println!("a look fills the page in {:?}", began.elapsed());

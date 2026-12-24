@@ -5,12 +5,13 @@ use chat::canvas::Part;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, App, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window, div};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
-use dry_core::ui::word;
+use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
+use dry_core::ui::{Icon, icon, word};
 
 use super::graph::{self, Card, Drawing, Line};
 use crate::chat::ink::Ink;
 use crate::components::Typed;
+use crate::text::{InStyle as _, sign};
 
 /// More than this is read by nobody.
 const MOST_BOXES: usize = 14;
@@ -89,9 +90,9 @@ pub fn draw(id: &str, part: &Part, kept: &mut Typed, ink: &Ink, window: &mut Win
         lines.push(Line { from: place(&step.from), to: place(&step.to), words: step.words.clone(), number: Some(number + 1) });
     }
     let drawing = Drawing { cards, lines, marked: at };
-    let go = |name: &'static str, icon: IconName, to: Option<usize>, says| {
+    let go = |name: &'static str, icon: Icon, to: Option<usize>, says| {
         let now = now.clone();
-        Button::new(SharedString::from(format!("{id}, {name}"))).icon(icon).accessibility_label(ink.say.say(says)).small().ghost().disabled(to.is_none()).on_click(move |_, window, cx| {
+        Button::new(SharedString::from(format!("{id}, {name}"))).icon(sign(icon)).accessibility_label(ink.say.say(says)).small().ghost().disabled(to.is_none()).on_click(move |_, window, cx| {
             now.update(cx, |now, _| *now = to.map(|to| to.to_string()).unwrap_or_default());
             window.refresh();
         })
@@ -105,8 +106,8 @@ pub fn draw(id: &str, part: &Part, kept: &mut Typed, ink: &Ink, window: &mut Win
         }
         None => ink.say.fill(word::CANVAS_STEPS, &[("all", &steps.len().to_string())]),
     };
-    let told = div().flex_1().min_w_0().text_sm().when(at.is_none(), |told| told.text_color(ink.soft)).child(told);
-    let walk = h_flex().w_full().gap(ink.gap[0]).child(go("back", IconName::ChevronLeft, at.and_then(|at| (at > 1).then(|| at - 1)), word::CANVAS_BACK)).child(go("on", IconName::ChevronRight, next, word::CANVAS_ON)).child(told);
+    let told = div().flex_1().min_w_0().in_style(&ink.small).when(at.is_none(), |told| told.text_color(ink.soft)).child(told);
+    let walk = h_flex().w_full().gap(ink.gap[0]).child(go("back", icon::STEP_BACK, at.and_then(|at| (at > 1).then(|| at - 1)), word::CANVAS_BACK)).child(go("on", icon::STEP_ON, next, word::CANVAS_ON)).child(told);
     v_flex().w_full().min_w_0().gap(ink.gap[1]).child(graph::draw(id, &drawing, kept, ink, window, cx)).child(walk).into_any_element()
 }
 

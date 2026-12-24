@@ -44,6 +44,14 @@ pub struct Database {
     /// The folder its file is in; `None` for one in memory.
     #[cfg(not(target_family = "wasm"))]
     folder: Option<PathBuf>,
+    /// The agents of one in memory: in a database too, as in a browser.
+    #[cfg(all(test, not(target_family = "wasm")))]
+    agents: Arc<dyn engine::Store>,
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+fn in_memory() -> Arc<dyn engine::Store> {
+    chat::over_shipped(Arc::new(engine::Sqlite::in_memory().expect("an empty database")))
 }
 
 /// Any of redb's errors as a sentence.
@@ -67,9 +75,13 @@ impl Database {
                 let database = Arc::new(with_tables(redb::Database::create(&whole).map_err(|e| at(said(e)))?).map_err(at)?);
                 // The database holds the server's key and this device's token, so
                 // only this machine's user may read it (mode 600).
-                // (`PermissionsExt::from_mode`: Unix permissions from their number.)
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&whole, std::fs::Permissions::from_mode(0o600)).map_err(|e| at(said(e)))?;
+                // (`PermissionsExt::from_mode`: Unix permissions from their number.
+                // On Windows a file has the rights of its folder instead.)
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&whole, std::fs::Permissions::from_mode(0o600)).map_err(|e| at(said(e)))?;
+                }
                 opened.push((whole, Arc::downgrade(&database)));
                 database
             }
@@ -78,6 +90,8 @@ impl Database {
             database,
             #[cfg(test)]
             kept: None,
+            #[cfg(test)]
+            agents: in_memory(),
             folder: path.parent().map(Path::to_path_buf),
         })
     }
@@ -110,6 +124,8 @@ impl Database {
             kept: Some(kept),
             #[cfg(not(target_family = "wasm"))]
             folder: None,
+            #[cfg(all(test, not(target_family = "wasm")))]
+            agents: in_memory(),
         })
     }
 
@@ -250,6 +266,19 @@ impl Store for Database {
         rest.into_iter().filter(|rest| !rest.contains('/') && !rest.starts_with('.')).collect()
     }
 
+    fn agents(&self) -> Result<Arc<dyn engine::Store>, String> {
+        #[cfg(target_family = "wasm")]
+        return Ok(crate::chat::ink::files());
+        #[cfg(not(target_family = "wasm"))]
+        match &self.folder {
+            Some(folder) => Ok(crate::chat::ink::files_in(folder)),
+            #[cfg(test)]
+            None => Ok(self.agents.clone()),
+            #[cfg(not(test))]
+            None => Err("this state is in no folder, so it holds no agents".to_string()),
+        }
+    }
+
     #[cfg(not(target_family = "wasm"))]
     fn state_folder(&self) -> Option<&Path> {
         self.folder.as_deref()
@@ -343,7 +372,7 @@ mod tests {
         std::env::temp_dir().join(format!("dry-database-{name}-{}.redb", std::process::id()))
     }
 
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(unix)]
     #[test]
     fn the_database_file_is_readable_by_the_owner_only() {
         use std::os::unix::fs::PermissionsExt;

@@ -3,7 +3,7 @@ starts as the default theme.
 
 ## data
 - name: text
-  - hint: Its name
+  - hint: {hints.theme-name}
 
 ## source
 - app

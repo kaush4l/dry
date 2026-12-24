@@ -22,7 +22,7 @@ with the reason it is not. The build refuses one that is in neither.
 - message: not built yet
 - message-scroller: not built yet
 - questionnaire: not built yet
-- resizable: the frame's columns use its handle; ui/layout.md says which
+- resizable: its handle is on every edge that can be dragged; ui/layout.md and ui/panes.md say which
 - scroll: not built yet
 - sidebar: not built yet
 - status-bar: not built yet

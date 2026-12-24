@@ -21,14 +21,16 @@ use engine::store::sqlite::shared;
 use engine::{ArtifactSpec, EngineSpec, Error, Files, Kind, Layered, Markdown, Memory, Message, Note, Phase, Record, ResponseSpec, Skill, Sqlite, Store, read};
 use serde::{Deserialize, Serialize};
 
-use crate::{Settings, values};
+use crate::{Settings, job, quest, roles, values};
 
-const SHIPPED: &[(&str, &str)] = &[
+pub(crate) const SHIPPED: &[(&str, &str)] = &[
     ("agents/builder/agent.md", include_str!("../shipped/agents/builder/agent.md")),
     ("agents/chat/agent.md", include_str!("../shipped/agents/chat/agent.md")),
     ("agents/lead/agent.md", include_str!("../shipped/agents/lead/agent.md")),
     ("artifacts/team.md", include_str!("../shipped/artifacts/team.md")),
     ("artifacts/workspace.md", include_str!("../shipped/artifacts/workspace.md")),
+    ("cycles/quest.md", include_str!("../shipped/cycles/quest.md")),
+    ("cycles/request.md", include_str!("../shipped/cycles/request.md")),
     ("phases/build.md", include_str!("../shipped/phases/build.md")),
     ("phases/check.md", include_str!("../shipped/phases/check.md")),
     ("phases/design.md", include_str!("../shipped/phases/design.md")),
@@ -36,6 +38,15 @@ const SHIPPED: &[(&str, &str)] = &[
     ("phases/skeleton.md", include_str!("../shipped/phases/skeleton.md")),
     ("phases/work.md", include_str!("../shipped/phases/work.md")),
     ("responses/React.md", include_str!("../shipped/responses/React.md")),
+    ("roles/app.md", include_str!("../shipped/roles/app.md")),
+    ("roles/builder.md", include_str!("../shipped/roles/builder.md")),
+    ("roles/designer.md", include_str!("../shipped/roles/designer.md")),
+    ("roles/super-agent.md", include_str!("../shipped/roles/super-agent.md")),
+    ("roles/summary.md", include_str!("../shipped/roles/summary.md")),
+    ("roles/tester.md", include_str!("../shipped/roles/tester.md")),
+    ("shapes/once.md", include_str!("../shipped/shapes/once.md")),
+    ("shapes/round-by-round.md", include_str!("../shipped/shapes/round-by-round.md")),
+    ("shapes/side-by-side.md", include_str!("../shipped/shapes/side-by-side.md")),
     ("skills/app-change.md", include_str!("../shipped/skills/app-change.md")),
     ("skills/brief.md", include_str!("../shipped/skills/brief.md")),
     ("skills/bun-app.md", include_str!("../shipped/skills/bun-app.md")),
@@ -52,7 +63,7 @@ const SHIPPED: &[(&str, &str)] = &[
 
 /// Every kind of record the chat keeps: what is carried when the place changes. A kind left out
 /// would stay behind.
-const KINDS: [Kind; 6] = [EngineSpec::KIND, Skill::KIND, ArtifactSpec::KIND, Phase::KIND, ResponseSpec::KIND, Settings::KIND];
+const KINDS: [Kind; 12] = [EngineSpec::KIND, roles::KIND, quest::KIND, quest::FORGOTTEN, job::KIND, Skill::KIND, ArtifactSpec::KIND, Phase::KIND, engine::cycle::KIND, quest::shape::KIND, ResponseSpec::KIND, Settings::KIND];
 
 /// The database's name.
 const DATABASE: &str = "agents.db";
@@ -288,6 +299,9 @@ impl Store for Closed {
     fn remove(&self, _: Kind, _: &str) -> Result<(), Error> {
         Err(self.0.clone())
     }
+    fn remove_record(&self, _: Kind, _: &str) -> Result<(), Error> {
+        Err(self.0.clone())
+    }
     fn note(&self, _: &str, _: Note) -> Result<String, Error> {
         Err(self.0.clone())
     }
@@ -386,6 +400,7 @@ mod tests {
         agents::make(&files, "bo", "", "").unwrap();
         agents::set_note(&files, "ada", Note::Work, "The port is 8080.").unwrap();
         crate::save_settings(&files, &Settings { model: "m".into(), ..Settings::default() }).unwrap();
+        files.write(engine::cycle::KIND, "request", &values(&[("same", "5")])).unwrap();
         said(&files, "in files");
 
         let database = keep_in(&scratch.0, Place::Sqlite).unwrap();
@@ -393,6 +408,7 @@ mod tests {
         assert_eq!((agents::agents(&database), words(&database)), (agents::agents(&files), words(&files)));
         assert_eq!(agents::agent(&database, "ada"), agents::agent(&files, "ada"));
         assert_eq!((agents::note(&database, "ada", Note::Work), crate::settings(&database).unwrap().model), ("The port is 8080.".to_string(), "m".to_string()));
+        assert_eq!(engine::cycle::cycle::<engine::cycle::Request>(database.as_ref()).0.same, 5);
         said(&database, "in the database");
         agents::delete(&database, "bo").unwrap();
         assert_eq!(words(&kept(&scratch.0)), ["in files", "in the database"], "the next start opens the same place");

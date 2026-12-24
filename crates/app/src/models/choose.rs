@@ -1,0 +1,105 @@
+//! What a tool changes of the models, checked: the pointer of a role, a parameter, a model's files
+//! (`set_voice`, `change_model` in `tools.rs`). The preferences are written there, once all of it is right.
+
+use dry_core::Preferences;
+use dry_core::models::{Model, Role, SYSTEM, kept_as};
+use dry_core::ui::LANGUAGES;
+
+use super::{Current, Stand, kept, megabytes, said};
+use crate::host;
+
+/// Point a role to a model, when it can do that here now.
+pub fn point(preferences: &mut Preferences, current: &Current, role: Role, id: &str) -> Result<(), String> {
+    let model = current.model(id)?;
+    if !model.roles.contains(&role) {
+        return Err(format!("{id}: it cannot {}", role.name()));
+    }
+    match current.stands(model) {
+        stand @ Stand::Not(_) => return Err(format!("{id}: {}", said(&stand, &LANGUAGES[0]))),
+        stand @ (Stand::NotFetched { .. } | Stand::Fetching { .. }) => return Err(format!("{id}: {}. Fetch its files first: set_voice with model {id:?} and files \"fetch\"", said(&stand, &LANGUAGES[0]))),
+        _ => {}
+    }
+    preferences.models.point(role, id);
+    Ok(())
+}
+
+/// Set one parameter of a model; an empty value is its own again.
+pub fn set(preferences: &mut Preferences, model: &Model, key: &str, value: &str) -> Result<(), String> {
+    if !model.set_at.is_empty() && !super::think::is_of_its_use(key) {
+        return Err(format!("{}: its answers are set on the page {}", model.id, model.set_at));
+    }
+    let keys = || model.parameters.iter().map(|one| one.key.as_str()).collect::<Vec<_>>().join(", ");
+    let one = model.parameters.iter().find(|one| one.key == key).ok_or_else(|| format!("{key}: not something to set of {} ({})", model.id, keys()))?;
+    let voices: Vec<String> = super::sources::voices(model).into_iter().map(|voice| voice.name).collect();
+    let value = one.check(value, &voices)?;
+    let is_own = value == one.default;
+    if model.id != SYSTEM {
+        let place = kept_as(&model.id, key);
+        match is_own {
+            true => preferences.parameters.remove(&place),
+            false => preferences.parameters.insert(place, value),
+        };
+        return Ok(());
+    }
+    // The device's own have always been kept with how the app hears and speaks.
+    let kept = Some(value).filter(|_| !is_own);
+    match key {
+        "voice" => preferences.voice.voice = kept,
+        "speed" => preferences.voice.speed = kept,
+        _ => preferences.voice.may_send_sound = kept.map(|_| "yes".to_string()),
+    }
+    Ok(())
+}
+
+/// Keep whether sound may go to the server that listens. A yes is kept as the address it was given for, so
+/// it is none for another the file names later.
+pub fn may_send(preferences: &mut Preferences, current: &Current, listens: &Model, answer: &str) -> Result<(), String> {
+    let place = kept_as(&listens.id, "away");
+    match answer {
+        "no" | "off" => drop(preferences.parameters.remove(&place)),
+        _ if !current.sends_away(listens) => return Err(format!("{}: the sound stays on this device", listens.id)),
+        yes if yes == "yes" || yes == "on" || yes == listens.address => drop(preferences.parameters.insert(place, listens.address.clone())),
+        _ => return Err(format!("{answer}: may_send_sound is \"yes\" or \"no\", or the address {} has now: {}", listens.id, listens.address)),
+    }
+    Ok(())
+}
+
+/// Fetch a model's files, stop that, or remove them.
+pub fn files(current: &Current, id: &str, what: &str) -> Result<String, String> {
+    let model = current.model(id)?;
+    let folder = current.folder.as_ref().filter(|_| !model.files.is_empty()).ok_or_else(|| match current.stands(model) {
+        stand @ Stand::Not(_) => format!("{id}: {}", said(&stand, &LANGUAGES[0])),
+        _ => format!("{id}: it has no files of its own"),
+    })?;
+    match what {
+        "fetch" => {
+            if let stand @ Stand::Not(_) = current.stands(model) {
+                return Err(format!("{id}: {}", said(&stand, &LANGUAGES[0])));
+            }
+            host::fetch_model(folder, model)
+        }
+        "stop" if kept::stop_fetching(folder, id) => Ok(format!("{id}: it stops; what came is kept")),
+        "stop" => Err(format!("{id}: it is not being fetched by this program")),
+        "remove" if dry_core::models::ROLES.iter().any(|role| current.picked(*role).id == id) => Err(format!("{id}: it is in use; pick another first")),
+        "remove" => kept::remove(folder, model, &current.models).map(|freed| format!("{id}: {} are free again", megabytes(freed))),
+        _ => Err(format!("{what}: files is \"fetch\", \"stop\" or \"remove\"")),
+    }
+}
+
+/// Every model of these roles: how it stands, what can be set of it and what is.
+pub fn all(current: &Current, roles: &[Role]) -> String {
+    let mut lines = Vec::new();
+    for role in roles {
+        lines.push(format!("{}:", role.name()));
+        for model in current.models.iter().filter(|model| model.roles.contains(role)) {
+            let mark = if current.picked(*role).id == model.id { "*" } else { " " };
+            lines.push(format!(" {mark} {}: {}. {}", model.id, model.name, said(&current.stands(model), &LANGUAGES[0])));
+            let is_of_role = |one: &&dry_core::models::Parameter| one.role.is_none_or(|of| of == *role) && (model.set_at.is_empty() || super::think::is_of_its_use(&one.key));
+            lines.extend(model.parameters.iter().filter(is_of_role).map(|one| {
+                let now = current.values().of(model, one);
+                format!("     {} = {}: {}", one.key, if now.is_empty() { "its own" } else { &now }, one.about)
+            }));
+        }
+    }
+    lines.join("\n")
+}

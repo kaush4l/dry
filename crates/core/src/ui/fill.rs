@@ -4,21 +4,40 @@
 //! only the element types and `element`, the one function that makes an
 //! element from what a page gave it.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use super::check::{self, Called, Contract, Fills, Given as Sent, Placed, Value, ValueKind};
-use super::{Call, Change, Data, Element, Given, Node, Part, Size, Words, element};
+use super::{Call, Change, Data, Element, Given, InputLook, LANGUAGES, Language, Node, Part, Size, Words, element};
 use crate::{Record, Region};
 
-/// `ui/` read: the build checked every file, so none is refused here.
-pub(super) static SHIPPED: LazyLock<check::Ui> = LazyLock::new(|| {
+/// `ui/` read, with the words of the first language where a file points at
+/// one.
+pub(super) static SHIPPED: LazyLock<check::Ui> = LazyLock::new(|| shipped(&LANGUAGES[0]));
+
+/// `ui/` read, in `language`. Kept until another language, or another word
+/// of the person's own, is asked for: every reload asks.
+pub(super) fn shipped_in(language: &'static Language) -> check::Ui {
+    static LAST: Mutex<Option<(&'static Language, check::Ui)>> = Mutex::new(None);
+    if std::ptr::eq(language, &LANGUAGES[0]) {
+        return SHIPPED.clone();
+    }
+    let mut last = LAST.lock().unwrap_or_else(|broken| broken.into_inner());
+    match &*last {
+        Some((known, ui)) if std::ptr::eq(*known, language) => ui.clone(),
+        _ => last.insert((language, shipped(language))).1.clone(),
+    }
+}
+
+/// The build checked every file, so none is refused here: every language
+/// has every word, with the same places to fill in.
+fn shipped(language: &Language) -> check::Ui {
     let file = |(folder, name, text): &(&str, &str, &str)| check::File { folder: folder.to_string(), name: name.to_string(), text: text.to_string() };
     let files: Vec<check::File> = super::UI_FILES.iter().map(file).collect();
-    let mut ui = check::Ui::default();
+    let mut ui = check::Ui { words: language.for_files(), ..Default::default() };
     let problems = ui.add("ui/", &files);
     assert!(problems.is_empty(), "the build checks ui/: {}", problems.join("\n"));
     ui
-});
+}
 
 /// The routes a page names, as the app calls them.
 pub(super) fn routes(routes: &[check::Route]) -> Vec<super::Route> {
@@ -143,12 +162,21 @@ fn add(placed: &Placed, scope: Scope, held: &mut Vec<Node>) {
                 held.push(node(placed, scope, Some((index, item))));
             }
         }
-        Some((name, ValueKind::OptionalText | ValueKind::Folder)) => {
+        Some((name, ValueKind::OptionalText | ValueKind::Lines | ValueKind::Folder)) => {
             if scope.record.and_then(|record| record.some(name)).is_some() {
                 held.push(node(placed, scope, None));
             }
         }
-        _ => held.push(node(placed, scope, None)),
+        _ => {
+            let made = node(placed, scope, None);
+            // A box whose every element is left out would only be a gap.
+            let is_empty = match &made.element {
+                Element::Row { holds } | Element::Loops { holds } | Element::Card { title: None, holds, .. } => holds.is_empty(),
+                _ => false,
+            };
+            let is_a_gap = !placed.elements.is_empty() && is_empty;
+            held.extend((!is_a_gap).then_some(made));
+        }
     }
 }
 
@@ -158,7 +186,7 @@ fn own_value<'a>(placed: &Placed, scope: Scope<'a>) -> Option<(&'a str, &'a Valu
     let first = contract(placed).data.first()?;
     let (_, words) = placed.data.iter().find(|(name, _)| *name == first.name)?;
     let value = scope.values.iter().find(|value| Some(value.name.as_str()) == field(words))?;
-    matches!(value.kind, ValueKind::OptionalText | ValueKind::Folder | ValueKind::List).then_some((value.name.as_str(), &value.kind))
+    matches!(value.kind, ValueKind::OptionalText | ValueKind::Lines | ValueKind::Folder | ValueKind::List).then_some((value.name.as_str(), &value.kind))
 }
 
 fn contract(placed: &Placed) -> &'static Contract {
@@ -327,7 +355,7 @@ impl Made<'_> {
             let hint = field.value.hint.as_deref().map(Words::from);
             let element = match &field.offers {
                 None if field.value.kind == ValueKind::Folder => Element::FolderPicker { hint, value: now },
-                None => Element::Input { hint, value: now },
+                None => Element::Input { hint, value: now, look: if field.value.kind == ValueKind::Lines { InputLook::Lines } else { InputLook::Line } },
                 Some((object, name)) => {
                     let option = |record: &Record| Part { words: record.words(name), call: None, holds: Arc::from([]) };
                     Element::Select { value: now, label: None, holds: self.scope.data.records(object).iter().map(option).collect() }
@@ -424,6 +452,11 @@ fn collect(placed: &[Placed], scope: Scope, found: &mut Vec<(String, Call)>) {
                 let at = format!("{}/{}", one.id, record.id);
                 collect(&shows.layout, Scope { record: Some(record), values: &shows.values, at: &at, ..scope }, found);
             }
+        }
+        // One left out for a value the record lacks has nothing to press.
+        let left_out = |(name, kind): (&str, &ValueKind)| !matches!(kind, ValueKind::List) && scope.record.is_some_and(|record| record.some(name).is_none());
+        if one.shows.is_none() && own_value(one, scope).is_some_and(left_out) {
+            continue;
         }
         let own = one.calls.iter().map(|(name, called)| (name, called));
         let parts = one.parts.iter().filter_map(|part| Some((&part.words, part.call.as_ref()?)));

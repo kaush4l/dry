@@ -7,7 +7,7 @@ it wants one. `about` says what was looked at last.
 - address: text, optional
   - hint: http://127.0.0.1:1234/v1
 - key: text, optional
-  - hint: The variable that holds the key, such as OPENAI_API_KEY
+  - hint: {hints.key-variable}
 
 ## source
 - app

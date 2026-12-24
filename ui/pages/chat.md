@@ -1,6 +1,7 @@
-Talk with an agent, follow its work, and see everything its model is sent
-before it is sent. The strip on top says which agent is talked with; one
-press changes it. Each agent's chat is its own. A new one is made on the
+Talk with an agent and follow its work. Everything its model is sent can be
+seen before it is sent: the button "Model and server" leads to it. Once there is
+more than the first agent to talk with, a strip on top says which one it is, and
+one press changes it. Each agent's chat is its own. A new one is made on the
 agents page (`ui/pages/agents.md`).
 
 ## content

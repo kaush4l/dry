@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use chat::over_shipped;
 use dry_core::Look;
 use engine::{Files, Markdown, Memory};
-use gpui::{TestAppContext, WindowHandle};
+use gpui::{Render as _, TestAppContext, WindowHandle};
 
 use super::*;
 
@@ -45,9 +45,36 @@ impl Files for Room {
     }
 }
 
+/// A box is made once: its hint follows the language all the same.
+#[gpui::test]
+fn the_hint_of_a_box_follows_the_language(cx: &mut TestAppContext) {
+    let language = |code: &str| dry_core::ui::Language::named(code).unwrap();
+    let page = page(&store_over(Arc::new(Memory::default())), cx);
+    let hint = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        page.update(cx, |page, window, cx| {
+            let _ = page.render(window, cx);
+            page.said.read(cx).presentation().placeholder().to_string()
+        }).unwrap()
+    };
+    assert_eq!(hint(cx), language("en").say(word::CHAT_SAY));
+    cx.update(|cx| cx.global_mut::<CurrentLook>().0.language = language("es"));
+    assert_eq!(hint(cx), language("es").say(word::CHAT_SAY));
+}
+
+/// How long the prompt is stands in the language too.
+#[test]
+fn the_length_of_the_prompt_is_said_in_the_language() {
+    let said = |language: &str, length: Option<engine::compact::Length>| draw::length_of(length.as_ref(), dry_core::ui::Language::named(language).unwrap());
+    let length = |window| Some(engine::compact::Length { tokens: 2914, window, is_counted: false });
+    assert_eq!((said("en", length(None)), said("es", length(Some(65536)))), ("about 2914 tokens".into(), "unos 2914 tokens de 65536".into()));
+    assert_eq!(said("en", length(Some(9))), length(Some(9)).unwrap().to_string());
+    assert_eq!(said("es", None), "no se sabe");
+}
+
 /// The page, open on ada with bo beside, and a model connected that will not answer. Neither works in
 /// the instance: getting its folder ready would wait for this page, and here all is one thread.
-fn page(store: &Arc<dyn Store>, cx: &mut TestAppContext) -> WindowHandle<Page> {
+pub(super) fn page(store: &Arc<dyn Store>, cx: &mut TestAppContext) -> WindowHandle<Page> {
     ready(cx);
     chat::save_settings(store, &Settings { base: "http://127.0.0.1:9/v1".into(), model: "m".into(), ..Settings::default() }).unwrap();
     for name in ["ada", "bo"] {
@@ -60,17 +87,17 @@ fn page(store: &Arc<dyn Store>, cx: &mut TestAppContext) -> WindowHandle<Page> {
 }
 
 /// Another agent is pressed in the strip; what was asked goes on.
-fn show(page: &WindowHandle<Page>, name: &str, cx: &mut TestAppContext) {
+pub(super) fn show(page: &WindowHandle<Page>, name: &str, cx: &mut TestAppContext) {
     page.update(cx, |page, window, cx| page.open_chat(name.into(), window, cx)).unwrap();
 }
 
 /// The same, and what it reads is there.
-fn open(page: &WindowHandle<Page>, name: &str, cx: &mut TestAppContext) {
+pub(super) fn open(page: &WindowHandle<Page>, name: &str, cx: &mut TestAppContext) {
     show(page, name, cx);
     cx.run_until_parked();
 }
 
-fn typed(page: &WindowHandle<Page>, words: &str, cx: &mut TestAppContext) {
+pub(super) fn typed(page: &WindowHandle<Page>, words: &str, cx: &mut TestAppContext) {
     page.update(cx, |page, window, cx| {
         page.said.update(cx, |said, cx| said.set_value(words.to_string(), window, cx));
         page.send(window, cx);
@@ -84,7 +111,7 @@ fn shows(page: &WindowHandle<Page>, cx: &mut TestAppContext) -> (Option<String>,
 }
 
 /// Until the request has ended: it asks a few times before it gives up.
-fn wait_for_the_end(page: &WindowHandle<Page>, cx: &mut TestAppContext) {
+pub(super) fn wait_for_the_end(page: &WindowHandle<Page>, cx: &mut TestAppContext) {
     for _ in 0..200 {
         cx.executor().advance_clock(FOLLOW);
         cx.run_until_parked();
@@ -153,6 +180,47 @@ fn nothing_is_said_for_the_person_while_no_model_is_connected(cx: &mut TestAppCo
     assert_eq!(store.messages("ada").unwrap(), []);
 }
 
+/// The agents are a choice only once there is one: until then the Agents page has them.
+#[gpui::test]
+fn the_strip_is_there_once_there_is_an_agent_of_ones_own_or_another_was_talked_with(cx: &mut TestAppContext) {
+    ready(cx);
+    let has_strip = |store: &Arc<dyn Store>, cx: &mut TestAppContext| {
+        let page = cx.add_window(|window, cx| Page::new(store.clone(), window, cx));
+        cx.run_until_parked();
+        page.update(cx, |page, _, _| page.has_strip).unwrap()
+    };
+    let store = store_over(Arc::new(Memory::default()));
+    assert!(!has_strip(&store, cx));
+    store.append("builder", &[engine::Message::now(Role::Person, "Build it.")]).unwrap();
+    assert!(has_strip(&store, cx), "builder was talked with");
+    let store = store_over(Arc::new(Memory::default()));
+    chat::agents::make(&store, "ada", "", "").unwrap();
+    assert!(has_strip(&store, cx), "ada is the person's");
+    let store = store_over(Arc::new(Memory::default()));
+    let page = cx.add_window(|window, cx| Page::new(store.clone(), window, cx));
+    open(&page, "lead", cx);
+    open(&page, FIRST, cx);
+    assert!(page.update(cx, |page, _, _| page.has_strip).unwrap(), "it does not go from under the person's hand");
+}
+
+/// What the model is sent is shown from the settings, and put away there.
+#[gpui::test]
+fn the_prompt_stands_with_the_chat_once_it_is_asked_for(cx: &mut TestAppContext) {
+    let store = store_over(Arc::new(Memory::default()));
+    let page = page(&store, cx);
+    let shown = |cx: &mut TestAppContext| page.update(cx, |page, _, _| (page.in_settings, page.shown_tab(&page.view.clone().unwrap()) == Tab::Prompt)).unwrap();
+    // With nothing beside the messages in any room, that is no tab to look for.
+    for room in [draw::Room::One, draw::Room::Two, draw::Room::Project] {
+        page.update(cx, |page, _, _| page.room = room).unwrap();
+        assert_eq!(shown(cx), (false, false));
+    }
+    page.update(cx, |page, _, cx| page.show_settings(true, cx)).unwrap();
+    page.update(cx, |page, _, cx| page.show_prompt(true, cx)).unwrap();
+    assert_eq!(shown(cx), (false, true), "seen at once");
+    page.update(cx, |page, _, cx| page.show_prompt(false, cx)).unwrap();
+    assert_eq!(shown(cx), (false, false));
+}
+
 /// One whose files cannot be read is not lost: it can be cleared.
 #[gpui::test]
 fn a_chat_that_cannot_be_read_can_be_cleared(cx: &mut TestAppContext) {
@@ -199,4 +267,46 @@ fn how_the_last_request_ended_is_told_after_the_app_was_closed_unless_by_a_reply
     assert!(told(&view, cx).is_some_and(|words| words.contains("127.0.0.1:9")));
     assert_eq!(told(&View { ended: Some(chat::RequestState::Stopped), ..view.clone() }, cx).as_deref(), Some("You stopped it."));
     assert_eq!(told(&View { ended: Some(chat::RequestState::Replied), ..view }, cx), None);
+}
+
+/// The same call is asked about anew, and a press meant for the question before it comes late: nobody said yes
+/// to what is shown now.
+#[gpui::test]
+fn a_late_press_answers_no_question_but_its_own(cx: &mut TestAppContext) {
+    let page = page(&store_over(Arc::new(Memory::default())), cx);
+    let mut asks = || {
+        let (answer, waited) = oneshot::channel();
+        let question = Question { tool: "remove".into(), ..Question::default() };
+        (page.update(cx, |page, _, cx| page.ask_the_person(question, answer, cx)).unwrap(), waited)
+    };
+    let (first, _) = asks();
+    let (second, mut waited) = asks();
+    page.update(cx, |page, _, cx| page.answer(first, true, cx)).unwrap();
+    assert_eq!(waited.try_recv(), Ok(None), "it still waits");
+    page.update(cx, |page, _, cx| page.answer(second, true, cx)).unwrap();
+    assert_eq!(waited.try_recv(), Ok(Some(true)));
+}
+
+/// Two panes have a request each, first of two agents and then of the same: one ends, or its pane is closed,
+/// and the other's agent is at work still.
+#[gpui::test]
+fn each_pane_has_a_request_of_its_own_and_ends_no_other(cx: &mut TestAppContext) {
+    let store = store_over(Arc::new(Memory::default()));
+    let first = page(&store, cx);
+    let second = cx.add_window(|window, cx| Page::new(store.clone(), window, cx));
+    open(&second, "bo", cx);
+    typed(&first, "Say hello.", cx);
+    typed(&second, "Go on.", cx);
+    assert_eq!(ink::at_work(&store), ["ada", "bo"]);
+    let ends = |page: &WindowHandle<Page>, cx: &mut TestAppContext| page.update(cx, |page, _, cx| page.ended(Sent { reply: Ok("Hello.".into()), steps: Vec::new() }, cx)).unwrap();
+    ends(&second, cx);
+    assert_eq!(ink::at_work(&store), ["ada"]);
+    show(&second, "ada", cx);
+    typed(&second, "And you?", cx);
+    assert_eq!(ink::at_work(&store), ["ada", "ada"]);
+    second.update(cx, |_, window, _| window.remove_window()).unwrap();
+    cx.update(|_| {});
+    assert_eq!(ink::at_work(&store), ["ada"]);
+    ends(&first, cx);
+    assert!(ink::at_work(&store).is_empty());
 }

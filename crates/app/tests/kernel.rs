@@ -31,7 +31,7 @@ fn a_linux_machine_runs_inside_the_program_with_no_window() {
     let folder = std::env::temp_dir().join(format!("dry-kernel-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    let mut check = Command::new(DRY).arg("--check-kernel").current_dir(&folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut check = Command::new(DRY).envs(dry_agent::shell::of_a_test()).arg("--check-kernel").current_dir(&folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let began = Instant::now();
     // (`try_wait`: whether it has ended, without waiting for it.)
     while check.try_wait().unwrap().is_none() {

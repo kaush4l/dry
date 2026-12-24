@@ -1,11 +1,13 @@
 //! desk.rs: the app's side of the chat's tools (`chat::desk`): what each wish means here.
 //!
 //! ```text
-//!   app.create(page, notes, …) ─► save_ui ──┐
-//!   app.update(theme, Sea, …)  ─► save_theme ┼─► tools/model.rs: may a model? must the person be asked?
-//!   app.delete(projects, one)  ─► save_data ─┘        ├─ said ──► the words
-//!   app.call(set_preferences, …) ────────────►        └─ asks ──► the chat shows it, with Allow and Refuse
-//!   terminal.run(sh hello.sh) ──────────────────────► what is to be done in an instance (`sessions/work.rs`)
+//!   app.create(page, notes, …) ─► save ─────┐
+//!   app.set(theme/Sea#…, …)    ─► set ──────┼─► tools/model.rs: may a model? must the person be asked?
+//!   app.delete(projects, one)  ─► remove ───┘        ├─ said ──► the words
+//!   app.call(set_preferences, …) ───────────►        └─ asks ──► the chat shows it, with Allow and Refuse
+//!   terminal.run(sh hello.sh) ──────────────────────► what is to be done where the agent works (`sessions/work.rs`)
+//!   any of the four changes, by a chat or a quest ───► the app is theirs to change, or they wait (`desk/turn.rs`)
+//!   env.create(two, sandbox) ───────────────────────► another place to work in (`sessions/work/environments.rs`)
 //!   screen.page(home, 390) ─────────────────────────► the picture to take (`picture.rs`)
 //! ```
 //!
@@ -13,22 +15,26 @@
 //! has. So nothing the person keeps to themself can be reached by a chat, and nothing is written
 //! before they have said yes.
 
-mod key;
+pub mod turn;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod talk;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod trial;
 
-use std::collections::BTreeMap;
-
-use chat::{Wish, Work};
-use dry_core::ui::{Data, Source, Ui, shipped_text};
-use dry_core::Records;
+use chat::env::Env;
+use chat::{Answer, Machine, Wish, Work};
+use dry_core::ui::Source;
 use dry_core::engine::Heard;
-use gpui::App;
+use engine::Said;
+use gpui::{AnyWindowHandle, App, AsyncApp};
 use serde_json::{Value, json};
 
+use crate::sessions::work as sessions;
 use crate::store::Store;
+use crate::tools::may::Marks;
 use crate::tools::model;
-use crate::{state, tools, view};
+use crate::{kinds, picture, view};
+use turn::Who;
 
 /// What came of a wish.
 pub enum Came {
@@ -37,16 +43,21 @@ pub enum Came {
     Asks(Question),
     /// A picture is to be taken.
     Look(Shot),
-    /// Something is to be done in an instance (`sessions/work.rs`).
-    Work(Work),
+    /// Something is to be done where the agent works (`sessions/work.rs`).
+    Work(Machine, Work),
+    /// Of the places it has to work in (`sessions/work/environments.rs`).
+    Env(Env),
 }
 
 /// What the person is shown before something is done.
-#[derive(Clone)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Question {
     pub tool: String,
     /// What would change, and what the tool is called with.
     pub shown: Value,
+    /// The mark of all it would change (`Trial::mark`), of which they are shown the first lines; empty where
+    /// all there is to know is shown.
+    pub mark: String,
 }
 
 /// The picture asked for.
@@ -56,16 +67,13 @@ pub enum Shot {
     WholePage { name: Option<String>, width: Option<f32> },
 }
 
-/// The kinds a person writes in Markdown, kept by `save_ui`.
-const WRITTEN: [&str; 4] = ["page", "component", "object", "pet"];
-const THEME: &str = "theme";
-const ELEMENT: &str = "element";
-const KEY: &str = "key";
-
 /// Do a wish, or say what stands before it. `allowed`: what the person answered about it.
 pub fn run(wish: &Wish, allowed: Option<bool>, cx: &mut App) -> Came {
-    if let Wish::Instance(work) = wish {
-        return Came::Work(work.clone());
+    if let Wish::Work(machine, work) = wish {
+        return Came::Work(*machine, work.clone());
+    }
+    if let Wish::Env(env) = wish {
+        return Came::Env(env.clone());
     }
     let shot = match wish {
         Wish::Viewport => Some(Shot::Viewport),
@@ -77,184 +85,167 @@ pub fn run(wish: &Wish, allowed: Option<bool>, cx: &mut App) -> Came {
     }
     let came = crate::with_store(cx, |store| in_store(store, wish, allowed)).unwrap_or_else(|problem| Came::Said(Err(problem)));
     // What a tool wrote is shown at once, so a picture taken next shows it.
-    if let (Came::Said(Ok(_)), Some(tool)) = (&came, writes(wish))
-        && let Err(problem) = crate::show_change(&tool, cx)
-    {
-        return Came::Said(Err(format!("done, but not shown: {problem}")));
+    if let (Came::Said(Ok(_)), Some(tool)) = (&came, writes(wish)) {
+        if kinds::gives_rights(&tool.0, &tool.1) {
+            cx.set_global(crate::chat::ink::Changed);
+        }
+        if let Err(problem) = crate::show_change(&tool, cx) {
+            return Came::Said(Err(format!("done, but not shown: {problem}")));
+        }
     }
     came
+}
+
+/// Do a wish the person said yes to, as it was `shown` to them: when it would do something else by now, be it
+/// in a line they were not shown, they are asked anew.
+fn agreed(wish: &Wish, shown: &Question, cx: &mut App) -> Came {
+    match run(wish, None, cx) {
+        Came::Asks(now) if now == *shown => run(wish, Some(true), cx),
+        came => came,
+    }
+}
+
+/// Do a wish to its end: `run` it, ask the person where it needs them, and go where it leads. `ask` shows
+/// them the question and waits. One that changes the app is done in `who`'s turn (`turn.rs`); a first change
+/// is asked about without it, and asked anew without it, so that a question nobody answers holds up nobody else.
+pub async fn fulfil(wish: &Wish, who: &Who, answer: &mut Answer, ask: impl AsyncFn(Question, &mut AsyncApp) -> bool, window: Option<AnyWindowHandle>, cx: &mut AsyncApp) -> Result<Said, String> {
+    let stopped = || "the person stopped the request".to_string();
+    let mut changes = cx.update(|cx| would_change(wish, cx));
+    let (mut is_new, mut waited) = (false, None);
+    if changes.is_some() {
+        (is_new, waited) = in_turn(wish, &changes, who, answer, cx).await?;
+    }
+    let mut came = cx.update(|cx| run(wish, None, cx));
+    while let Came::Asks(question) = came {
+        if is_new {
+            cx.update(|cx| turn::give_back(who, cx));
+        }
+        came = match answer.or_let_go(ask(question.clone(), cx)).await.ok_or_else(stopped)? {
+            true => {
+                if is_new {
+                    waited = in_turn(wish, &changes, who, answer, cx).await?.1.or(waited);
+                    // (Asked anew, this is what they are shown then, and what is held against the next wait.)
+                    changes = cx.update(|cx| would_change(wish, cx));
+                }
+                cx.update(|cx| agreed(wish, &question, cx))
+            }
+            false => Came::Said(Err("The person said no to this call.".to_string())),
+        };
+    }
+    if is_new && (changes.is_none() || matches!(came, Came::Said(Err(_)))) {
+        cx.update(|cx| turn::give_back(who, cx));
+    }
+    let and_waited = |words: String| match &waited {
+        Some(other) => format!("{words}\n(This waited until {other} was done changing the app.)"),
+        None => words,
+    };
+    match came {
+        Came::Said(said) => said.map(and_waited).map(Said::from),
+        Came::Look(shot) => match window {
+            Some(window) => picture::take(shot, window, cx).await,
+            None => Err("no window of the app is open, so there is no picture of it".to_string()),
+        },
+        Came::Work(machine, work) => sessions::does(machine, &work, who.whose(), answer, ask, cx).await.map(Said::from),
+        Came::Env(env) => answer.or_let_go(sessions::environments::does(&env, ask, cx)).await.unwrap_or_else(|| Err(stopped())).map(Said::from),
+        Came::Asks(_) => Err("the person was asked, and it asks again".to_string()),
+    }
+}
+
+/// The mark of what a wish would change of the app, as it is now; none for one that changes nothing.
+fn would_change(wish: &Wish, cx: &App) -> Option<String> {
+    let change = |store: &dyn Store| called(store, wish).ok().and_then(|(tool, with)| model::would_change(store, &tool, with));
+    crate::with_store(cx, change).ok().flatten()
+}
+
+/// Wait until the app is `who`'s to change: whether it was not before, and whom they waited for. An error
+/// when what this would change is other than it was: written now, it would take back what the other did.
+async fn in_turn(wish: &Wish, changes: &Option<String>, who: &Who, answer: &mut Answer, cx: &mut AsyncApp) -> Result<(bool, Option<String>), String> {
+    let taken = answer.or_let_go(turn::take(who, cx)).await.ok_or("the person stopped the request")?;
+    match taken.waited {
+        Some(other) if cx.update(|cx| would_change(wish, cx)) != *changes => {
+            Err(format!("nothing was done: while this waited, {other} changed the same thing. It is your turn now: read it again, then change it as it is."))
+        }
+        waited => Ok((taken.is_new, waited)),
+    }
 }
 
 /// The tool a wish may write with, and what it is given; none for one that only reads.
 fn writes(wish: &Wish) -> Option<(String, Value)> {
     match wish {
         Wish::Call { tool, with } => Some((tool.clone(), with.clone())),
-        Wish::Create { .. } | Wish::Update { .. } | Wish::Delete { .. } => Some((String::new(), Value::Null)),
+        Wish::Set { address, value } => Some(("set".to_string(), json!({ "address": address, "value": value }))),
+        Wish::Create { kind, .. } | Wish::Update { kind, .. } => Some(("save".to_string(), json!({ "kind": kind }))),
+        Wish::Delete { kind, .. } => Some(("remove".to_string(), json!({ "kind": kind }))),
         _ => None,
     }
 }
 
-fn in_store(store: &dyn Store, wish: &Wish, allowed: Option<bool>) -> Came {
-    let call = match wish {
-        Wish::List { kind } => return Came::Said(list(store, one_of(kind))),
-        Wish::Read { kind, name } => return Came::Said(read(store, one_of(kind), name)),
-        Wish::Tools { about } => return Came::Said(Ok(model::listed(about))),
-        Wish::Call { tool, with } => Ok((tool.clone(), with.clone())),
-        Wish::Create { kind, name, text } => create(store, one_of(kind), name, text),
-        Wish::Update { kind, name, text } => update(store, one_of(kind), name, text),
-        Wish::Delete { kind, name } => delete(store, one_of(kind), name),
-        Wish::Viewport | Wish::WholePage { .. } | Wish::Instance(_) => Err("not the store's to give".to_string()),
+/// What the person would be asked about this; none where nobody is asked.
+#[cfg(all(test, not(target_family = "wasm")))]
+pub fn asked_in(store: &dyn Store, wish: &Wish) -> Option<Question> {
+    if let Came::Asks(question) = in_store(store, wish, None) { Some(question) } else { None }
+}
+
+/// Whether a yes to this may hold for the next of its kind, for as long as a quest lasts. Never for a file the
+/// app ships: that is a change of the app itself.
+pub fn may_hold_for_more(store: &dyn Store, wish: &Wish) -> bool {
+    let (is_shipped, call) = match wish {
+        Wish::Create { kind, name, .. } | Wish::Update { kind, name, .. } => (kinds::is_shipped(kind, name), called(store, wish)),
+        Wish::Set { address, .. } => {
+            let (kind, name, _) = kinds::address(address);
+            (kinds::is_shipped(kind, name), called(store, wish))
+        }
+        Wish::Call { .. } => (false, called(store, wish)),
+        _ => return false,
     };
+    !is_shipped && call.is_ok_and(|(tool, with)| model::may_hold_for_more(store, &tool, &with))
+}
+
+fn in_store(store: &dyn Store, wish: &Wish, allowed: Option<bool>) -> Came {
+    if let Wish::Tools { about } = wish {
+        return Came::Said(Ok(model::listed(&Marks::read(store), about)));
+    }
+    if matches!(wish, Wish::List { kind } if kind.is_empty()) {
+        return Came::Said(Ok(kinds::in_short(store)));
+    }
+    let call = called(store, wish);
     let (tool, with) = match call {
         Ok(call) => call,
         Err(why) => return Came::Said(Err(why)),
     };
-    match model::called(store, &tool, with, allowed) {
+    judged(store, &tool, with, allowed)
+}
+
+/// The call of the app's that does this wish.
+fn called(store: &dyn Store, wish: &Wish) -> Result<(String, Value), String> {
+    let there_is = |kind: &str, name: &str| kinds::read(store, kind, name, None);
+    let (tool, with) = match wish {
+        Wish::List { kind } => ("list", json!({ "kind": kind })),
+        Wish::Read { kind, name } => ("read", json!({ "address": format!("{}/{}", kind.trim(), name.trim()) })),
+        Wish::Create { kind, name, .. } if there_is(kind, name).is_ok() => return Err(format!("{name}: there is a {kind} by that name; app.update changes it")),
+        Wish::Update { text, .. } if text.trim().is_empty() => return Err("give its new text; app.delete removes one".to_string()),
+        Wish::Create { kind, name, text } => ("save", json!({ "kind": kind, "name": name, "text": text })),
+        Wish::Update { kind, name, text } => {
+            // Why it cannot be read is why it cannot be changed: no such kind, or none by that name.
+            there_is(kind, name)?;
+            ("save", json!({ "kind": kind, "name": name, "text": text }))
+        }
+        Wish::Set { address, value } => ("set", json!({ "address": address, "value": value })),
+        Wish::Delete { kind, name } => ("remove", json!({ "kind": kind, "name": name })),
+        Wish::Call { tool, with } => (tool.as_str(), with.clone()),
+        Wish::Tools { .. } | Wish::Viewport | Wish::WholePage { .. } | Wish::Work(..) | Wish::Env(..) => return Err("not the store's to give".to_string()),
+    };
+    Ok((tool.to_string(), with))
+}
+
+/// The tool called for a model, if it may.
+fn judged(store: &dyn Store, tool: &str, with: Value, allowed: Option<bool>) -> Came {
+    match model::called(store, tool, with, allowed) {
         Heard::CameBack { words, failed: false } => Came::Said(Ok(words)),
         Heard::CameBack { words, failed: true } => Came::Said(Err(words)),
-        Heard::Asks(call) => Came::Asks(Question { tool: call.name, shown: call.with }),
+        Heard::Asks(call) => Came::Asks(Question { tool: call.name, shown: call.with, mark: call.id }),
         _ => Came::Said(Err(format!("{tool}: gave nothing back"))),
     }
-}
-
-/// A kind as this file names it: `pages` and `Page` are `page`. An object's own name stays.
-fn one_of(kind: &str) -> &str {
-    let kind = kind.trim();
-    let known = WRITTEN.into_iter().chain([THEME, KEY, ELEMENT]);
-    known.into_iter().find(|known| kind.eq_ignore_ascii_case(known) || kind.eq_ignore_ascii_case(&format!("{known}s"))).unwrap_or(kind)
-}
-
-// ── Listing and reading ──────────────────────────────────────────────────
-
-fn list(store: &dyn Store, kind: &str) -> Result<String, String> {
-    let ui = state::ui(store, &mut Vec::new());
-    let named = |section: &str| ui.describe()[section].as_object().map(|named| named.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
-    let names = match kind {
-        "" => return Ok(format!("Kinds: {}, {THEME}, {KEY}, {ELEMENT} (elements are only read).\nObjects whose records you may change: {}.", WRITTEN.join(", "), kept_objects(&ui).join(", "))),
-        KEY => return Ok(key::list(store)),
-        "page" => ui.pages().iter().map(|page| page.name.to_string()).collect(),
-        "component" => named("components"),
-        "object" => named("objects"),
-        ELEMENT => named("elements"),
-        "pet" => state::pet_names(store),
-        THEME => state::read_themes(store).0.themes.iter().map(|theme| theme.name.clone()).collect(),
-        object => {
-            let records = records(store, &ui, object)?;
-            if records.records(object).is_empty() {
-                return Ok(format!("no {object} yet"));
-            }
-            return Ok(records.records(object).iter().map(|record| format!("{}: {}", record.id, record.values.iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join("\n"));
-        }
-    };
-    Ok(names.join(", "))
-}
-
-fn read(store: &dyn Store, kind: &str, name: &str) -> Result<String, String> {
-    if WRITTEN.contains(&kind) {
-        return shared(&tools::call(store, "share_ui", json!({ "kind": kind, "name": name }))?, "text");
-    }
-    match kind {
-        KEY => key::read(store, name),
-        ELEMENT => shipped_text("elements", name).map(str::to_string).ok_or_else(|| format!("{name}: no element by that name; app.list(element) gives them")),
-        THEME => {
-            let theme: Value = serde_json::from_str(&tools::call(store, "share_theme", json!({ "theme": name }))?).map_err(|problem| problem.to_string())?;
-            let line = |value: &Value| format!("{} {}: {}", value["variation"].as_str().unwrap_or_default(), value["token"].as_str().unwrap_or_default(), value["value"].as_str().unwrap_or_default());
-            let lines: Vec<String> = theme["values"].as_array().into_iter().flatten().map(line).collect();
-            match lines.is_empty() {
-                true => Ok(format!("({name} has every value as the app ships it. app.read(theme, Terminal) shows the lines of a theme with values of its own.)")),
-                false => Ok(lines.join("\n")),
-            }
-        }
-        object => {
-            let ui = state::ui(store, &mut Vec::new());
-            let records = records(store, &ui, object)?;
-            let record = records.records(object).iter().find(|record| record.id == name).ok_or_else(|| format!("{name}: no such record in {object}"))?;
-            Ok(record.values.iter().map(|(name, words)| format!("{name}: {words}")).collect::<Vec<_>>().join("\n"))
-        }
-    }
-}
-
-/// One value of what a `share_` tool gives.
-fn shared(json: &str, value: &str) -> Result<String, String> {
-    let shared: Value = serde_json::from_str(json).map_err(|problem| problem.to_string())?;
-    shared[value].as_str().map(str::to_string).ok_or_else(|| format!("nothing shared as {value}"))
-}
-
-/// The objects whose records are kept, not filled by the app as it runs.
-fn kept_objects(ui: &Ui) -> Vec<&str> {
-    ui.places().iter().filter(|place| !place.live).map(|place| place.name.as_str()).collect()
-}
-
-/// The records of `object`, those that ship and those kept. What the app fills itself is not
-/// read here: among it is what only the person may see, such as a pairing code.
-fn records(store: &dyn Store, ui: &Ui, object: &str) -> Result<Data, String> {
-    if !kept_objects(ui).contains(&object) {
-        return Err(format!("{object}: not a kind, nor an object whose records are kept. app.list() gives both."));
-    }
-    Ok(Data::new(ui, |place| state::read_or_new::<Records>(store, &state::data_name(place)).records))
-}
-
-// ── Making, changing, removing ───────────────────────────────────────────
-
-type Call = Result<(String, Value), String>;
-
-fn create(store: &dyn Store, kind: &str, name: &str, text: &str) -> Call {
-    if read(store, kind, name).is_ok() {
-        return Err(format!("{name}: there is a {kind} by that name; app.update changes it"));
-    }
-    save(store, kind, name, text)
-}
-
-fn update(store: &dyn Store, kind: &str, name: &str, text: &str) -> Call {
-    // Why it cannot be read is why it cannot be changed: no such kind, or none by that name.
-    read(store, kind, name)?;
-    if text.trim().is_empty() {
-        return Err("give its new text; app.delete removes one".to_string());
-    }
-    save(store, kind, name, text)
-}
-
-/// The tool that keeps one, and what it is given.
-fn save(store: &dyn Store, kind: &str, name: &str, text: &str) -> Call {
-    if WRITTEN.contains(&kind) {
-        return Ok(("save_ui".to_string(), json!({ "kind": kind, "name": name, "text": text })));
-    }
-    match kind {
-        ELEMENT => Err("an element is drawn by the app's own code, so none is made or changed here. Write a component.".to_string()),
-        KEY => key::bound(store, name, text),
-        THEME => Ok(("save_theme".to_string(), json!({ "name": name, "values": theme_values(text)? }))),
-        object => Ok(("save_data".to_string(), json!({ "place": object, "id": name, "values": pairs(text)? }))),
-    }
-}
-
-fn delete(store: &dyn Store, kind: &str, name: &str) -> Call {
-    read(store, kind, name)?;
-    match kind {
-        ELEMENT => Err("an element is drawn by the app's own code, so none is removed here".to_string()),
-        KEY => key::unbound(store, name),
-        THEME => Ok(("remove_theme".to_string(), json!({ "theme": name }))),
-        kind if WRITTEN.contains(&kind) => Ok(("save_ui".to_string(), json!({ "kind": kind, "name": name, "text": "" }))),
-        object => Ok(("save_data".to_string(), json!({ "place": object, "id": name }))),
-    }
-}
-
-/// A theme's text: one value a line, `dark color-accent: #112233`.
-fn theme_values(text: &str) -> Result<Vec<Value>, String> {
-    let read = |(line, value): (String, String)| {
-        let (variation, token) = line.split_once(' ').ok_or_else(|| format!("{line}: write the variation, then the token: dark color-accent: #112233"))?;
-        Ok(json!({ "variation": variation, "token": token.trim(), "value": value }))
-    };
-    pairs(text)?.into_iter().map(read).collect()
-}
-
-/// `name: words` lines, with or without a list's dash.
-fn pairs(text: &str) -> Result<BTreeMap<String, String>, String> {
-    let mut pairs = BTreeMap::new();
-    for line in text.lines().map(|line| line.trim().trim_start_matches("- ")).filter(|line| !line.is_empty()) {
-        let (name, words) = line.split_once(':').ok_or_else(|| format!("`{line}` is not `value: words`"))?;
-        pairs.insert(name.trim().to_string(), words.trim().to_string());
-    }
-    Ok(pairs)
 }
 
 // ── Looking ──────────────────────────────────────────────────────────────
@@ -276,7 +267,7 @@ fn look(shot: Shot, allowed: Option<bool>, cx: &App) -> Came {
     };
     if private && allowed != Some(true) {
         let shown = json!({ "does": format!("Takes a picture of the page {name} for the model to see. What a terminal shows, or a pairing code, may be in it.") });
-        return Came::Asks(Question { tool: "screen".to_string(), shown });
+        return Came::Asks(Question { tool: "screen".to_string(), shown, ..Question::default() });
     }
     Came::Look(shot)
 }
@@ -290,6 +281,12 @@ fn is_private(page: &Source) -> bool {
 mod tests {
     use super::*;
     use crate::store::Database;
+    use crate::{state, tools};
+    use dry_core::ui::Ui;
+
+    fn read(store: &dyn Store, kind: &str, name: &str) -> Result<String, String> {
+        kinds::read(store, kind, name, None)
+    }
 
     fn wish(kind: &str, name: &str, text: &str) -> [Wish; 5] {
         let (kind, name, text) = (kind.to_string(), name.to_string(), text.to_string());
@@ -307,7 +304,8 @@ mod tests {
             Came::Said(said) => said,
             Came::Asks(question) => Err(format!("asks: {}", question.tool)),
             Came::Look(shot) => Err(format!("looks: {shot:?}")),
-            Came::Work(work) => Err(format!("works: {work:?}")),
+            Came::Work(_, work) => Err(format!("works: {work:?}")),
+            Came::Env(env) => Err(format!("goes: {env:?}")),
         }
     }
 
@@ -318,6 +316,49 @@ mod tests {
             Came::Said(said) => said.unwrap(),
             _ => panic!("{wish:?}: asked again"),
         }
+    }
+
+    /// A yes is to what the question showed: while it is open the person did the same themself, so by now the call
+    /// would take away what ships.
+    #[gpui::test]
+    fn a_yes_does_what_was_shown_or_asks_anew(cx: &mut gpui::TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("dry-desk-shown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let store = crate::store::Files::new(&folder);
+        cx.update(|cx| {
+            cx.set_global(crate::StateSource::Folder(folder.clone()));
+            tools::call(&store, "set", json!({ "address": "projects/dry#title", "value": "Mine" })).unwrap();
+            let [.., delete] = wish("projects", "dry", "");
+            let Came::Asks(first) = run(&delete, None, cx) else { panic!("not asked about") };
+            tools::call(&store, "remove", json!({ "kind": "projects", "name": "dry" })).unwrap();
+            let Came::Asks(second) = agreed(&delete, &first, cx) else { panic!("done, though it was shown something else") };
+            assert!(first != second && kinds::read(&store, "projects", "dry", None).is_ok());
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// While its question is open the page is written anew, as long as it was: the question reads the same, and
+    /// what would be taken away is another page.
+    #[gpui::test]
+    fn a_yes_to_take_a_page_away_is_none_to_the_page_written_in_its_place(cx: &mut gpui::TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("dry-desk-rewritten-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let store = crate::store::Files::new(&folder);
+        let write = |words: &str| store.write_bytes("pages/notes/page.md", format!("Notes.\n\n## content\n- label: {words}\n").as_bytes()).unwrap();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::StateSource::Folder(folder.clone()));
+            write("Milk");
+            let [.., delete] = wish("page", "notes", "");
+            let Came::Asks(first) = run(&delete, None, cx) else { panic!("not asked about") };
+            write("Bread");
+            let Came::Asks(second) = agreed(&delete, &first, cx) else { panic!("taken away, though it is another page") };
+            assert_eq!(first.shown, second.shown);
+            assert!(read(&store, "page", "notes").unwrap().contains("Bread"));
+            assert!(matches!(agreed(&delete, &second, cx), Came::Said(Ok(_))));
+            assert!(read(&store, "page", "notes").is_err());
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Each kind goes through its whole life: made, read back as it was given, changed, removed.
@@ -359,6 +400,38 @@ mod tests {
         for object in ["pairing", "server"] {
             assert!(said(&store, &Wish::List { kind: object.into() }).unwrap_err().contains("not a kind"), "{object}");
         }
+    }
+
+    #[test]
+    fn an_agent_reads_the_permissions_and_which_tools_it_may_call_and_writes_neither() {
+        let store = Database::in_memory();
+        for (object, one, words) in [("permissions", "microphone", "Microphone"), ("tool-marks", "change-theme", "asks")] {
+            let [list, read, create, update, delete] = wish(object, one, "mark: freely");
+            assert!(said(&store, &list).unwrap().contains(words), "{object}");
+            assert!(said(&store, &read).unwrap().contains(words), "{object}");
+            for change in [create, update, delete] {
+                assert!(matches!(in_store(&store, &change, Some(true)), Came::Said(Err(_))), "{change:?}");
+            }
+        }
+        assert!(said(&store, &Wish::List { kind: String::new() }).unwrap().contains("Only read: permissions, tool-marks"));
+        assert!(said(&store, &Wish::List { kind: String::new() }).unwrap().starts_with("Kinds: page, component, object, pet, theme, key, prompt, word, model, agent, role, skill, artifact, phase, response, cycle, shape, engine. Only app.set changes: preference. Only read: element.\nObjects whose"));
+    }
+
+    #[test]
+    fn what_the_person_made_ask_or_closed_is_not_read_round_the_marks() {
+        let store = Database::in_memory();
+        let mark = |tool: &str, mark: &str| tools::call(&store, "set_mark", json!({ "tool": tool, "mark": mark })).unwrap();
+        let [_, page, ..] = wish("page", "home", "");
+        let [_, theme, ..] = wish("theme", "Terminal", "");
+        let [elements, ..] = wish("element", "", "");
+        assert!(said(&store, &page).is_ok() && said(&store, &theme).is_ok() && said(&store, &elements).is_ok());
+        mark("see page", "asks");
+        mark("see theme", "never");
+        mark("see element", "never");
+        assert!(done(&store, &page).contains("## content"));
+        assert!(matches!(in_store(&store, &page, Some(false)), Came::Said(Err(_))));
+        assert!(said(&store, &theme).unwrap_err().contains("the person's own"));
+        assert!(said(&store, &elements).unwrap_err().contains("the person's own"));
     }
 
     #[test]
@@ -406,11 +479,26 @@ mod tests {
                 done.push(said.unwrap_or_else(|why| panic!("{call}\n{why}")));
             }
         }
-        assert_eq!(done.len(), 11, "{done:#?}");
-        assert_eq!(read(&store, "key", "cmd-e").unwrap(), "- cmd-e: set-preferences\n  - page: notes");
+        assert_eq!(done.len(), 5, "{done:#?}");
         let preferences: dry_core::Preferences = state::read_or_new(&store, state::PREFERENCES);
         let (look, _) = state::read_themes(&store).0.with_preferences(&preferences, &[]);
         assert_eq!(look.picture(dry_core::id::PICTURE_BACKGROUND).unwrap().as_str(), "drawing-1");
+    }
+
+    /// The skill's table of kinds is the declarations': when they differ, the right one is printed.
+    #[test]
+    fn the_skill_app_change_has_every_kind_as_it_is_declared() {
+        use kinds::Does;
+        let lines: String = kinds::EVERY.iter().map(|kind| format!("| {} | {} |\n", kind.name, kind.about)).collect();
+        let set: Vec<&str> = kinds::EVERY.iter().filter(|kind| kind.calls.contains(&Does::Set)).map(|kind| kind.name).collect();
+        let right = format!("{lines}\napp.set is for one of these: {}.\n", set.join(", "));
+        let skill = include_str!("../../chat/shipped/skills/app-change.md");
+        assert!(skill.contains(&format!("| --- | --- |\n{right}\n")), "the table in crates/chat/shipped/skills/app-change.md is to be:\n{right}");
+        // And how one is written comes with the names of its kind.
+        for kind in kinds::EVERY.iter().filter(|kind| kind.calls.contains(&Does::Save) && kind.name != "record") {
+            let Came::Said(said) = in_store(&Database::in_memory(), &Wish::List { kind: kind.name.into() }, Some(true)) else { panic!("asks again") };
+            assert!(said.clone().unwrap().contains(kind.example.text.trim_end()), "{said:?}");
+        }
     }
 
     /// The rest of the person's keys stays, and a chord of the app's own is taken away by theirs.
@@ -420,12 +508,21 @@ mod tests {
         store.write_bytes(crate::keys::FILE, b"Mine.\n\n## keys\n- cmd-e: set-preferences\n  - page: home\n- cmd-y: open-palette\n").unwrap();
         let [_, _, _, update, _] = wish("key", "cmd-e", "open_palette");
         done(&store, &update);
-        assert_eq!(state::read_text(&store, crate::keys::FILE).unwrap().unwrap(), "Mine.\n\n## keys\n- cmd-y: open-palette\n- cmd-e: open-palette\n");
+        assert_eq!(state::read_text(&store, crate::keys::FILE).unwrap().unwrap(), "Mine.\n\n## keys\n- cmd-e: open-palette\n- cmd-y: open-palette\n");
         let [_, _, _, _, delete] = wish("keys", "cmd-j", "");
         done(&store, &delete);
         assert!(read(&store, "key", "cmd-j").is_err() && read(&store, "key", "cmd-y").is_ok());
         let [_, _, _, persons, _] = wish("key", "cmd-y", "- cmd-y: allow-typing\n  - answer: yes");
         assert!(said(&store, &persons).unwrap_err().contains("the person's own"));
+        // A blank line or a comment among a key's lines leaves none of them to the key above.
+        for between in ["", "<!-- home -->"] {
+            store.write_bytes(crate::keys::FILE, format!("Mine.\n\n## keys\n- cmd-y: set-preferences\n  - pet: none\n- cmd-e: set-preferences\n{between}\n  - page: home\n").as_bytes()).unwrap();
+            let [_, _, _, update, delete] = wish("key", "cmd-e", "set-preferences\npet: cat");
+            done(&store, &update);
+            assert_eq!(read(&store, "key", "cmd-e").unwrap(), "- cmd-e: set-preferences\n  - pet: cat");
+            done(&store, &delete);
+            assert_eq!(read(&store, "key", "cmd-y").unwrap(), "- cmd-y: set-preferences\n  - pet: none");
+        }
     }
 
     /// What the chat's model makes of plain requests, with a person who says yes to all of them.
@@ -436,8 +533,8 @@ mod tests {
         type Holds = fn(&dyn Store) -> bool;
         let asked: [(&str, Holds); 5] = [
             ("Make a new page called notes with a title and one button that opens the settings page.", |store| read(store, "page", "notes").is_ok_and(|text| text.contains("settings"))),
-            ("Add a project: title Boat, about Sails on the lake.", |store| list(store, "projects").is_ok_and(|all| all.contains("Boat"))),
-            ("Make a dark theme called Deep Sea with a teal accent colour.", |store| read(store, THEME, "Deep Sea").is_ok_and(|text| text.contains("color-accent"))),
+            ("Add a project: title Boat, about Sails on the lake.", |store| kinds::list(store, "projects").is_ok_and(|all| all.contains("Boat"))),
+            ("Make a dark theme called Deep Sea with a teal accent colour.", |store| read(store, "theme", "Deep Sea").is_ok_and(|text| text.contains("color-accent"))),
             ("Which pages are there?", |_| true),
             ("Remove the page notes.", |store| read(store, "page", "notes").is_err()),
         ];
@@ -453,6 +550,48 @@ mod tests {
             if sent.reply.is_err() || !holds(&store) {
                 failed.push(words);
             }
+        }
+        assert!(failed.is_empty(), "{failed:?}");
+    }
+
+    /// What it makes of wishes about what an agent is made of, each in a new chat, with a person who says yes and
+    /// is shown each question.
+    #[test]
+    #[ignore = "asks the model on this machine"]
+    fn the_local_model_changes_what_an_agent_is_made_of() {
+        type Holds = fn(&dyn Store, &dyn Fn(&str) -> String) -> bool;
+        let asked: [(&str, Holds); 5] = [
+            ("Make a skill called haiku that says how a haiku is written, and give it to the agent builder.", |_, now| {
+                now("skill/haiku#description") != "" && now("agent/builder#skills").contains("haiku") && now("agent/builder#skills").contains("show-design")
+            }),
+            ("Make an agent called reader that only reads files: it must not be able to write, change or run anything.", |_, now| {
+                let tools = now("agent/reader#tools");
+                now("agent/reader#instructions") != "" && !tools.is_empty() && tools.split(',').all(|tool| ["files.open", "files.close"].contains(&tool.trim())) && now("agent/reader#artifacts") == ""
+            }),
+            ("In the file of the request, the sentence `same-again` ends with the words try something else. Change the word else to new there.", |_, now| {
+                now("request#same-again") == "Once more will not change it: try something new."
+            }),
+            ("Make a theme called Dune from two colours: sand #E8D5B0 and rust #B4532A.", |_, now| now("theme/Dune").to_uppercase().contains("#E8D5B0") && now("theme/Dune").to_uppercase().contains("#B4532A")),
+            ("I changed the phase design and do not like it any more. Put it back as it came with the app.", |store, now| {
+                now("phase/design#description") != "Mine." && kinds::list(store, "phase").is_ok_and(|all| !all.contains(kinds::THEIRS))
+            }),
+        ];
+        let store = Database::in_memory();
+        let set = |address: &str, value: &str| crate::tools::call(&store, "set", json!({ "address": address, "value": value })).unwrap();
+        set("phase/design#description", "Mine.");
+        let mut failed = Vec::new();
+        for (words, holds) in asked {
+            let sent = talk::Talk::new(&store).say("chat", words);
+            let now = |address: &str| {
+                let (kind, name, key) = kinds::address(address);
+                kinds::read(&store, kind, name, key).unwrap_or_default()
+            };
+            if sent.reply.is_err() || !holds(&store, &now) {
+                failed.push(words);
+            }
+        }
+        for (kind, name) in [("skill", "haiku"), ("agent", "builder"), ("agent", "reader"), ("cycle", "request"), ("theme", "Dune"), ("phase", "design")] {
+            println!("\n== {kind}/{name}\n{}", read(&store, kind, name).unwrap_or_else(|why| why));
         }
         assert!(failed.is_empty(), "{failed:?}");
     }

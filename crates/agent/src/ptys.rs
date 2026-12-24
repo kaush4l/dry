@@ -57,12 +57,13 @@
 //! entry; its `Drop` is `close()`.)
 
 use crate::disk::DiskFolder;
+use crate::{pty, shell};
 use dry_core::machine::terminals::{has_ended, no_such, size_refused};
 use dry_core::machine::{Answer, Ask, Ended, OpenTerminal};
-use portable_pty::{Child, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
-use std::io::{ErrorKind, Read, Write};
+use std::fs::File;
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -186,7 +187,7 @@ impl Ptys {
             Err(why) => return Answer::Refused { why },
         };
         let command = if command.is_empty() { login_shell(std::env::var("SHELL").ok()) } else { command };
-        match Pty::start(session, command, &place, size(columns, lines), self.most_kept) {
+        match Pty::start(session, command, &place, (columns, lines), self.most_kept) {
             Ok(pty) => {
                 let terminal = pty.terminal;
                 self.open.push(pty);
@@ -227,9 +228,13 @@ fn login_shell(named: Option<String>) -> Vec<String> {
     vec![shell, "-l".to_string()]
 }
 
-/// A size as the pty takes it. A terminal of text has no size in pixels.
-fn size(columns: u16, lines: u16) -> PtySize {
-    PtySize { rows: lines, cols: columns, pixel_width: 0, pixel_height: 0 }
+/// Why a program did not start. (The folder was looked at before, so what
+/// is not there is the program.)
+fn did_not_start(program: &str, problem: &io::Error) -> String {
+    match problem.kind() {
+        ErrorKind::NotFound => format!("{program}: did not start: there is no such program here, or it is in no folder of PATH."),
+        _ => format!("{program}: did not start: {problem}."),
+    }
 }
 
 /// What a terminal's program wrote and nobody took yet.
@@ -263,9 +268,9 @@ struct Pty {
     terminal: u32,
     /// The program that was started, then its arguments.
     command: Vec<String>,
-    child: Box<dyn Child + Send + Sync>,
+    child: Child,
     /// Our end of the pty: its size is set here. Closing it hangs up.
-    master: Box<dyn MasterPty + Send>,
+    ours: pty::Ours,
     /// What was typed goes to the writing thread through this.
     typed: Sender<Vec<u8>>,
     /// Filled by the reading thread.
@@ -275,26 +280,22 @@ struct Pty {
 }
 
 impl Pty {
-    /// Open a pty of this size and start the program in it, in `place`.
-    fn start(session: &str, command: Vec<String>, place: &Path, size: PtySize, most_kept: usize) -> Result<Pty, String> {
+    /// Open a pty of this size (columns, lines) and start the program in
+    /// it, in `place`.
+    fn start(session: &str, command: Vec<String>, place: &Path, (columns, lines): (u16, u16), most_kept: usize) -> Result<Pty, String> {
         let program = command.first().filter(|program| !program.is_empty()).ok_or("give the program to run, or none at all for the login shell.")?;
         let _one_at_a_time = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
-        // (`{problem:#}`: the error with its causes, on one line.)
-        let pair = native_pty_system().openpty(size).map_err(|problem| format!("no terminal could be opened: {problem:#}."))?;
+        let (ours, theirs) = pty::open(columns, lines).map_err(|problem| format!("no terminal could be opened: {problem}."))?;
         // Both ends of ours are made before the program starts, so nothing
         // can fail after it runs and leave it with nobody to close it.
-        let reading = pair.master.try_clone_reader().map_err(|problem| format!("the terminal cannot be read: {problem:#}."))?;
-        let writing = pair.master.take_writer().map_err(|problem| format!("the terminal cannot be written to: {problem:#}."))?;
+        let reading = ours.handle().map_err(|problem| format!("the terminal cannot be read: {problem}."))?;
+        let writing = ours.handle().map_err(|problem| format!("the terminal cannot be written to: {problem}."))?;
 
-        // (`CommandBuilder::new` starts from this program's whole environment.)
-        let mut builder = CommandBuilder::new(program);
-        builder.args(&command[1..]);
-        builder.cwd(place);
-        builder.env("TERM", TERM);
-        let child = pair.slave.spawn_command(builder).map_err(|problem| format!("{program}: did not start: {problem:#}."))?;
-        // The program holds its end of the terminal now. Ours is let go, or
-        // the reading thread would never see the end.
-        drop(pair.slave);
+        // (`Command::new` hands on this program's whole environment.)
+        let mut starting = Command::new(program);
+        starting.args(&command[1..]).current_dir(place).env("TERM", TERM);
+        starting.envs(shell::in_place_of_the_persons().into_iter().flatten());
+        let child = theirs.start(starting).map_err(|problem| did_not_start(program, &problem))?;
 
         let wrote = Arc::new(Mutex::new(Wrote::default()));
         let filling = Arc::clone(&wrote);
@@ -303,7 +304,7 @@ impl Pty {
         std::thread::spawn(move || keep_writing(writing, to_write));
 
         let terminal = OPENED.fetch_add(1, Ordering::SeqCst) + 1;
-        Ok(Pty { session: session.to_string(), terminal, command, child, master: pair.master, typed, wrote, ended: None })
+        Ok(Pty { session: session.to_string(), terminal, command, child, ours, typed, wrote, ended: None })
     }
 
     /// How the program ended, if it has. Never waits.
@@ -351,9 +352,9 @@ impl Pty {
         if let Some(refused) = size_refused(columns, lines) {
             return refused;
         }
-        match self.master.resize(size(columns, lines)) {
+        match self.ours.resize(columns, lines) {
             Ok(()) => Answer::Resized,
-            Err(problem) => Answer::Refused { why: format!("terminal {}: its size could not be set: {problem:#}.", self.terminal) },
+            Err(problem) => Answer::Refused { why: format!("terminal {}: its size could not be set: {problem}.", self.terminal) },
         }
     }
 
@@ -364,20 +365,20 @@ impl Pty {
 
     /// Every other program that has this terminal now, by process id: what
     /// the program started, at any depth. Found with `ps -t`, the one way
-    /// the system lists a terminal's programs without a library of C.
+    /// the system lists a terminal's programs that is the same everywhere.
     fn others_on_it(&self) -> Vec<String> {
-        let Some(name) = self.master.tty_name() else {
+        let Some(name) = self.ours.name() else {
             return Vec::new();
         };
         // (`/dev/ttys004` is given to `ps` as `ttys004`; a Linux `/dev/pts/4` as `pts/4`.)
-        let name = name.strip_prefix("/dev").unwrap_or(&name).to_string_lossy().to_string();
+        let name = name.strip_prefix("/dev").unwrap_or(name).to_string_lossy().to_string();
         let Ok(listed) = Command::new("ps").args(["-t", &name, "-o", "pid="]).stderr(Stdio::null()).output() else {
             return Vec::new();
         };
-        let own = self.child.process_id().map(|id| id.to_string());
+        let own = self.child.id().to_string();
         let listed = String::from_utf8_lossy(&listed.stdout).to_string();
         // Only numbers are kept: they are handed to `kill` below.
-        listed.split_whitespace().filter(|id| id.parse::<u32>().is_ok() && Some(*id) != own.as_deref()).map(str::to_string).collect()
+        listed.split_whitespace().filter(|id| id.parse::<u32>().is_ok() && *id != own).map(str::to_string).collect()
     }
 
     /// End the program and everything else that has the terminal.
@@ -385,8 +386,7 @@ impl Pty {
     /// The others are listed first, while they still have the terminal: on
     /// a Mac they lose it the moment the program that was started ends.
     /// Then all are told to hang up; the program gets a moment (a fifth of
-    /// a second, in `portable-pty`'s `kill`) and is killed if it is still
-    /// there; then the others are killed. A process id on the list could
+    /// a second, in `pty::hang_up`) and is killed if it is still there; then the others are killed. A process id on the list could
     /// in principle be another program's by then, if the first ended and
     /// the system gave its number away within that fifth of a second: the
     /// system counts through tens of thousands of numbers before it gives
@@ -397,7 +397,7 @@ impl Pty {
         // Only a program still running is signalled: one that ended has
         // been waited for, and its number may be another program's now.
         if self.ended_now().is_none() {
-            let _ = self.child.kill();
+            pty::hang_up(&mut self.child);
         }
         signal("-KILL", &others);
         // Waited for, so the system forgets it (no zombie is left).
@@ -409,12 +409,12 @@ impl Drop for Pty {
     fn drop(&mut self) {
         self.kill();
         // After this the fields go: `typed`, which ends the writing thread,
-        // and `master`, which closes the pty and ends the reading thread.
+        // and `ours`, which closes the pty and ends the reading thread.
     }
 }
 
 /// Send a signal to each of these processes, with the system's `kill`
-/// command (as `terminal.rs` does: this program has no other way). One that
+/// command, as `terminal.rs` does. One that
 /// is gone already cannot be signalled, and that is no problem.
 fn signal(signal: &str, processes: &[String]) {
     if processes.is_empty() {
@@ -425,15 +425,13 @@ fn signal(signal: &str, processes: &[String]) {
 
 /// How an exit status ended the program.
 fn ended_by(status: &ExitStatus) -> Ended {
-    match status.signal() {
-        Some(_) => Ended::Signal,
-        None => Ended::Code(status.exit_code() as i32),
-    }
+    // (`None`: it did not exit by itself, a signal ended it.)
+    status.code().map_or(Ended::Signal, Ended::Code)
 }
 
 /// Read what the program writes into `wrote`, until the terminal ends: the
 /// program and everything it started have let go of it, or it was closed.
-fn keep_reading(mut reading: Box<dyn Read + Send>, wrote: &Mutex<Wrote>, most_kept: usize) {
+fn keep_reading(mut reading: File, wrote: &Mutex<Wrote>, most_kept: usize) {
     let mut chunk = vec![0u8; 16 * 1024];
     loop {
         let size = match reading.read(&mut chunk) {
@@ -456,7 +454,7 @@ fn keep_reading(mut reading: Box<dyn Read + Send>, wrote: &Mutex<Wrote>, most_ke
 
 /// Write what was typed into the terminal, in order, until the terminal is
 /// closed (the queue's other end is dropped) or takes no more.
-fn keep_writing(mut writing: Box<dyn Write + Send>, typed: Receiver<Vec<u8>>) {
+fn keep_writing(mut writing: File, typed: Receiver<Vec<u8>>) {
     for bytes in typed {
         if writing.write_all(&bytes).and_then(|()| writing.flush()).is_err() {
             return;
@@ -781,11 +779,81 @@ mod tests {
         assert_eq!((String::from_utf8_lossy(&wrote).as_ref(), ended), ("[xterm-256color]\r\n", Ended::Code(0)));
     }
 
+    /// Opens a terminal in which a new size and a Ctrl-C both have to arrive.
+    fn a_new_size_and_ctrl_c_arrive(test: &str) {
+        let mut bench = Bench::new(test);
+        // (Both come only to a program whose controlling terminal this is.)
+        let terminal = bench.open(&["/bin/sh", "-c", "trap 'echo sized; stty size' WINCH; echo ready; while :; do sleep 0.05; done"]);
+        bench.take_until(terminal, b"ready");
+        assert_eq!(bench.ask(Ask::Resize { terminal, columns: 101, lines: 33 }), Answer::Resized);
+        bench.take_until(terminal, b"sized\r\n33 101");
+        bench.type_in(terminal, "\x03");
+        assert_eq!(bench.take_to_the_end(terminal).2, Ended::Signal);
+    }
+
+    #[test]
+    fn what_is_typed_as_ctrl_c_interrupts_the_program_and_a_new_size_reaches_it() {
+        a_new_size_and_ctrl_c_arrive("ptys-control");
+    }
+
+    #[test]
+    fn a_program_hears_its_signals_even_when_the_thread_that_opened_it_holds_them_back() {
+        // (A thread of its own: which signals are held back is each thread's.)
+        let opened = std::thread::spawn(|| {
+            // (SAFETY: the set is filled before it is read, and is ours.)
+            unsafe {
+                let mut every = std::mem::zeroed();
+                libc::sigfillset(&mut every);
+                assert_eq!(libc::pthread_sigmask(libc::SIG_BLOCK, &every, std::ptr::null_mut()), 0);
+            }
+            a_new_size_and_ctrl_c_arrive("ptys-held-back");
+        });
+        assert!(opened.join().is_ok());
+    }
+
+    #[test]
+    fn a_program_is_given_no_open_file_of_this_one() {
+        let mut bench = Bench::new("ptys-files");
+        let secret = fs::File::create(bench.scratch.path.join("secret.txt")).unwrap();
+        // A handle every program would be given: one a library of C opened.
+        // (SAFETY: calls with numbers, on a file that is open.)
+        let left_open = unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&secret), libc::F_DUPFD, 90) };
+        assert!(left_open >= 90);
+        let look = format!("test -e /dev/fd/1 && echo its-own; test -e /dev/fd/{left_open} || echo not-ours");
+        let terminal = bench.open(&["/bin/sh", "-c", &look]);
+        let (wrote, _, _) = bench.take_to_the_end(terminal);
+        unsafe { libc::close(left_open) };
+        assert_eq!(String::from_utf8_lossy(&wrote), "its-own\r\nnot-ours\r\n");
+    }
+
+    #[test]
+    fn a_program_that_ignores_a_hang_up_is_killed_all_the_same() {
+        let mut bench = Bench::new("ptys-stubborn");
+        let terminal = bench.open(&["/bin/sh", "-c", "trap '' HUP; echo $$ > stubborn.pid; while :; do sleep 0.05; done"]);
+        let stubborn = bench.process_in("stubborn.pid");
+        assert_eq!(bench.ask(Ask::Close { terminal }), Answer::Closed);
+        assert!(is_gone(&stubborn), "{stubborn} is still running");
+    }
+
+    #[test]
+    fn many_terminals_opened_at_once_each_get_their_own() {
+        let threads: Vec<_> = (0..8)
+            .map(|number| {
+                std::thread::spawn(move || {
+                    let mut bench = Bench::new(&format!("ptys-at-once-{number}"));
+                    let terminal = bench.open(&["/bin/sh", "-c", &format!("echo mine-{number}")]);
+                    bench.take_to_the_end(terminal).0 == format!("mine-{number}\r\n").as_bytes()
+                })
+            })
+            .collect();
+        assert!(threads.into_iter().all(|thread| thread.join().unwrap()));
+    }
+
     #[test]
     fn a_program_that_is_not_there_is_refused_and_nothing_is_opened() {
         let mut bench = Bench::new("ptys-missing");
         let why = refused(bench.ask(Ask::Open { command: vec!["no-such-program-anywhere".into()], columns: 80, lines: 24, folder: None }));
-        assert!(why.starts_with("no-such-program-anywhere: did not start: "), "{why}");
+        assert_eq!(why, "no-such-program-anywhere: did not start: there is no such program here, or it is in no folder of PATH.");
         let empty = refused(bench.ask(Ask::Open { command: vec![String::new()], columns: 80, lines: 24, folder: None }));
         assert_eq!(empty, "give the program to run, or none at all for the login shell.");
         assert_eq!(bench.listed(), []);

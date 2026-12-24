@@ -14,6 +14,12 @@ crates/app/ios/build-sim.sh
 xcrun simctl install booted target/ios-sim/dry.app && xcrun simctl launch booted local.dry.app
 ```
 
+What an iPhone is expected to do is tested in a booted simulator, with no app installed (`crates/app/src/targets.rs`):
+
+```text
+cargo test-phone
+```
+
 A real phone needs more, and none of it is set up: a signing identity from
 an Apple developer account, a provisioning profile naming the phone, a build
 for `aarch64-apple-ios` instead of the simulator's target, and the bundle

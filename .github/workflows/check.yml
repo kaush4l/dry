@@ -1,0 +1,211 @@
+# Build and test dry on every system it is for. What each is expected to do
+# is the table in crates/app/src/targets.rs; its tests run in every job here.
+#
+#   computers   macOS (arm64, x64) · Linux (x64, arm64) · Windows (x64)
+#   browser     the page's code in headless Chrome
+#   iphone      the program for a phone, compiled; its tests in the simulator
+#
+# On a Mac, scripts/check-targets.sh says the same of what a Mac can try.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch ends the older run.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: 1.100.1
+  # No debugger tables and no incremental files: a cache of them is large,
+  # and nothing here is debugged or built twice.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  computers:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 90
+    strategy:
+      # One system that fails says nothing about the others.
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            runs-on: macos-26
+            tests: cargo test --workspace --locked
+          - name: macOS x64
+            runs-on: macos-26-intel
+            tests: cargo test --workspace --locked
+          - name: Linux x64
+            runs-on: ubuntu-24.04
+            tests: cargo test --workspace --locked
+          - name: Linux arm64
+            runs-on: ubuntu-24.04-arm
+            tests: cargo test --workspace --locked
+          # Windows: the tests of the other crates start `sh` or make links.
+          - name: Windows x64
+            runs-on: windows-2025
+            tests: >-
+              cargo test --locked -p dry-core -p dry-instance -p engine -p dry-client &&
+              cargo test --locked -p dry --bin dry -- targets:: hosting::local:: cli::serve:: cli::quit::
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # What GPUI links to on Linux: letters (fontconfig, freetype), the
+      # keyboard (xkbcommon), and the two ways to a window (X11 and Wayland).
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            pkg-config clang \
+            libfontconfig-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libwayland-dev
+
+      # (wasm32: the app carries the sealed instance, which its build script builds.)
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_VERSION"
+          rustc --version
+
+      - name: Cache cargo
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-${{ matrix.runs-on }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-${{ matrix.runs-on }}-${{ env.RUST_VERSION }}-
+
+      # The build script asks cargo for the packages offline, so all are fetched first.
+      - name: Fetch
+        run: cargo fetch --locked
+
+      - name: Build
+        run: cargo build --locked -p dry -p dry-agent
+
+      - name: Test
+        run: ${{ matrix.tests }}
+
+      # (tests/serve.rs tries the same on the others, and needs `kill`.)
+      - name: A host in the background is started, found and stopped
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: |
+          program="$PWD/target/debug/dry.exe"
+          cd "$(mktemp -d)"
+          "$program" serve --detached
+          "$program" quit
+
+      # Every page drawn at every width, from an empty folder: the state is
+      # kept where the app starts.
+      - name: Every page is drawn
+        if: runner.os == 'macOS'
+        run: |
+          program="$PWD/target/debug/dry"
+          cd "$(mktemp -d)"
+          "$program" --check
+
+  browser:
+    name: Browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_VERSION"
+          rustc --version
+
+      - name: Cache cargo
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-browser-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-browser-${{ env.RUST_VERSION }}-
+
+      # The program that runs the tests must be the crate's own version: it
+      # is read from Cargo.lock, so the two cannot part.
+      - name: The browser's test runner
+        run: |
+          version="$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')"
+          folder="wasm-bindgen-${version}-x86_64-unknown-linux-musl"
+          curl -sSfL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${version}/${folder}.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$folder" >> "$GITHUB_PATH"
+
+      - name: Fetch
+        run: cargo fetch --locked
+
+      - name: Build
+        run: cargo check-web --locked
+
+      # (The runner has Chrome, and the driver of the same version beside it.)
+      - name: Test
+        run: |
+          export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
+          cargo test-browser --locked
+          cargo test --locked -p engine --test shared --target wasm32-unknown-unknown
+          cargo test --locked -p chat --test browser --target wasm32-unknown-unknown
+
+  iphone:
+    name: iPhone
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      # The oldest iOS that GPUI's iPhone part builds its code for.
+      IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown,aarch64-apple-ios,aarch64-apple-ios-sim
+          rustup default "$RUST_VERSION"
+          rustc --version
+
+      - name: Cache cargo
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-iphone-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-iphone-${{ env.RUST_VERSION }}-
+
+      - name: Fetch
+        run: cargo fetch --locked
+
+      # For a phone it is built and not signed, so it runs on none.
+      - name: Build
+        run: cargo build --locked -p dry --target aarch64-apple-ios
+
+      - name: Test in the simulator
+        run: |
+          phone="$(xcrun simctl list devices available | grep iPhone | tail -1 | grep -oE '[0-9A-F-]{36}')"
+          xcrun simctl bootstatus "$phone" -b
+          export DRY_SIMULATOR="$phone"
+          cargo test --locked -p dry-core -p engine --lib --target aarch64-apple-ios-sim
+          cargo test-phone --locked

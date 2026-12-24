@@ -16,6 +16,7 @@
 //! get numbers apart (`from` for the server's, 50 more for the client's),
 //! and no other test's: 22100 and up are this file's.
 
+use dry_core::ui::LANGUAGES;
 use std::time::{Duration, Instant};
 
 use dry_core::instances::Who;
@@ -136,7 +137,7 @@ impl Two {
     /// value `name`.
     fn line(&self, id: &str, name: &str) -> String {
         let all = shown::Shown::read(&self.here.store(), None, &mut Vec::new());
-        let lines = shown::lines(&all);
+        let lines = shown::lines(&all, &LANGUAGES[0]);
         let line = lines.iter().find(|line| line.id == id).expect("a line for it");
         line.values.iter().find(|(known, _)| known == name).map(|(_, words)| words.clone()).unwrap_or_default()
     }

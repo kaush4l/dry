@@ -1,0 +1,16 @@
+# Hears and speaks with models of our own, inside the app (docs/models.md). Only for a computer whose
+# microphone and loudspeaker the app reaches: a page and a phone never build it.
+[package]
+name = "dry-speech"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# The sound as numbers, and what a listener and a speaker are asked.
+dry-core.workspace = true
+rten.workspace = true
+rten-tensor.workspace = true
+serde_json.workspace = true
+uccharan.workspace = true
+tinyg2p.workspace = true

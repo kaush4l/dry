@@ -11,8 +11,14 @@
 //! the spring ends. On macOS it is read at start only, so a change shows at
 //! the next start; in a browser it is read at start and each change is
 //! followed. Other desktops have no reader yet, so motion stays on there.
+//!
+//! In low power (the person's own setting, or the system's: `LowPower`)
+//! every spring is skipped too. The pet is another matter: with motion
+//! reduced it holds still, in low power it moves in fewer pictures. So it
+//! asks here which of the two it is, not GPUI.
 
-use gpui::{App, SpringConfig};
+use dry_core::LowPower;
+use gpui::{App, Global, SpringConfig};
 
 /// Arriving: a card appearing on the page. No overshoot, as nothing
 /// threw it.
@@ -21,6 +27,50 @@ pub const ARRIVE: SpringConfig = spring(0.4, 1.0);
 /// Answering the pointer: a highlight under it. Quick, so it feels
 /// direct, and no overshoot.
 pub const ANSWER: SpringConfig = spring(0.2, 1.0);
+
+/// Why motion is held back, if it is.
+#[derive(Clone, Copy, Default)]
+struct Held {
+    /// The person asked the system to reduce motion.
+    reduced: bool,
+    /// When they want power saved.
+    low_power: LowPower,
+}
+
+impl Global for Held {}
+
+fn held(cx: &App) -> Held {
+    cx.try_global::<Held>().copied().unwrap_or_default()
+}
+
+/// Whether the person asks the system for reduced motion.
+pub fn is_reduced(cx: &App) -> bool {
+    held(cx).reduced
+}
+
+/// Whether power is saved now.
+pub fn saves_power(cx: &App) -> bool {
+    held(cx).low_power.saves(crate::host::saves_power(cx))
+}
+
+/// From now on power is saved when `low_power` says.
+pub fn save_power(low_power: LowPower, cx: &mut App) {
+    cx.set_global(Held { low_power, ..held(cx) });
+    keep_up(cx);
+}
+
+#[cfg_attr(target_os = "ios", allow(dead_code))]
+fn reduce(reduced: bool, cx: &mut App) {
+    cx.set_global(Held { reduced, ..held(cx) });
+    keep_up(cx);
+}
+
+/// Have GPUI skip springs or not, as things are now. The window asks as it
+/// is drawn, since the system's mode changes with no word to the app, and
+/// matters only then.
+pub fn keep_up(cx: &mut App) {
+    cx.set_reduce_motion(is_reduced(cx) || saves_power(cx));
+}
 
 /// The browser's question: true while the person asks for reduced motion.
 #[cfg(target_family = "wasm")]
@@ -34,7 +84,7 @@ pub fn follow_system(cx: &mut App) {
     // A missing key is a person who never turned it on: off, nothing to
     // report. A command that did not run at all is reported.
     match std::process::Command::new("defaults").args(["read", "com.apple.universalaccess", "reduceMotion"]).output() {
-        Ok(printed) => cx.set_reduce_motion(asks_for_reduced_motion(&String::from_utf8_lossy(&printed.stdout))),
+        Ok(printed) => reduce(asks_for_reduced_motion(&String::from_utf8_lossy(&printed.stdout)), cx),
         Err(problem) => crate::report(&format!("reduced motion not read, so motion stays on: {problem}")),
     }
 }
@@ -69,12 +119,12 @@ pub fn follow_system(cx: &mut App) {
             return;
         }
     };
-    cx.set_reduce_motion(query.matches());
+    reduce(query.matches(), cx);
     // A change reaches the app through its handle, as `dry.call` does. The
     // event carries the new answer, so the listener keeps nothing else.
     let app = cx.to_async();
     let on_change = Closure::<dyn FnMut(MediaQueryListEvent)>::new(move |event: MediaQueryListEvent| {
-        app.update(|cx| cx.set_reduce_motion(event.matches()));
+        app.update(|cx| reduce(event.matches(), cx));
     });
     if let Err(problem) = query.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref()) {
         crate::report(&format!("reduced motion is read at start only (its changes cannot be followed): {problem:?}"));
@@ -126,6 +176,21 @@ mod tests {
         assert!(!asks_for_reduced_motion(""));
         assert!(!asks_for_reduced_motion("Could not find key 'reduceMotion'"));
         assert!(!asks_for_reduced_motion("11"));
+    }
+
+    /// (GPUI brings its test window only on a computer.)
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui::test]
+    fn low_power_skips_springs_and_is_not_reduced_motion(cx: &mut gpui::TestAppContext) {
+        let seen = |cx: &App| (saves_power(cx), is_reduced(cx), cx.reduce_motion());
+        cx.update(|cx| {
+            assert_eq!(seen(cx), (false, false, false));
+            save_power(LowPower::On, cx);
+            assert_eq!(seen(cx), (true, false, true));
+            reduce(true, cx);
+            save_power(LowPower::Off, cx);
+            assert_eq!(seen(cx), (false, true, true), "the system's wish for less motion stays");
+        });
     }
 
     #[test]

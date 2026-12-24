@@ -231,9 +231,8 @@ fn note(id: &str, part: &Part, kept: &mut Typed, on_say: Option<OnSay>, ink: &In
     let at = walked(id, part, kept, cx).read(cx).clone();
     let at = row(&part.kind).ok().and_then(|row| (row.at)(&part.text, &at));
     let on = [Some(format!("the part {}", part.name)), at].into_iter().flatten().collect::<Vec<_>>().join(", ");
-    let hint = ink.say.say(word::CANVAS_NOTE);
     let note: Entity<Note> = kept.get_or_make(&format!("{id}, a note"), || {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let input = cx.new(|cx| InputState::new(window, cx));
         let note = cx.new(|_| Note { input: input.clone(), on: String::new(), on_say: None });
         let sent = note.downgrade();
         window.subscribe(&input, cx, move |_, event: &InputEvent, window, cx| {
@@ -246,6 +245,7 @@ fn note(id: &str, part: &Part, kept: &mut Typed, on_say: Option<OnSay>, ink: &In
     let is_heard = on_say.is_some();
     note.update(cx, |note, _| (note.on, note.on_say) = (on, on_say));
     let input = note.read(cx).input.clone();
+    crate::chat::ink::hint!(input, ink.say.say(word::CANVAS_NOTE), window, cx);
     let tell = Button::new(SharedString::from(format!("{id}, tell"))).label(ink.say.say(word::CANVAS_TELL)).small().ghost().disabled(!is_heard).on_click(move |_, window, cx| Note::send(&note, window, cx));
     h_flex().w_full().gap(ink.gap[0]).child(div().flex_1().min_w_0().child(Input::new(&input).small())).child(tell).into_any_element()
 }

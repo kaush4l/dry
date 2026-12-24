@@ -40,10 +40,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use dry_core::Record;
 use dry_core::machine::Mode;
+use dry_core::ui::{Language, word};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Session, documents};
+use super::{Session, State, documents};
 use crate::store::Store;
 
 /// The key of a session's document that holds its far side.
@@ -62,8 +63,8 @@ pub struct Far {
 
 impl Far {
     /// Where it runs, in a few words: `shell-1 on Studio Mac`.
-    pub fn place(&self) -> String {
-        format!("{} on {}", self.id, self.name)
+    pub fn place(&self, language: &Language) -> String {
+        language.fill(word::SESSIONS_THERE, &[("id", &self.id), ("name", &self.name)])
     }
 }
 
@@ -164,20 +165,21 @@ pub fn is_far(id: &str) -> bool {
 /// document says. A record's other values stay, and a value it does not
 /// have is not added (the open session's panel names no mode). Any other
 /// session's record is given back as it is.
-pub fn said(session: &Session, mut record: Record) -> Record {
+pub fn said(session: &Session, mut record: Record, language: &Language) -> Record {
     if session.mode != Mode::Connect {
         return record;
     }
     // (Cloned out, so the lock is let go at once.)
     let Some(known) = said_by_id().get(&session.id).cloned() else { return record };
-    let about = if session.folder.is_empty() { known.far.place() } else { format!("{}, in {} there", known.far.place(), session.folder) };
+    let place = known.far.place(language);
+    let about = if session.folder.is_empty() { place.clone() } else { language.fill(word::SESSIONS_ABOUT_THERE, &[("runs", &place), ("folder", &session.folder)]) };
     for (name, words) in &mut record.values {
-        match (name.as_str(), words.as_str()) {
-            ("mode", _) => *words = format!("On {}", known.far.name),
-            ("runs", _) => *words = known.far.place(),
-            ("about", _) => *words = about.clone(),
-            ("open", "Start again") => *words = "Attach again".to_string(),
-            ("state", state) => *words = state_words(state, known.stands.as_deref()),
+        match name.as_str() {
+            "mode" => *words = language.fill(word::RUNNING_ON, &[("name", &known.far.name)]),
+            "runs" => *words = place.clone(),
+            "about" => *words = about.clone(),
+            "open" if !session.state.alive() => *words = language.say(word::SESSIONS_ATTACH_AGAIN).to_string(),
+            "state" => *words = state_words(&session.state, known.stands.as_deref(), language),
             _ => {}
         }
     }
@@ -186,15 +188,14 @@ pub fn said(session: &Session, mut record: Record) -> Record {
 
 /// A far session's state, in words: how its link stands when that is
 /// said; else what its document says, in a remote control's own words.
-fn state_words(state: &str, stands: Option<&str>) -> String {
+fn state_words(state: &State, stands: Option<&str>, language: &Language) -> String {
     if let Some(stands) = stands {
         return stands.to_string();
     }
-    // (`strip_prefix`: what comes after the words, or `None` when it does not start so.)
-    match (state, state.strip_prefix("Could not start: ")) {
-        ("Starting", _) => "Attaching".to_string(),
-        (_, Some(why)) => format!("Not attached: {why}"),
-        _ => state.to_string(),
+    match state {
+        State::Asked => language.say(word::SESSIONS_ATTACHING).to_string(),
+        State::Failed(why) => language.fill(word::SESSIONS_NOT_ATTACHED, &[("why", why)]),
+        state => super::shown::state(state, language),
     }
 }
 
@@ -202,6 +203,8 @@ fn state_words(state: &str, stands: Option<&str>) -> String {
 // program's, and tests run side by side. 20001 and up are this file's.)
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    use dry_core::machine::Ended;
+    use dry_core::ui::LANGUAGES;
     use super::*;
     use crate::sessions::State;
     use crate::store::Database;
@@ -271,25 +274,25 @@ mod tests {
         let store = Database::in_memory();
         write(&store, &session("shell-20005", 20005), &far()).unwrap();
         assert!(is_far("shell-20005"));
-        let kept = session("shell-20005", 20005);
-        let line = |state: &str, open: &str| record("shell-20005", &[("name", "shell 20005"), ("runs", "your login shell"), ("folder", "notes"), ("about", "your login shell, in notes"), ("state", state), ("mode", "On another dry"), ("open", open)]);
-        let said_of = |record: Record| said(&kept, record);
-        let running = said_of(line("Running", "Open"));
+        let far_session = Session { state: State::Running, ..session("shell-20005", 20005) };
+        let line = record("shell-20005", &[("name", "shell 20005"), ("runs", "your login shell"), ("folder", "notes"), ("about", "your login shell, in notes"), ("state", "Running"), ("mode", "On another dry"), ("open", "Open")]);
+        let said_in = |state: State| said(&Session { state, ..far_session.clone() }, line.clone(), &LANGUAGES[0]);
+        let running = said_in(State::Running);
         assert_eq!(words(&running, "mode"), "On Studio Mac");
         assert_eq!((words(&running, "runs"), words(&running, "about")), ("shell-1 on Studio Mac".to_string(), "shell-1 on Studio Mac, in notes there".to_string()));
         assert_eq!((words(&running, "state"), words(&running, "open")), ("Running".to_string(), "Open".to_string()));
         // While its link is lost, that is its state.
         stands("shell-20005", Some("Reconnecting to Studio Mac: Nothing answers at 192.168.1.20:8443. Is the server switched on there?".into()));
-        assert!(words(&said_of(line("Running", "Open")), "state").starts_with("Reconnecting to Studio Mac: Nothing answers"));
+        assert!(words(&said_in(State::Running), "state").starts_with("Reconnecting to Studio Mac: Nothing answers"));
         stands("shell-20005", None);
         // What its document says, in a remote control's words.
-        assert_eq!(words(&said_of(line("Starting", "Open")), "state"), "Attaching");
-        let left = said_of(line("Could not start: the server has seeing sessions switched off: on the server, allow it.", "Start again"));
+        assert_eq!(words(&said_in(State::Asked), "state"), "Attaching");
+        let left = said_in(State::Failed("the server has seeing sessions switched off: on the server, allow it.".to_string()));
         assert_eq!(words(&left, "state"), "Not attached: the server has seeing sessions switched off: on the server, allow it.");
         assert_eq!(words(&left, "open"), "Attach again");
-        assert_eq!(words(&said_of(line("Ended with exit code 3", "Start again")), "state"), "Ended with exit code 3");
+        assert_eq!(words(&said_in(State::Ended(Ended::Code(3))), "state"), "Ended with exit code 3");
         // The open session's panel names no mode: none is added to it.
-        let panel = said_of(record("shell-20005", &[("runs", "your login shell"), ("about", "your login shell, in notes"), ("state", "Running")]));
+        let panel = said(&far_session, record("shell-20005", &[("runs", "your login shell"), ("about", "your login shell, in notes"), ("state", "Running")]), &LANGUAGES[0]);
         assert_eq!(panel, record("shell-20005", &[("runs", "shell-1 on Studio Mac"), ("about", "shell-1 on Studio Mac, in notes there"), ("state", "Running")]));
         forget("shell-20005");
         assert!(!is_far("shell-20005"));
@@ -302,10 +305,10 @@ mod tests {
         // The same id, but the session runs on this computer.
         let here = record("shell-20006", &[("runs", "your login shell"), ("state", "Starting"), ("mode", "On this computer"), ("open", "Start again")]);
         let native = Session { mode: Mode::Native, ..session("shell-20006", 20006) };
-        assert_eq!(said(&native, here.clone()), here);
+        assert_eq!(said(&native, here.clone(), &LANGUAGES[0]), here);
         // A far one nothing is known of (its document was never read here).
         let unknown = record("shell-20007", &[("state", "Running"), ("mode", "On another dry")]);
-        assert_eq!(said(&session("shell-20007", 20007), unknown.clone()), unknown);
+        assert_eq!(said(&session("shell-20007", 20007), unknown.clone(), &LANGUAGES[0]), unknown);
         forget("shell-20006");
     }
 }

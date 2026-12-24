@@ -29,7 +29,10 @@
 //! nothing prints it (`hosting/local.rs`).
 
 use std::fs::OpenOptions;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
@@ -164,16 +167,20 @@ fn in_the_background(folder: &Path) -> Result<Child, String> {
     let said = OpenOptions::new().create(true).append(true).open(&log).map_err(failed)?;
     let errors = said.try_clone().map_err(failed)?;
     let program = std::env::current_exe().map_err(|problem| format!("this program's own file was not found: {problem}"))?;
-    Command::new(&program)
-        .args(["serve", BACKGROUND])
+    let mut host = Command::new(&program);
+    host.args(["serve", BACKGROUND])
         .stdin(Stdio::null())
         .stdout(said)
-        .stderr(errors)
-        // (`process_group(0)`: a new group, of which it is the only member,
-        // so a Ctrl-C typed in this terminal is not sent to it.)
-        .process_group(0)
-        .spawn()
-        .map_err(|problem| format!("{}: {problem}", program.display()))
+        .stderr(errors);
+    // (`process_group(0)`: a new group, of which it is the only member,
+    // so a Ctrl-C typed in this terminal is not sent to it.)
+    #[cfg(unix)]
+    host.process_group(0);
+    // (The same on Windows, by its numbers: CREATE_NEW_PROCESS_GROUP, and
+    // DETACHED_PROCESS, with no terminal window.)
+    #[cfg(windows)]
+    host.creation_flags(0x200 | 0x8);
+    host.spawn().map_err(|problem| format!("{}: {problem}", program.display()))
 }
 
 /// The host that answers for the folder now, taking this program for a
@@ -209,9 +216,7 @@ mod tests {
     fn nothing_answers_for_a_folder_with_no_host_or_with_the_file_of_one_that_is_gone() {
         let folder = std::env::temp_dir().join(format!("dry-serve-none-{}", std::process::id()));
         assert_eq!(answering(&folder), None);
-        let mut ended = Command::new("true").spawn().unwrap();
-        let pid = ended.id();
-        ended.wait().unwrap();
+        let pid = local::one_that_ended();
         local::write(&folder, &Reached { pid, port: 9, pin: dry_core::remote::Pin([1; 32]).to_link(), token: "0".repeat(64) }).unwrap();
         assert_eq!(answering(&folder), None);
         // This process is there, but nothing answers on that port.

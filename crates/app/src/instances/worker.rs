@@ -155,6 +155,10 @@ fn with_served(store: &dyn Store, job: &Job, plain: &Request, stop: &Stop) -> Re
 /// page's kernel) would let a command through here, with all of the
 /// person's rights; this is the one place every tool call on this machine
 /// passes, so it is checked here too. The model is told, and the run goes on.
+///
+/// `host::offered` is the cards of the very toolbox `work` runs the call
+/// with: a tool that is not offered (a command on Windows) is not in it
+/// either, so what passes here unasked cannot be a command.
 fn never_asked(agent: &Agent, call: &Call) -> Option<String> {
     let asks = |cards: &[Card]| cards.iter().any(|card| card.name == call.name && card.asks);
     if !asks(&crate::host::offered()) || asks(&agent.cards) {
@@ -196,6 +200,7 @@ impl Worker for Scripted {
 
 #[cfg(test)]
 mod tests {
+    use dry_core::ui::LANGUAGES;
     use super::super::{ENGINE, Outcome, Steer, all, before, folder, heard, jobs, shown, start, start_in, steer};
     use crate::host;
     use super::*;
@@ -427,7 +432,7 @@ mod tests {
 
         let whole = read(&store, "helper-1").unwrap();
         assert_eq!(whole.run.reply(), Some("It says one, then two."));
-        let lines = shown::turns(&whole.run, &Default::default());
+        let lines = shown::turns(&whole.run, &Default::default(), &LANGUAGES[0]);
         let said: Vec<String> = lines.iter().map(|line| format!("{} | {}{}", line.words("who"), line.words("said"), line.words("back"))).collect();
         assert_eq!(said, ["You | What is in notes.txt?", "The model | I will read it.", "read: notes.txt |    1  one\n   2  two", "The model | It says one, then two."]);
         assert_eq!(whole.shown().instance.doing, dry_core::instances::Doing::Waiting);
@@ -442,7 +447,7 @@ mod tests {
         let script = vec![reply("", &[("a", "terminal", "{\"command\":\"touch made.txt\"}")]), reply("Then I will not.", &[])];
         let worker = Scripted::new(script, scratch.0.clone());
         until_waiting(&store, &worker);
-        let question = shown::question(&read(&store, "helper-1").unwrap().shown(), shown::On::ThisMachine).expect("it asks first");
+        let question = shown::question(&read(&store, "helper-1").unwrap().shown(), shown::On::ThisMachine, &LANGUAGES[0]).expect("it asks first");
 
         let no = Steer::Allow { call: question.words("call").to_string(), yes: false, by: Who::Here };
         assert_eq!(steer(&store, "helper-1", no, &host::offered()), Ok("helper-1: told no".into()));
@@ -476,6 +481,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_instance_works_in_the_folder_chosen_and_never_reaches_the_apps_state_there() {
         let scratch = Scratch::new("chosen");
@@ -516,6 +522,7 @@ mod tests {
         assert!(!state.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_link_put_in_place_of_the_chosen_folder_is_not_followed() {
         let scratch = Scratch::new("swapped");
@@ -560,7 +567,7 @@ mod tests {
         let script = vec![reply("", &[("a", "run-command", "{\"command\":\"touch made.txt\"}")]), reply("Then I will not.", &[])];
         let worker = Scripted::new(script, scratch.0.clone());
         until_waiting(&store, &worker);
-        let question = shown::question(&read(&store, "helper-1").unwrap().shown(), shown::On::ThisMachine).expect("it asks first");
+        let question = shown::question(&read(&store, "helper-1").unwrap().shown(), shown::On::ThisMachine, &LANGUAGES[0]).expect("it asks first");
         assert!(question.words("asks").starts_with("run-command\n"), "{}", question.words("asks"));
 
         let no = Steer::Allow { call: question.words("call").to_string(), yes: false, by: Who::Here };
@@ -579,13 +586,13 @@ mod tests {
         let script = vec![reply("", &[("a", "run-command", "{\"command\":\"echo hi\"}")]), reply("It said hi.", &[])];
         let worker = Scripted::new(script, scratch.0.clone());
         until_waiting(&store, &worker);
-        let question = shown::question(&read(&store, "helper-1").unwrap().shown(), shown::On::ThisMachine).expect("it asks first");
+        let question = shown::question(&read(&store, "helper-1").unwrap().shown(), shown::On::ThisMachine, &LANGUAGES[0]).expect("it asks first");
         let yes = Steer::Allow { call: question.words("call").to_string(), yes: true, by: Who::Here };
         steer(&store, "helper-1", yes, &host::offered()).unwrap();
         until_waiting(&store, &worker);
         let whole = read(&store, "helper-1").unwrap();
         assert_eq!(whole.run.reply(), Some("It said hi."));
-        let lines = shown::turns(&whole.run, &Default::default());
+        let lines = shown::turns(&whole.run, &Default::default(), &LANGUAGES[0]);
         assert!(lines.iter().any(|line| line.words("back").ends_with("hi\n[exit 0]")), "the output is in the run");
     }
 
@@ -637,6 +644,7 @@ mod tests {
     }
 
     /// What is closed is looked up at each call, not once at the start.
+    #[cfg(unix)]
     #[test]
     fn a_state_moved_after_the_start_stays_closed() {
         let scratch = Scratch::new("state-moved");
@@ -674,7 +682,7 @@ mod tests {
         // What a command changes is not seen here, as the page says.
         run(&state, &store, "terminal", json!({ "command": "echo y > by-command.txt" }));
         let here = crate::instances::steered::Steered::known_here(&crate::instances::kept::Kept::new(&store), "helper-1").unwrap();
-        let records = shown::changed(shown::On::ThisMachine, Some(&here));
+        let records = shown::changed(shown::On::ThisMachine, Some(&here), &LANGUAGES[0]);
         let titles: Vec<String> = records.iter().map(|one| one.words("title").to_string()).collect();
         assert_eq!(titles[..2], ["notes.txt: 2 lines added, 1 removed", "new.txt: new file"]);
         assert!(titles[2].starts_with("a.bin: changed. Its lines are not shown: "), "{titles:?}");
@@ -770,7 +778,7 @@ mod tests {
 
         // Before anything is sent or started, the person is asked, as for a command.
         until_waiting(&store, &here);
-        let question = shown::question(&read(&store, &id).unwrap().shown(), shown::On::ThisMachine).expect("it asks first");
+        let question = shown::question(&read(&store, &id).unwrap().shown(), shown::On::ThisMachine, &LANGUAGES[0]).expect("it asks first");
         assert_eq!(&*question.words("title"), "May it run mcp-server on this machine?");
         let asks = question.words("asks").to_string();
         assert!(asks.starts_with("mcp-server\n") && asks.contains("\"name\": \"calc\""), "{asks}");
@@ -792,7 +800,7 @@ mod tests {
         assert_eq!(add["description"], "Adds two numbers and gives back their sum.");
         assert_eq!(add["parameters"]["required"], json!(["a", "b"]));
         // The call went to the server, and its answer is the tool's result, in the run and in the next request.
-        let lines = shown::turns(&whole.run, &Default::default());
+        let lines = shown::turns(&whole.run, &Default::default(), &LANGUAGES[0]);
         assert!(lines.iter().any(|line| &*line.words("back") == "5555"), "the result is in the run");
         let last = sent[1]["messages"].as_array().unwrap().last().unwrap();
         assert_eq!((last["role"].as_str(), last["content"].as_str()), (Some("tool"), Some("5555")));
@@ -827,7 +835,7 @@ mod tests {
         let (scratch, store, id) = told("mcp-no", "adder-no", &address, "What is 2 + 3?");
         let here = OnThisMachine { root: scratch.0.clone() };
         until_waiting(&store, &here);
-        let question = shown::question(&read(&store, &id).unwrap().shown(), shown::On::ThisMachine).expect("it asks first");
+        let question = shown::question(&read(&store, &id).unwrap().shown(), shown::On::ThisMachine, &LANGUAGES[0]).expect("it asks first");
         let no = Steer::Allow { call: question.words("call").to_string(), yes: false, by: Who::Here };
         assert_eq!(steer(&store, &id, no, &host::offered()), Ok(format!("{id}: told no")));
         until_waiting(&store, &here);
@@ -879,19 +887,19 @@ mod tests {
         until_waiting(&store, &worker);
 
         // It waits for the person, shown the tool by its name and what would change.
-        let question = shown::question(&read(&store, &id).unwrap().shown(), shown::On::ThisMachine).expect("it asks first");
+        let question = shown::question(&read(&store, &id).unwrap().shown(), shown::On::ThisMachine, &LANGUAGES[0]).expect("it asks first");
         assert_eq!(&*question.words("title"), "May it run save_theme on this machine?");
         let asks = question.words("asks").to_string();
         assert!(asks.starts_with("save_theme\n{\n  \"changes\": [\n    \"themes/forest/theme: new, 2 lines\",\n    \"+ name: Forest\",\n    \"+ dark.color-accent: #0B3D1E\"\n  ],\n  \"it would answer\": \"Forest: made\",\n  \"with\": {"), "{asks}");
-        assert_eq!(&*question.words("call"), "b");
+        assert!(question.words("call").starts_with("b~"));
         assert!(!scratch.0.join("themes/forest").exists(), "nothing is kept before the yes");
 
-        let yes = Steer::Allow { call: "b".into(), yes: true, by: Who::Here };
+        let yes = Steer::Allow { call: question.words("call").to_string(), yes: true, by: Who::Here };
         assert_eq!(steer(&store, &id, yes, &host::offered()), Ok(format!("{id}: it may run")));
         until_waiting(&store, &worker);
         let whole = read(&store, &id).unwrap();
         assert_eq!(whole.run.reply(), Some("Forest is made, and the app shows it."));
-        let back: Vec<String> = shown::turns(&whole.run, &Default::default()).iter().map(|line| line.words("back").to_string()).filter(|back| !back.is_empty()).collect();
+        let back: Vec<String> = shown::turns(&whole.run, &Default::default(), &LANGUAGES[0]).iter().map(|line| line.words("back").to_string()).filter(|back| !back.is_empty()).collect();
         assert!(back[0].starts_with("save_theme\nMake a theme, or change a kept one"), "{}", back[0]);
         assert_eq!(back[1..], ["Forest: made", "showing dashboard in Forest, light, in Amarante"], "{back:?}");
         // The theme is a file of the person's own, and the preferences pick it.
@@ -916,14 +924,14 @@ mod tests {
         ];
         let worker = Scripted::new(script, scratch.0.clone());
         until_waiting(&store, &worker);
-        let question = shown::question(&read(&store, &id).unwrap().shown(), shown::On::ThisMachine).expect("the page asks first");
+        let question = shown::question(&read(&store, &id).unwrap().shown(), shown::On::ThisMachine, &LANGUAGES[0]).expect("the page asks first");
         assert!(question.words("asks").starts_with("save_ui\n{\n  \"changes\": [\n    \"pages/board/page.md: a new file, 2 lines\","), "{}", question.words("asks"));
         let no = Steer::Allow { call: question.words("call").to_string(), yes: false, by: Who::Here };
         assert_eq!(steer(&store, &id, no, &host::offered()), Ok(format!("{id}: told no")));
         until_waiting(&store, &worker);
         let whole = read(&store, &id).unwrap();
         assert_eq!(whole.run.reply(), Some("I may not switch that on, and you said no to the page."));
-        let back: Vec<String> = shown::turns(&whole.run, &Default::default()).iter().map(|line| line.words("back").to_string()).filter(|back| !back.is_empty()).collect();
+        let back: Vec<String> = shown::turns(&whole.run, &Default::default(), &LANGUAGES[0]).iter().map(|line| line.words("back").to_string()).filter(|back| !back.is_empty()).collect();
         assert_eq!(back, [
             "allow_typing: not called. It is the person's own to do, and no model may call it. Say what you wanted done, and the person can do it in the app.",
             "answer_instance: not called. It is the person's own to do, and no model may call it. Say what you wanted done, and the person can do it in the app.",
@@ -953,13 +961,13 @@ mod tests {
         loop {
             until_waiting(&store, &here);
             let shown = read(&store, &id).unwrap().shown();
-            let Some(question) = shown::question(&shown, shown::On::ThisMachine) else { break };
+            let Some(question) = shown::question(&shown, shown::On::ThisMachine, &LANGUAGES[0]) else { break };
             println!("asked: {} -> yes", question.words("asks"));
             let yes = Steer::Allow { call: question.words("call").to_string(), yes: true, by: Who::Here };
             steer(&store, &id, yes, &host::offered()).unwrap();
         }
         let whole = read(&store, &id).unwrap();
-        for line in shown::turns(&whole.run, &Default::default()) {
+        for line in shown::turns(&whole.run, &Default::default(), &LANGUAGES[0]) {
             println!("--- {}\n{}{}", line.words("who"), line.words("said"), line.words("back"));
         }
         println!("=== notes.txt\n{}", std::fs::read_to_string(files.join("notes.txt")).unwrap());

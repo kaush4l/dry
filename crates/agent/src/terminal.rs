@@ -51,6 +51,7 @@
 //! call, so when it is opened again that call is closed as "may have run",
 //! and is not run a second time.
 
+use crate::shell::shell;
 use crate::stop::Stop;
 use dry_core::engine::{Card, Folder, MOST_BACK, Takes, Tool};
 use dry_core::machine::Ended;
@@ -133,8 +134,8 @@ pub fn run_in(folder: &Path, command: &str, stop: &Stop) -> Result<(String, Ende
     // command wrote them, as in a terminal.
     let (reading, writing) = std::io::pipe().map_err(|problem| format!("no pipe for the output: {problem}."))?;
     let for_errors = writing.try_clone().map_err(|problem| format!("no pipe for the errors: {problem}."))?;
-    let mut shell = Command::new("sh");
-    shell.arg("-c").arg(command).current_dir(folder).stdin(Stdio::null()).stdout(writing).stderr(for_errors);
+    let mut shell = shell(command)?;
+    shell.current_dir(folder).stdin(Stdio::null()).stdout(writing).stderr(for_errors);
     pass_on_only_the_plain_variables(&mut shell);
     let child = shell.spawn().map_err(|problem| format!("the shell did not start: {problem}."))?;
     // The `Command` still holds the pipe's writing ends; until it is gone,

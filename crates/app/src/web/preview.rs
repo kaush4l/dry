@@ -2,7 +2,7 @@
 //!
 //! ```text
 //!   Main draws ─► forget: no pane yet ─► the chat's pane, when it is drawn, says where it is (`here`)
-//!   Stage draws, always after ─► laid ─► dryKernel.lay(id, where, or nowhere) ─► unkernel/preview.mjs
+//!   Stage draws, always after ─► laid ─► dryKernel.lay(id, folder, where, or nowhere) ─► unkernel/preview.mjs
 //! ```
 //!
 //! The app shown is not trusted: it runs in a frame of its own origin, and what it can reach is
@@ -22,13 +22,13 @@ use super::said;
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace = dryKernel, js_name = show, catch)]
-    fn show_in_page(id: &str, port: u16, path: &str) -> Result<Promise, JsValue>;
+    fn show_in_page(id: &str, folder: &str, port: u16, path: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(js_namespace = dryKernel, js_name = lay, catch)]
-    fn lay_in_page(id: &str, place: &str) -> Result<Promise, JsValue>;
+    fn lay_in_page(id: &str, folder: &str, place: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(js_namespace = dryKernel, js_name = shown, catch)]
-    fn shown_in_page(id: &str) -> Result<Promise, JsValue>;
+    fn shown_in_page(id: &str, folder: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(js_namespace = dryKernel, js_name = leave, catch)]
-    fn leave_in_page(id: &str, address: &str) -> Result<Promise, JsValue>;
+    fn leave_in_page(id: &str, folder: &str, address: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(js_namespace = dryKernel, js_name = download, catch)]
     fn download_from_page(id: &str, folder: &str, name: &str) -> Result<Promise, JsValue>;
     #[wasm_bindgen(js_namespace = dryKernel, js_name = upload, catch)]
@@ -46,10 +46,12 @@ pub struct Shown {
     pub link: Option<String>,
 }
 
-/// Where a pane is, for the preview of the instance `id`; `phone`: as wide as a phone in it.
+/// Where a pane is, for the preview of what a folder of the instance `id` serves; `phone`: as wide as a
+/// phone in it.
 #[derive(Clone, PartialEq)]
 pub struct Place {
     pub id: String,
+    pub folder: String,
     pub bounds: Bounds<Pixels>,
     pub phone: bool,
 }
@@ -67,12 +69,12 @@ pub fn forget(cx: &mut App) {
     cx.default_global::<Pane>().drawn = None;
 }
 
-/// The pane of the instance `id`: the room it is given, which the frame fills.
-pub fn here(id: String, phone: bool) -> AnyElement {
+/// The pane of a folder of the instance `id`: the room it is given, which the frame fills.
+pub fn here(id: String, folder: String, phone: bool) -> AnyElement {
     let place = move |bounds: Bounds<Pixels>, window: &mut gpui::Window, cx: &mut App| {
         // What is scrolled out of sight is not laid over what is there instead.
         let bounds = bounds.intersect(&window.content_mask().bounds);
-        cx.default_global::<Pane>().drawn = Some(Place { id, bounds, phone });
+        cx.default_global::<Pane>().drawn = Some(Place { id, folder, bounds, phone });
     };
     canvas(place, |_, _, _, _| {}).size_full().into_any_element()
 }
@@ -87,12 +89,12 @@ pub fn laid(is_covered: bool) -> AnyElement {
         }
         let before = std::mem::replace(&mut pane.laid, now.clone());
         // (The answers are let go: a frame that is not there yet is laid when the pane is next drawn.)
-        if let Some(before) = before.filter(|before| now.as_ref().is_none_or(|now| now.id != before.id)) {
-            let _ = lay_in_page(&before.id, "null");
+        if let Some(before) = before.filter(|before| now.as_ref().is_none_or(|now| (&now.id, &now.folder) != (&before.id, &before.folder))) {
+            let _ = lay_in_page(&before.id, &before.folder, "null");
         }
-        if let Some(Place { id, bounds, phone }) = now {
+        if let Some(Place { id, folder, bounds, phone }) = now {
             let [left, top, width, height] = [bounds.left(), bounds.top(), bounds.size.width, bounds.size.height].map(f32::from);
-            let _ = lay_in_page(&id, &json!({ "left": left, "top": top, "width": width, "height": height, "phone": phone }).to_string());
+            let _ = lay_in_page(&id, &folder, &json!({ "left": left, "top": top, "width": width, "height": height, "phone": phone }).to_string());
         }
     };
     canvas(lay, |_, _, _, _| {}).absolute().size_0().into_any_element()
@@ -103,9 +105,9 @@ fn lay_again(cx: &mut App) {
     cx.default_global::<Pane>().laid = None;
 }
 
-/// Open a page of what listens on `port`, or load it again. An error: why it is not shown.
-pub async fn show(id: &str, port: u16, path: &str, cx: &mut gpui::AsyncApp) -> Result<(), String> {
-    let asked = show_in_page(id, port, path).map_err(|problem| said("the preview was not opened", &problem))?;
+/// Open a page of what `folder` serves on `port`, or load it again. An error: why it is not shown.
+pub async fn show(id: &str, folder: &str, port: u16, path: &str, cx: &mut gpui::AsyncApp) -> Result<(), String> {
+    let asked = show_in_page(id, folder, port, path).map_err(|problem| said("the preview was not opened", &problem))?;
     let why = JsFuture::from(asked).await.map_err(|problem| said("the preview was not opened", &problem))?;
     cx.update(lay_again);
     match why.as_string().filter(|why| !why.is_empty()) {
@@ -114,16 +116,16 @@ pub async fn show(id: &str, port: u16, path: &str, cx: &mut gpui::AsyncApp) -> R
     }
 }
 
-pub async fn shown(id: &str) -> Option<Shown> {
-    let answer = JsFuture::from(shown_in_page(id).ok()?).await.ok()?;
+pub async fn shown(id: &str, folder: &str) -> Option<Shown> {
+    let answer = JsFuture::from(shown_in_page(id, folder).ok()?).await.ok()?;
     serde_json::from_str(&answer.as_string()?).ok()
 }
 
 /// Open that address in a new tab, or not (`None`): it is not offered again. Called from a press
 /// on dry's own button, which shows the address: nothing else opens one for an app.
-pub fn leave(id: &str, address: Option<&str>) {
+pub fn leave(id: &str, folder: &str, address: Option<&str>) {
     // (Refused only by a page with no kernel, which then shows no app.)
-    let _ = leave_in_page(id, address.unwrap_or_default());
+    let _ = leave_in_page(id, folder, address.unwrap_or_default());
 }
 
 /// The folder as `name.zip`, on the person's computer.

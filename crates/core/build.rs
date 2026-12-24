@@ -37,13 +37,27 @@ mod outline;
 mod check;
 #[path = "src/ui/layout.rs"]
 mod layout;
+#[path = "src/ui/panes.rs"]
+mod panes;
 // The build reads the keys file and checks its chords; who gets a key
 // press is the app's to ask, so that part goes unused here.
 #[allow(dead_code)]
 #[path = "src/ui/keys.rs"]
 mod keys;
+// The same: how a prompt is written for the shell goes unused here.
+#[allow(dead_code)]
+#[path = "src/ui/prompt.rs"]
+mod prompt;
 #[path = "src/ui/reference.rs"]
 mod reference;
+// What a model's file holds, and the parameters in it. What a page asks of
+// one goes unused here.
+#[allow(dead_code)]
+#[path = "src/models/file.rs"]
+mod file;
+#[allow(dead_code)]
+#[path = "src/models/parameter.rs"]
+mod parameter;
 
 use setting::{MOST_PICTURE_BYTES, PictureName, Setting};
 use std::fmt::Write as _;
@@ -65,6 +79,12 @@ const THEME_PARTS: [&str; 4] = ["layout.md", "components.md", "keys.md", "data"]
 
 /// The keys file, in `UI` and in a theme's folder.
 const KEYS: &str = "keys.md";
+
+/// The file of the prompt, in `UI`.
+const PROMPT: &str = "prompt.md";
+
+/// The file of the app's icons, in `UI`.
+const ICONS: &str = "icons.md";
 
 /// The default theme's folder and file, in `THEMES`.
 const DEFAULT: &str = "default/theme.toml";
@@ -96,6 +116,30 @@ fn main() {
         .collect();
     skeleton(&themes, &tokens);
     pets(Path::new(env!("CARGO_MANIFEST_DIR")));
+    models(Path::new(env!("CARGO_MANIFEST_DIR")));
+}
+
+/// The models the app knows of from the start, as Rust: each folder's name
+/// in `models/`, and the text of its `model.md`. Each is read here: a file
+/// with no hash, or from a place that is not safe, stops the build.
+fn models(core: &Path) {
+    let models = core.join("../../models");
+    println!("cargo::rerun-if-changed={}", models.display());
+    let models = models.canonicalize().expect("find models/");
+    let mut out = String::from("&[\n");
+    let mut problems = Vec::new();
+    for name in folders_in(&models) {
+        let file = models.join(&name).join("model.md");
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        problems.extend(file::Model::read(&name, &text).err().into_iter().flatten().map(|problem| format!("models/{problem}")));
+        writeln!(out, "    ({name:?}, include_str!({:?})),", file.display().to_string()).unwrap();
+    }
+    if !problems.is_empty() {
+        panic!("{}", problems.join("\n"));
+    }
+    out.push_str("]\n");
+    let file = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("models.rs");
+    std::fs::write(file, out).expect("write the models");
 }
 
 /// The pets the app ships, as Rust: each folder's name in `pets/`, and the
@@ -121,7 +165,8 @@ fn skeleton(themes: &Path, tokens: &[reference::Token]) {
     println!("cargo::rerun-if-changed={}", ui.display());
     let mut problems = Vec::new();
     let files = files(&ui, &mut problems);
-    let mut read = check::Ui::default();
+    let languages = languages(&ui);
+    let mut read = check::Ui { words: languages[0].for_files(), ..Default::default() };
     problems.extend(read.add("ui/", &files));
     // The pinned pages always exist, and the gallery is what the check draws.
     for needed in check::PINNED.into_iter().chain(["gallery"]) {
@@ -148,6 +193,8 @@ fn skeleton(themes: &Path, tokens: &[reference::Token]) {
     }
     let frame = std::fs::read_to_string(ui.join("layout.md")).map_err(|e| vec![format!("ui/layout.md: cannot read it: {e}")]);
     let frame = frame.and_then(|text| layout::layout("ui/layout.md", &text)).unwrap_or_else(|problems| panic!("{}", problems.join("\n")));
+    let panes = std::fs::read_to_string(ui.join("panes.md")).map_err(|e| vec![format!("ui/panes.md: cannot read it: {e}")]);
+    let panes = panes.and_then(|text| panes::panes("ui/panes.md", &text)).unwrap_or_else(|problems| panic!("{}", problems.join("\n")));
     // The keys the app ships: every chord read, none bound twice. Whether
     // each tool is one the app has, the app's own tests say (`keys.rs`).
     let keys_file = ui.join(KEYS);
@@ -157,30 +204,59 @@ fn skeleton(themes: &Path, tokens: &[reference::Token]) {
     code.push_str(&carried(&ui, &files));
     let keys_file = keys_file.canonicalize().unwrap_or(keys_file);
     writeln!(code, "/// The keys the app ships (`ui/keys.md`), as written. The build checked it.\npub const KEYS: &str = include_str!({:?});\n", keys_file.display().to_string()).unwrap();
-    let languages = languages(&ui);
+    // The prompt of the Linux machine's shell: every part one there is.
+    let prompt_file = ui.join(PROMPT);
+    let prompt = std::fs::read_to_string(&prompt_file).map_err(|e| vec![format!("ui/{PROMPT}: cannot read it: {e}")]);
+    let prompt = prompt.and_then(|text| prompt::read(&format!("ui/{PROMPT}"), &text)).unwrap_or_else(|problems| panic!("{}", problems.join("\n")));
+    let prompt_file = prompt_file.canonicalize().unwrap_or(prompt_file);
+    writeln!(code, "/// The prompt the app ships (`ui/prompt.md`), as written. The build checked it.\npub const PROMPT: &str = include_str!({:?});\n", prompt_file.display().to_string()).unwrap();
+    let icons = icons(&ui);
+    let rows: String = icons.iter().map(|(name, picture)| format!("    ({name:?}, {picture:?}),\n")).collect();
+    let named: String = icons.iter().map(|(name, picture)| format!("    pub const {}: super::Icon = super::Icon({picture:?});\n", name.to_uppercase().replace('-', "_"))).collect();
+    writeln!(code, "/// Every sign of the app and its picture (`ui/icons.md`).\npub const ICONS: &[(&str, &str)] = &[\n{rows}];\n\npub mod icon {{\n{named}}}\n").unwrap();
     code.push_str(&check::words_code(&languages));
     code.push_str(&layout::code(&frame));
+    code.push_str(&panes::code(&panes));
     code.push_str(&theme_parts(themes, &frame, &read));
     let gallery = files.iter().find(|file| file.folder == "pages" && file.name == "gallery").map(|file| file.text.as_str()).unwrap_or_default();
-    let parts = reference::Parts { tokens, areas: &frame, keys: &stock, ui: &read, languages: &languages, gallery };
+    let parts = reference::Parts { tokens, areas: &frame, panes: &panes, keys: &stock, prompt: &prompt, icons: &icons, ui: &read, languages: &languages, gallery };
     write_if_changed(&Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE), &reference::reference(&parts));
     let out = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("ui.rs");
     std::fs::write(out, code).expect("write the skeleton");
 }
 
+/// Each sign of the app and its picture's name, from `ui/icons.md`.
+fn icons(ui: &Path) -> Vec<(String, String)> {
+    let outline = outline::read(&std::fs::read_to_string(ui.join(ICONS)).expect("read ui/icons.md"));
+    let mut problems: Vec<String> = outline.problems.iter().map(|(number, problem)| format!("ui/{ICONS}, line {number}: {problem}")).collect();
+    let mut icons = Vec::new();
+    for line in outline.sections.iter().flat_map(|section| &section.lines) {
+        match &line.value {
+            Some(picture) if is_token_name(&line.key) && is_token_name(picture) && line.inside.is_empty() && !icons.iter().any(|(name, _)| *name == line.key) => icons.push((line.key.clone(), picture.clone())),
+            _ => problems.push(format!("ui/{ICONS}, line {}: write each sign once, as `- done: check`", line.number)),
+        }
+    }
+    if !problems.is_empty() {
+        panic!("{}", problems.join("\n"));
+    }
+    icons
+}
+
 /// The language the app speaks until another is picked, and every other is checked against.
 const FIRST_LANGUAGE: &str = "en";
 
-/// The app's own words, a language a file in `ui/words/`, the first language
+/// The words of the app and of its pages, a language a file in `ui/words/`, the first language
 /// first. Each other one says all that it says.
 fn languages(ui: &Path) -> Vec<check::Language> {
     let mut problems = Vec::new();
     let mut languages = Vec::new();
     for (file, code, text) in markdown(ui, "words", &mut problems) {
-        match check::language(&file, &code, &text) {
-            Ok(language) => languages.push(language),
-            Err(found) => problems.extend(found),
+        let (language, found) = check::language(&file, &code, &text);
+        problems.extend(found);
+        if language.name.is_empty() {
+            problems.push(format!("{file}, line 1: say the language's own name first: `English`"));
         }
+        languages.push(language);
     }
     languages.sort_by_key(|language| language.code != FIRST_LANGUAGE);
     match languages.split_first() {
@@ -417,7 +493,7 @@ fn shown(themes: &Path, path: &Path) -> String {
 /// The rules: a `name`; an `[about]` section whose names are the tokens;
 /// every other section is a variation that gives every token a value, and
 /// nothing else. The first variation's value fixes a token's kind (a
-/// colour, a size or a picture); every other variation gives the same kind.
+/// colour, a size, …); every other variation gives the same kind.
 fn defaults(file: &format::File) -> Result<Vec<Vec<Setting>>, Vec<String>> {
     // Whatever the reader could not make sense of stops the build first.
     let mut problems = file.problems.clone();
@@ -707,6 +783,9 @@ fn code(file: &format::File, values: &[Vec<Setting>]) -> String {
         let kind = match defaults[0] {
             Setting::Colour(_) => "ColourToken",
             Setting::Size(_) => "SizeToken",
+            Setting::Scale(_) => "ScaleToken",
+            Setting::Weight(_) => "WeightToken",
+            Setting::Font(_) => "FontToken",
             Setting::Picture(_) => "PictureToken",
         };
         let constant = pair.key.to_uppercase().replace('-', "_");
@@ -722,6 +801,10 @@ fn setting_code(setting: Setting) -> String {
     match setting {
         Setting::Colour(rgba) => format!("Setting::Colour(Rgba(0x{:08X}))", rgba.0),
         Setting::Size(number) => format!("Setting::Size({number:?})"),
+        Setting::Scale(times) => format!("Setting::Scale({times:?})"),
+        Setting::Weight(weight) => format!("Setting::Weight({weight})"),
+        Setting::Font(None) => "Setting::Font(None)".to_string(),
+        Setting::Font(Some(name)) => format!("Setting::Font(Some(FontName::shipped({:?})))", name.as_str()),
         Setting::Picture(name) => format!("Setting::Picture({name:?})"),
     }
 }

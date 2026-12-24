@@ -8,7 +8,7 @@ There is no build step and no package: the browser runs the files as they are.
 - Put a person's words on the page with `textContent`, never `innerHTML`. Every field has a `<label>`; every button has words.
 - It must read well on a phone: `<meta name="viewport" content="width=device-width, initial-scale=1">`, one column first, nothing wider than the screen.
 - In the preview `alert`, `confirm`, `prompt` and `print` show nothing: `confirm` answers yes, `prompt` its default. Ask inside the page, with a `<dialog>` or a second press.
-Serve it: terminal.start(web, python3 -m http.server 8000 --bind 127.0.0.1). It runs on: files that you change are there at the next look.
+Serve it: terminal.start(web, python3 -m http.server $PORT --bind 127.0.0.1). `$PORT` is the port of your folder, and `web` a name in it: other folders have their own. It runs on: files that you change are there at the next look.
 See it: preview.look(/, 1024), then preview.look(/, 390). Read the errors first, then the text, then the picture. Then do what the person would: preview.fill(#name, Read a book), preview.press(Add), and see that the page changed; look again to see that it was kept. Mend the cause of an error, and look again. If the page cannot be shown, say so: fetch it with Python's `urllib.request`, and never say that it was seen.
 - [ ] check: `bun test` finds the tests, and they pass
 - [ ] check: The app is served by terminal.start and preview.look shows it without errors

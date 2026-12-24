@@ -6,6 +6,6 @@ and is typed into from here, as by a remote control.
 - row
   - label: {name}
     - about: {about}
-  - button.quiet.small: Attach
+  - button.quiet.small: {far-session.attach}
     - call: attach-session
       - id: {id}

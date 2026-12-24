@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use super::template::{Template, arrive, plate};
 use super::{Component, Typed};
+use crate::text::{self, InStyle as _, style};
 
 /// A short label that marks something.
 #[derive(Deserialize, JsonSchema)]
@@ -24,7 +25,7 @@ impl Component for Tag {
             .rounded(template.radius_small)
             .px(template.padding_small)
             .py(template.gap)
-            .child(div().text_xs().text_color(template.primary_text).child(self.text));
+            .child(div().in_style(&style(text::NOTE, cx)).text_color(template.primary_text).child(self.text));
         arrive(tag, id, cx)
     }
 }

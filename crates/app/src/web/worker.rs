@@ -288,6 +288,29 @@ mod tests {
         assert!(matches!(&stops, Ok(Heard::Asks(shown)) if shown.name == "stop_session"), "{stops:?}");
     }
 
+    /// A yes in a page too is to the whole of what would be taken away, not to how many lines it has.
+    #[wasm_bindgen_test]
+    async fn a_yes_in_a_page_is_none_to_what_was_written_since() {
+        use dry_core::engine::Run;
+        let page = page();
+        let store = page.store.as_ref();
+        let agent = start(store, "designer", None, &offered()).unwrap().instance.agent.unwrap();
+        let write = |words: &str| store.write_bytes("pages/notes/page.md", format!("## content\n- label: {words}\n").as_bytes()).unwrap();
+        write("Milk");
+        let call = json!({ "id": "a", "type": "function", "function": { "name": "app-call", "arguments": json!({ "tool": "remove", "with": { "kind": "page", "name": "notes" } }).to_string() } });
+        let reply = Heard::Replied { status: 200, body: json!({ "choices": [{ "finish_reason": "stop", "message": { "content": "", "tool_calls": [call] } }] }).to_string() };
+        let mut run = agent.hear(&agent.hear(&Run::new("designer"), Heard::Said("Go".into())).unwrap(), reply).unwrap();
+        let does = |run: &Run| Job { id: "designer-2".into(), agent: agent.clone(), run: run.clone(), waits_for: agent.want(run) };
+        let asked = page.work(&does(&run), &no_stop()).await.unwrap();
+        run = agent.hear(&agent.hear(&run, asked).unwrap(), Heard::Allowed(true)).unwrap();
+        write("Bread");
+        let anew = page.work(&does(&run), &no_stop()).await.unwrap();
+        assert!(matches!(anew, Heard::Asks(_)) && store.read_bytes("pages/notes/page.md").unwrap().is_some(), "{anew:?}");
+        run = agent.hear(&agent.hear(&run, anew).unwrap(), Heard::Allowed(true)).unwrap();
+        let done = page.work(&does(&run), &no_stop()).await.unwrap();
+        assert!(matches!(done, Heard::CameBack { failed: false, .. }) && store.read_bytes("pages/notes/page.md").unwrap().is_none(), "{done:?}");
+    }
+
     #[wasm_bindgen_test]
     async fn the_terminal_is_not_a_tool_of_a_page() {
         let page = page();
