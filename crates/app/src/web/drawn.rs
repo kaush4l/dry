@@ -268,6 +268,15 @@ async fn the_palette_opens_by_its_chord_takes_what_is_typed_and_enter_opens_the_
     assert!(open());
     assert!(press("escape".to_string()));
     assert!(!open() && shown() == "server");
+    // Open again, a press beside it closes it, and nothing is run.
+    assert!(press(format!("{held}-k")));
+    draw();
+    app.update(|cx| {
+        let corner = gpui::point(gpui::px(2.), gpui::px(2.));
+        let down = gpui::MouseDownEvent { button: gpui::MouseButton::Left, position: corner, modifiers: Default::default(), click_count: 1, first_mouse: false };
+        window.update(cx, |_, window, cx| window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx)).expect("the window is open");
+    });
+    assert!(!open() && shown() == "server", "a press beside the palette closes it");
     // Closed, its keys are nobody's again.
     assert!(!press("escape".to_string()), "Escape is not taken while the palette is closed");
 

@@ -228,7 +228,8 @@ impl Render for Open {
             drawn.push(v_flex().w_full().min_w_0().children(made.collect::<Vec<_>>()));
         }
         let nothing = shown.is_empty().then(|| div().p(inset).text_color(quiet).child(crate::chat::ink::language(cx).say(word::PALETTE_NOTHING_MATCHES)));
-        let beside = cx.listener(|_, _: &gpui::MouseDownEvent, window, cx| close(window, cx));
+        // (No `cx.listener`: that holds the palette while it runs, and `close` reads it, which ends the app.)
+        let beside = |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| close(window, cx);
         let query = self.query.clone();
         let into_the_box = cx.listener(|open: &mut Open, _: &gpui::MouseDownEvent, window, cx| open.query.update(cx, |query, cx| query.focus(window, cx)));
         // The whole window under it: no press reaches the page while it is open.
