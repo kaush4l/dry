@@ -100,7 +100,6 @@ const MARKS: &[(&str, May)] = &[
     ("go_on_with_quest", Person),
     ("go_to", Open),
     ("grant_device", Person),
-    ("keep_model", Person),
     ("list_mcp", Open),
     ("look_at_models", Person),
     ("look_at_server", Person),
@@ -442,7 +441,7 @@ mod tests {
     /// for one of these is a decision, and fails here first.
     #[test]
     fn the_switches_pairing_models_and_answers_are_the_persons() {
-        let persons = ["allow_answering", "allow_opening_sessions", "allow_seeing_sessions", "allow_starting", "allow_typing", "serve", "pair_device", "forget_device", "connect_by_link", "look_at_server", "pair_with_server", "disconnect", "save_model", "keep_model", "look_at_models", "add_command_model", "change_model", "answer_instance", "set_agents_work", "set_mark", "permission"];
+        let persons = ["allow_answering", "allow_opening_sessions", "allow_seeing_sessions", "allow_starting", "allow_typing", "serve", "pair_device", "forget_device", "connect_by_link", "look_at_server", "pair_with_server", "disconnect", "save_model", "look_at_models", "add_command_model", "change_model", "answer_instance", "set_agents_work", "set_mark", "permission"];
         for name in persons {
             assert_eq!(shipped(name), Person, "{name}");
         }

@@ -40,6 +40,9 @@ pub use saves::Save;
 /// Words on the screen: written on a page, or a record's.
 pub type Words = Arc<str>;
 
+/// Pages that are at another place now, by where each was.
+const MOVED: [(&str, &str); 1] = [("settings/models", "models")];
+
 /// What the app can show: every object, component and page, those it ships,
 /// then those saved while it runs.
 #[derive(Clone, Debug)]
@@ -542,6 +545,9 @@ impl Ui {
 
     /// The page named `name`, or why there is none.
     pub fn page(&self, name: &str) -> Result<&Arc<Source>, String> {
+        // (Pages and keys the person has may still name one by where it was.)
+        let moved = MOVED.iter().find(|(was, _)| *was == name && !self.pages.iter().any(|page| &*page.name == name));
+        let name = moved.map_or(name, |(_, is)| is);
         self.pages.iter().find(|page| &*page.name == name).ok_or_else(|| {
             let names: Vec<&str> = self.pages.iter().map(|page| &*page.name).collect();
             format!("{name}: not a page this app has ({})", names.join(", "))
@@ -890,10 +896,10 @@ mod tests {
         // So is what is offered to pick from (`frame.rs`), by the name it has in the code.
         let names = code.to_lowercase();
         let is_offered = |key: &str| key.strip_prefix("values.").is_some_and(|name| names.contains(&format!("\"{}\"", name.replace('-', " "))));
-        // And a model's file points at why it is not run in a page.
+        // And a model's file points at what it is called, what is left of a program, and why it is not run in a page.
         let mut models = String::new();
         texts(&crates.join("../models"), "md", &mut models);
-        let is_of_a_model = |key: &str| models.contains(&format!("in-a-page: {key}\n"));
+        let is_of_a_model = |key: &str| models.lines().any(|line| line == key || line.ends_with(&format!(": {key}")));
         let titles: Vec<String> = Ui::shipped().pages().iter().map(|page| format!("pages.{}", check::last(&page.name))).collect();
         let unused: Vec<&str> = WORD_KEYS.iter().copied().filter(|key| !in_code.contains(&*key.to_uppercase().replace(['-', '.'], "_")) && !in_files.contains(key) && !titles.iter().any(|title| title == key) && !is_of_a_kind(key) && !is_offered(key) && !is_of_a_model(key)).collect();
         assert_eq!(unused, Vec::<&str>::new(), "nobody asks for these words of ui/words/");

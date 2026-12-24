@@ -12,6 +12,7 @@ press opens, as the tool `go-to` takes it.
 ## data
 - name: text
 - says: text, optional
+- icon: text, optional
 - state: text, optional
 - meter: text, optional
 - open: text, optional

@@ -24,6 +24,10 @@ use engine::{Called, Markdown, Memory, Message, Role as Said, Store as Files};
 use super::now::{Doing, Goes, Now};
 use super::shown::{By, Depth, Opened, Place, Shown};
 
+/// The time the samples count back from, read once: `--check` draws one sample many times and says
+/// what moved, and a second that passed in between would be a digit of another width.
+static NOW: std::sync::LazyLock<chrono::DateTime<chrono::Local>> = std::sync::LazyLock::new(chrono::Local::now);
+
 /// Each way the page can stand, with what it is called.
 pub const EVERY: [(&str, Sample); 21] = [
     ("empty", PLAIN),
@@ -194,7 +198,7 @@ impl Sample {
 
 /// So many minutes ago, as a record has it.
 fn ago(minutes: i64) -> String {
-    (chrono::Local::now() - chrono::Duration::minutes(minutes)).format("%Y-%m-%dT%H:%M:%S%:z").to_string()
+    (*NOW - chrono::Duration::minutes(minutes)).format("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 
 fn called(files: &Arc<dyn Files>, name: &str, called: &str) -> Result<(), engine::Error> {

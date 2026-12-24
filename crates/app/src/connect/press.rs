@@ -121,7 +121,6 @@ mod tests {
             may_start: true,
             network: &network::sample(),
             kept: &[],
-            looked_models: &crate::instances::models::Looked::default(),
             artifacts: None,
             sessions: &crate::sessions::shown::sample(),
             keys: &[],

@@ -113,8 +113,8 @@ mod tests {
         );
         assert!(lines(&[], &[]).is_empty());
         // Why something failed may be many lines: here it is one, cut.
-        let failed = instance("helper-3", Doing::Failed { why: "No model to ask: fill in A model to ask on the home page, named local,\nor make the file".into() }, "");
-        assert_eq!(lines(&[], &[failed]), ["helper-3  helper  failed: No model to ask: fill in A model to ask on the home…"]);
+        let failed = instance("helper-3", Doing::Failed { why: "No model to ask: add one on the page Models and use it,\nor make the file".into() }, "");
+        assert_eq!(lines(&[], &[failed]), ["helper-3  helper  failed: No model to ask: add one on the page Models and use…"]);
         // Nothing to say after the state: no spaces left at the end.
         assert_eq!(lines(&[], &[instance("helper-2", Doing::Thinking, "")]), ["helper-2  helper  thinking"]);
     }

@@ -6,6 +6,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 use engine::inference::key::Key;
+use engine::inference::length::Told;
 use engine::inference::local::{Api, listed};
 use engine::inference::trouble::Trouble;
 use engine::inference::Makes;
@@ -203,8 +204,32 @@ fn what_is_typed_is_counted_only_by_a_server_on_this_computer() {
     let server = Server::answering(|_| ok(json!({"count": 3, "max_model_len": 100})));
     let here = server.model();
     assert_eq!(pollster::block_on(here.count("a b c")), Some(3));
+    // What its tokenizer says of the model is believed: half of it is the answer's at most.
+    assert_eq!(here.window(), Some(50));
     let hosted = Local { base: "https://models.invalid/v1".into(), ..server.model() };
     assert_eq!(pollster::block_on(hosted.count("a b c")), None);
+}
+
+#[test]
+fn a_list_says_how_much_each_model_holds() {
+    let server = Server::answering(|_| ok(json!({"data": [{"id": "large", "max_model_len": 1048576}, {"id": "quiet"}, {"id": "small", "meta": {"n_ctx": 4096, "n_ctx_train": 131072}}]})));
+    let listed = pollster::block_on(listed(Api::Chat, &server.base, &Key::default())).unwrap();
+    assert_eq!(listed.iter().map(|model| model.holds).collect::<Vec<_>>(), [Some(1_048_576), None, Some(4_096)]);
+}
+
+#[test]
+fn a_server_that_refuses_a_prompt_as_too_long_is_believed_from_then_on() {
+    let refusing = |words: &'static str| Server::answering(move |_| (400, String::new(), json!({"error": {"message": words}}).to_string()));
+    let naming = refusing("This model's maximum context length is 8192 tokens. However, you requested 9000 tokens.");
+    let model = Local { told: Told { set: Some(65_536), ..Told::default() }, max_tokens: 2_048, ..naming.model() };
+    assert_eq!(model.window(), Some(63_488));
+    assert!(ask(&model).unwrap_err().to_string().contains("it holds 8192 tokens"));
+    // Also for the next request, which is made anew.
+    assert_eq!(Local { told: model.told, max_tokens: 2_048, ..naming.model() }.window(), Some(6_144));
+    let silent = refusing("The session's transcript exceeded the model's context size.");
+    let model = Local { max_tokens: 2_048, ..silent.model() };
+    assert!(ask(&model).unwrap_err().to_string().contains("The length filled in for it is too high"));
+    assert_eq!(model.window(), Some(30_720), "no length is made up");
 }
 
 #[test]

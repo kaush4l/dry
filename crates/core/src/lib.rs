@@ -34,7 +34,7 @@ pub use colour::Rgba;
 pub use document::{Document, read_struct};
 pub use event::{Event, Weight};
 pub use format::{amended, file_names, from_text, from_text_repeating, off_a_line, on_a_line, readable, to_text, to_text_repeating};
-pub use look::{Layer, Look};
+pub use look::{BY_THEME, Layer, Look};
 pub use low_power::LowPower;
 pub use page::{Page, Placed, Region};
 pub use arranged::{Arranged, Kept, Spot};

@@ -38,8 +38,8 @@ in tmux and Emacs, and `cmd-shift-o` back; `cmd-shift-x` closes a tab
 `cmd-alt-up` and `cmd-alt-down` give the pane more room, and less;
 `cmd-shift-enter` makes it the only pane.
 
-`cmd-1` to `cmd-6` open the pages in the page list's order: the dashboard,
-the chat, the super agent, the agents, the server, settings.
+`cmd-1` to `cmd-7` open the pages in the page list's order: the dashboard,
+the chat, the super agent, the agents, the models, the server, settings.
 
 ## keys
 - cmd-k: open-palette
@@ -53,8 +53,10 @@ the chat, the super agent, the agents, the server, settings.
 - cmd-4: set-preferences
   - page: agents
 - cmd-5: set-preferences
-  - page: server
+  - page: models
 - cmd-6: set-preferences
+  - page: server
+- cmd-7: set-preferences
   - page: settings
 - cmd-d: split-pane
   - way: right

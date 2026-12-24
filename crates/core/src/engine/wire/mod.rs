@@ -269,11 +269,8 @@ pub(crate) mod fixture {
             api: api.into(),
             address: "http://127.0.0.1:1/v1".into(),
             model: "small".into(),
-            key_from: None,
             limit: 256,
-            limit_key: None,
-            holds: None,
-            command: None,
+            ..Endpoint::default()
         }
     }
 

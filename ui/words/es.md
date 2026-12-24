@@ -4,7 +4,6 @@ Español
 - title: Chat
 - here: en este ordenador
 - in-browser: en este navegador
-- model-and-server: Modelo y servidor
 - clear: Vaciar
 - say: Escribe algo. Intro lo envía.
 - send: Enviar
@@ -43,11 +42,6 @@ Español
 - no-skills: Este agente no tiene habilidades.
 - skill-open: (abierta)
 - measured: longitud del prompt
-- reasoning: Razonamiento
-- most-tokens: Máximo de tokens por respuesta
-- not-a-number: Máximo de tokens por respuesta: un número entero
-- context: Longitud del contexto: con ella se compara la del prompt. 64K si no se indica.
-- back: Volver al chat
 - stop: Parar
 - stopping: Parando…
 - others-turn: {name} sigue trabajando. Se atiende una petición a la vez.
@@ -106,9 +100,6 @@ Español
 - unfold-files: Mostrar los archivos
 - fold-terminal: Quitar el terminal de la vista
 - unfold-terminal: Mostrar el terminal
-- sent: Lo que recibe el modelo
-- about-sent: El mensaje completo tal como saldría ahora, su plantilla, las instrucciones del sistema, quién responde y las herramientas. Junto al chat, sigue lo que escribes.
-- show-prompt: Mostrarlo con el chat
 - hide-prompt: Quitarlo de la vista
 
 ## canvas
@@ -124,33 +115,23 @@ Español
 - tell: Decírselo al agente
 
 ## connect
-- title: Conecta un modelo
 - what-dry-is: dry es un chat con un agente que escribe archivos, ejecuta programas en un entorno aislado (o en este ordenador, si lo eliges en Ajustes) y cambia las páginas de esta app cuando se lo pides.
 - what-dry-is-in-a-sandbox: dry es un chat con un agente que escribe archivos, ejecuta programas en un entorno aislado y cambia las páginas de esta app cuando se lo pides.
-- about: Necesita un modelo para pensar, y no trae ninguno: conecta uno tuyo, en un servidor del que tengas una clave o en tu propio equipo.
-- kind: Tipo de API
 - chat-api: Chat completions
 - messages-api: Messages
-- about-kind: Al servidor se le pregunta en su dirección, seguida de {path}. Casi todos hablan chat completions; unos pocos, messages.
 - address: Dirección
 - address-hint: https://… o http://127.0.0.1:…, casi todas acaban en /v1
 - key: Clave, si el servidor la pide
 - key-hint: Déjala vacía si el servidor no la necesita
-- key-is-set: Puesta. Escribe otra para cambiarla
 - not-a-key: Eso no es una clave: una clave no lleva espacios ni letras con acento.
 - key-in-page: La clave está en la memoria de esta página y solo se envía a ese servidor. Se pierde al recargar o cerrar la página. Aquí no se puede guardar: todas las páginas de {site} comparten el almacenamiento de este navegador, y cualquiera podría leerla.
 - key-in-app: La clave está en la memoria y solo se envía a ese servidor. Se pierde al cerrar la app, si no la guardas.
-- keep-key: Guardarla en el almacén de contraseñas de este equipo
+- keep-key: Guardarla con tus contraseñas
 - key-not-kept: El almacén de contraseñas no aceptó la clave. Se mantiene hasta cerrar la app.
-- key-again: La clave no se guardó. Escríbela otra vez para seguir con {model}.
 - find: Buscar sus modelos
-- disconnect: Desconectar
 - asking: Preguntando al servidor por sus modelos…
-- found: Modelos allí: {count}. Elige uno para conectarlo.
-- pick: Elige un modelo
 - filter: Buscar por nombre
-- connected: Conectado a {model} en {server}.
-- privacy: Lo que envías, y lo que el agente lee para responder, va a ese servidor. Todo lo demás se queda contigo.
+- privacy: Lo que envías, y lo que el agente lee para responder, va al modelo que usas y a ningún otro sitio.
 - before-here: Tu navegador puede preguntar si esta página puede acceder a los dispositivos de tu red: permítelo. El servidor también debe aceptar páginas de {site}: es su ajuste de CORS.
 - never-from-here: Este navegador no deja que ninguna página web acceda a un modelo de tu equipo. Usa un servidor con clave, otro navegador como Chrome o Firefox, o la app de dry para Mac.
 - not-an-address: Eso no es una dirección: empieza por https:// o http://, y tras los dos puntos va un número.
@@ -161,30 +142,22 @@ Español
 - plain-from-https: Tu navegador no dejó que esta página accediera a {server}: es http sin cifrar en otro equipo, y esta página es https. Usa una dirección https://, o la app de dry para Mac.
 - closed-to-pages: {server} está en marcha, pero no acepta esta página. En los ajustes del servidor activa CORS para {site}, reinícialo e inténtalo de nuevo.
 - redirected: {server} envía a sus visitantes a otra dirección. No se sigue, para que tu clave no vaya a otro sitio. Escribe la dirección a la que lleva.
-- key-wanted: {server} pide una clave. Escríbela arriba e inténtalo de nuevo.
+- key-wanted: {server} pide una clave. Escribe su dirección y la clave.
 - key-refused: {server} no aceptó la clave. Comprueba que esté entera, que siga siendo válida y que sea de este servidor.
 - not-found: {server} responde, pero no tiene ahí una lista de modelos. Casi todas las direcciones acaban en /v1.
 - refused: {server} respondió con un error ({status}).
-- not-an-answer: Algo responde en {server}, pero no como el servidor de un modelo. Revisa la dirección y el tipo de API.
+- not-an-answer: Algo responde en {server}, pero no como el servidor de un modelo. Revisa la dirección.
 - no-models: {server} responde, y no tiene ningún modelo. Carga uno allí e inténtalo de nuevo.
 - said: Dice: {words}
-- first: Conecta antes un modelo: no se envió nada.
+- first: Añade antes un modelo: no se envió nada.
 - examples: Algo para empezar. Al pulsarlo queda en el cuadro de abajo.
 - example-program: Escribe un pequeño programa en Python que muestre los primeros 20 números primos, ejecútalo y enséñame lo que mostró.
 - example-answer: Compara en una tabla tres formas de hacer café: cuánto tarda cada una, qué necesita y a qué sabe.
 - example-page: Haz una página en esta app donde pueda llevar una lista de libros por leer.
 - without: Sin modelo aún puedes probar una terminal de Linux: abre la página Servidor y pulsa Crear instancia.
-- answers: Cómo responde
-- about-answers: Lo que no está puesto no se envía: muchos servidores rechazan lo que no conocen.
-- not-set: sin poner
-- temperature: Temperatura, de 0 a 2. Vacía si no se pone
-- not-asked: Ahora responde {model} en el chat: se eligió en Ajustes, en Pensar. Al servidor de aquí no se le pregunta.
-- ask-this: Que vuelva a responder el servidor de aquí
-- set-elsewhere: Ahora responde {model} en el chat, y lo que se ajusta aquí no se usa para él. Lo suyo está en Ajustes, en Pensar.
-- look-here: Buscar un modelo en este equipo
-- more: Más
-- about-more: Otro servidor, una clave, el tipo de API
-- none-here: Ningún servidor de modelos responde en este equipo, en los puertos {ports}. Inicia uno y busca otra vez, o escribe su dirección en Más.
+- none-here: Ningún modelo funciona en este equipo. Inicia el programa de tu modelo y busca otra vez, o escribe la dirección de uno en otro sitio.
+- all-forbidden: Este navegador no deja que la página acceda a nada de este equipo. Permite la red local en los ajustes del sitio, junto a la dirección de la página, y busca otra vez.
+- too-long: {server} rechazó lo enviado por ser demasiado largo. Pon más bajo cuánto cabe en este modelo, en la página Modelos.
 
 ## agents
 - new: Agente nuevo
@@ -194,9 +167,6 @@ Español
 - make: Crearlo
 - cancel: Cancelar
 - attention: Requiere atención
-- no-server: No se encontró ningún servidor de modelos
-- about-no-server: Nada responde en {server}, así que ningún agente puede pensar. Inícialo, o nombra otro en Modelo y servidor, en la página del chat.
-- try-again: Probar otra vez
 - unreadable: No se puede leer su archivo
 - cannot-start: No puede empezar: quieres ver una fase antes de que siga, y esa fase no se puede leer
 - without: Trabaja sin lo que no se puede leer
@@ -265,16 +235,19 @@ Español
 - about-more: Cómo piensa, qué puede usar, cómo trabaja
 
 ## quests
+- hero: Dilo con tus palabras. Se hace, lo prueba otro y te lo cuentan en dos frases.
 - say: ¿Qué quieres que se haga?
 - give: Encargar
+- try-explain: Explica cómo funciona esta carpeta
+- try-test: Escribe una prueba para lo que no la tiene
+- try-page: Haz una página que muestre mis proyectos
 - needs-you: Te necesita ({count})
 - done: Hecho ({count})
 - show-all: Mostrar los {count}
 - show-fewer: Mostrar menos
 - nothing: No hay nada en marcha
-- about: Di lo que quieres con tus palabras. Se hace, lo prueba otro y te lo cuentan en dos frases. Solo te preguntan lo que nadie más puede responder.
-- no-model: No hay ningún modelo conectado, así que aún no se trabaja en nada. Conecta uno en la página Chat.
-- open-chat: Abrir la página Chat
+- about: Lo que digas arriba aparece aquí, con cómo va. Solo te preguntan lo que nadie más puede responder.
+- no-model: No hay modelo con el que pensar, así que aún no se trabaja en nada.
 - elsewhere: Otra ventana trabaja en estos. Responde y para allí.
 - while-open: Esto trabaja mientras la página está abierta. Cerrada, sigue donde estaba en la próxima visita.
 - begins: el superagente lo lee
@@ -477,7 +450,7 @@ Español
 - no-voice: No hay ninguna voz en este dispositivo.
 - not-agreed: No has dicho que sí a que tu sonido vaya a {given}. Pulsa otra vez el micrófono y se te preguntará.
 - not-reached: No se pudo llegar a lo que convierte la voz en palabras.
-- not-fetched: {given} todavía no está en este dispositivo. Se descarga en los ajustes, en Oír, hablar y pensar.
+- not-fetched: {given} todavía no está en este dispositivo. Se descarga en la página Modelos.
 - no-key: La clave que necesita debe estar en la variable {given}, y está vacía. Ponla y vuelve a abrir la app.
 - not-in-a-page: No en una página: {given}
 - slow-to-hear: una página tiene un solo hilo, así que 12 segundos de voz tardan 2,5 segundos y la página se queda parada mientras tanto. Se sigue usando el dictado del navegador.
@@ -611,7 +584,6 @@ Español
 - loading: Leyéndose en la memoria…
 - loaded: En la memoria; se suelta tras dos minutos sin nada que hacer
 - set-up: Configurado; si responde se ve al preguntarle
-- not-connected: Aún no hay ningún servidor conectado
 - not-fetched: No está en este dispositivo: hay que descargar {bytes}
 - halted: Hay {have} de {bytes}; sigue desde ahí
 - fetching: Descargando: {have} de {bytes}
@@ -620,7 +592,7 @@ Español
 - think: Pensar
 - about-listen: Convierte lo que dices en palabras. La palabra de activación siempre la oye el propio dispositivo.
 - about-speak: Lee las respuestas en voz alta.
-- about-think: Responde en el chat.
+- about-think: Responde en el chat y hace el trabajo de los agentes que no tienen un modelo propio.
 - of-system: de este dispositivo
 - of-here: en esta app
 - of-server: un servidor
@@ -636,14 +608,99 @@ Español
 - ask: {bytes} desde {hosts}, con licencia {licences}. Los archivos se guardan en la carpeta de esta app, se comprueban con su SHA-256 y se pueden quitar aquí. Ese sitio ve tu dirección y lo que se descarga. Al trabajar ocupa hasta {memory}.
 - goes-to: Lo que le das va a {server}
 - languages: Idiomas: {languages}
-- set-there: Sus respuestas se ajustan en la página del chat.
-- open-chat: Abrir el chat
 - less: Menos
 - more: Más
 - default: tal como viene
 - own: la del idioma
 - on: Sí
 - off: No
+- about: Quién piensa, oye y habla por ti: uno de cada para toda la app.
+- add: Añadir un modelo
+- close: Cerrar
+- back: Volver
+- settings: Ajustes
+- type-key: Escribir la clave
+- wants-key: falta su clave
+- here: en este equipo
+- on-this-device: en este dispositivo
+- at: en {server}
+- none: Sin modelo
+- chip: Quién piensa: {model}. Elegir otro
+- chip-gone: {model} ya no está
+- for-all: Piensa para todos los agentes
+- only-for: Solo para {agent}
+- the-apps-again: Volver a usar el de la app
+- all: Todos los modelos y sus ajustes
+- reads: Lee unas {words} palabras a la vez.
+- short-tasks: Bueno para tareas cortas.
+- said-by-you: Puesto por ti.
+- said-by-server: Dicho por el servidor.
+- said-by-file: De su archivo.
+- said-by-nobody: No se dijo: es una suposición. Si lo sabes, ponlo.
+- needs-one: Necesita un modelo para pensar, y aún no hay ninguno.
+- gone: {model}, que pensaba hasta ahora, ya no está. No se pregunta nada hasta que uses otro.
+- cannot-now: Ahora no se puede preguntar a {model} en el chat. Usa otro, o añade uno.
+- use-named: Usar {name}
+- use-as: Usarlo por {kind}
+- use-another: Usar otro
+- key-again: {model} necesita su clave otra vez. Solo va a {server}.
+- its-key: Su clave
+- its-name: El nombre del modelo, como lo tiene su servidor
+- nameless: Escribe el nombre del modelo: no está en la lista del servidor, o no hay lista.
+- not-in-list: Otro, que no está en la lista
+- work-is-there: El trabajo en {server} usa los modelos de ese equipo. Aquí hace falta uno propio.
+- asked-first: Antes se le hace una pregunta corta, para ver que responde.
+- on-this-computer: Encontrados en este equipo
+- all-yours: Todos los modelos que funcionan en este equipo ya son tuyos.
+- looking: Buscando en este equipo…
+- more-from: Más de {server}
+- and-more: Y {count} más: escribe una parte del nombre.
+- look-here: Buscar en este equipo
+- look-again: Buscar otra vez
+- type-address: Escribir una dirección
+- other-program: Otro programa
+- no-program: {program}: no hay tal programa en este equipo.
+- its-line: El programa y sus argumentos, como los escribirías
+- about-line: Recibe el texto por su entrada, y lo que escribe es la respuesta. Ninguna shell lee la línea.
+- fm: El modelo propio de este Mac (fm)
+- about-fm: Viene con este Mac. Nada sale de él.
+- about-program: Un programa que entra con tu cuenta. Lo que envías va a quien lo hace, y cada respuesta cuenta en tu cuenta.
+- ask-program: ¿Usar {name}?
+- left-claude: Sus propias herramientas están desactivadas. Lo que tu organización puso para él sigue valiendo.
+- left-codex: No puede cambiar tus archivos, pero sí leer los que tú puedes leer y enviar lo leído a quien lo hace.
+- left-copilot: No puede escribir archivos ni ejecutar órdenes. Los servidores de herramientas que le pusiste siguen ahí, pero lo que te preguntaría se rechaza.
+- left-own: Funciona en tu nombre, y puede hacer todo lo que ese programa pueda.
+- thinks-now: Ahora piensa {model}.
+- back-to: Volver a {model}
+- one-quest-at-work: Hay un encargo en marcha.
+- quests-at-work: Hay {count} encargos en marcha.
+- one-quest-goes-along: El encargo en marcha también sigue con él
+- quests-go-along: Los {count} encargos en marcha también siguen con él
+- swap-elsewhere: Con {model}, lo que leen sale de este equipo. ¿Siguen con él?
+- swap-smaller: {model} lee menos de la mitad a la vez, así que pueden olvidar más. ¿Siguen con él?
+- swap-not-now: A {model} no se le puede preguntar hasta escribir su clave. ¿Lo esperan?
+- swap-all: Usarlo también para ellos
+- swap-keep: Usarlo, pero no para ellos
+- one-quest-keeps: Un encargo sigue con él; tomará el que piense entonces.
+- quests-keep: {count} encargos siguen con él; tomarán el que piense entonces.
+- one-run-elsewhere: Una tarea sigue con el modelo con el que empezó.
+- runs-elsewhere: {count} tareas siguen con los modelos con los que empezaron.
+- move-runs: Usar este para ellas
+- ask-remove: ¿Quitar {model}? Su archivo, sus ajustes y su clave se van para siempre.
+- nobody-then: Ahora piensa él: nadie lo hará hasta que uses otro.
+- also-set: Estos agentes lo tienen puesto, y preguntarán al de la app: {agents}.
+- set-temperature: Temperatura
+- about-temperature: Con 0 responde casi lo mismo cada vez; más alta, sorprende más. Sin tocar, la del servidor
+- set-longest-answer: Respuesta más larga
+- about-longest-answer: Dónde se corta una respuesta
+- set-holds: Cuánto le cabe
+- about-holds: Lo que lee y lo que responde, junto. Vacío, lo que diga su servidor
+- set-reasoning: Razonamiento
+- about-reasoning: Cuánto piensa antes de responder, si el modelo puede; con none no se le dice nada
+- set-at-once: Respuestas a la vez
+- about-at-once: Cuántas peticiones recibe su servidor a la vez; las demás esperan, tus palabras primero. Sin tocar, 1 en este equipo y 4 en otro
+- set-quests: El superagente puede usarlo
+- about-quests: Puede elegir este modelo para un trabajo; entonces lo que el trabajo necesita va allí
 
 ## parts
 - about: De qué está hecha esta app y qué guarda, por clases. Abre una clase para ver lo que hay en ella.
@@ -744,7 +801,7 @@ Español
 ## dashboard
 - needs-you: Te necesita
 - nothing-needs-you: Nada de lo que está en marcha te necesita
-- no-sessions: Aún no hay
+- no-sessions: No hay ninguna máquina Linux en marcha
 - open-server: Abrir el servidor
 - this-app: Esta app
 - projects: Proyectos
@@ -755,6 +812,7 @@ Español
 - add: Añadir
 
 ## home
+- about: Empieza una ejecución con sus primeras palabras y síguela aquí.
 - its-runs: Sus tareas
 - engine-unread: Su archivo no se puede leer:
 - about-runs: Las más nuevas primero; pulsa una para abrirla aquí
@@ -776,6 +834,7 @@ Español
 - back: Volver a su motor
 
 ## server
+- about: Máquinas Linux que funcionan dentro de esta app, y sus terminales.
 - none-open: No hay ninguna instancia abierta
 - open-one: Crea una, o abre una de la lista.
 - no-kinds: En este dispositivo no se puede crear ninguna otra instancia.
@@ -790,7 +849,7 @@ Español
 - variation: Variación
 - about-variation: Clara, oscura o una propia del tema
 - font: Letra
-- about-font: Intro pone una instalada aquí; vacío, la del tema
+- about-font: Con qué se dibujan las palabras de la app: la del tema, o una de las tuyas
 - language: Idioma
 - about-language: El que hablan la app y sus páginas
 - wallpaper: Fondo
@@ -801,7 +860,6 @@ Español
 - about-reactions: A todo lo que pasa en la app, a pocas cosas (el agente espera, respondió o falló) o a ninguna
 - low-power: Bajo consumo
 - about-low-power: Menos imágenes de la mascota, y sin movimiento; la mascota sigue respondiendo. Sí (on), no (off) o como diga el sistema
-- senses: Oír, hablar y pensar
 - voice: Voz
 - spoken-language: Idioma hablado
 - about-spoken-language: En el que dictas, y en el que se leen las respuestas
@@ -817,14 +875,11 @@ Español
 - make: Crear
 - values: Valores
 - about-values: Cada uno es del tema hasta que lo cambias; el tuyo queda por encima de cualquier tema. Vacía un cuadro para devolverlo.
-- chats-model: El modelo del chat
-- about-chats-model: Con qué modelo piensan los agentes, en qué servidor y con qué clave. Está en Modelo y servidor, en la página del chat
-- open-chat: Abrir el chat
 - permissions: Permisos
 - about-permissions: Qué puede hacer aquí esta app y quién lo decide, dónde trabajan los agentes y qué pueden usar
 - open-permissions: Abrir los permisos
 - models: Modelos
-- about-models: Los modelos a los que puede preguntar una instancia, por dirección o por orden
+- about-models: Quién piensa, oye y habla, y dónde se añade otro
 - open-models: Abrir los modelos
 - pairing: Emparejamiento
 - about-pairing: Usa esta app desde un teléfono, u otro ordenador desde aquí
@@ -846,15 +901,6 @@ Español
 - palette: Paleta
 - about-palette: Todo lo que la app hace con una pulsación, para buscar
 - search: Buscar y ejecutar
-
-## settings-models
-- about: A un modelo se llega por una dirección, o es un programa de este ordenador
-- by-address: Por su dirección
-- none-looked: Aún no se ha mirado ningún servidor
-- written-out: Escrito entero
-- by-command: Por una orden
-- kept: Guardados
-- none-kept: Aún no hay ningún modelo guardado
 
 ## settings-pairing
 - sessions-there: Sesiones en el servidor
@@ -892,12 +938,6 @@ Español
 - pet: Mascota
 - projects: Proyectos
 
-## command-model-form
-- title: Una orden como modelo
-- name: Nombre
-- command: Orden
-- keep: Guardar
-
 ## connect-card
 - link: Enlace
 - connect: Conectar
@@ -910,9 +950,6 @@ Español
 ## far-session
 - attach: Conectar
 
-## found-model
-- keep: Guardar
-
 ## instance-panel
 - message: Mensaje
 - send: Enviar
@@ -922,26 +959,12 @@ Español
 - code: Código
 - pair: Las palabras coinciden: emparejar
 
-## model-address-form
-- title: Los modelos de un servidor
-- address: Dirección
-- key: Clave
-- look: Mirar
-
 ## model-choice
 - title: Su modelo
 - when: Cambia desde su próximo paso
 - again: Elige el mismo otra vez después de cambiar su archivo.
 - model: Modelo
 - ask: Preguntar a este
-
-## model-form
-- title: Un modelo al que preguntar
-- name: Nombre
-- address: Dirección
-- model: Modelo
-- holds: Capacidad
-- keep: Guardar
 
 ## new-instance-card
 - title: Iniciar una instancia
@@ -997,11 +1020,7 @@ Español
 ## hints
 - part-name: un-nombre
 - message: Lo que debe hacer ahora
-- key-variable: La variable que tiene la clave, como OPENAI_API_KEY
-- model-name: el-nombre-del-modelo
-- holds: El máximo de tokens que lee de una vez, como 131072
 - new-run: Lo que debe hacer
-- font: Una instalada aquí, o Amarante
 - project-title: Cómo se llama
 - project-about: Qué es
 - theme-name: Su nombre
@@ -1131,7 +1150,7 @@ Español
 - more-hidden: … {count} líneas más que no se muestran aquí
 
 ## tiles
-- no-model: No hay ningún modelo guardado, así que una tarea no tiene a quién preguntar. Añade uno en la página de modelos (Ajustes, luego Modelos) y empieza la tarea otra vez.
+- no-model: No hay ningún modelo guardado, así que una tarea no tiene a quién preguntar. Añade uno en la página Modelos y empieza la tarea otra vez.
 - no-words: Di qué debe hacer primero la tarea.
 - says: {doing} · {place}
 - one-needs-you: 1 te necesita
@@ -1185,8 +1204,6 @@ Español
 - none: Ninguno
 - no-starting: El servidor al que está conectada esta app no deja que sus clientes empiecen tareas.
 - new-run: Di qué debe hacer un {engine} nuevo: con una pulsación empieza y lo recibe.
-- warning: No hay ningún modelo guardado
-- about-warning: Nada puede funcionar hasta que haya uno: una instancia no tiene a qué modelo preguntar. Añade uno en la página de modelos (Ajustes, luego Modelos).
 
 ## live
 - projects: Proyectos
@@ -1200,9 +1217,6 @@ Español
 - more: y {count} más
 - not-shown: no se muestran
 - not-used: No se pudo usar
-- model-address: Su dirección, hasta la versión; se le pregunta en <address>/models.
-- models-found: Se miró {address}: {count} modelos. Guarda uno abajo, o mira otra.
-- command-model: Un programa que recibe el mensaje por su entrada y escribe la respuesta: claude -p, codex exec. Funciona en este ordenador, como tú, con sus propias herramientas.
 - the-server: el servidor
 - built-in: de fábrica
 - from-theme: tema
@@ -1274,8 +1288,6 @@ Español
 - phone-no-folder: En un teléfono no se puede elegir carpeta: eso se hace en el ordenador donde funcionan las instancias.
 - page-state: en el almacenamiento de esta página
 - app-state: en la carpeta de estado de la app
-- page-models: Se guarda en el almacenamiento de esta página, por su nombre; inicia una instancia para preguntarle.
-- app-models: Se guarda como models/<name>.md en la carpeta de estado de la app; inicia una instancia para preguntarle.
 
 ## pairing
 - off: Apagado: ningún otro dispositivo puede llegar a este.
@@ -1416,6 +1428,7 @@ Español
 - sandbox: Sandbox
 - computer: Ordenador
 - by-the-language: Según el idioma
+- by-the-theme: La del tema
 - dawn: Amanecer
 - hills: Colinas
 - aurora: Aurora

@@ -34,6 +34,8 @@ pub enum Trouble {
     KeyRefused { address: String, status: u16, words: String },
     /// Any other refusal, with the server's own words.
     Refused { address: String, status: u16, words: String },
+    /// The prompt was longer than the model holds; how much that is, where it was named.
+    TooLong { address: String, holds: Option<usize> },
     /// It answered with something that is not an answer of this kind of API.
     NotAnAnswer { address: String, why: String },
     /// It has a list of models, with none on it.
@@ -55,6 +57,8 @@ impl fmt::Display for Trouble {
             Trouble::Redirected(address) => write!(f, "{address} answered with a redirect, which is not followed. Name the address it leads to."),
             Trouble::KeyRefused { address, status, words } => write!(f, "{address} refused the key ({status}).{}", said(words)),
             Trouble::Refused { address, status, words } => write!(f, "{address} answered {status}.{}", said(words)),
+            Trouble::TooLong { address, holds: Some(holds) } => write!(f, "That was too long for the model at {address}: it holds {holds} tokens, which is kept to from now on. Send it again."),
+            Trouble::TooLong { address, holds: None } => write!(f, "That was too long for the model at {address}, which does not say how much it holds. The length filled in for it is too high: set a lower one on the Models page."),
             Trouble::NotAnAnswer { address, why } => write!(f, "{address} answered, but not as this kind of API does: {why}."),
             Trouble::NoModels(address) => write!(f, "{address} answered, and lists no model."),
         }

@@ -89,7 +89,7 @@ pub enum Place {
     Session(String),
     /// `engine:builder`: the home page, showing that engine.
     Engine(String),
-    /// `page:settings/models`: a page.
+    /// `page:models`: a page.
     Page(String),
 }
 
@@ -125,6 +125,7 @@ fn tile(id: &str, name: &str, says: &str, state: Option<State>, meter: Option<u6
     values.extend(state.map(|state| ("state", state.word().to_string())));
     values.extend(meter.map(|meter| ("meter", meter.min(100).to_string())));
     values.extend(open.then(|| ("open", "yes".to_string())));
+    values.push(("icon", crate::icons::of_tile(id, &to.written()).0.to_string()));
     values.push(("to", to.written()));
     Record { id: id.to_string(), values: values.into_iter().filter(|(_, words)| !words.trim().is_empty()).map(|(name, words)| (name.to_string(), words)).collect() }
 }
@@ -314,7 +315,7 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
                     true => (language.say(word::TILES_ASKED_BY_NONE).to_string(), None),
                     false => (language.fill(word::TILES_ASKED_BY, &[("names", &askers.join(", "))]), Some(State::Working)),
                 };
-                tile(name, name, &says, state, None, false, Place::Page("settings/models".to_string()))
+                tile(name, name, &says, state, None, false, Place::Page("models".to_string()))
             };
             from.models.iter().map(model).collect()
         }
@@ -372,10 +373,6 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
             };
             vec![record("new-run", &[("about", about)])]
         }
-        "model-warning" if no_model => {
-            vec![record("model-warning", &[("title", language.say(word::TILES_WARNING).to_string()), ("about", language.say(word::TILES_ABOUT_WARNING).to_string())])]
-        }
-        "model-warning" => Vec::new(),
         _ => return None,
     })
 }
@@ -443,9 +440,9 @@ mod tests {
     }
 
     /// The names of the objects this file fills.
-    const OBJECTS: [&str; 15] = [
+    const OBJECTS: [&str; 14] = [
         "summary", "waiting", "run-tiles", "session-tiles", "machine-tiles", "device-tiles", "model-tiles", "engine-tiles", "failure-tiles", "app-tiles", "engine-runs", "counts",
-        "home-engine", "new-run", "model-warning",
+        "home-engine", "new-run",
     ];
 
     fn said(tiles: &[Record]) -> Vec<(String, String, String, String)> {
@@ -564,17 +561,13 @@ mod tests {
     }
 
     /// Each model kept is a tile; one a run asks is in use, and says whose.
-    /// With none kept there is no tile, and the warning says what is
-    /// missing and where to add it; with one, no warning.
+    /// With none kept there is no tile, and the box for a run says where to
+    /// add one.
     #[test]
-    fn each_model_is_a_tile_and_with_none_a_warning_says_where_to_add_one() {
+    fn each_model_is_a_tile_and_with_none_the_box_says_where_to_add_one() {
         let models = said(&tiles("model-tiles", 1, 0, &["claude", "local"]));
-        assert_eq!(models, [four("claude", "Kept; no run asks it now", "", "page:settings/models"), four("local", "In use: helper 1 asks it", "working", "page:settings/models")]);
-        assert_eq!(said(&tiles("model-tiles", 0, 0, &["local"])), [four("local", "A new run asks it, unless its engine names another", "", "page:settings/models")]);
-        let warning = tiles("model-warning", 0, 0, &[]);
-        assert_eq!(&*warning[0].words("title"), "No model is kept");
-        assert!(warning[0].words("about").contains("Settings, then Models"));
-        assert!(tiles("model-warning", 0, 0, &["local"]).is_empty());
+        assert_eq!(models, [four("claude", "Kept; no run asks it now", "", "page:models"), four("local", "In use: helper 1 asks it", "working", "page:models")]);
+        assert_eq!(said(&tiles("model-tiles", 0, 0, &["local"])), [four("local", "A new run asks it, unless its engine names another", "", "page:models")]);
         assert_eq!(&*tiles("new-run", 0, 0, &[])[0].words("about"), LANGUAGES[0].say(word::TILES_NO_MODEL));
         assert!(tiles("new-run", 0, 0, &["local"])[0].words("about").starts_with("Say what a new helper should do"));
     }
@@ -609,7 +602,7 @@ mod tests {
     /// one is answered with how one is written.
     #[test]
     fn where_a_tile_leads_is_written_and_read_the_same() {
-        for place in [Place::Run("helper-1".into()), Place::Session("shell-2".into()), Place::Engine("builder".into()), Place::Page("settings/models".into())] {
+        for place in [Place::Run("helper-1".into()), Place::Session("shell-2".into()), Place::Engine("builder".into()), Place::Page("models".into())] {
             assert_eq!(Place::read(&place.written()), Ok(place));
         }
         for wrong in ["", "helper-1", "run:", "thing:x"] {

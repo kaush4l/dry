@@ -19,7 +19,7 @@
 //! Let go of before it has answered, a browser's fetch is ended; a computer's call ends by itself, and
 //! nobody hears it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use crate::Error;
 use crate::inference::address::{is_here, may_carry_a_key};
 use crate::inference::key::Key;
+use crate::inference::length::{self, Length, Told};
 use crate::inference::line::{Stand, Turn};
 use crate::inference::trouble::{Trouble, refused};
 use crate::inference::{Asked, Exchange, Inference, Makes, Picture, Reply};
@@ -36,9 +37,8 @@ use crate::inference::http::exchange;
 #[cfg(target_family = "wasm")]
 use crate::inference::page::exchange;
 
-/// The context lengths one can pick, by name, and their tokens. When none is named: 64K.
+/// The context lengths that have a name, and their tokens.
 pub const CONTEXTS: [(&str, usize); 5] = [("32K", 32_768), ("64K", 65_536), ("128K", 131_072), ("256K", 262_144), ("1M", 1_048_576)];
-pub const CONTEXT: &str = "64K";
 
 /// The version of the messages API this is written for.
 const MESSAGES_VERSION: &str = "2023-06-01";
@@ -105,10 +105,8 @@ pub struct Local {
     /// Not sent when none is set.
     pub temperature: Option<f64>,
     pub max_tokens: u32,
-    /// The context length picked, by name (one of CONTEXTS): the window the prompt is measured against.
-    pub context: String,
-    /// The longest the served model can take, learned from its tokenizer: the window is never longer.
-    pub longest: Mutex<Option<usize>>,
+    /// What was said of how much it holds. What its server says while it is asked goes before `says`.
+    pub told: Told,
     /// The server asked for `max_completion_tokens` in place of `max_tokens`.
     pub says_completion: AtomicBool,
     /// Who asks, and so when it is answered.
@@ -126,8 +124,7 @@ impl Default for Local {
             reasoning: String::new(),
             temperature: None,
             max_tokens: 4096,
-            context: CONTEXT.into(),
-            longest: Mutex::new(None),
+            told: Told::default(),
             says_completion: AtomicBool::new(false),
             stand: Stand::default(),
         }
@@ -140,7 +137,7 @@ impl Inference for Local {
             let Some(picture) = picture else { return self.answer(json!(prompt)).await.map_err(told) };
             match self.answer(self.seen(prompt, picture)).await {
                 // Not every model takes pictures: one that refuses is asked again by words alone.
-                Err(Trouble::Refused { .. }) => self.answer(json!(format!("{prompt}\n\n{UNSEEN}"))).await.map_err(told),
+                Err(Trouble::Refused { .. } | Trouble::TooLong { .. }) => self.answer(json!(format!("{prompt}\n\n{UNSEEN}"))).await.map_err(told),
                 answered => answered.map_err(told),
             }
         })
@@ -153,14 +150,15 @@ impl Inference for Local {
             }
             let body = json!({"model": self.model, "prompt": text});
             let counted = asked(self.api, &self.base, &self.key, "/tokenize", Some(body), None).await.ok()?;
-            *self.longest.lock().unwrap() = counted["max_model_len"].as_u64().map(|n| n as usize);
+            if let Some(says) = length::listed(&counted) {
+                length::hear(&self.base, &self.model, says);
+            }
             counted["count"].as_u64().map(|n| n as usize)
         })
     }
 
     fn window(&self) -> Option<usize> {
-        let longest = *self.longest.lock().unwrap();
-        context_tokens(&self.context).into_iter().chain(longest).min()
+        Some(self.holds().window(self.max_tokens as usize))
     }
 
     fn makes(&self) -> Makes {
@@ -178,13 +176,15 @@ impl Inference for Local {
             reasoning: reasoning.unwrap_or(&self.reasoning).to_string(),
             temperature: self.temperature,
             max_tokens: self.max_tokens,
-            context: self.context.clone(),
+            // Nor how much it holds.
+            told: if model == self.model { self.told } else { Told::default() },
             stand: self.stand.clone(),
             ..Local::default()
         }))
     }
 
     fn about(&self) -> Vec<(String, String)> {
+        let length = self.holds().length();
         let or_not_set = |value: &str| if value.is_empty() { "not set, so not sent".to_string() } else { value.to_string() };
         vec![
             ("server".into(), self.base.clone()),
@@ -194,8 +194,7 @@ impl Inference for Local {
             ("reasoning".into(), or_not_set(&self.reasoning)),
             ("temperature".into(), or_not_set(&self.temperature.map(|value| value.to_string()).unwrap_or_default())),
             ("most tokens in an answer".into(), self.max_tokens.to_string()),
-            ("context".into(), format!("{} ({} tokens)", self.context, self.window().map_or("unknown".into(), |n| n.to_string()))),
-            ("the model's longest".into(), self.longest.lock().unwrap().map_or("unknown until counted".into(), |n| n.to_string())),
+            ("holds".into(), format!("{} tokens, {}", length.tokens, by(length))),
         ]
     }
 }
@@ -203,14 +202,37 @@ impl Inference for Local {
 /// What a model that takes no pictures is told in place of one.
 const UNSEEN: &str = "(The picture could not be shown to you: this model takes words only. Go by what the tool said in words, and do not describe the picture.)";
 
+/// Who says how much it holds, for a person.
+fn by(length: Length) -> &'static str {
+    match length.from {
+        length::From::Person => "set by the person",
+        length::From::Server => "said by the server",
+        length::From::File => "from its file",
+        length::From::Nobody => "not told",
+    }
+}
+
 fn told(trouble: Trouble) -> Error {
     Error::Model(trouble.to_string())
 }
 
 impl Local {
+    /// What is known by now of how much it holds.
+    fn holds(&self) -> Told {
+        Told { says: length::heard(&self.base, &self.model).into_iter().chain(self.told.says).min(), ..self.told }
+    }
+
     /// The model's answer to one user message with this content: words, or words and a picture.
     async fn answer(&self, content: Value) -> Result<String, Trouble> {
         let answer = match self.asked_once(&content).await {
+            // A prompt that was too long: the server is believed, and what it names holds from now on.
+            Err(Trouble::Refused { address, words, .. }) if length::is_too_long(&words) => {
+                let holds = length::named(&words);
+                if let Some(holds) = holds {
+                    length::hear(&self.base, &self.model, holds);
+                }
+                return Err(Trouble::TooLong { address, holds });
+            }
             // Some servers take the limit only by its newer name, and say so: that name from now on.
             Err(Trouble::Refused { words, .. }) if words.contains(NEWER_LIMIT) && !self.says_completion.swap(true, Ordering::Relaxed) => self.asked_once(&content).await?,
             answered => answered?,
@@ -259,6 +281,8 @@ const NEWER_LIMIT: &str = "max_completion_tokens";
 pub struct Listed {
     pub name: String,
     pub makes: Makes,
+    /// How much it holds, where the list says so.
+    pub holds: Option<usize>,
 }
 
 /// The models a server says it has, in name order.
@@ -267,7 +291,7 @@ pub async fn listed(api: Api, base: &str, key: &Key) -> Result<Vec<Listed>, Trou
     let path = if api == Api::Messages { "/models?limit=1000" } else { "/models" };
     let list = asked(api, base, key, path, None, None).await?;
     let entries = list["data"].as_array().or_else(|| list["models"].as_array()).ok_or_else(|| Trouble::NotAnAnswer { address: base.to_string(), why: "there is no list of models in it".into() })?;
-    let one = |entry: &Value| Some(Listed { name: entry["id"].as_str().or_else(|| entry["name"].as_str())?.to_string(), makes: makes_of(entry) });
+    let one = |entry: &Value| Some(Listed { name: entry["id"].as_str().or_else(|| entry["name"].as_str())?.to_string(), makes: makes_of(entry), holds: length::listed(entry) });
     let mut models: Vec<Listed> = entries.iter().filter_map(one).collect();
     models.sort_by(|a, b| a.name.cmp(&b.name));
     models.dedup_by(|a, b| a.name == b.name);

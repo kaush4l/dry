@@ -1,5 +1,5 @@
 //! first.rs: what stands where the messages will be, while nothing was said or no model is connected:
-//! one sentence on what this is, the card that connects a model (`connect.rs`), and three requests to
+//! one sentence on what this is, the card that adds a model (`models/add.rs`), and three requests to
 //! begin with. A press on one puts it in the box to type in; it is sent by the person.
 
 use dry_core::ui::{Word, measure, word};
@@ -45,8 +45,7 @@ impl Page {
             .flex_shrink_0()
             .gap(ink.gap[2])
             .when(nothing_said, |screen| screen.child(div().child(ink.say.say(if crate::host::CANNOT_USE_THIS_COMPUTER.is_some() { word::CONNECT_WHAT_DRY_IS_IN_A_SANDBOX } else { word::CONNECT_WHAT_DRY_IS }))))
-            .when(!is_connected, |screen| screen.child(self.connect.clone()))
-            .when(is_connected, |screen| screen.child(ink.note(ink.say.fill(word::CONNECT_CONNECTED, &[("model", &self.settings.model), ("server", &self.settings.base)])).text_color(ink.done)))
+            .when(!is_connected, |screen| screen.child(self.needs.clone()))
             .when(nothing_said, |screen| screen.child(v_flex().gap(ink.gap[1]).child(ink.hint(word::CONNECT_EXAMPLES)).children(examples)))
             .when(!is_connected, |screen| screen.child(ink.hint(word::CONNECT_WITHOUT)));
         Some(screen.into_any_element())

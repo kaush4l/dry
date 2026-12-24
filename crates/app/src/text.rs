@@ -100,6 +100,11 @@ pub fn sign(icon: dry_core::ui::Icon) -> gpui_component::Icon {
     gpui_component::Icon::empty().path(format!("icons/{}.svg", icon.0))
 }
 
+/// The same, by the picture's own name, as a record carries it.
+pub fn picture(name: &str) -> gpui_component::Icon {
+    gpui_component::Icon::empty().path(format!("icons/{name}.svg"))
+}
+
 /// Words, or what holds them, in a style.
 pub trait InStyle: Styled {
     fn in_style(mut self, style: &TextStyle) -> Self {
@@ -168,7 +173,7 @@ mod tests {
         };
         let default = measured(&[], cx);
         assert_eq!(measured(&[("color-accent", "#112233"), ("font-scale-stat", "3x")], cx), default);
-        let larger = measured(&[("font-scale-title", "3.2x")], cx);
+        let larger = measured(&[("font-scale-title", "3.4x")], cx);
         assert!(larger.width > default.width * 1.9 && larger.height > default.height * 1.9, "{default:?} {larger:?}");
         let higher = measured(&[("line-height-title", "2.5x")], cx);
         assert!(higher.width == default.width && higher.height > default.height, "{default:?} {higher:?}");

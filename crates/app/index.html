@@ -34,8 +34,9 @@
   <!-- Trunk compiles the crate's `dry` binary to .wasm and adds its loader.
        A release build then has wasm-opt make the .wasm smaller ("s": for
        size, as the release profile in Cargo.toml; Trunk did the same
-       unasked, and "z" sent 0.1% less). -->
-  <link data-trunk rel="rust" data-bin="dry" data-wasm-opt="s">
+       unasked, and "z" sent 0.1% less). loading.js says how much of it
+       has come. -->
+  <link data-trunk rel="rust" data-bin="dry" data-wasm-opt="s" data-initializer="loading.js">
   <!-- The kernel an instance's commands and a session's shell run in
        (Linux, compiled to wasm), with its tools: copied beside the app as
        dist/unkernel/. Only the files a browser needs, which
@@ -47,7 +48,7 @@
   <div id="loading" role="status"><div>
     <h1>dry</h1>
     <p>A chat with an agent that writes files, runs small programs in a Linux machine of its own, and changes this app's pages when you ask. All of it runs in this browser; you connect the model it thinks with.</p>
-    <p id="loading-how">Loading the app: about 8 MB the first time.</p>
+    <p id="loading-how">Loading the app: about 10 MB the first time.</p>
     <p class="soft" id="loading-lacks"></p>
     <noscript>It needs JavaScript, which is off in this browser.</noscript>
   </div></div>

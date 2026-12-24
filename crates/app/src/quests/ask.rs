@@ -7,9 +7,9 @@
 //! where they are until they are sent, also when the quest ends meanwhile, and never go to another.
 
 use chat::agents::FIRST;
-use dry_core::ui::word;
+use dry_core::ui::{Icon, Word, icon, word};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled, Window, div};
+use gpui::{AnyElement, App, AppContext, Context, Div, Entity, Focusable as _, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled, Window, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{Sizable, h_flex, v_flex};
@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::Told;
 use crate::chat::ink::{self, Ink};
 use crate::chat::voice::{self, HasBox, Mender, Voice};
-use crate::chat::voice_row::DrawsBox as _;
+use crate::chat::voice_row::{self, DrawsBox as _};
 use crate::components::Typed;
 use crate::models::{CurrentModels, sources, think};
 use crate::text::InStyle as _;
@@ -28,6 +28,8 @@ use crate::view::CurrentSource;
 pub const PAGE: &str = "super-agent";
 /// How many lines the box has at most, before it scrolls.
 const MOST_LINES: usize = 6;
+/// Things to say, offered while the box is empty, each with its picture.
+const TRIES: [(Icon, Word); 3] = [(icon::PAGE_OWN, word::QUESTS_TRY_EXPLAIN), (icon::PAGE_PERMISSIONS, word::QUESTS_TRY_TEST), (icon::PAGE_DASHBOARD, word::QUESTS_TRY_PAGE)];
 
 /// Whom a box is for: nobody's is the one that gives a new quest.
 #[derive(Default)]
@@ -133,6 +135,7 @@ impl Ask {
             InputEvent::Change => {
                 let typed = ask.said.read(cx).value().to_string();
                 ask.voice.senses.typed(&typed);
+                cx.notify();
                 super::writes(!typed.trim().is_empty(), cx);
             }
             // (With shift it is a line break.)
@@ -162,6 +165,23 @@ impl Ask {
     }
 }
 
+impl Ask {
+    /// A press on one puts its words in the box, to be changed or sent as they are.
+    fn tries(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let offered = TRIES.iter().enumerate().map(|(place, (picture, words))| {
+            let words = ink.say.say(*words).to_string();
+            let puts = words.clone();
+            let button = Button::new(("try", place)).icon(crate::text::sign(*picture)).label(words).small().ghost().rounded(px(999.)).border_1().border_color(ink.line).bg(ink.quiet).text_color(ink.soft).on_click(cx.listener(move |ask, _, window, cx| {
+                // As if typed: the caret is after the words, so the person goes on from there.
+                ask.said.update(cx, |said, cx| said.insert(puts.clone(), window, cx));
+                ask.said.read(cx).focus_handle(cx).focus(window, cx);
+            }));
+            div().debug_selector(move || format!("try-{place}")).child(button)
+        });
+        h_flex().w_full().flex_wrap().justify_center().gap(ink.gap[1]).pb(ink.gap[2]).children(offered)
+    }
+}
+
 impl HasBox for Ask {
     const PAGE: &'static str = PAGE;
 
@@ -187,7 +207,7 @@ impl HasBox for Ask {
 
     fn mender(&self, cx: &App) -> Option<Mender> {
         let files = ink::files();
-        let server = Some(think::choices(&files, cx).app).filter(|app| app.is_connected())?.base;
+        let server = Some(think::in_force(cx)).filter(|app| app.is_connected())?.base;
         Some(Mender { files, agent: FIRST.to_string(), server })
     }
 
@@ -205,7 +225,7 @@ impl Render for Ask {
         self.put_what_changed(window, cx);
         let ink = Ink::of(cx);
         crate::chat::ink::hint!(self.said, ink.say.say(word::QUESTS_SAY), window, cx);
-        let give = Button::new("give").label(ink.say.say(word::QUESTS_GIVE)).primary().on_click(cx.listener(|ask, _, window, cx| ask.send(window, cx)));
+        let give = voice_row::sends("give", ink.say.say(word::QUESTS_GIVE)).on_click(cx.listener(|ask, _, window, cx| ask.send(window, cx)));
         v_flex()
             .w_full()
             .gap(ink.gap[1])
@@ -216,7 +236,7 @@ impl Render for Ask {
             }))
             .when_some(self.problem.clone(), |column, problem| column.child(div().in_style(&ink.note).text_color(ink.warn).child(problem)))
             .children(self.voice_lines(&ink, cx))
-            .child(self.text_box(cx))
-            .child(h_flex().w_full().justify_end().gap(ink.gap[1]).child(self.voice_buttons(&ink, cx)).child(give))
+            .child(self.composer(div().into_any_element(), give, &ink, window, cx))
+            .when(self.said.read(cx).value().is_empty(), |column| column.child(self.tries(&ink, cx)))
     }
 }

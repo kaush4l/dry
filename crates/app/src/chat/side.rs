@@ -18,7 +18,7 @@ use gpui::{AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElem
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Editor as EditorBox;
 use gpui_component::resizable::HandleEdge;
-use gpui_component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_component::{Disableable, Selectable as _, Sizable, h_flex, v_flex};
 
 use super::draw::{Room, on_say};
 use super::ink::Ink;
@@ -91,7 +91,7 @@ impl Page {
             // Where the messages are not beside it, the tab says how far the work is.
             let at = view.plan.as_ref().filter(|_| tab == Tab::Work && self.room == Room::One).and_then(|plan| plan::at(plan, ink.say));
             let button = Button::new(SharedString::from(format!("tab-{name}"))).label(at.unwrap_or_else(|| name.to_string())).small().on_click(cx.listener(move |page, _, _, cx| page.pick_tab(tab, cx)));
-            row.push(if shown == tab { button.primary() } else { button.ghost() }.into_any_element());
+            row.push(if shown == tab { button.ghost().selected(true) } else { button.ghost() }.into_any_element());
         }
         if self.is_whole() {
             // The prompt stays last.
@@ -130,7 +130,7 @@ impl Page {
             let is_this = is_shown && project.shown.as_ref() == Some(&open.path);
             let name = Button::new(SharedString::from(format!("file-{}", open.path))).label(told(open)).small().on_click(cx.listener(move |page, _, window, cx| page.open_file(&opens, window, cx)));
             let close = Button::new(SharedString::from(format!("close-{}", open.path))).icon(sign(icon::CLOSE)).xsmall().ghost().on_click(cx.listener(move |page, _, _, cx| page.close_file(&closes, false, cx)));
-            h_flex().flex_none().child(if is_this { name.primary() } else { name.ghost() }).child(close).into_any_element()
+            h_flex().flex_none().child(if is_this { name.ghost().selected(true) } else { name.ghost() }).child(close).into_any_element()
         };
         project.open.iter().filter(|open| open.is_persons).map(tab).collect()
     }
@@ -210,13 +210,14 @@ impl Page {
             // No button could open it here.
             None => self.bar(ink).child(ink.heading(ink.say.say(word::CHAT_TAB_TERMINAL).to_string())),
         };
-        under.child(bar.border_b_0()).children(self.not_running(ink, cx))
+        under.child(bar.border_b_0()).children(self.not_running("use-instance", ink, cx))
     }
 
     // ── What the panes share ─────────────────────────────────────────────
 
-    /// The instance does not run: why, and what the person can do. None while it runs.
-    fn not_running(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+    /// The instance does not run: why, and what the person can do. None while it runs. Each pane that says so
+    /// gives its button a name of its own: of two drawn at once with one name, one press does nothing.
+    fn not_running(&self, id: &'static str, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
         let word = |word: Word| ink.say.say(word).to_string();
         let start = Some((word::CHAT_INSTANCE_START, None));
         let (said, button) = match &self.stands {
@@ -228,7 +229,7 @@ impl Page {
             Stands::InAnotherTab(id) => (word(word::CHAT_IN_ANOTHER_TAB), Some((word::CHAT_USE_IT_HERE, Some(id.clone())))),
             Stands::Stopped(why) => (why.clone().unwrap_or_else(|| word(word::CHAT_INSTANCE_STOPPED)), start),
         };
-        let button = button.map(|(label, id)| Button::new("use-instance").debug_selector(|| "use-instance".into()).label(ink.say.say(label)).small().primary().on_click(cx.listener(move |page, _, _, cx| page.use_instance(id.clone(), cx))));
+        let button = button.map(|(label, instance)| Button::new(id).debug_selector(|| id.into()).label(ink.say.say(label)).small().primary().on_click(cx.listener(move |page, _, _, cx| page.use_instance(instance.clone(), cx))));
         Some(v_flex().p(ink.inset[2]).gap(ink.gap[1]).items_start().child(div().in_style(&ink.small).child(said)).children(button))
     }
 
@@ -260,7 +261,7 @@ impl Page {
 
     fn files(&mut self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
         // (Beside the terminal, that one says it.)
-        let not_running = self.not_running(ink, cx).filter(|_| !self.is_whole());
+        let not_running = self.not_running("use-instance-files", ink, cx).filter(|_| !self.is_whole());
         let Some(project) = self.project() else { return div().into_any_element() };
         let mut column: Vec<AnyElement> = Vec::new();
         column.extend(not_running.map(IntoElement::into_any_element));
@@ -401,7 +402,7 @@ impl Page {
                 }
                 cx.notify();
             }));
-            if self.shows_runs == runs && !is_folded { button.primary() } else { button.ghost() }
+            if self.shows_runs == runs && !is_folded { button.ghost().selected(true) } else { button.ghost() }
         };
         let (icon, told) = if is_folded { (icon::SHOW_TERMINAL, word::CHAT_UNFOLD_TERMINAL) } else { (icon::HIDE_TERMINAL, word::CHAT_FOLD_TERMINAL) };
         let is_under = self.is_whole() && !self.view.as_ref().is_some_and(|view| self.is_terminal_alone(view));
@@ -411,7 +412,7 @@ impl Page {
 
     fn terminal(&mut self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
         let column = v_flex().debug_selector(|| "terminal".into()).flex_1().min_h_0().w_full().child(self.terminal_bar(false, ink, cx));
-        if let Some(why) = self.not_running(ink, cx) {
+        if let Some(why) = self.not_running("use-instance", ink, cx) {
             return column.child(why).into_any_element();
         }
         if self.shows_runs {
@@ -472,7 +473,7 @@ impl Page {
     /// The app something in the instance serves: which port, and under it the frame's own room.
     #[cfg(target_family = "wasm")]
     fn app(&mut self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(why) = self.not_running(ink, cx) {
+        if let Some(why) = self.not_running("use-instance-preview", ink, cx) {
             return why.flex_1().into_any_element();
         }
         let (Stands::Runs(id), Some(project)) = (self.stands.clone(), self.project()) else { return div().into_any_element() };
@@ -481,7 +482,7 @@ impl Page {
         let ports = project.listening.iter().map(|one| {
             let one = *one;
             let button = Button::new(("port", one as usize)).label(ink.say.fill(word::CHAT_PORT, &[("port", &one.to_string())])).small().on_click(cx.listener(move |page, _, _, cx| page.show_port(one, cx)));
-            if Some(one) == port { button.primary() } else { button.ghost() }
+            if Some(one) == port { button.ghost().selected(true) } else { button.ghost() }
         });
         let ports: Vec<Button> = ports.collect();
         let reload = Button::new("reload").label(ink.say.say(word::CHAT_RELOAD)).small().ghost().disabled(!answers).on_click(cx.listener(move |page, _, _, cx| {

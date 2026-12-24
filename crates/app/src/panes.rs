@@ -209,7 +209,6 @@ pub fn with_own_handle(own: SharedString, fitted: Fitted, edge: HandleEdge, mut 
     };
     let axis = if is_height { Axis::Vertical } else { Axis::Horizontal };
     let handle = resize_handle::<Drag, Drag>((own.clone(), 1usize), axis)
-        .inside(edge)
         .on_drag(Drag(own.clone()), |drag, _, _, cx| cx.new(|_| drag.clone()))
         .on_double_click(move |_, _, cx| keep(name, None, cx))
         .tab_index(0)
@@ -219,7 +218,7 @@ pub fn with_own_handle(own: SharedString, fitted: Fitted, edge: HandleEdge, mut 
         .on_key_down(keys);
     drawn
         .relative()
-        .child(handle)
+        .child(on_the_line(edge, is_height, borders).child(handle))
         .child(for_fingers(own.clone(), fitted, edge, sees, seen))
         .on_drag_move(move |moved: &DragMoveEvent<Drag>, window, cx| {
             if moved.drag(cx).0 == own {
@@ -228,6 +227,20 @@ pub fn with_own_handle(own: SharedString, fitted: Fitted, edge: HandleEdge, mut 
                 window.refresh();
             }
         })
+}
+
+/// A place on the line of a pane's `edge`, which is its border where it has
+/// one. The handle in it has as much of its band on either side of the line,
+/// so a pointer that is on the line, or just past it, takes it too.
+fn on_the_line(edge: HandleEdge, is_height: bool, border: Pixels) -> Div {
+    let line = div().absolute();
+    let line = if is_height { line.left_0().w_full().h(px(1.)) } else { line.top_0().h_full().w(px(1.)) };
+    match (edge, is_height) {
+        (HandleEdge::Trailing, false) => line.right(-border),
+        (HandleEdge::Leading, false) => line.left(-border),
+        (HandleEdge::Trailing, true) => line.bottom(-border),
+        (HandleEdge::Leading, true) => line.top(-border),
+    }
 }
 
 /// How much of a pane's size its borders are, across or down.

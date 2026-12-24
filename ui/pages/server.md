@@ -11,7 +11,7 @@ stop and remove it. On a computer a terminal of the computer itself can be
 started here too (`session-kinds`).
 
 ## content
-- page-title
+- page-title: {server.about}
 - session-terminal: session
   - empty: {server.none-open}
     - about: {server.open-one}

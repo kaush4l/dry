@@ -573,7 +573,7 @@ tool! {
             (session, &mut view.session),
             (theme, &mut look.theme),
             (variation, &mut look.variation),
-            (font, &mut look.font),
+            (font.map(|font| if font == dry_core::BY_THEME { String::new() } else { font }), &mut look.font),
             (language, &mut look.language),
         ];
         for (one, had) in picks.into_iter().filter(|(one, _)| one.is_some()) {
@@ -1237,7 +1237,7 @@ tool! {
     /// run ("run:helper-1": the home page, with that instance open and its
     /// engine shown), a session ("session:shell-1": the server page, with
     /// it open), an engine ("engine:builder": the home page showing it) or a
-    /// page ("page:settings/models").
+    /// page ("page:models").
     fn go_to(
         store: &dyn Store,
         instances: &dyn Steered,
@@ -1370,8 +1370,7 @@ tool! {
         instances: &dyn Steered,
         /// The instance's id, e.g. "helper-1". Left out: the chat.
         id: Option<String>,
-        /// The model, by its endpoint file's name, e.g. "local"; in the chat
-        /// also "chat", the server connected on its page.
+        /// The model, by its file's name, e.g. "local".
         model: Option<String>,
         /// For the chat: what is set of `model`, to `value`, e.g.
         /// "temperature"; who thinks stays.
@@ -1418,33 +1417,17 @@ tool! {
 }
 
 tool! {
-    /// Ask a model server which models it has, at <address>/models, and
-    /// keep the list for the models page; keep_model keeps one of them.
-    /// Not from a browser page.
+    /// Ask a model server which models it has, at <address>/models. One of
+    /// them is kept with `save`, as a model's file. Not from a browser page.
     fn look_at_models(
-        store: &dyn Store,
+        _store: &dyn Store,
         /// The server's address, up to the version, e.g. "http://127.0.0.1:1234/v1".
         address: String,
         /// The name of the environment variable that holds the server's key,
         /// e.g. "OPENAI_API_KEY". Never the key itself. Left out: no key.
         key: Option<String>,
     ) -> Result<String, String> {
-        crate::instances::models::look(store, &address, key.as_deref().unwrap_or_default())
-    }
-}
-
-tool! {
-    /// Keep one of the models look_at_models found, to be asked: an
-    /// endpoint file that speaks the chat API at that server.
-    fn keep_model(
-        store: &dyn Store,
-        /// The model's name, as the server gave it.
-        model: String,
-        /// The name an instance asks it by: letters a-z, digits and dashes.
-        /// Left out: made from the model's own name.
-        name: Option<String>,
-    ) -> Result<String, String> {
-        crate::instances::models::keep_looked(store, &model, name.as_deref())
+        crate::instances::models::look(&address, key.as_deref().unwrap_or_default())
     }
 }
 
@@ -1884,7 +1867,7 @@ mod tests {
             }
             let listed: Vec<String> = crate::pages::in_order(&state::load(store, &[]).ui).into_iter().map(|page| page.name.to_string()).collect();
             assert_eq!((listed[0].as_str(), listed[1].as_str()), ("dashboard", "home"));
-            assert_eq!(listed.iter().position(|name| name == "settings"), Some(listed.len() - 7), "settings closes the list, with the six pages under it: {listed:?}");
+            assert_eq!(listed.iter().position(|name| name == "settings"), Some(listed.len() - 6), "settings closes the list, with the five pages under it: {listed:?}");
             // A page that is not pinned is taken away as before, and is no
             // way to rename a pinned one: the pinned one is still there.
             assert_eq!(call(store, "save_ui", json!({ "kind": "page", "name": "board", "text": "## content\n- label: Mine\n" })), Ok("added page board: it shows in the page list".into()));
@@ -1976,7 +1959,7 @@ mod tests {
         let said = |id: &str| instances::read(&store, id).unwrap().run.turns.len();
 
         // No model: what is missing and where to add it, and no instance.
-        assert_eq!(press("Count the lines"), Err("No model is kept, so a run has nothing to ask. Add one on the models page (Settings, then Models), then start the run again.".into()));
+        assert_eq!(press("Count the lines"), Err("No model is kept, so a run has nothing to ask. Add one on the page Models, then start the run again.".into()));
         assert!(instances::all(&store, &mut Vec::new()).is_empty());
         assert_eq!(call(&store, "start_run", json!({ "words": "Count the lines" })), Err(dry_core::ui::LANGUAGES[0].say(dry_core::ui::word::TILES_NO_MODEL).into()));
 
@@ -2015,8 +1998,8 @@ mod tests {
         }
         assert_eq!(call(&store, "go_to", json!({ "to": "run:builder-2" })).map(|said| said.starts_with("showing home")), Ok(true));
         assert_eq!(shown(), shows("home", "builder", "builder-2"));
-        call(&store, "go_to", json!({ "to": "page:settings/models" })).unwrap();
-        assert_eq!(shown(), shows("settings/models", "builder", "builder-2"));
+        call(&store, "go_to", json!({ "to": "page:models" })).unwrap();
+        assert_eq!(shown(), shows("models", "builder", "builder-2"));
         // Another engine: the newest of its runs is the open one.
         call(&store, "go_to", json!({ "to": "engine:helper" })).unwrap();
         assert_eq!(shown(), shows("home", "helper", "helper-3"));
@@ -2066,7 +2049,7 @@ mod tests {
         let loaded = state::load(&store, &[]);
         let (mut empty, mut tiles, mut bare) = (Vec::new(), Vec::new(), Vec::new());
         found(&loaded.ui.page("dashboard").unwrap().fill(&loaded.data).nodes, &mut empty, &mut tiles, &mut bare);
-        assert_eq!(empty, ["Nothing that runs needs you", "None yet"]);
+        assert_eq!(empty, ["Nothing that runs needs you", "No Linux machine runs"]);
         assert_eq!(bare, Vec::<String>::new(), "a grid with no tile and no words for it");
         // The three figures, and the app's four.
         assert_eq!(tiles, ["0", "0", "0", "Theme", "Font", "Pet", "State"]);
@@ -2339,7 +2322,6 @@ mod tests {
                 "go_on_with_quest",
                 "go_to",
                 "grant_device",
-                "keep_model",
                 "list",
                 "list_components",
                 "list_mcp",
@@ -2466,7 +2448,7 @@ mod tests {
         assert_eq!(titles(), [shipped.clone(), vec!["Mine".to_string()]].concat());
         assert_eq!(save(json!({ "place": "projects", "id": "projects-1", "values": { "title": "Ours" } })), Ok("projects-1: changed".into()));
         assert_eq!(save(json!({ "place": "projects", "values": { "title": "" } })), Err("projects: the title is missing".into()));
-        assert_eq!(save(json!({ "place": "nowhere", "values": {} })), Err("nowhere: not an object this app has (agents-work, app-tiles, app, artifacts, asked-model, asking-there, asks-first, changed, command-model, connect, connection, counts, device-tiles, devices, ended-sessions, engine-runs, engine-tiles, engines, failure-tiles, far-server, far-sessions, found-models, home-engine, instance, instances, kernels, keys, languages, looked, loop-items, loop-opened, loop-told, loop-went, loops-done, loops-going, loops-said, low-powers, machine-tiles, marks, model-address, model-tiles, model-warning, model, models, new-instance, new-run, notices, on-off, pages, pairing, palette, pane-empty, pane-tabs, panes, part-lines, part-open, part-text, part-values, permissions, pets, places, preferences, projects, quest-questions, question, reactions, remote-code, remote-phone, remote, run-tiles, running, server, session-kinds, session-place, session-tiles, session, sessions, speech-languages, speech-voices, starting, state, status, summary, themes, tokens, tool-marks, turns, variations, voice, waiting)".into()));
+        assert_eq!(save(json!({ "place": "nowhere", "values": {} })), Err("nowhere: not an object this app has (agents-work, app-tiles, app, artifacts, asked-model, asking-there, asks-first, changed, connect, connection, counts, device-tiles, devices, ended-sessions, engine-runs, engine-tiles, engines, failure-tiles, far-server, far-sessions, fonts, home-engine, instance, instances, kernels, keys, languages, looked, loop-items, loop-opened, loop-told, loop-went, loops-done, loops-going, loops-said, low-powers, machine-tiles, marks, model-tiles, models, new-instance, new-run, notices, on-off, pages, pairing, palette, pane-empty, pane-tabs, panes, part-lines, part-open, part-text, part-values, permissions, pets, places, preferences, projects, quest-questions, question, reactions, remote-code, remote-phone, remote, run-tiles, running, server, session-kinds, session-place, session-tiles, session, sessions, speech-languages, speech-voices, starting, state, status, summary, themes, tokens, tool-marks, turns, variations, voice, waiting)".into()));
         assert_eq!(save(json!({ "place": "app", "values": { "theme": "Mine" } })), Err("app: the app fills it while it runs; nothing is saved there".into()));
         assert_eq!(titles().last().unwrap(), "Ours");
         assert_eq!(save(json!({ "place": "projects", "id": "projects-1" })), Ok("projects-1: removed".into()));
@@ -2501,7 +2483,7 @@ mod tests {
 
         // With no model file it is kept all the same, and says what to make.
         let said = call("start_instance", json!({})).unwrap();
-        assert!(said.starts_with("helper-1: kept, but it cannot start: No model to ask: fill in A model to ask on the models page (Settings, then Models)"), "{said}");
+        assert!(said.starts_with("helper-1: kept, but it cannot start: No model to ask: add one on the page Models"), "{said}");
         assert!(call("say_to_instance", json!({ "id": "helper-1", "words": "Hi" })).unwrap_err().starts_with("helper-1 cannot start"));
         assert_eq!(call("stop_instance", json!({ "id": "helper-1" })), Ok("helper-1: it never started, so there is nothing to stop".into()));
         store.write_bytes("models/local.md", b"Here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:8873/v1\n- model: small\n").unwrap();
@@ -2541,7 +2523,7 @@ mod tests {
         assert_eq!(call("stop_instance", json!({ "id": "helper-9" })), Err("helper-9: no instance by that id".into()));
         // An endpoint file is checked before it is kept.
         assert!(call("save_model", json!({ "name": "far", "text": "## endpoint\n- api: telepathy\n" })).is_err());
-        assert!(call("save_model", json!({ "name": "../far", "text": "" })).unwrap_err().contains("an endpoint is named as its file is"));
+        assert!(call("save_model", json!({ "name": "../far", "text": "" })).unwrap_err().contains("a model is named as its file is"));
         let model = "## endpoint\n- api: chat\n- address: http://127.0.0.1:8873/v1\n- model: small";
         assert_eq!(call("save_model", json!({ "name": "far", "text": model })).map(|said| said.starts_with("models/far.md: kept")), Ok(true));
         assert_eq!(store.read_bytes("models/far.md").unwrap(), Some(model.as_bytes().to_vec()));
@@ -2706,7 +2688,7 @@ mod tests {
         call("save_theme", json!({ "name": "Ocean", "format": "toml" })).unwrap();
         call("save_theme", json!({ "name": "Twice", "format": "toml" })).unwrap();
         std::fs::write(root.join("themes/twice/theme.md"), "# Twice\n").unwrap();
-        let glow = json!({ "variation": "dark", "token": "color-glow", "value": "#FFFFFF" });
+        let glow = json!({ "variation": "dark", "token": "color-shine", "value": "#FFFFFF" });
         let picture = |value: &str| json!({ "variation": "dark", "token": "picture-background", "value": value });
         let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
         let not_base64 = base64::engine::general_purpose::STANDARD.decode("!!").unwrap_err();
@@ -2757,7 +2739,7 @@ mod tests {
                 "terminal: a theme the app ships; save it under another name".to_string(),
                 "theme.yaml: not a file this app reads (.toml, .md)".to_string(),
                 "save_theme: unknown field `folder`, expected one of `name`, `format`, `values`, `pictures`".to_string(),
-                "[dark] color-glow: not a token this app supports".to_string(),
+                "[dark] color-shine: not a token this app supports".to_string(),
                 "theme.md: not read, the folder also has theme.toml".to_string(),
                 "Ocean: kept as toml; a theme's format is set when it is made".to_string(),
                 "../x.jpg: not a picture's name (lower-case letters, digits and dashes, at most 32)".to_string(),

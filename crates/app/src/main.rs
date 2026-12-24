@@ -110,6 +110,7 @@ mod frame;
 mod genui;
 mod glass;
 mod host;
+mod icons;
 mod instances;
 mod keyboard;
 mod keys;
@@ -307,7 +308,9 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let page = named.map(|named| {
+    // Someone new has no model, and the chat is where one is added first. (Nor for the check, which asks for none.)
+    let is_new = named.is_none() && !check && state::open(Path::new(state::FOLDER)).is_ok_and(|store| models::is_new_here(store.as_ref()));
+    let page = named.or(is_new.then_some(chat::CHAT_PAGE)).map(|named| {
         let folder = PathBuf::from(state::FOLDER);
         state::open(&folder).and_then(|store| state::ui(store.as_ref(), &mut Vec::new()).page(named).cloned()).unwrap_or_else(|problem| {
             eprintln!("{problem}");
@@ -517,7 +520,6 @@ fn draw_in_every_theme(cx: &mut App) {
                     // connection, with a server looked at.
                     network,
                     kept: &store.all(),
-                    looked_models: &instances::models::looked(store.as_ref()),
                     // Its plan, part done, and a clock: the artifact cards are measured too.
                     artifacts: Some(&Ok(instances::shown::sample_seen())),
                     // Sessions, the first open: with no program behind
@@ -1671,8 +1673,6 @@ mod tests {
                 }
                 // It keeps a theme of the person's own (`set_wallpaper`).
                 Element::Wallpaper => found.push(("wallpaper".to_string(), Vec::new())),
-                // It keeps who does what (`set_voice`, `change_model`).
-                Element::Models => found.extend(["voice", "speed"].map(|name| (format!("voice.{name}"), Vec::new()))),
                 // What shows a value: it changes nothing itself.
                 Element::Label { .. } | Element::Tag { .. } | Element::Separator => {}
                 other => panic!("not a settings element: {other:?}"),
@@ -1681,7 +1681,7 @@ mod tests {
 
         // Its title, then words and cards only: every control sits in a
         // card, under its title or the heading before it.
-        assert!(matches!(&content[0].element, Element::PageTitle));
+        assert!(matches!(&content[0].element, Element::PageTitle { .. }));
         let mut heading = String::new();
         let mut owner: BTreeMap<String, String> = BTreeMap::new();
         let mut choices: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -1707,7 +1707,7 @@ mod tests {
                 choices.insert(value, choice);
             }
         }
-        assert_eq!(titles, ["Look", "Wallpaper", "Company", "Hearing, speaking and thinking", "Voice", "A new theme", "Values"]);
+        assert_eq!(titles, ["Look", "Wallpaper", "Company", "Voice", "A new theme", "Values"]);
 
         // Every preference set_preferences takes has its card: a new one
         // fails here until it does. But the page, which the list of pages
@@ -1725,10 +1725,9 @@ mod tests {
         // the device: that is asked where it would.
         let set_voice = tools.iter().find(|tool| tool.name == "set_voice").unwrap();
         for name in set_voice.input_schema["properties"].as_object().unwrap().keys().filter(|name| *name != "may_send_sound") {
-            // Who does it, and what is set of each, the models' own card draws.
+            // Who does it, and what is set of each, is on the page Models.
             let card = match name.as_str() {
-                "listen" | "speak" | "model" | "option" | "value" | "files" => continue,
-                "voice" | "speed" => "Hearing, speaking and thinking",
+                "listen" | "speak" | "voice" | "speed" | "model" | "option" | "value" | "files" => continue,
                 _ => "Voice",
             };
             assert_eq!(owner.get(&format!("voice.{}", name.replace('_', "-"))).map(String::as_str), Some(card), "{name}");
@@ -1744,8 +1743,9 @@ mod tests {
         assert_eq!(choices["preferences.theme"], themes);
         assert_eq!(choices["preferences.variation"], variations);
         assert_eq!(choices["preferences.language"], dry_core::ui::LANGUAGES.iter().map(|language| language.name).collect::<Vec<_>>());
+        assert_eq!(choices["preferences.font"], look.fonts().collect::<Vec<_>>());
         // Typed, not picked.
-        assert!(choices["preferences.font"].is_empty() && choices["themes.name"].is_empty());
+        assert!(choices["themes.name"].is_empty());
     }
 
     /// What a click in the list does, through the file: place_component

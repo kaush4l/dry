@@ -1,4 +1,4 @@
-//! chat: what every chat page does, drawn by none. The settings (`settings.md`), the agents
+//! chat: what every chat page does, drawn by none. What a request is asked with (`Settings`), the agents
 //! (`agents.rs`), everything a page shows about a chat, and one request
 //! sent. Every request reads what is kept, makes a new ReactEngine, and lets it go.
 //!
@@ -18,6 +18,7 @@ pub mod live;
 mod machine;
 mod memory;
 mod preview;
+pub mod program;
 pub mod quest;
 pub mod records;
 pub mod rights;
@@ -42,7 +43,8 @@ use std::sync::{Arc, Mutex};
 
 use engine::inference::key::Key;
 use engine::inference::line::Stand;
-use engine::inference::local::{Api, CONTEXT, context_tokens, listed};
+use engine::inference::length::Told;
+use engine::inference::local::{Api, context_tokens, listed};
 use engine::inference::trouble::Trouble;
 use engine::inference::Makes;
 pub use engine::inference::local::Listed;
@@ -54,7 +56,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::team::Shared;
 
-/// `settings.md`: which model the app asks. None until the person connects one.
+/// Which model is asked, and how. The app makes them of a model's file (`models/{name}.md`); until 2026-12-24 the
+/// chat kept its one model here itself, as `settings.md`, which is still read to carry it over.
 ///
 /// The key is held beside the settings while the app runs, and is never written with them: the file
 /// says only that the server asks for one.
@@ -89,13 +92,22 @@ pub struct Settings {
     pub temperature: String,
     #[serde(default = "most", deserialize_with = "written::number")]
     pub max_tokens: u32,
-    /// The context length: 32K, 64K, 128K, 256K or 1M. 64K when nothing is said.
-    #[serde(default = "context")]
+    /// How much the person said it holds, by a length's name or in tokens; empty: they said nothing.
+    /// (Of an old file with no such line it was 64K.)
+    #[serde(default = "context", deserialize_with = "if_set")]
     pub context: String,
+    /// What its server says that it holds, and what its file has filled in (`engine::inference::length`).
+    #[serde(skip)]
+    pub says: Option<usize>,
+    #[serde(skip)]
+    pub holds: Option<usize>,
     /// How many requests its server answers at once, where the person set it (`engine::inference::line`).
     /// It is kept with what else is set of a model, so not here.
     #[serde(skip)]
     pub at_once: Option<usize>,
+    /// A program on this computer, in place of a server.
+    #[serde(skip)]
+    pub program: Option<program::Program>,
 }
 
 /// How a setting that is not set is written: a line with nothing on it is not kept.
@@ -116,7 +128,7 @@ fn most() -> u32 {
     16_384
 }
 fn context() -> String {
-    CONTEXT.into()
+    "64K".into()
 }
 // A file from before these two could be left unset: what was sent then is sent still.
 fn low() -> String {
@@ -129,14 +141,19 @@ fn as_before() -> String {
 impl Default for Settings {
     /// Nothing connected, and nothing set that a server might refuse.
     fn default() -> Self {
-        Settings { name: settings_name(), api: chat_api(), base: String::new(), model: String::new(), sees_pictures: false, makes_pictures: false, needs_key: false, key: Key::default(), reasoning: String::new(), temperature: String::new(), max_tokens: most(), context: context(), at_once: None }
+        Settings { name: settings_name(), api: chat_api(), base: String::new(), model: String::new(), sees_pictures: false, makes_pictures: false, needs_key: false, key: Key::default(), reasoning: String::new(), temperature: String::new(), max_tokens: most(), context: String::new(), says: None, holds: None, at_once: None, program: None }
     }
 }
 
 impl Settings {
     /// A model can be asked: it is named, and the key is at hand when its server asks for one.
     pub fn is_connected(&self) -> bool {
-        !self.base.is_empty() && !self.model.is_empty() && (self.key.is_set() || !self.needs_key)
+        self.program.is_some() || !self.base.is_empty() && !self.model.is_empty() && (self.key.is_set() || !self.needs_key)
+    }
+
+    /// What each has said of how much the model holds.
+    pub fn told(&self) -> Told {
+        Told { set: context_tokens(&self.context), says: self.says, file: self.holds }
     }
 
     pub fn api(&self) -> Api {
@@ -164,6 +181,7 @@ pub fn checked(name: &str) -> Result<&str, Error> {
     if fine { Ok(name) } else { Err(Error::file(format!("{name:?}"), "not a name: letters, digits, - and _ only, at most 40")) }
 }
 
+/// The chat's one model as it was kept until every model was a file of the app's.
 pub fn settings(files: &Arc<dyn Store>) -> Result<Settings, Error> {
     if files.record(Settings::KIND, "settings")?.is_none() {
         return Ok(Settings::default());
@@ -173,11 +191,12 @@ pub fn settings(files: &Arc<dyn Store>) -> Result<Settings, Error> {
     Ok(settings)
 }
 
-/// A context length is one of the five.
+/// A context length is one of the five, a number of tokens, or not set.
 pub fn checked_context(name: &str) -> Result<(), Error> {
     match context_tokens(name) {
+        _ if name.is_empty() => Ok(()),
         Some(_) => Ok(()),
-        None => Err(Error::file("settings", format!("context: {name:?} is not one of 32K, 64K, 128K, 256K, 1M"))),
+        None => Err(Error::file("settings", format!("context: {name:?} is not one of 32K, 64K, 128K, 256K, 1M, nor a number of tokens"))),
     }
 }
 
@@ -192,12 +211,13 @@ fn checked_settings(settings: &Settings) -> Result<(), Error> {
     checked_context(&settings.context)
 }
 
-/// Keeps the settings: every one but the key.
+/// Keeps the settings, as they were kept then: every one but the key.
 pub fn save_settings(files: &Arc<dyn Store>, settings: &Settings) -> Result<(), Error> {
     checked_settings(settings)?;
     let max_tokens = settings.max_tokens.to_string();
     let or_none = |value: &str| if value.is_empty() { NOT_SET.to_string() } else { value.to_string() };
     let (reasoning, temperature) = (or_none(&settings.reasoning), or_none(&settings.temperature));
+    let context = or_none(&settings.context);
     let on_or_off = |is_on: bool| if is_on { "on" } else { "off" };
     let kept = [
         ("api", settings.api.as_str()),
@@ -209,7 +229,7 @@ pub fn save_settings(files: &Arc<dyn Store>, settings: &Settings) -> Result<(), 
         ("reasoning", &reasoning),
         ("temperature", &temperature),
         ("max_tokens", &max_tokens),
-        ("context", &settings.context),
+        ("context", &context),
     ];
     files.write(Settings::KIND, "settings", &values(&kept))
 }
@@ -241,6 +261,9 @@ pub fn inference(settings: &Settings) -> Arc<dyn Inference> {
 
 /// Asked by whoever stands so in its server's line.
 pub fn inference_in(settings: &Settings, stand: Stand) -> Arc<dyn Inference> {
+    if let Some(program) = &settings.program {
+        return program::inference(program, settings, stand);
+    }
     Arc::new(Local {
         api: settings.api(),
         base: settings.base.clone(),
@@ -250,7 +273,7 @@ pub fn inference_in(settings: &Settings, stand: Stand) -> Arc<dyn Inference> {
         reasoning: settings.reasoning.clone(),
         temperature: settings.temperature.parse().ok(),
         max_tokens: settings.max_tokens,
-        context: settings.context.clone(),
+        told: settings.told(),
         stand: Stand { at_once: settings.at_once, ..stand },
         ..Local::default()
     })

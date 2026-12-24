@@ -80,6 +80,7 @@ which is published beside the image. Their recipes are in
 | Font | Licence | Text |
 |---|---|---|
 | Amarante, © 2012 Sorkin Type Co | OFL-1.1, "Amarante" is a reserved name | `fonts/amarante/OFL.txt` |
+| Inter, © 2016 The Inter Project Authors | OFL-1.1 | `fonts/inter/OFL.txt` |
 | JetBrains Mono, © 2020 The JetBrains Mono Project Authors | OFL-1.1 | `fonts/jetbrains-mono/OFL.txt` |
 | DejaVu Sans Mono, © Bitstream, Tavmjong Bah | Bitstream Vera and Arev licences; DejaVu's changes are public domain | `fonts/dejavu-sans-mono/LICENSE.txt` |
 

@@ -3,13 +3,12 @@ how it hears and speaks, then the themes they make, then every colour and size i
 What is changed here is the person's own, kept in the preferences on top
 of the picked theme, which sits on top of what is built in. The page shown is set by the list of
 pages; the app opens on the dashboard at every start. The right column shows what the app shows
-now, the way to the chat's model, the way to the keys in force (the keys page), the way to all the app is
+now, the way to the models, the way to the keys in force (the keys page), the way to all the app is
 made of (Every part), and the way to everything it keeps (the state page). Where the agents work and when they ask is
 on the page Permissions, with all else the person allows.
 
 ## content
-- page-title
-- label: {settings.kept-at-once}
+- page-title: {settings.kept-at-once}
 - label.heading: {settings.look}
 - card
   - setting: {settings.theme}
@@ -43,9 +42,6 @@ on the page Permissions, with all else the person allows.
   - setting: {settings.low-power}
     - about: {settings.about-low-power}
     - change: preferences.saving
-- label.heading: {settings.senses}
-- card
-  - models
 - label.heading: {settings.voice}
 - card
   - setting: {settings.spoken-language}
@@ -74,11 +70,6 @@ on the page Permissions, with all else the person allows.
 
 ## right
 - app-card: app
-- card: {settings.chats-model}
-  - label: {settings.about-chats-model}
-  - button.quiet: {settings.open-chat}
-    - call: set-preferences
-      - page: chat
 - card: {settings.permissions}
   - label: {settings.about-permissions}
   - button.quiet: {settings.open-permissions}
@@ -88,7 +79,7 @@ on the page Permissions, with all else the person allows.
   - label: {settings.about-models}
   - button.quiet: {settings.open-models}
     - call: set-preferences
-      - page: settings/models
+      - page: models
 - card: {settings.pairing}
   - label: {settings.about-pairing}
   - button.quiet: {settings.open-pairing}

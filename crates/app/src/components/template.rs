@@ -178,7 +178,7 @@ mod tests {
             (px(12.), px(8.), px(4.))
         );
         // Concentric with the canvas: radius-lg 30 less space-inset-lg 16;
-        // radius-sm stays 6.
-        assert_eq!((template.radius, template.radius_small), (px(14.), px(6.)));
+        // radius-sm stays 8.
+        assert_eq!((template.radius, template.radius_small), (px(14.), px(8.)));
     }
 }

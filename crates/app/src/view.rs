@@ -554,6 +554,30 @@ fn shadow(look: &Look) -> BoxShadow {
     }
 }
 
+/// How strong the light round the canvas is, and the light that falls on it:
+/// enough to lift it off the ground, too little to colour what is read on it.
+const HALO: f32 = 0.85;
+const FALLS: f32 = 0.16;
+
+/// The light on the canvas: a sheen down from its top edge, and a wide soft
+/// pool of `glow` in its top left corner. (The toolkit has no round gradient;
+/// the shadow of a small box, blurred far wider than the box, is one.)
+fn light(glow: gpui::Hsla, highlight: gpui::Hsla, radius: Pixels) -> Div {
+    let sheen = gpui::linear_gradient(180., gpui::linear_color_stop(highlight.opacity(0.2), 0.), gpui::linear_color_stop(highlight.opacity(0.), 1.));
+    // The edge the light comes over: brightest near the left, gone at both ends.
+    let fades = |from: f32, to: f32| div().h_full().bg(gpui::linear_gradient(90., gpui::linear_color_stop(glow.opacity(from), 0.), gpui::linear_color_stop(glow.opacity(to), 1.)));
+    let rim = div().flex().absolute().top_0().left(radius).right(radius).h(px(1.)).child(fades(0., 0.8).w(gpui::relative(0.3))).child(fades(0.8, 0.).w(gpui::relative(0.7)));
+    let pool = BoxShadow { color: glow.opacity(FALLS), offset: point(px(0.), px(0.)), blur_radius: px(220.), spread_radius: px(120.), inset: false };
+    div()
+        .absolute()
+        .inset(px(1.))
+        .rounded(radius)
+        .overflow_hidden()
+        .child(div().absolute().top_0().left_0().right_0().h(gpui::relative(0.45)).rounded_t(radius).bg(sheen))
+        .child(rim)
+        .child(div().absolute().top(px(-60.)).left(px(80.)).w(px(240.)).h(px(40.)).rounded_full().shadow(vec![pool]))
+}
+
 /// What lies behind the page and a pet: the body colour, the theme's
 /// picture, and the work canvas's glass.
 struct Backdrop;
@@ -573,6 +597,11 @@ impl Render for Backdrop {
         };
         // The canvas floats: one soft shadow under it, nothing under what sits on it.
         let shadow = shadow(look);
+        // With no picture behind it there is light instead: a thin halo
+        // round the canvas, and the same light falling on its top corner.
+        let glow = background.is_none().then(|| hsla(look.color(id::COLOR_GLOW)));
+        let halo = glow.map(|glow| BoxShadow { color: glow.opacity(HALO), offset: point(px(0.), px(-2.)), blur_radius: margin * 2., spread_radius: px(0.), inset: false });
+        let falls = glow.map(|glow| light(glow, hsla(look.color(id::COLOR_HIGHLIGHT)), glass.radius));
         // The picture, filling the window. No picture (none made yet, or the
         // look has none): no layer, and the body colour shows.
         let picture = background.map(|background| {
@@ -591,8 +620,9 @@ impl Render for Backdrop {
         let (across, down) = self::room(window, cx);
         let canvas = work_canvas(across, down, margin, window, cx)
             .rounded(glass.radius)
-            .shadow(vec![shadow])
-            .child(gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| glass.paint(bounds, window)).absolute().inset_0());
+            .shadow([shadow].into_iter().chain(halo).collect())
+            .child(gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| glass.paint(bounds, window)).absolute().inset_0())
+            .children(falls);
         div().size_full().relative().bg(body).children(picture).child(canvas)
     }
 }
@@ -605,7 +635,6 @@ impl Render for Main {
         self.show_the_opened(cx);
         let page = cx.global::<CurrentPage>().0.clone();
         let look = &cx.global::<bridge::CurrentLook>().0;
-        let hairline = hsla(look.color(id::COLOR_BORDER));
         let margin = px(look.size(id::SPACE_MARGIN));
         // The content's inset and the canvas's corners also set a card's
         // corners (`glass::card_radius`), so the two stay concentric.
@@ -644,9 +673,9 @@ impl Render for Main {
         let lane = lane(window, cx);
         let canvas = work_canvas(across, down, margin, window, cx)
             .child(row(layout.header.size, inset, gap, header, cx))
-            // The header sits straight on the canvas (no tint: cards are the
-            // one tint over the glass); a hairline sets it apart.
-            .child(div().flex_none().mx(inset).mb(gap).h(px(1.)).bg(hairline))
+            // The header sits straight on the canvas, and nothing but room
+            // sets it apart: the columns' hairlines are lines enough.
+            .child(div().flex_none().h(gap))
             .child(self.columns([left, content, right], room, inset, gap, &floating, window, cx))
             .children((!footer.is_empty()).then(|| row(layout.footer.size, inset, gap, footer, cx)))
             // Room for a pet's lane, inside the rim: the stage draws it there.

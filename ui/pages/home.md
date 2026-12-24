@@ -14,13 +14,12 @@ Nothing here names an engine. Which one is shown is a preference
 (`set-preferences` with `engine`), and it follows the run that is opened,
 so the page shows one engine and its runs together. Another engine the
 app is given shows as one more tile. How everything stands, of every
-engine at once, is on the dashboard; models are kept on the models page
-(Settings, then Models).
+engine at once, is on the dashboard; models are kept on the page Models.
 
 ## content
-- page-title
+- page-title: {home.about}
 - engine-heading: home-engine
-- notice-card: model-warning
+- add-model
 - new-run-form: new-run
 - collapsible: {home.more}
   - grid

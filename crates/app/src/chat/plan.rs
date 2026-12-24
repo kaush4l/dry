@@ -66,7 +66,7 @@ fn mark(standing: Standing, ink: &Ink) -> Div {
     let dot = || div().size_2p5().rounded_full();
     match standing {
         Standing::Done => place.child(ink.icon(icon::DONE, ink.done)),
-        Standing::Now => place.child(dot().bg(ink.accent)),
+        Standing::Now => place.child(dot().bg(ink.alive)),
         Standing::Ahead => place.child(dot().border_1().border_color(ink.soft)),
     }
 }

@@ -76,7 +76,7 @@ fn the_length_of_the_prompt_is_said_in_the_language() {
 /// the instance: getting its folder ready would wait for this page, and here all is one thread.
 pub(super) fn page(store: &Arc<dyn Store>, cx: &mut TestAppContext) -> WindowHandle<Page> {
     ready(cx);
-    chat::save_settings(store, &Settings { base: "http://127.0.0.1:9/v1".into(), model: "m".into(), ..Settings::default() }).unwrap();
+    cx.update(|cx| crate::models::stands_in("http://127.0.0.1:9/v1", cx));
     for name in ["ada", "bo"] {
         chat::agents::make(store, name, "", "").unwrap();
         chat::agents::set(store, name, "tools", "theme").unwrap();
@@ -203,22 +203,21 @@ fn the_strip_is_there_once_there_is_an_agent_of_ones_own_or_another_was_talked_w
     assert!(page.update(cx, |page, _, _| page.has_strip).unwrap(), "it does not go from under the person's hand");
 }
 
-/// What the model is sent is shown from the settings, and put away there.
+/// What the model is sent is shown by the line that says how long it is, and put away there.
 #[gpui::test]
 fn the_prompt_stands_with_the_chat_once_it_is_asked_for(cx: &mut TestAppContext) {
     let store = store_over(Arc::new(Memory::default()));
     let page = page(&store, cx);
-    let shown = |cx: &mut TestAppContext| page.update(cx, |page, _, _| (page.in_settings, page.shown_tab(&page.view.clone().unwrap()) == Tab::Prompt)).unwrap();
+    let shown = |cx: &mut TestAppContext| page.update(cx, |page, _, _| page.shown_tab(&page.view.clone().unwrap()) == Tab::Prompt).unwrap();
     // With nothing beside the messages in any room, that is no tab to look for.
     for room in [draw::Room::One, draw::Room::Two, draw::Room::Project] {
         page.update(cx, |page, _, _| page.room = room).unwrap();
-        assert_eq!(shown(cx), (false, false));
+        assert!(!shown(cx));
     }
-    page.update(cx, |page, _, cx| page.show_settings(true, cx)).unwrap();
     page.update(cx, |page, _, cx| page.show_prompt(true, cx)).unwrap();
-    assert_eq!(shown(cx), (false, true), "seen at once");
+    assert!(shown(cx), "seen at once");
     page.update(cx, |page, _, cx| page.show_prompt(false, cx)).unwrap();
-    assert_eq!(shown(cx), (false, false));
+    assert!(!shown(cx));
 }
 
 /// One whose files cannot be read is not lost: it can be cleared.

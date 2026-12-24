@@ -52,7 +52,7 @@ use serde_json::Value;
 use crate::chat::ink;
 use crate::desk::turn::{self, Who};
 use crate::desk::{self, Question};
-use crate::models::think;
+use crate::models::{swap, think};
 use crate::sessions::work::told_whole;
 use crate::store::Store;
 use crate::{canvas, events, genui, place};
@@ -125,7 +125,7 @@ pub fn read(store: &dyn Store, models: &crate::models::Current, language: &'stat
     let Ok(files) = store.agents() else { return Shown::default() };
     let place = {
         let runs = runs();
-        let has_model = runs.has_model.unwrap_or_else(|| think::is_set(&files, models));
+        let has_model = runs.has_model.unwrap_or_else(|| think::is_set(models));
         match (has_model, runs.is_elsewhere) {
             (_, true) => Place::Elsewhere,
             (false, _) => Place::NoModel,
@@ -233,6 +233,11 @@ pub fn show(cx: &mut App) {
     }
 }
 
+/// The quests somebody works on now.
+pub fn at_work() -> Vec<String> {
+    runs().running.keys().cloned().collect()
+}
+
 /// Begin each quest that should go on, and stop each that should not. After every reload.
 pub fn look(cx: &mut App) {
     if cx.has_global::<crate::view::Probe>() {
@@ -242,18 +247,24 @@ pub fn look(cx: &mut App) {
         return keep_looking(cx);
     }
     let files = ink::files();
-    let choices = think::choices(&files, cx);
+    let choices = think::choices(cx);
     let is_connected = choices.app.is_connected();
+    let unfinished = unfinished(&files);
+    if !unfinished.is_empty() {
+        // One that goes on with no chat open asks for its model's key here.
+        crate::models::keys::read_for(&crate::models::current(cx), &[], cx);
+    }
+    let of = swap::for_quests(&unfinished.iter().map(|quest| quest.name.clone()).collect::<Vec<_>>(), &choices, cx);
     let before = {
         let mut runs = runs();
-        runs.running.values().for_each(|running| *running.choices.lock().unwrap_or_else(PoisonError::into_inner) = choices.clone());
+        runs.running.iter().for_each(|(quest, running)| *running.choices.lock().unwrap_or_else(PoisonError::into_inner) = of(quest));
         runs.has_model.replace(is_connected)
     };
     if before != Some(is_connected) {
         cx.defer(show);
     }
     turn::look(cx);
-    for quest in unfinished(&files) {
+    for quest in unfinished {
         let said = quest::said(&files, &quest);
         let should_run = {
             let mut runs = runs();
@@ -277,7 +288,8 @@ pub fn look(cx: &mut App) {
             }
         };
         if should_run {
-            run(quest.name, files.clone(), choices.clone(), cx);
+            let choices = of(&quest.name);
+            run(quest.name, files.clone(), choices, cx);
         }
     }
     keep_looking(cx);
@@ -377,6 +389,7 @@ fn rests(files: &Arc<dyn Files>, name: &str, came: Result<Rest, Error>, cx: &mut
         _ => {}
     }
     show(cx);
+    crate::models::file::have_heard_kept(cx);
     #[cfg(not(target_family = "wasm"))]
     crate::quit_once_nothing_runs(cx);
 }

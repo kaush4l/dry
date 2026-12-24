@@ -4,11 +4,11 @@
 use dry_core::ui::{Icon, icon, measure, word};
 use dry_core::voice::{Can, State};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled, div, relative};
+use gpui::{AnyElement, Context, Div, Focusable as _, InteractiveElement, IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled, Window, div, relative};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Escape, Textarea, Undo};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_component::{Sizable, h_flex};
+use gpui_component::{Selectable as _, Sizable, h_flex, v_flex};
 
 use super::ink::Ink;
 use super::voice::HasBox;
@@ -36,7 +36,26 @@ pub(crate) trait DrawsBox: HasBox {
                     cx.notify();
                 }
             }))
-            .child(Textarea::new(self.said()))
+            // (The frame round it is the composer's.)
+            .child(Textarea::new(self.said()).appearance(false))
+    }
+
+    /// The box and what is done with it, in one frame: the words on top, and under them `at_left`,
+    /// the voice's buttons and `sends`. The frame lights up while the box is typed in.
+    fn composer(&self, at_left: AnyElement, sends: Button, ink: &Ink, window: &Window, cx: &mut Context<Self>) -> Div {
+        let is_typed_in = self.said().read(cx).focus_handle(cx).is_focused(window);
+        let row = h_flex().w_full().min_w_0().gap(ink.gap[1]).pl(ink.inset[0]).child(div().flex_1().min_w_0().child(at_left)).child(self.voice_buttons(ink, cx)).child(sends);
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(ink.gap[1])
+            .p(ink.inset[0])
+            .rounded(ink.round)
+            .border_1()
+            .border_color(if is_typed_in { ink.alive.opacity(0.6) } else { ink.edge.opacity(0.5) })
+            .bg(ink.quiet)
+            .child(self.text_box(cx))
+            .child(row)
     }
 
     /// Dictate, always listen, read aloud: each a switch, named for a screen reader, that says why
@@ -110,7 +129,7 @@ pub(crate) trait DrawsBox: HasBox {
     fn waveform(&self, ink: &Ink, cx: &Context<Self>) -> AnyElement {
         let levels = self.voice().senses.levels();
         let none = std::iter::repeat_n(0., dry_core::voice::LEVELS - levels.len().min(dry_core::voice::LEVELS));
-        let bar = |level: f32| div().flex_1().min_w_0().h(relative(level.clamp(LEAST, 1.))).rounded_full().bg(ink.accent);
+        let bar = |level: f32| div().flex_1().min_w_0().h(relative(level.clamp(LEAST, 1.))).rounded_full().bg(ink.alive);
         h_flex()
             .id("voice-level")
             .role(Role::Meter)
@@ -177,8 +196,15 @@ fn small(id: &'static str, label: &str) -> Button {
     Button::new(id).label(SharedString::from(label.to_string())).xsmall()
 }
 
+/// The round button that sends what is in the box: an arrow, with its word for a screen reader and
+/// for a pointer that rests on it.
+pub(crate) fn sends(id: &'static str, label: &str) -> Button {
+    let label = SharedString::from(label.to_string());
+    Button::new(id).icon(sign(icon::SEND)).primary().rounded(gpui::px(999.)).accessibility_label(label.clone()).tooltip(label)
+}
+
 /// A button that is a picture alone: what it does is its name, and shown when the pointer rests on it.
 fn switch(id: &'static str, icon: Icon, name: String, is_on: bool) -> Button {
     let button = Button::new(id).icon(sign(icon)).small().accessibility_label(name.clone()).tooltip(name).toggled(is_on);
-    if is_on { button.primary() } else { button.ghost() }
+    if is_on { button.ghost().selected(true) } else { button.ghost() }
 }

@@ -121,17 +121,22 @@ fn main() {
 
 /// The models the app knows of from the start, as Rust: each folder's name
 /// in `models/`, and the text of its `model.md`. Each is read here: a file
-/// with no hash, or from a place that is not safe, stops the build.
+/// with no hash, or from a place that is not safe, stops the build. (What
+/// has an `## endpoint` a test reads, as the core's own reader is not here.)
 fn models(core: &Path) {
     let models = core.join("../../models");
     println!("cargo::rerun-if-changed={}", models.display());
     let models = models.canonicalize().expect("find models/");
     let mut out = String::from("&[\n");
     let mut problems = Vec::new();
-    for name in folders_in(&models) {
+    let of_a_server = std::fs::read_to_string(models.join("server.md")).expect("read models/server.md");
+    problems.extend(file::Model::read_parameters("server.md", &of_a_server).err().into_iter().flatten().map(|problem| format!("models/{problem}")));
+    for name in folders_in(&models).into_iter().filter(|name| models.join(name).is_dir()) {
         let file = models.join(&name).join("model.md");
         let text = std::fs::read_to_string(&file).unwrap_or_default();
-        problems.extend(file::Model::read(&name, &text).err().into_iter().flatten().map(|problem| format!("models/{problem}")));
+        if !text.lines().any(|line| line.trim_end() == "## endpoint") {
+            problems.extend(file::Model::read(&name, &text).err().into_iter().flatten().map(|problem| format!("models/{problem}")));
+        }
         writeln!(out, "    ({name:?}, include_str!({:?})),", file.display().to_string()).unwrap();
     }
     if !problems.is_empty() {

@@ -1481,7 +1481,7 @@ $B --call start_instance '{}'
 cat state/instances/helper-1/instance.json state/instances/helper-1/run.json state/instance-versions.txt
 ```
 ```text
-helper-1: kept, but it cannot start: No model to ask: fill in A model to ask on the home page, named local, or make the file models/local.md in the state folder, such as
+helper-1: kept, but it cannot start: No model to ask: add one on the page Models and use it, or make the file models/local.md in the state folder, such as
 ## endpoint
 - api: chat
 - address: http://127.0.0.1:1234/v1
@@ -1492,7 +1492,7 @@ then press Try again.
   "engine": "helper",
   "model": "local",
   "agent": null,
-  "failed": "No model to ask: fill in A model to ask on the home page, named local, or make the file models/local.md in the state folder, such as\n## endpoint\n- api: chat\n- address: http://127.0.0.1:1234/v1\n- model: the-models-name\nthen press Try again.",
+  "failed": "No model to ask: add one on the page Models and use it, or make the file models/local.md in the state folder, such as\n## endpoint\n- api: chat\n- address: http://127.0.0.1:1234/v1\n- model: the-models-name\nthen press Try again.",
   "answered_by": {},
   "version": 1
 }
@@ -2285,7 +2285,7 @@ Grouped by where it happens. "Told to" says who reads it.
 |---|---|---|
 | "Another dry window runs the instances in state: this one shows them, and runs none." | a second app on the same folder | running.rs:137 (terminal only) |
 | "<id>: what came back was not kept: …" | `heard` failed (the store would not write) | running.rs:199-203 (terminal, and the notices) |
-| "No model to ask: fill in A model to ask on the home page, named local, or make the file models/local.md …" | no endpoint file | host.rs:99, 109, kept on the card |
+| "No model to ask: add one on the page Models and use it, or make the file models/local.md …" | no endpoint file | host.rs:99, 109, kept on the card |
 | "<id> still cannot start: …" | Try again with the file still missing | mod.rs:338 |
 | "<id> cannot start, so it cannot hear that: …" | words to an instance with no agent | mod.rs:309 |
 | "<id>: <what the sealed file said>" and the card "Failed: …" | the sealed step broke or ran out of budget | mod.rs:317, 415; shown.rs:71 |

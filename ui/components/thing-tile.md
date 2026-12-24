@@ -7,6 +7,7 @@ press opens it (`go-to`, with what the record says it leads to).
 ## layout
 - tile: {name}
   - about: {says}
+  - icon: {icon}
   - state: {state}
   - meter: {meter}
   - open: {open}

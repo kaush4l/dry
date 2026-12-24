@@ -70,8 +70,9 @@ A request is all that happens between your message and the end of the answer. Th
 | what the model is asked for a summary | the text under the second `---` in the same file |
 | how many rounds are allowed | a line in the agent's file: `max_steps: 40` |
 | the form of an answer | [React.md](../crates/chat/shipped/responses/React.md) |
-| which model, and how much it can read | Model and server, on the Chat page |
-| how many requests its server is sent at once | Settings, under Thinking, "Answers at once" |
+| which model | the chip with its name, on the Chat page |
+| how much it can read | the page Models, its Settings, "How much it holds" |
+| how many requests its server is sent at once | the page Models, under Thinking, "Answers at once" |
 | who goes first in the line | `Rank` in [line.rs](../crates/engine/src/inference/line.rs) |
 
 The chat page says under the last message how the request ended, when it failed or was stopped.
@@ -382,7 +383,7 @@ The three small buttons beside Send in the chat: dictate, always listen, read al
 - **Pressed again too soon:** when the last words are still being made (a model is slow at its first use), the dictation goes on and they still come.
 - **Changes:** words you change are yours: they are not mended. Undo takes a mending back.
 - **It never hears itself:** while it reads aloud the microphone is closed, and to begin to dictate ends the reading.
-- **Who does it:** this device, a model in the app, or a server: you pick it in Settings, "Hearing, speaking and thinking" (section 12). Another you pick takes its place at the next sentence or the next dictation, never in the middle of one. The wake word always stays with this device.
+- **Who does it:** this device, a model in the app, or a server: you pick it on the page Models (section 12). Another you pick takes its place at the next sentence or the next dictation, never in the middle of one. The wake word always stays with this device.
 - **Where the sound goes:** to a server only when you picked one, and you are asked by its name before the first time. The yes is for that address alone: when the model's file names another, you are asked again, and a dictation that goes on then ends there. The wake word is heard by this device, so for it only this device's own way counts. With this device's own: on a Mac nowhere; a language the Mac cannot do alone is refused. In a browser it stays only where the browser can do the language itself; elsewhere you are asked once. A language picked while it listens is asked about the same way, before it listens on.
 - **Where the words go:** what you dictate goes to the chat's model to be mended, before you send it, unless Settings turn mending off. The dictate button and the line while it listens say so. What was said before the wake word goes nowhere.
 - **Kept:** the settings (Settings, "Voice"; `voice` in the preferences). No sound is kept, and what was said before the wake word is in memory for 10 seconds.
@@ -427,7 +428,7 @@ The page Settings, Permissions: a line for each ability, and who decides it.
 
 ## 12. A model
 
-Who hears, who speaks and who thinks: Settings, "Hearing, speaking and thinking". Each is a file that says what it is and what can be set of it, so another one, or another setting, needs no code.
+Who thinks, who hears and who speaks: the page Models. Each is a file that says what it is and what can be set of it, so another one, or another setting, needs no code.
 
 ```
  not here ──Fetch──► asked: size, licence, host ──yes──► fetching ──► here ──Use, or first use──► being read ──► in memory
@@ -442,13 +443,21 @@ Who hears, who speaks and who thinks: Settings, "Hearing, speaking and thinking"
 - **Kept:** the files in `state/models/kept/`, each named by its hash, so two models share one. Who is picked is under `models` in the preferences, what you set of each under `parameters`.
 - **Your own:** `state/models/{name}.md`. With `## endpoint` it thinks, as before; with `## model` it is any role, the same form as the ones that come with the app. None takes the name of one of those. A server that hears or speaks on another machine has an `https://` address; `http://` is for this machine.
 - **A server's own settings:** beside the chat there are buttons for speed and voice only when its file has a `speed` or a `voice`, in the file's steps. Its voices are known to it alone, so the name is typed, or the file lists them (`kind: one-of`).
-- **Who thinks:** an endpoint file's `max_tokens` and `holds` count until you set others, and never more than it holds. While one is picked, the chat's own settings say that their server is not asked, with a button to ask it again.
+- **Who thinks** is one for the whole app, in one of three kinds of file: a server of the one API or of the other (`api: chat`, `api: messages`), or a program on this computer (`api: command`). An agent, or a quest that was at work when you swapped, may keep another.
+- **Added:** "Add a model", on the page Models and wherever one is missing. What runs on this computer is looked for; else you type an address, and its key. Its file is made from what was found, and it thinks from then on.
+- **Swapped:** by the chip or the page. The answer being given is ended by the one that began it; the next request asks the new one, and so do the quests at work. You are asked first when, for them, it would be elsewhere, hold less than half as much, or want a key. A run of an engine keeps the one it began with until you move it.
+- **How much it holds** is settled in one place, [length.rs](../crates/engine/src/inference/length.rs), in this order: what you set, never above what its server says; what its server says, when it is added, when it is picked, and when it refuses a prompt as too long; what its file has filled in beforehand (`holds`), as for `fm`, which tells nobody; else 32,768, with the page asking you. The page says which of the four it is.
+- **Its key** is in no file. It is held in memory for its address alone, or in the computer's password store when you say so. When it is missing, the page and the chat ask for it again.
+- **Before one page** the chat's model was kept with the chats. It is carried over to `models/chat.md` when the state is opened, once; the old file is left as it was.
 - **Ends:** Remove takes its files away. One in use is not removed: pick another first.
 - **When it cannot:** it is shown with the reason, and has no button to use it.
 
 | to change this | edit this |
 |---|---|
 | a model that comes with the app, or what can be set of it | [models/](../models): `{name}/model.md` |
+| how much a model holds, and the names a server's list may say it by | [length.rs](../crates/engine/src/inference/length.rs) |
+| the way to add one | [add.rs](../crates/app/src/models/add.rs), [look.rs](../crates/app/src/models/look.rs) |
+| what a swap asks first | `concern` in [swap.rs](../crates/app/src/models/swap.rs) |
 | what a model's file may say | [file.rs](../crates/core/src/models/file.rs), [parameter.rs](../crates/core/src/models/parameter.rs) |
 | what the tools `set_voice` and `change_model` refuse | [choose.rs](../crates/app/src/models/choose.rs) |
 | how a file is fetched and checked | [fetch.rs](../crates/app/src/models/fetch.rs) |
@@ -587,7 +596,7 @@ What you want done, until it is ([super-agent.md](super-agent.md)). It has your 
 | how long the nutshell and the dive are, what is taken out | [depth.rs](../crates/chat/src/quest/depth.rs) |
 | how the summary is written | its file, [roles/summary.md](../crates/chat/shipped/roles/summary.md) |
 | the order in which a model is chosen | [which.rs](../crates/chat/src/which.rs) |
-| which models the super agent may use | Settings, under Thinking, "The super agent may use it"; off until you say so |
+| which models the super agent may use | the page Models, under Thinking, "The super agent may use it"; off until you say so |
 | how the page is laid out, and its words | [super-agent.md](../ui/pages/super-agent.md), `quest-question`, `loops-…` and `loop-…` in [ui/components](../ui/components), `quests` in [ui/words](../ui/words) |
 | what the page says of a quest | [shown.rs](../crates/app/src/quests/shown.rs) |
 | what it says of this moment, how often that is written, and when it is too old | [now.rs](../crates/app/src/quests/now.rs), `AGAIN`, `STILL` and `OLD` |

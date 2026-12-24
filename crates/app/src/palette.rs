@@ -528,7 +528,7 @@ mod tests {
         // In the page list's order, then a line for each pinned page that puts it back as shipped.
         assert_eq!(
             named("page"),
-            ["Dashboard", "Home", "Chat", "Super agent", "Agents", "Instance", "Server", "Workspace", "Settings", "Settings / Every part", "Settings / Keys", "Settings / Models", "Settings / Pairing", "Settings / Permissions", "Settings / State", "Put Dashboard back as shipped", "Put Home back as shipped", "Put Settings back as shipped"]
+            ["Dashboard", "Home", "Chat", "Super agent", "Agents", "Models", "Instance", "Server", "Workspace", "Settings", "Settings / Every part", "Settings / Keys", "Settings / Pairing", "Settings / Permissions", "Settings / State", "Put Dashboard back as shipped", "Put Home back as shipped", "Put Settings back as shipped"]
         );
         assert!(!lines.iter().any(|line| line.words("name").contains("Gallery")), "the gallery is opened by its name alone");
         assert_eq!(named("start an instance"), ["New helper", "New builder", "New designer"]);
@@ -542,7 +542,7 @@ mod tests {
         let keyed: Vec<(String, String)> = lines.iter().filter_map(|line| Some((line.words("name").to_string(), line.some("keys")?.to_string()))).collect();
         assert_eq!(keyed.len(), loaded.keys.len(), "{keyed:?}");
         let held = if crate::keys::on_a_mac() { "cmd" } else { "ctrl" };
-        for (name, key) in [("Dashboard", "1"), ("Chat", "2"), ("Super agent", "3"), ("Agents", "4"), ("Settings", "6"), ("Next that needs you", "j"), ("Open the palette", "k"), ("New shell", "shift-s"), ("New helper", "shift-e")] {
+        for (name, key) in [("Dashboard", "1"), ("Chat", "2"), ("Super agent", "3"), ("Agents", "4"), ("Models", "5"), ("Settings", "7"), ("Next that needs you", "j"), ("Open the palette", "k"), ("New shell", "shift-s"), ("New helper", "shift-e")] {
             assert!(keyed.contains(&(name.to_string(), format!("{held}-{key}"))), "{name}: {keyed:?}");
         }
         // The lines the frame lays out are the records, a line each from the component.

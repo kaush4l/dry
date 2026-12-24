@@ -10,7 +10,7 @@ builds on [places-and-senses.md](places-and-senses.md).
 |---|---|
 | **The standard** | `models/{name}/model.md`, checked by the build. A person's own is `state/models/{name}.md`, one file beside the endpoint files, not a folder |
 | **Settings are data** | `## parameter` in the same file: a key, a name, a line of help, a kind (`number` with its bounds and step, `one-of`, `switch`, `voice`, `words`), a default, a unit. The page draws the control, the tool checks the value, a server is sent it by its key |
-| **The page** | Settings, "Hearing, speaking and thinking". No model and no setting is named in its code |
+| **The page** | Models, in the menu ([models-page.md](models-page.md)). No model and no setting is named in its code |
 | **The tools** | `set_voice` and `change_model` were extended; no new one. Both are the person's alone, so no model picks who hears, or fetches |
 | **Fetching** | `ureq` and `ring`; goes on after a cut, checks size and SHA-256, five redirects at most, `https://` only |
 | **Whisper, Kokoro** | [crates/speech](../crates/speech/src/lib.rs) on RTen, each on a thread of its own, let go after 2 minutes |

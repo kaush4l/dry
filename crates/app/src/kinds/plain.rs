@@ -87,7 +87,7 @@ pub fn model_plan(store: &dyn Store, name: &str, want: &Want) -> Result<Plan, St
         Want::Text { text, .. } => text.clone(),
         Want::Value { key, value } => {
             let kept = kept()?;
-            let section = if models::is_endpoint(&kept) { "endpoint" } else { "model" };
+            let section = if dry_core::models::is_endpoint(&kept) { "endpoint" } else { "model" };
             let line = value.as_ref().map(|value| format!("- {key}: {}", on_a_line(value.trim())));
             outline::set(&kept, section, |one| one == key, line.as_deref())
         }

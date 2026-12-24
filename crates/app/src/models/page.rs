@@ -1,10 +1,10 @@
-//! page.rs: where the person picks who hears, who speaks and who thinks (`ui/elements/models.md`), and
-//! sets what each model says can be set of it. No model, no source and no parameter is named here: the
-//! rows and the controls are made of the models' own files.
+//! page.rs: the page of the models (`ui/elements/models.md`): who thinks, who hears and who speaks, what can be
+//! set of each, and the one way to add another (`add.rs`). No model, no source and no parameter is named here:
+//! the rows and the controls are made of the models' own files.
 //!
 //! | a parameter's kind | its control |
 //! |---|---|
-//! | `number` | less and more, by its step, with its unit |
+//! | `number` | less and more, by its step, with its unit; a box where the steps would be too many |
 //! | `one-of`, `voice` | a menu |
 //! | `switch` | on and off |
 //! | `words`, a server's `voice` | a box; Enter keeps it |
@@ -12,8 +12,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use dry_core::models::{Kind, Model, Only, Parameter, ROLES, Role, Runs, host as host_of};
-use dry_core::ui::word;
+use dry_core::models::{Kind, Model, Only, Parameter, Role, Runs, host as host_of};
+use dry_core::ui::{Language, word};
+use engine::inference::length::From;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -21,11 +23,13 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use serde_json::json;
 
-use super::{Current, CurrentModels, Stand, current, kept, megabytes, said, stand_of};
-use crate::chat::ink::{Changed, Ink, keep};
+use super::add::{Add, Closed};
+use super::{Current, CurrentModels, Stand, about, called, current, kept, megabytes, said, shown, stand_of, swap};
+use crate::chat::ink::{self, Changed, Ink, keep, try_keep};
 use crate::components::Typed;
 use crate::host;
 use crate::text::InStyle as _;
+use crate::view::Probe;
 
 /// How often what is fetched or read into memory is looked at, while something is.
 pub const LOOKS: Duration = Duration::from_millis(250);
@@ -40,6 +44,22 @@ pub fn tell(problem: String, cx: &mut App) {
     cx.set_global(Told(Some(problem)));
 }
 
+/// The person pressed "Add a model" somewhere that is not this page.
+struct WantsAdding;
+impl Global for WantsAdding {}
+
+/// Show the page, with the adding open.
+pub fn open_adding(cx: &mut App) {
+    cx.set_global(WantsAdding);
+    ink::pick(json!({ "page": super::chip::PAGE }), cx);
+}
+
+/// The roles in the order of the page: who thinks is what is changed most.
+const IN_ORDER: [Role; 3] = [Role::Think, Role::Listen, Role::Speak];
+
+/// More steps than this from end to end, and a number is typed.
+const MOST_STEPS: f32 = 100.;
+
 pub fn draw(id: &str, typed: &mut Typed, cx: &mut App) -> AnyElement {
     typed.get_or_make(id, || cx.new(Models::new)).into_any_element()
 }
@@ -49,8 +69,15 @@ struct Models {
     /// How each stands for its role, as it was last looked at: that asks the disk and the device, which
     /// no drawing of a page may do.
     stands: BTreeMap<(&'static str, String), (Stand, bool)>,
+    /// The runs of the engines, each with the model it began with: read from the state, so looked at as `stands` is.
+    runs: Vec<(String, String)>,
     /// The person is asked whether to fetch this one.
     asks: Option<String>,
+    /// The adding, while it is open: nothing else is shown then.
+    add: Option<Entity<Add>>,
+    /// The row whose settings are open, and the one the person is asked whether to take away.
+    open: Option<(&'static str, String)>,
+    asks_remove: Option<String>,
     /// The boxes for words, by what they are kept under.
     boxes: BTreeMap<String, Entity<InputState>>,
     /// It looks again and again, while something goes on.
@@ -61,9 +88,11 @@ impl Models {
     fn new(cx: &mut Context<Self>) -> Models {
         cx.observe_global::<CurrentModels>(Models::look).detach();
         cx.observe_global::<Told>(Models::look).detach();
-        // (The chat's server was connected, or left.)
+        // (A key was typed, or an agent was set to another.)
         cx.observe_global::<Changed>(Models::look).detach();
-        let mut page = Models { current: Current::default(), stands: BTreeMap::new(), asks: None, boxes: BTreeMap::new(), is_watching: false };
+        cx.observe_global::<swap::LastSwap>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<WantsAdding>(|_, cx| cx.notify()).detach();
+        let mut page = Models { current: Current::default(), stands: BTreeMap::new(), runs: Vec::new(), asks: None, add: None, open: None, asks_remove: None, boxes: BTreeMap::new(), is_watching: false };
         page.look(cx);
         page
     }
@@ -73,8 +102,9 @@ impl Models {
         self.current = current(cx);
         let folder = self.current.folder.as_deref();
         let of_role = |role: Role| self.current.models.iter().filter(move |model| model.roles.contains(&role)).map(move |model| (role, model));
-        let stands = ROLES.into_iter().flat_map(of_role).map(|(role, model)| ((role.name(), model.id.clone()), (stand_of(&self.current, role, model, cx), kept_some(folder, model))));
+        let stands = IN_ORDER.into_iter().flat_map(of_role).map(|(role, model)| ((role.name(), model.id.clone()), (stand_of(&self.current, role, model, cx), kept_some(folder, model))));
         self.stands = stands.collect();
+        self.runs = every_run(cx);
         if goes_on(&self.current) {
             self.watch(cx);
         }
@@ -86,14 +116,44 @@ impl Models {
     fn pick(&mut self, role: Role, id: &str, cx: &mut Context<Self>) {
         cx.set_global(Told(None));
         match role {
-            Role::Think => keep("change_model", json!({ "model": id }), cx),
+            Role::Think => swap::to(id, cx),
             _ => keep("set_voice", json!({ role.name(): id }), cx),
         }
     }
 
+    /// What was refused is said on the page.
     fn set(role: Role, model: &str, key: &str, value: String, cx: &mut App) {
         let with = json!({ "model": model, "option": key, "value": value });
-        keep(if role == Role::Think { "change_model" } else { "set_voice" }, with, cx);
+        let kept = try_keep(if role == Role::Think { "change_model" } else { "set_voice" }, with, cx);
+        cx.set_global(Told(kept.err()));
+    }
+
+    /// The adding, or the box for the key of this one.
+    fn open_add(&mut self, key_for: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        swap::is_past(cx);
+        cx.set_global(Told(None));
+        let add = cx.new(|cx| match key_for {
+            Some(id) => Add::key_for(id, window, cx),
+            None => Add::new(window, cx),
+        });
+        cx.subscribe(&add, |page: &mut Models, _, _: &Closed, cx| {
+            page.add = None;
+            cx.notify();
+        })
+        .detach();
+        self.add = Some(add);
+        cx.notify();
+    }
+
+    /// One of the person's own is taken away: its file, what was set of it, and its key.
+    fn take_away(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.asks_remove = None;
+        let before = current(cx);
+        if let Err(problem) = super::choose::take_away(id, cx) {
+            tell(problem, cx);
+        }
+        super::keys::forget_the_unused(&before, &current(cx), cx);
+        self.look(cx);
     }
 
     /// The person said yes to this one.
@@ -154,14 +214,22 @@ impl Models {
         };
         let picked = current.picked(role).id.clone();
         let mut of_role: Vec<Model> = current.models.iter().filter(|model| model.roles.contains(&role)).cloned().collect();
-        // What the device brings is first: nothing is to be done for it.
-        of_role.sort_by_key(|model| model.runs != Runs::System);
+        // A page in a browser can run none of the app's own: nothing is to be done with them there.
+        of_role.retain(|model| !(host::IS_A_PAGE && model.runs == Runs::Here && model.id != picked && matches!(self.stands.get(&(role.name(), model.id.clone())), Some((Stand::Not(_), _)))));
+        // Who is in use is first, then what the device brings: nothing is to be done for it.
+        of_role.sort_by_key(|model| (model.id != picked, model.runs != Runs::System));
         let rows: Vec<AnyElement> = of_role.iter().map(|model| self.model(role, model, model.id == picked, current, ink, window, cx)).collect();
+        // One list, a line between each two.
+        let list = (!rows.is_empty()).then(|| {
+            let rows = rows.into_iter().enumerate().map(|(at, row)| div().w_full().when(at > 0, |row| row.border_t_1().border_color(ink.line)).child(row));
+            v_flex().w_full().rounded(ink.round).border_1().border_color(ink.line).bg(ink.quiet).children(rows)
+        });
         v_flex()
             .w_full()
             .gap(ink.gap[1])
             .child(v_flex().child(div().in_style(&ink.heading).child(ink.say.say(title))).child(ink.note(ink.say.say(about).to_string())))
-            .children(rows)
+            .children(list)
+            .children((role == Role::Think && of_role.is_empty()).then(|| ink.hint(word::MODELS_NEEDS_ONE)))
             .into_any_element()
     }
 
@@ -174,50 +242,56 @@ impl Models {
             Runs::Server => word::MODELS_OF_SERVER,
             Runs::Command => word::MODELS_OF_COMMAND,
         });
-        let languages = (!model.languages.is_empty()).then(|| ink.say.fill(word::MODELS_LANGUAGES, &[("languages", &model.languages.join(", "))]));
+        // (What stands behind a press is laid out for the check too.)
+        let is_open = cx.has_global::<Probe>() || self.open.as_ref().is_some_and(|(of, id)| *of == role.name() && *id == model.id);
+        let languages = (is_open && !model.languages.is_empty()).then(|| ink.say.fill(word::MODELS_LANGUAGES, &[("languages", &model.languages.join(", "))]));
         let goes_to = current.sends_away(model).then(|| ink.say.fill(word::MODELS_GOES_TO, &[("server", host_of(&model.address).unwrap_or_default())]));
-        let state = format!("{}. {}", kind_first(kind), said(&stand, ink.say));
+        let state = match current.endpoint(&model.id) {
+            Some(_) => format!("{}. {}", kind_first(&super::chip::where_it_is(current, model, ink, cx)), self.length(model, current, ink)),
+            None => format!("{}. {}", kind_first(kind), said(&stand, ink.say)),
+        };
         let words = v_flex()
             .flex_1()
             // Narrower than this, what can be pressed goes under it.
             .min_w(gpui::rems(14.))
-            .child(div().child(SharedString::from(model.name.clone())))
-            .child(ink.note(model.about.clone()))
+            .child(div().child(SharedString::from(called(model, ink.say))))
+            .child(ink.note(about(model, ink.say)))
             .child(ink.note(state))
             .children([languages, goes_to].into_iter().flatten().map(|line| ink.note(line)));
-        let row = h_flex().w_full().flex_wrap().items_start().gap(ink.gap[1]).child(words).child(self.presses(role, model, is_picked, &stand, has_some, ink, cx));
+        let row = h_flex().w_full().flex_wrap().items_start().gap(ink.gap[1]).child(words).child(self.presses(role, model, is_picked, is_open, &stand, has_some, ink, cx));
         let asks = (self.asks.as_ref() == Some(&model.id)).then(|| self.question(role, model, ink, cx));
-        let settings = if is_picked { self.settings(role, model, current, ink, window, cx) } else { None };
-        // The app's own is what the super agent asks anyway; each of the others only where this says so.
-        let may = (!is_picked && role == Role::Think && super::think::why_not(model).is_none()).then(|| model.parameters.iter().find(|one| one.key == super::think::MAY_BE_PICKED)).flatten().map(|one| self.parameter(role, model, one, current, ink, window, cx));
+        let removes = (self.asks_remove.as_ref() == Some(&model.id)).then(|| self.removing(model, is_picked, ink, cx));
+        let settings = if is_open { self.settings(role, model, is_picked, current, ink, window, cx) } else { None };
         v_flex()
             .id(named(role, model, "row"))
             .w_full()
             .gap(ink.gap[1])
-            .p(ink.inset[1])
-            .rounded(ink.round)
-            .border_1()
-            .border_color(if is_picked { ink.accent } else { ink.line })
+            .p(ink.inset[2])
             .child(row)
             .children(asks)
+            .children(removes)
             .children(settings)
-            .children(may)
             .into_any_element()
     }
 
     /// The buttons of a row: only those that do something for a model that stands so.
     #[allow(clippy::too_many_arguments)] // as `model`
-    fn presses(&mut self, role: Role, model: &Model, is_picked: bool, stand: &Stand, has_some: bool, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+    fn presses(&mut self, role: Role, model: &Model, is_picked: bool, is_open: bool, stand: &Stand, has_some: bool, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
         let say = ink.say;
         // What it does and to whom: the words on it are the same in every row.
-        let button = |what: &str, words: String| Button::new(named(role, model, what)).small().accessibility_label(format!("{words}: {}", model.name)).label(words);
+        let button = |what: &str, words: String| Button::new(named(role, model, what)).small().accessibility_label(format!("{words}: {}", called(model, say))).label(words);
         let id = model.id.clone();
         let use_it = |cx: &mut Context<Self>| {
             let id = id.clone();
-            button("use", say.say(if is_picked { word::MODELS_USED } else { word::MODELS_USE }).to_string()).disabled(is_picked).on_click(cx.listener(move |page, _, _, cx| page.pick(role, &id, cx)))
+            button("use", say.say(word::MODELS_USE).to_string()).on_click(cx.listener(move |page, _, _, cx| page.pick(role, &id, cx))).into_any_element()
+        };
+        // Who is in use has a mark in place of the button: there is nothing to press.
+        let in_use = || {
+            let dot = div().flex_none().size(ink.gap[1]).rounded_full().bg(ink.alive);
+            h_flex().gap(ink.gap[0]).px(ink.inset[0]).in_style(&ink.small).child(dot).child(say.say(word::MODELS_USED)).into_any_element()
         };
         let is_ours = model.runs == Runs::Here;
-        let mut presses = Vec::new();
+        let mut presses: Vec<AnyElement> = Vec::new();
         match stand {
             // The device's own can be gone back to, whatever it lacks now; and who is in use says so.
             Stand::Not(_) if model.runs != Runs::System && !is_picked => {}
@@ -227,18 +301,39 @@ impl Models {
                 presses.push(button("fetch", words).on_click(cx.listener(move |page, _, _, cx| {
                     page.asks = Some(asked.clone());
                     cx.notify();
-                })));
+                })).into_any_element());
             }
             Stand::Fetching { .. } => {
                 let id = id.clone();
-                presses.push(button("stop", say.say(word::MODELS_STOP).to_string()).on_click(cx.listener(move |page, _, _, cx| page.stop(&id, cx))));
+                presses.push(button("stop", say.say(word::MODELS_STOP).to_string()).on_click(cx.listener(move |page, _, _, cx| page.stop(&id, cx))).into_any_element());
             }
-            _ => presses.push(use_it(cx)),
+            Stand::WantsKey => {
+                let id = id.clone();
+                presses.push(button("key", say.say(word::MODELS_TYPE_KEY).to_string()).on_click(cx.listener(move |page, _, window, cx| page.open_add(Some(&id), window, cx))).into_any_element());
+            }
+            _ => presses.push(if is_picked { in_use() } else { use_it(cx) }),
+        }
+        let is_theirs = current(cx).endpoint(&model.id).is_some() && dry_core::models::shipped_endpoint(&model.id).is_none();
+        if is_theirs {
+            let id = id.clone();
+            presses.push(button("take away", say.say(word::MODELS_REMOVE).to_string()).ghost().on_click(cx.listener(move |page, _, _, cx| {
+                page.asks_remove = Some(id.clone());
+                cx.notify();
+            })).into_any_element());
+        }
+        if model.parameters.iter().any(|one| is_shown(role, is_picked, one)) {
+            let this = (role.name(), id.clone());
+            let words = say.say(word::MODELS_SETTINGS).to_string();
+            let icon = crate::text::sign(if is_open { dry_core::ui::icon::OPEN } else { dry_core::ui::icon::CLOSED });
+            presses.push(button("settings", words).ghost().icon(icon).on_click(cx.listener(move |page, _, _, cx| {
+                page.open = (page.open.as_ref() != Some(&this)).then(|| this.clone());
+                cx.notify();
+            })).into_any_element());
         }
         if is_ours && has_some && !is_picked {
-            presses.push(button("remove", say.say(word::MODELS_REMOVE).to_string()).ghost().on_click(cx.listener(move |page, _, _, cx| page.remove(&id, cx))));
+            presses.push(button("remove", say.say(word::MODELS_REMOVE).to_string()).ghost().on_click(cx.listener(move |page, _, _, cx| page.remove(&id, cx))).into_any_element());
         }
-        h_flex().flex_none().gap(ink.gap[0]).children(presses).into_any_element()
+        h_flex().flex_none().flex_wrap().gap(ink.gap[0]).children(presses).into_any_element()
     }
 
     /// What is fetched, from where, how much of it and under which licence, before the first byte.
@@ -263,29 +358,64 @@ impl Models {
             .into_any_element()
     }
 
-    /// What can be set of the model in use, as its file says; or the way to where it is set.
-    fn settings(&mut self, role: Role, model: &Model, current: &Current, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Where the rest is set on another page, what is said of the server's use is still set here.
-        let is_elsewhere = !model.set_at.is_empty();
-        let way = is_elsewhere.then(|| {
-            let page = model.set_at.clone();
-            let open = Button::new(named(role, model, "open")).small().label(ink.say.say(word::MODELS_OPEN_CHAT)).on_click(move |_, _, cx| keep("set_preferences", json!({ "page": page }), cx));
-            h_flex().flex_wrap().gap(ink.gap[1]).child(ink.note(ink.say.say(word::MODELS_SET_THERE).to_string()).flex_1().min_w(gpui::rems(14.))).child(open).into_any_element()
-        });
-        // (What the super agent may pick it for says nothing of the one it asks anyway.)
-        let is_shown = |one: &&Parameter| {
-            one.key != super::think::MAY_BE_PICKED
-                && (!is_elsewhere || super::think::is_of_its_use(&one.key))
-                && one.role.is_none_or(|of| of == role)
-                && match one.only {
-                    None => true,
-                    Some(Only::Page) => host::IS_A_PAGE,
-                    Some(Only::Device) => !host::IS_A_PAGE,
-                }
+    /// How much it reads at once, as a person counts: its words, and who says so when nobody but the app does.
+    fn length(&self, model: &Model, current: &Current, ink: &Ink) -> String {
+        let Some(length) = current.length(&model.id) else { return String::new() };
+        // (A guess is said where it is read, not only under the settings.)
+        let more = match length.from {
+            From::Nobody => format!(" {}", ink.say.say(word::MODELS_SAID_BY_NOBODY)),
+            _ if length.tokens <= SHORT => format!(" {}", ink.say.say(word::MODELS_SHORT_TASKS)),
+            _ => String::new(),
         };
-        let set = model.parameters.iter().filter(is_shown).map(|one| self.parameter(role, model, one, current, ink, window, cx));
-        let rows: Vec<AnyElement> = way.into_iter().chain(set).collect();
+        format!("{}{more}", reads(length.tokens, ink.say))
+    }
+
+    /// What goes with a model that is taken away, before it is.
+    fn removing(&mut self, model: &Model, is_picked: bool, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let mut lines = vec![ink.say.fill(word::MODELS_ASK_REMOVE, &[("model", &called(model, ink.say))])];
+        lines.extend(is_picked.then(|| ink.say.say(word::MODELS_NOBODY_THEN).to_string()));
+        let agents: Vec<String> = super::think::pinned(&ink::files()).into_iter().filter(|(_, pin)| *pin == model.id).map(|(agent, _)| agent).collect();
+        lines.extend((!agents.is_empty()).then(|| ink.say.fill(word::MODELS_ALSO_SET, &[("agents", &agents.join(", "))])));
+        let quests = crate::with_store(cx, |store| swap::who_keeps(store, &model.id)).unwrap_or_default();
+        lines.extend(swap::counted(quests.len(), word::MODELS_ONE_QUEST_KEEPS, word::MODELS_QUESTS_KEEP, ink.say));
+        let id = model.id.clone();
+        let yes = Button::new(SharedString::from(format!("remove yes {id}"))).debug_selector(|| "remove-yes".into()).small().danger().label(ink.say.say(word::MODELS_REMOVE)).on_click(cx.listener(move |page, _, _, cx| page.take_away(&id, cx)));
+        let no = Button::new("remove no").small().label(ink.say.say(word::MODELS_NO)).on_click(cx.listener(|page, _, _, cx| {
+            page.asks_remove = None;
+            cx.notify();
+        }));
+        ink.panel().id("remove-asks").role(gpui::Role::Alert).child(ink.note(lines.join(" ")).text_color(ink.ink)).child(h_flex().gap(ink.gap[0]).child(yes).child(no)).into_any_element()
+    }
+
+    /// What can be set of a model, as its file says.
+    #[allow(clippy::too_many_arguments)] // as `model`
+    fn settings(&mut self, role: Role, model: &Model, is_picked: bool, current: &Current, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut rows: Vec<AnyElement> = model.parameters.iter().filter(|one| is_shown(role, is_picked, one)).map(|one| self.parameter(role, model, one, current, ink, window, cx)).collect();
+        if let Some(endpoint) = current.endpoint(&model.id) {
+            let at = endpoint.program.as_ref().map_or_else(|| format!("{}  {}", endpoint.address, endpoint.model), |program| program.line());
+            rows.push(ink.note(at).into_any_element());
+        }
         (!rows.is_empty()).then(|| v_flex().w_full().gap(ink.gap[1]).pt(ink.gap[1]).border_t_1().border_color(ink.line).children(rows).into_any_element())
+    }
+
+    /// The runs that go on with a model that is not the app's: they keep the one they began with.
+    fn left_behind(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let picked = self.current.picks.think.clone()?;
+        let runs: Vec<(String, String)> = self.runs.iter().filter(|(_, model)| *model != picked).cloned().collect();
+        let line = swap::counted(runs.len(), word::MODELS_ONE_RUN_ELSEWHERE, word::MODELS_RUNS_ELSEWHERE, ink.say)?;
+        // (One that a run cannot ask by itself is not offered to them.)
+        let can_ask = crate::with_store(cx, |store| crate::instances::models::for_an_instance(store, &picked).is_ok()).unwrap_or(false);
+        let moves = can_ask.then(|| {
+            Button::new("move-runs").small().ghost().label(ink.say.say(word::MODELS_MOVE_RUNS)).on_click(cx.listener(move |page, _, _, cx| {
+                for (id, _) in &runs {
+                    if let Err(problem) = try_keep("change_model", json!({ "id": id, "model": picked }), cx) {
+                        tell(problem, cx);
+                    }
+                }
+                page.look(cx);
+            }))
+        });
+        Some(h_flex().w_full().flex_wrap().gap(ink.gap[1]).child(ink.note(line)).children(moves).into_any_element())
     }
 
     #[allow(clippy::too_many_arguments)] // as `model`
@@ -295,8 +425,23 @@ impl Models {
             let (model, key) = (model.id.clone(), one.key.clone());
             move |value: String, cx: &mut App| Models::set(role, &model, &key, value, cx)
         };
-        let name = |what: &str| format!("{}: {what}", one.name);
+        let title = shown(&one.name, ink.say);
+        let name = |what: &str| format!("{title}: {what}");
         let control = match &one.kind {
+            // How much it holds: what is in force is in the box, whoever says it.
+            Kind::Number { least, most, step, .. } if (most - least) / step > MOST_STEPS => {
+                let shown = match current.length(&model.id).filter(|_| one.key == "context") {
+                    Some(length) => length.tokens.to_string(),
+                    None => now.clone(),
+                };
+                let was = shown.clone();
+                let sets = move |value: String, cx: &mut App| {
+                    if value.trim() != was {
+                        sets(value, cx);
+                    }
+                };
+                self.words(&format!("{} {shown}", dry_core::models::kept_as(&model.id, &one.key)), &shown, sets, window, cx)
+            }
             Kind::Number { least, most, .. } => {
                 let step = |at: &str, words: &str, steps: f32| {
                     let next = one.stepped(&now, steps).filter(|next| *next != now);
@@ -326,7 +471,7 @@ impl Models {
                 let next = if is_on { "off" } else { "on" };
                 Button::new(named(role, model, &one.key)).small().label(words).accessibility_label(name(words)).toggled(is_on).on_click(move |_, _, cx| sets(next.to_string(), cx)).into_any_element()
             }
-            Kind::OneOf(all) => menu(named(role, model, &one.key), &one.name, all.iter().map(|one| (one.clone(), one.clone())).collect(), &now, sets),
+            Kind::OneOf(all) => menu(named(role, model, &one.key), &title, all.iter().map(|one| (one.clone(), one.clone())).collect(), &now, sets),
             // A server's voices are known to it alone: the name is typed.
             Kind::Voice if model.runs == Runs::Server => self.words(&dry_core::models::kept_as(&model.id, &one.key), &now, sets, window, cx),
             Kind::Voice => {
@@ -335,15 +480,16 @@ impl Models {
                 names.extend(Some(now.clone()).filter(|now| !now.is_empty()));
                 names.sort();
                 names.dedup();
-                menu(named(role, model, &one.key), &one.name, std::iter::once(own).chain(names.into_iter().map(|name| (name.clone(), name))).collect(), &now, sets)
+                menu(named(role, model, &one.key), &title, std::iter::once(own).chain(names.into_iter().map(|name| (name.clone(), name))).collect(), &now, sets)
             }
             Kind::Words => self.words(&dry_core::models::kept_as(&model.id, &one.key), &now, sets, window, cx),
         };
+        let who = current.length(&model.id).filter(|_| one.key == "context").map(|length| ink.note(ink.say.say(who_says(length.from))).text_color(if length.from == From::Nobody { ink.attention } else { ink.soft }));
         h_flex()
             .w_full()
             .flex_wrap()
             .gap(ink.gap[1])
-            .child(v_flex().flex_1().min_w(gpui::rems(14.)).child(div().in_style(&ink.small).child(SharedString::from(one.name.clone()))).child(ink.note(one.about.clone())))
+            .child(v_flex().flex_1().min_w(gpui::rems(14.)).child(div().in_style(&ink.small).child(SharedString::from(title))).child(ink.note(shown(&one.about, ink.say))).children(who))
             .child(div().flex_none().child(control))
             .into_any_element()
     }
@@ -369,9 +515,64 @@ impl Render for Models {
         let (current, ink) = (self.current.clone(), Ink::of(cx));
         let told = cx.try_global::<Told>().and_then(|told| told.0.clone());
         let told = told.map(|told| div().id("models-told").role(gpui::Role::Alert).w_full().in_style(&ink.small).text_color(ink.warn).child(told));
-        let roles: Vec<AnyElement> = ROLES.into_iter().map(|role| self.role(role, &current, &ink, window, cx)).collect();
-        v_flex().w_full().gap(ink.gap[2]).children(told).children(roles)
+        if cx.has_global::<WantsAdding>() {
+            cx.remove_global::<WantsAdding>();
+            self.open_add(None, window, cx);
+        }
+        let swapped = swap::told(&ink, cx);
+        // While one is added there is nothing else to look at.
+        if let Some(add) = &self.add {
+            return v_flex().w_full().gap(ink.gap[2]).children(told).child(add.clone());
+        }
+        let add = Button::new("add-model").debug_selector(|| "add-model".into()).primary().label(ink.say.say(word::MODELS_ADD)).on_click(cx.listener(|page, _, window, cx| page.open_add(None, window, cx)));
+        let runs = self.left_behind(&ink, cx);
+        let checked = cx.has_global::<Probe>().then(|| cx.new(|cx| Add::for_the_check(window, cx)));
+        let roles: Vec<AnyElement> = IN_ORDER.into_iter().map(|role| self.role(role, &current, &ink, window, cx)).collect();
+        v_flex().w_full().gap(ink.gap[2]).children(told).child(h_flex().child(add)).children(swapped).children(runs).children(roles).children(checked)
     }
+}
+
+/// At most this many tokens, and a model is one for short tasks.
+const SHORT: usize = 16_384;
+
+/// What stands in every prompt whatever is asked, in tokens: what the chat's agent is told, and its tools.
+const ALWAYS_SENT: usize = 3_000;
+
+/// How much one that holds this many tokens reads at once, in words: what is left of it beside the answer and what
+/// is always sent, three words to four tokens.
+pub fn reads(tokens: usize, say: &Language) -> String {
+    let left = tokens.saturating_sub((tokens / 4).min(8_192)).saturating_sub(ALWAYS_SENT) * 3 / 4;
+    let words = if left >= 10_000 { left / 1_000 * 1_000 } else { left / 100 * 100 };
+    say.fill(word::MODELS_READS, &[("words", &words.to_string())])
+}
+
+/// Who says how much a model holds.
+fn who_says(from: From) -> dry_core::ui::Word {
+    match from {
+        From::Person => word::MODELS_SAID_BY_YOU,
+        From::Server => word::MODELS_SAID_BY_SERVER,
+        From::File => word::MODELS_SAID_BY_FILE,
+        From::Nobody => word::MODELS_SAID_BY_NOBODY,
+    }
+}
+
+/// Whether this can be set where the page is, and of a model in this place. (What the super agent may pick one for
+/// says nothing of the one it asks anyway.)
+fn is_shown(role: Role, is_picked: bool, one: &Parameter) -> bool {
+    !(is_picked && one.key == super::think::MAY_BE_PICKED)
+        && one.role.is_none_or(|of| of == role)
+        && match one.only {
+            None => true,
+            Some(Only::Page) => host::IS_A_PAGE,
+            Some(Only::Device) => !host::IS_A_PAGE,
+        }
+}
+
+/// The runs of the engines that were not stopped, each with the model it asks.
+fn every_run(cx: &App) -> Vec<(String, String)> {
+    let runs = |store: &dyn crate::store::Store| crate::instances::all(store, &mut Vec::new());
+    let runs = crate::with_store(cx, runs).unwrap_or_default();
+    runs.iter().filter(|run| run.shown().instance.doing != dry_core::instances::Doing::Stopped).map(|run| (run.instance.id.clone(), run.instance.model.clone())).collect()
 }
 
 /// Some of its files are here, whole or not.

@@ -117,6 +117,20 @@ fn a_dragged_edge_moves_stays_at_the_next_start_and_a_double_click_gives_it_back
 }
 
 #[gpui::test]
+fn a_pointer_takes_an_edge_from_either_side_of_its_line(cx: &mut TestAppContext) {
+    let folder = Folder::new("sides");
+    let cx = window(&folder, 1300., cx);
+    for beside in [-3., 0., 3.] {
+        cx.update(|_, cx| keep("left", None, cx));
+        cx.run_until_parked();
+        let at = edge(cx) + point(px(beside), px(0.));
+        drag(at, 60., cx);
+        let kept = folder.kept().pane("left").size;
+        assert!(kept.is_some_and(|size| (size - 300.).abs() < 6.), "taken {beside} px from the line: {kept:?}");
+    }
+}
+
+#[gpui::test]
 fn a_finger_moves_an_edge_and_one_that_is_cancelled_moves_nothing(cx: &mut TestAppContext) {
     let folder = Folder::new("finger");
     let cx = window(&folder, 1300., cx);

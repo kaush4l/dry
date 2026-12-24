@@ -107,12 +107,6 @@ pub fn files_in(folder: &std::path::Path) -> Arc<dyn Store> {
     KEPT.lock().unwrap_or_else(PoisonError::into_inner).entry(whole).or_insert_with(|| chat::kept(folder.join("chat"))).clone()
 }
 
-/// Whether no model was ever connected here: someone new.
-#[cfg(target_family = "wasm")]
-pub fn has_no_model() -> bool {
-    chat::settings(&files()).is_ok_and(|settings| settings.model.is_empty())
-}
-
 /// The first line that says anything, with `…` when there is more.
 pub fn first_line(words: &str) -> String {
     let mut lines = words.lines().map(str::trim).filter(|line| !line.is_empty());
@@ -144,11 +138,34 @@ pub fn pick(with: Value, cx: &mut App) {
 
 /// The same, by any tool that keeps what the person chose.
 pub fn keep(tool: &str, with: Value, cx: &mut App) {
-    let picks = (tool.to_string(), with);
-    let kept = crate::with_store(cx, |store| crate::tools::call(store, &picks.0, picks.1.clone())).and_then(|said| said);
-    if let Err(problem) = kept.and_then(|_| crate::show_change(&picks, cx)) {
-        crate::report(&format!("{}: {problem}", picks.0));
+    if let Err(problem) = try_keep(tool, with, cx) {
+        crate::report(&format!("{tool}: {problem}"));
     }
+}
+
+/// The same, for who says the refusal to the person.
+pub fn try_keep(tool: &str, with: Value, cx: &mut App) -> Result<(), String> {
+    let picks = (tool.to_string(), with);
+    crate::with_store(cx, |store| crate::tools::call(store, &picks.0, picks.1.clone())).and_then(|said| said)?;
+    crate::show_change(&picks, cx)
+}
+
+/// Work that waits for a server and belongs to no page, as `work`.
+pub fn work_beside<T, F>(cx: &mut App, job: impl FnOnce() -> F + Send + 'static, done: impl FnOnce(T, &mut App) + 'static)
+where
+    T: Send + 'static,
+    F: Future<Output = T> + 'static,
+{
+    #[cfg(not(target_family = "wasm"))]
+    let waited = cx.background_executor().spawn(async move { pollster::block_on(job()) });
+    #[cfg(target_family = "wasm")]
+    let waited = job();
+    cx.spawn(async move |cx| {
+        let result = waited.await;
+        cx.background_executor().timer(Duration::ZERO).await;
+        cx.update(|cx| done(result, cx));
+    })
+    .detach();
 }
 
 /// Work that waits for the model: on this Mac on a background thread, in a browser in the page
@@ -195,7 +212,10 @@ pub struct Ink {
     pub back: Hsla,
     pub panel: Hsla,
     pub accent: Hsla,
-    pub on_accent: Hsla,
+    /// What is alive: the caret, a waveform, the step that goes on.
+    pub alive: Hsla,
+    /// The edge of a box to type in.
+    pub edge: Hsla,
     pub quiet: Hsla,
     pub warn: Hsla,
     /// What needs the person's attention, and what is done.
@@ -232,7 +252,8 @@ impl Ink {
             back: colour(id::COLOR_BACKGROUND_BODY),
             panel: colour(id::COLOR_BACKGROUND_MUTED),
             accent: colour(id::COLOR_ACCENT),
-            on_accent: colour(id::COLOR_ON_ACCENT),
+            alive: colour(id::COLOR_GLOW),
+            edge: colour(id::COLOR_BORDER_CONTROL),
             quiet: colour(id::COLOR_BACKGROUND_MUTED),
             warn: colour(id::COLOR_ERROR),
             attention: colour(id::COLOR_WARNING),
@@ -247,7 +268,7 @@ impl Ink {
     }
 
     pub fn pill(&self, text: impl Into<SharedString>) -> Div {
-        div().px(self.inset[0]).rounded_full().bg(self.quiet).text_color(self.accent).in_style(&self.note_code).truncate().child(text.into())
+        div().px(self.inset[0]).rounded_full().py(px(2.)).bg(self.quiet).text_color(self.soft).in_style(&self.note_code).truncate().child(text.into())
     }
 
     pub fn note(&self, text: impl Into<SharedString>) -> Div {
@@ -268,11 +289,7 @@ impl Ink {
         div().flex_shrink_0().in_style(&self.code).child(text.into())
     }
 
-    pub fn card(&self, title: Word) -> Div {
-        self.panel().child(div().in_style(&self.heading).child(self.say.say(title)))
-    }
-
-    /// A card with no title of its own.
+    /// What stands together, on its own ground.
     pub fn panel(&self) -> Div {
         v_flex().gap(self.gap[1]).p(self.inset[2]).rounded(self.round).border_1().border_color(self.line).bg(self.panel)
     }

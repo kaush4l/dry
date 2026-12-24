@@ -458,7 +458,7 @@ fn ask(store: &dyn Store, mut whole: Whole, model: &str, offered: &[Card]) -> Re
     // (`take`: the agent is moved out, and `None` left in its place until
     // the new one is put there. `..agent`: every other part as it was.)
     let agent = match whole.instance.agent.take() {
-        Some(agent) => Agent { endpoint: models::endpoint(store, model)?, ..agent },
+        Some(agent) => Agent { endpoint: models::for_an_instance(store, model)?, ..agent },
         None => made(store, &engine_named(store, &whole.instance.engine)?, model, offered)?,
     };
     agent.check()?;
@@ -665,7 +665,7 @@ pub fn engine_named(store: &dyn Store, name: &str) -> Result<Engine, String> {
 /// offered. Its MCP servers, if its file names any, would start in this
 /// host's mode: on this machine on a computer, and not at all in a page.
 fn made(store: &dyn Store, engine: &Engine, model: &str, offered: &[Card]) -> Result<Agent, String> {
-    let endpoint = models::endpoint(store, model)?;
+    let endpoint = models::for_an_instance(store, model)?;
     // A tool of the app's own that the file names directly (`app.save-theme`)
     // is carded from the app's table.
     let offered = crate::tools::model::offered_to(store, engine, offered);
@@ -770,7 +770,7 @@ mod tests {
         let whole = start(&store, ENGINE, None, &offered_here()).unwrap();
         assert_eq!(whole.instance.agent, None);
         let why = whole.instance.failed.clone().unwrap();
-        assert!(why.starts_with("No model to ask: fill in A model to ask on the models page (Settings, then Models), named local, or make the file models/local.md"), "{why}");
+        assert!(why.starts_with("No model to ask: add one on the page Models and use it, or make the file models/local.md"), "{why}");
         assert!(why.contains("- api: chat"), "{why}");
         // Nothing can be said to it until it is put right and tried again.
         let refused = steer(&store, "helper-1", Steer::Say("Hi".into()), &offered_here()).unwrap_err();
@@ -787,7 +787,7 @@ mod tests {
         assert_eq!(start(&store, "pilot", None, &host::offered()).unwrap_err(), "pilot: not an engine there is (helper, builder, designer), and the state has no engines/pilot.md");
         // A name that could not name a file is never looked for as one.
         assert_eq!(start(&store, "../pilot", None, &host::offered()).unwrap_err(), "../pilot: an engine is named as its file is, in small letters, digits and dashes");
-        assert!(start(&store, ENGINE, Some("../secrets"), &host::offered()).unwrap_err().contains("an endpoint is named as its file is"));
+        assert!(start(&store, ENGINE, Some("../secrets"), &host::offered()).unwrap_err().contains("a model is named as its file is"));
         assert!(store.names(documents::FOLDER).is_empty(), "nothing kept");
         assert!(read(&store, "../x").unwrap_err().contains("an instance's id is letters"));
         assert_eq!(read(&store, "helper-9").unwrap_err(), "helper-9: no instance by that id");

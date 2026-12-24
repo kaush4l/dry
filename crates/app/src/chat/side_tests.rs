@@ -6,13 +6,17 @@ use super::*;
 use crate::panes::CurrentArranged;
 use crate::panes::moved::{Folder, reads};
 
+fn a_project() -> chat::Folder {
+    chat::Folder { home: "/home/user".into(), path: "dev/ada".into(), ..chat::Folder::default() }
+}
+
 /// The page in a wide window, on an agent with a project whose instance `stands` so, and what the model
 /// is sent over its terminal.
 fn page(folder: &Folder, stands: Stands, down: f32, cx: &mut TestAppContext) -> (WindowHandle<Page>, VisualTestContext) {
     let page = tests::page(&tests::store_over(Arc::new(engine::Memory::default())), cx);
     reads(folder, cx);
     page.update(cx, |page, _, cx| {
-        page.see_folder(Some(&chat::Folder { home: "/home/user".into(), path: "dev/ada".into(), ..chat::Folder::default() }));
+        page.see_folder(Some(&a_project()));
         page.stands = stands;
         page.shows_prompt = true;
         cx.notify();
@@ -57,6 +61,13 @@ fn a_terminal_with_nothing_over_it_has_the_room_of_both(cx: &mut TestAppContext)
     assert!(high(&mut window).is_some_and(|high| high < 300.), "under what the model is sent");
     page.update(cx, |page, _, cx| page.show_prompt(false, cx)).unwrap();
     window.run_until_parked();
+    // (What it reads then knows no project: ada's is of this test alone.)
+    page.update(cx, |page, _, cx| {
+        page.see_folder(Some(&a_project()));
+        cx.notify();
+    })
+    .unwrap();
+    window.run_until_parked();
     assert!(high(&mut window).is_some_and(|high| high > 700.));
     put_away(&mut window);
     assert!(high(&mut window).is_some_and(|high| high > 700.) && drawn("use-instance", &mut window));
@@ -95,4 +106,13 @@ fn what_is_pressed_in_the_bar_of_a_terminal_put_away_brings_it_back(cx: &mut Tes
         assert!(!window.update(|_, cx| cx.global::<CurrentArranged>().0.pane("chat-terminal").is_folded));
         assert_eq!(page.update(cx, |page, _, _| page.shows_runs).unwrap(), is_runs);
     }
+}
+
+/// Two panes say it at once in a browser, the preview and the terminal: a press on either starts it only while no
+/// two that can be drawn together have one name. (The terminal says it in its pane or, put away, in its bar.)
+#[test]
+fn each_pane_that_tells_of_it_has_a_button_with_a_name_of_its_own() {
+    let mut names: Vec<&str> = include_str!("side.rs").split("self.not_running(\"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["use-instance", "use-instance", "use-instance-files", "use-instance-preview"]);
 }

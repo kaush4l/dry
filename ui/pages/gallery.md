@@ -6,6 +6,7 @@ a person at work: the page list leaves it out, and it is opened by its name
 
 ## content
 - page-title
+- page-title.hero: One box to type in, with its name above it
 - label: Every element, in every look and size
 - label: Simple
 - card: button
@@ -276,6 +277,8 @@ a person at work: the page list leaves it out, and it is opened by its name
   - wallpaper
 - card: models
   - models
+  - add-model
+  - model-chip
 - card: changed-lines
   - changed-lines: + One line added
 - card: terminal

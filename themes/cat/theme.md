@@ -10,6 +10,7 @@
 - color-text-disabled: #B9A595
 - color-text-accent: #B4532A
 - color-accent: #D9733F
+- color-glow: #D9733F
 - color-accent-hover: #C4612F
 - color-accent-muted: #D9733F26
 - color-on-accent: #FFFFFF
@@ -32,6 +33,7 @@
 - color-text-disabled: #7E6A5A
 - color-text-accent: #FFB37A
 - color-accent: #E8875A
+- color-glow: #E8875A
 - color-accent-hover: #F09A70
 - color-accent-muted: #E8875A33
 - color-on-accent: #2A1A10

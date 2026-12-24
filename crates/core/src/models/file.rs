@@ -24,7 +24,9 @@
 //! | `system`  | this device's own, or the browser's   | nothing else |
 //! | `here`    | this app, with files it fetched       | `shape`, `licence`, `from`, files |
 //! | `server`  | a program at an address               | `api`, `address`, `model`, and `key` when it needs one |
-//! | `command` | a program on this computer            | only for `think`, in today's endpoint files |
+//!
+//! What thinks, a server or a program on this computer, has a file of another form (`engine/endpoint.rs`),
+//! whoever wrote it; what can be set of any server that does is in `models/server.md` (`read_parameters`).
 //!
 //! (The build compiles this file too, so it names nothing else of the core.)
 
@@ -109,8 +111,6 @@ pub struct Model {
     /// Why it is not run inside a page of a browser, as it was measured there (a sentence, or the key of one in the
     /// app's words); empty: it was never tried.
     pub not_in_a_page: String,
-    /// The page its parameters are set on, when it is not the one that lists the models.
-    pub set_at: String,
 }
 
 /// A kind of calculation this app has code for: its role, the parts it needs, and the parameters it knows.
@@ -143,7 +143,7 @@ impl Model {
     pub fn read(id: &str, text: &str) -> Result<Model, Vec<String>> {
         let outline = outline::read_repeating(text);
         let mut reader = Reader { id, problems: outline.problems.iter().map(|(line, problem)| format!("{id}, line {line}: {problem}")).collect() };
-        let mut model = Model { id: id.into(), name: String::new(), about: outline.about.clone(), roles: Vec::new(), runs: Runs::System, shape: String::new(), languages: Vec::new(), licence: String::new(), memory: 0, parameters: Vec::new(), files: Vec::new(), api: String::new(), address: String::new(), model: String::new(), key_from: String::new(), set_at: String::new(), not_in_a_page: String::new() };
+        let mut model = Model { id: id.into(), name: String::new(), about: outline.about.clone(), roles: Vec::new(), runs: Runs::System, shape: String::new(), languages: Vec::new(), licence: String::new(), memory: 0, parameters: Vec::new(), files: Vec::new(), api: String::new(), address: String::new(), model: String::new(), key_from: String::new(), not_in_a_page: String::new() };
         let mut from = String::new();
         let sections = |name: &'static str| outline.sections.iter().filter(move |section| section.name == name);
         match sections("model").collect::<Vec<_>>()[..] {
@@ -161,6 +161,21 @@ impl Model {
         }
         reader.problems.extend(model.problems());
         if reader.problems.is_empty() { Ok(model) } else { Err(reader.problems) }
+    }
+
+    /// What can be set of every server that thinks: a file of `## parameter`s alone.
+    pub fn read_parameters(id: &str, text: &str) -> Result<Vec<Parameter>, Vec<String>> {
+        let outline = outline::read_repeating(text);
+        let mut reader = Reader { id, problems: outline.problems.iter().map(|(line, problem)| format!("{id}, line {line}: {problem}")).collect() };
+        let parameters = outline.sections.iter().filter_map(|section| match section.name.as_str() {
+            "parameter" => reader.parameter(section),
+            other => {
+                reader.at(section.number, format!("`## {other}` is not a section of this file (parameter)"));
+                None
+            }
+        });
+        let parameters = parameters.collect();
+        if reader.problems.is_empty() { Ok(parameters) } else { Err(reader.problems) }
     }
 
     /// What is wrong with the model as a whole.
@@ -193,9 +208,8 @@ impl Model {
         match self.runs {
             Runs::Here => problems.extend(self.problems_here()),
             _ if !self.files.is_empty() => say("only a model that runs here has files".into()),
-            // The one the chat's own page connects has no address in its file.
-            Runs::Server if self.set_at.is_empty() => problems.extend(self.problems_of_a_server()),
-            Runs::Command => say("a program is kept as an endpoint file (`models/<name>.md`), and only to think".into()),
+            Runs::Server => problems.extend(self.problems_of_a_server()),
+            Runs::Command => say("a program only thinks, and what thinks has an `## endpoint`".into()),
             _ => {}
         }
         problems
@@ -318,7 +332,6 @@ impl Reader<'_> {
                 "model" => model.model = value,
                 "key" if is_variable(&value) => model.key_from = value,
                 "key" => self.at(line.number, "`key` is the name of an environment variable (LIKE_THIS) that holds the key, never the key itself".into()),
-                "set-at" => model.set_at = value,
                 "not-in-a-page" => model.not_in_a_page = value,
                 other => self.at(line.number, format!("`{other}` is not something a model has")),
             }
@@ -327,7 +340,7 @@ impl Reader<'_> {
     }
 
     fn parameter(&mut self, section: &Section) -> Option<Parameter> {
-        let mut one = Parameter { key: String::new(), role: None, name: String::new(), about: String::new(), kind: Kind::Words, default: String::new(), unit: String::new(), only: None };
+        let mut one = Parameter { key: String::new(), role: None, name: String::new(), about: String::new(), kind: Kind::Words, default: String::new(), unit: String::new(), only: None, is_behind: false };
         let (mut kind, mut least, mut most, mut step, mut choices) = (String::new(), None, None, None, Vec::new());
         for line in &section.lines {
             let value = line.value.clone().unwrap_or_default();
@@ -346,6 +359,7 @@ impl Reader<'_> {
                 "choices" => choices = list(&value),
                 "default" => one.default = value,
                 "unit" => one.unit = value,
+                "behind" if value == "more" => one.is_behind = true,
                 "only" if value == "page" => one.only = Some(Only::Page),
                 "only" if value == "device" => one.only = Some(Only::Device),
                 other => self.at(line.number, format!("`{other}` is not something a parameter has, or not with that value")),

@@ -356,7 +356,7 @@ fn a_prompt_no_tokenizer_counts_is_measured_by_its_characters() {
     // Port 9 answers nobody.
     engine.inference = Arc::new(Local { base: "http://127.0.0.1:9".into(), ..Local::default() });
     let prompt = pollster::block_on(engine.prompt());
-    assert!(prompt.contains("Prompt length: under 10% of 65536 tokens"), "{prompt}");
+    assert!(prompt.contains("Prompt length: under 10% of 28672 tokens"), "{prompt}");
 }
 
 #[test]

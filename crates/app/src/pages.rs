@@ -8,7 +8,7 @@
 //!
 //! | rule | where |
 //! |---|---|
-//! | the app opens on the dashboard at every start, unless `--page` or the address asks for another | `forget_remembered`, called at the start (`main`, `web::start`) |
+//! | the app opens on the dashboard at every start, unless `--page` or the address asks for another, or no model was ever picked to think: then on the chat | `forget_remembered`, called at the start (`main`, `web::start`) |
 //! | the list shows the dashboard first, home second, settings last | `in_order` |
 //! | a pinned page is never taken away, and a change that breaks it is never kept | `stays`, asked by the kind `page` (`kinds/ui.rs`) |
 //! | a pinned page's own content is put back as shipped | removing it, as any thing is removed (`kinds/ui.rs`) |
@@ -58,7 +58,7 @@ fn rank(name: &str) -> usize {
 }
 
 /// The places a person goes to most, in the order the list has them, before the others the app ships.
-const PLACES: [&str; 3] = ["chat", "super-agent", "agents"];
+const PLACES: [&str; 4] = ["chat", "super-agent", "agents", "models"];
 
 /// Every page a person is shown the way to (`frame::listed`), in the page
 /// list's order: the dashboard, home, the other pages the app ships, those
@@ -149,7 +149,7 @@ mod tests {
     /// were, settings last with the pages under it; the gallery not at all.
     #[test]
     fn the_page_list_is_the_dashboard_home_the_others_and_settings_last() {
-        assert_eq!(names(Ui::shipped()), ["dashboard", "home", "chat", "super-agent", "agents", "instance", "server", "workspace", "settings", "settings/every-part", "settings/keys", "settings/models", "settings/pairing", "settings/permissions", "settings/state"]);
+        assert_eq!(names(Ui::shipped()), ["dashboard", "home", "chat", "super-agent", "agents", "models", "instance", "server", "workspace", "settings", "settings/every-part", "settings/keys", "settings/pairing", "settings/permissions", "settings/state"]);
     }
 
     /// A page saved while the app runs goes before settings, after the
@@ -160,7 +160,7 @@ mod tests {
         let file = |name: &str| File { folder: "pages".to_string(), name: name.to_string(), text: "## content\n- label: Mine\n".to_string() };
         let (ui, problems) = Ui::with(&[file("aaa"), file("notes"), file("dashboard"), file("settings")], &dry_core::ui::LANGUAGES[0]);
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(names(&ui), ["dashboard", "home", "chat", "super-agent", "agents", "instance", "server", "workspace", "aaa", "notes", "settings", "settings/every-part", "settings/keys", "settings/models", "settings/pairing", "settings/permissions", "settings/state"]);
+        assert_eq!(names(&ui), ["dashboard", "home", "chat", "super-agent", "agents", "models", "instance", "server", "workspace", "aaa", "notes", "settings", "settings/every-part", "settings/keys", "settings/pairing", "settings/permissions", "settings/state"]);
     }
 
     /// The page the app opens on, by what it is started with. No page

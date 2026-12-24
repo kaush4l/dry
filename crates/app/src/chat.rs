@@ -6,8 +6,7 @@
 //! ```text
 //! chat.rs         what the page holds, and what is done with it
 //! chat/draw.rs    the two screens
-//! chat/first.rs   what stands there before anything is said, or with no model connected
-//! chat/connect.rs the card that connects a model, and holds its key
+//! chat/first.rs   what stands there before anything is said, or with no model to ask
 //! chat/steps.rs   one step of the agent's work, a line among the messages
 //! chat/plan.rs    its phases, beside them
 //! chat/project.rs its folder in the instance: the files, what goes on there, the app it serves
@@ -29,12 +28,9 @@
 //! Every colour, space and corner here is the theme's (`Ink`), every width and height a measure of
 //! `ui/elements/chat.md`, and every word one of `ui/words/`.
 
-pub mod connect;
 mod draw;
 mod first;
 pub mod ink;
-#[cfg(not(target_family = "wasm"))]
-mod kept_key;
 pub mod plan;
 mod project;
 mod side;
@@ -64,11 +60,11 @@ use crate::components::Typed;
 use crate::desk::turn::{self, Who};
 use crate::desk::{self, Question};
 use crate::elements::measured_px;
-use crate::models::think;
+use crate::models::add::Needs;
+use crate::models::{current, keys, swap, think};
 use crate::sessions::work::Stands;
 use crate::tools::may::{self, May};
 use crate::{events, genui, view};
-use connect::{Connect, NowSet};
 use draw::Room;
 use ink::{Changed, ChatWith, language, work};
 use project::Project;
@@ -159,12 +155,12 @@ struct Page {
     /// There is more than the first agent to talk with: one of the person's own is there, or another
     /// was talked with. Until then the strip asks for no choice; the Agents page has them all.
     has_strip: bool,
-    /// What the model is sent stands with the messages: the settings show it and put it away.
+    /// What the model is sent stands with the messages: the line that says how long it is shows it and puts it away.
     shows_prompt: bool,
-    /// The settings are shown, not the chat.
-    in_settings: bool,
+    /// Of the app's one model; not connected while there is none.
     settings: Settings,
-    connect: Entity<Connect>,
+    /// What stands on the first screen while no model can be asked.
+    needs: Entity<Needs>,
     /// The app's themes, as the theme tools see and pick them; filled from the look shown.
     themes: Arc<Mutex<Themes>>,
     /// The tools built in, over `themes`.
@@ -226,13 +222,6 @@ struct Page {
 
 impl Page {
     fn new(files: Arc<dyn Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let connect = cx.new(|cx| Connect::new(files.clone(), window, cx));
-        cx.subscribe(&connect, |page: &mut Page, _, NowSet(settings): &NowSet, cx| {
-            page.settings = think::in_force(settings.clone(), cx);
-            page.problem = None;
-            page.wake(cx);
-        })
-        .detach();
         let themes = Arc::new(Mutex::new(Themes::of(Vec::new())));
         let said = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, MOST_LINES).submit_on_enter(true));
         cx.subscribe_in(&said, window, |page: &mut Page, _, event: &InputEvent, window, cx| match event {
@@ -267,8 +256,7 @@ impl Page {
         cx.observe_global_in::<crate::voice::CurrentVoice>(window, |page, window, cx| page.follow_choices(window, cx)).detach();
         // Another was picked to think: the next request is its.
         cx.observe_global::<crate::models::CurrentModels>(|page, cx| {
-            page.settings = connect::in_force(&page.files, cx);
-            page.wake(cx);
+            page.model_changed(cx);
         })
         .detach();
         cx.on_release(|page, cx| page.voice.unmark(cx)).detach();
@@ -276,7 +264,8 @@ impl Page {
         let (pieces, canvases) = (genui::live::pieces(), crate::canvas::canvases());
         // Who hears and speaks is asked at each turn, so another that is picked takes its place there.
         let models = cx.try_global::<crate::models::CurrentModels>().cloned().unwrap_or_default().0;
-        let settings = connect::in_force(&files, cx);
+        let settings = think::in_force(cx);
+        let needs = cx.new(Needs::new);
         let mut page = Page {
             said,
             settings,
@@ -289,8 +278,7 @@ impl Page {
             themes,
             files,
             open: cx.try_global::<ChatWith>().map_or(FIRST.to_string(), |asked| asked.0.clone()),
-            in_settings: false,
-            connect,
+            needs,
             view: None,
             last: None,
             replies: Vec::new(),
@@ -321,6 +309,7 @@ impl Page {
             is_shown: is_on_its_page(cx),
         };
         page.see_agents();
+        page.read_keys(cx);
         page.preview(cx);
         page.wake(cx);
         page.keep_looking(cx);
@@ -347,7 +336,6 @@ impl Page {
     }
 
     fn open_chat(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.in_settings = false;
         self.said.update(cx, |said, cx| said.focus(window, cx));
         if self.open == name && self.view.is_some() {
             return self.read_again(window, cx);
@@ -365,6 +353,17 @@ impl Page {
         cx.notify();
     }
 
+    /// Another thinks, or the key of one came: what is shown of it, and what waited for it.
+    fn model_changed(&mut self, cx: &mut Context<Self>) {
+        let is_first = !self.settings.is_connected();
+        self.settings = think::in_force(cx);
+        if is_first && self.settings.is_connected() {
+            self.problem = None;
+        }
+        self.wake(cx);
+        cx.notify();
+    }
+
     /// What was kept of the last request and of the messages shown.
     fn forget_the_last(&mut self) {
         self.set.forget_inside(CHAT_PAGE);
@@ -376,6 +375,8 @@ impl Page {
 
     /// The agents and the open one as their files have them now.
     fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings = think::in_force(cx);
+        self.read_keys(cx);
         self.see_agents();
         self.stopped.retain(|name, _| self.agents.contains(name));
         // One that was deleted has no files here either: another of its name would find them.
@@ -388,6 +389,14 @@ impl Page {
             self.preview(cx);
         }
         cx.notify();
+    }
+
+    /// The kept key of who thinks here: read now that somebody is about to talk.
+    fn read_keys(&self, cx: &mut Context<Self>) {
+        if self.is_shown {
+            let pin = chat::agents::agent(&self.files, &self.open).ok().and_then(|agent| agent.model);
+            keys::read_for(&current(cx), pin.as_slice(), cx);
+        }
     }
 
     /// See how the folder of the agent is, when it works in one. That starts nothing: a machine starts
@@ -541,7 +550,7 @@ impl Page {
         }
         self.see_places(cx);
         self.live.hold(&self.set, cx);
-        let (files, tools, choices, said, name) = (self.files.clone(), self.tools.clone(), think::choices(&self.files, cx), self.said.read(cx).value().to_string(), self.open.clone());
+        let (files, tools, choices, said, name) = (self.files.clone(), self.tools.clone(), think::choices(cx), self.said.read(cx).value().to_string(), self.open.clone());
         let read = name.clone();
         // In a browser nothing is asked of a network before the person sends something.
         let may_ask = self.settings.is_connected() && (cfg!(not(target_family = "wasm")) || self.requests > 0);
@@ -583,7 +592,7 @@ impl Page {
     }
 
     /// Say this to the agent: what the person typed, or what a button in a reply says for them.
-    /// False when it is not said: another request runs, or no model is connected.
+    /// False when it is not said: another request runs, or no model can be asked.
     fn say_to_the_agent(&mut self, said: String, cx: &mut Context<Self>) -> bool {
         if self.running.is_some() {
             return false;
@@ -594,6 +603,7 @@ impl Page {
             return false;
         }
         self.requests += 1;
+        swap::is_past(cx);
         let (name, stop) = (self.open.clone(), Stop::default());
         let number = ink::begins(&self.files, &name, cx);
         let kept_before = said_by_the_person(&self.files, &name);
@@ -607,7 +617,7 @@ impl Page {
         self.see_themes(cx);
         self.see_places(cx);
         self.live.hold(&self.set, cx);
-        let (files, tools, choices) = (self.files.clone(), self.tools.clone(), think::choices(&self.files, cx));
+        let (files, tools, choices) = (self.files.clone(), self.tools.clone(), think::choices(cx));
         if let Some(view) = &mut self.view {
             view.history.push(chat::Shown { role: Role::Person, words: said.clone(), think: None, reply: None });
         }
@@ -658,6 +668,7 @@ impl Page {
         if let Some(picked) = self.picked_theme() {
             cx.defer(move |cx| show_theme(picked, cx));
         }
+        cx.defer(crate::models::file::have_heard_kept);
         // What it remembers may have changed. (This page hears it too, and reads its files again.)
         cx.set_global(Changed);
         if !was_here {

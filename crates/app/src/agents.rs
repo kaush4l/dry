@@ -28,7 +28,7 @@ use gpui::{AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElem
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 
 use crate::chat::PAUSE;
-use crate::chat::ink::{self, Changed, ChatWith, Working, work};
+use crate::chat::ink::{self, Changed, ChatWith, Working};
 use crate::components::Typed;
 use crate::elements::measured_px;
 use crate::view;
@@ -130,10 +130,8 @@ struct Page {
     /// The quest that is not finished and needs the open agent.
     in_quest: Option<String>,
     settings: Settings,
+    /// The models there are, each by the name of its file: one can be pinned here.
     models: Vec<String>,
-    /// The other models there are, each by the name of its file: one can be pinned here too.
-    others: Vec<String>,
-    reached: Option<bool>,
     /// The row that is open, and the box in it when it is typed in.
     row: Option<Row>,
     editor: Option<Editor>,
@@ -180,7 +178,6 @@ impl Page {
                 // Shown again: its files may have been changed meanwhile, here or by hand.
                 (false, true) => {
                     page.read_again(cx);
-                    page.look_for_models(cx);
                 }
                 // The app read its state again: a quest may have ended, or begun.
                 (true, true) => {
@@ -200,8 +197,6 @@ impl Page {
             in_quest: None,
             settings: Settings::default(),
             models: Vec::new(),
-            others: Vec::new(),
-            reached: None,
             row: None,
             editor: None,
             kept: None,
@@ -217,7 +212,6 @@ impl Page {
             files,
         };
         page.read_again(cx);
-        page.look_for_models(cx);
         page
     }
 
@@ -230,26 +224,13 @@ impl Page {
         }
         let notes = [Note::Work, Note::Person].map(|note| chat::agents::note(&self.files, &self.open, note));
         self.shown = chat::agents::agent_without(&self.files, &self.open).map(|(agent, gone)| Shown { agent, gone, notes }).map_err(|error| error.to_string());
-        let choices = crate::models::think::choices(&self.files, cx);
+        let choices = crate::models::think::choices(cx);
         self.settings = choices.app;
         // (One that cannot be asked now is left out, unless it is this agent's already.)
-        self.others = choices.others.into_iter().filter(|other| other.why_not.is_none()).map(|other| other.name).collect();
+        self.models = choices.others.into_iter().filter(|other| other.why_not.is_none()).map(|other| other.name).collect();
         self.given = chat::agents::given(&self.files);
         self.look_for_quests();
         cx.notify();
-    }
-
-    fn look_for_models(&mut self, cx: &mut Context<Self>) {
-        self.reached = None;
-        // Without a model connected there is no server to ask: the chat's first screen says so.
-        if !self.settings.is_connected() {
-            return;
-        }
-        let settings = self.settings.clone();
-        work(cx, move || async move { chat::models(&settings).await }, |page, listed, _| {
-            page.reached = Some(listed.is_ok());
-            page.models = listed.unwrap_or_default().into_iter().map(|model| model.name).collect();
-        });
     }
 
     // ── Changing the open agent ──────────────────────────────────────────

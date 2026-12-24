@@ -217,6 +217,12 @@ fn leave(cx: &mut App) {
     }
 }
 
+/// The computer whose work is shown and steered from here, by its name, while this app is connected to one.
+pub fn steers(cx: &App) -> Option<String> {
+    let far = cx.try_global::<Showing>()?.far.as_ref()?;
+    Some(far.paired.name.clone())
+}
+
 /// Say on the connection card what a press is doing on another machine,
 /// or, with `None`, that it is done. Does nothing until `begin` was called.
 pub fn working(cx: &mut App, doing: Option<Word>) {

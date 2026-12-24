@@ -394,7 +394,7 @@ mod tests {
             name = "Test"
             [dark]
             color-accent = "#33FF66"
-            color-glow = "#FFFFFF"
+            color-shine = "#FFFFFF"
             color-error = "red"
             [dawn]
             color-accent = "#FFAA00"
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(
             theme.notes,
             [
-                "[dark] color-glow: not a token this app supports",
+                "[dark] color-shine: not a token this app supports",
                 "[dark] color-error = \"red\": not a colour",
                 "dawn: not a base variation (light, dark), and gives no `from` to start from",
             ]
@@ -439,7 +439,7 @@ mod tests {
 # Test
 <!-- a comment is skipped -->
 ## dark
-- color-glow: #FFFFFF
+- color-shine: #FFFFFF
 color-error = \"#FF0000\"
 # Again
 - color-error #FF0000
@@ -456,7 +456,7 @@ color-error = \"#FF0000\"
                 "line 6: `color-error = \"#FF0000\"` is not `# name`, `## section`, `- key: value` or a comment",
                 "line 7: `# name` comes once, before any section",
                 "line 8: `- color-error #FF0000` is not `- key: value`",
-                "[dark] color-glow: not a token this app supports",
+                "[dark] color-shine: not a token this app supports",
                 "dawn: not a base variation (light, dark), and gives no `from` to start from",
             ]
         );
@@ -485,7 +485,7 @@ color-error = \"#FF0000\"
             .set_values(&[
                 Change::new("dark", "color-accent", "#33FF66"),
                 Change::new("dusk", "color-accent", "#33FF66"),
-                Change::new("dark", "color-glow", "#33FF66"),
+                Change::new("dark", "color-shine", "#33FF66"),
                 Change::new("dark", "color-error", "red"),
             ])
             .unwrap_err();
@@ -493,7 +493,7 @@ color-error = \"#FF0000\"
             problems,
             [
                 "dusk: not a variation Test has (light, dark)",
-                "[dark] color-glow: not a token this app supports",
+                "[dark] color-shine: not a token this app supports",
                 "[dark] color-error = \"red\": not a colour",
             ]
         );

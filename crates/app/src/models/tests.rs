@@ -57,8 +57,7 @@ fn only_what_can_do_it_here_is_picked_and_a_refusal_changes_nothing() {
     let store = Database::in_memory();
     let refused = set(&store, json!({ "speak": "kokoro", "silence": "2" })).unwrap_err();
     assert!(refused.starts_with("kokoro: "), "{refused}");
-    assert_eq!(set(&store, json!({ "listen": "nobody" })).unwrap_err(), "\"nobody\": no model here is called that (chat, kokoro, system, whisper-base)");
-    assert_eq!(set(&store, json!({ "listen": "chat" })).unwrap_err(), "chat: it cannot listen");
+    assert_eq!(set(&store, json!({ "listen": "nobody" })).unwrap_err(), "\"nobody\": no model here is called that (kokoro, system, whisper-base)");
     assert!(store.read(state::PREFERENCES).is_none(), "nothing was kept, not the silence either");
 }
 
@@ -73,7 +72,6 @@ fn everything_a_model_lets_you_set_is_set_by_its_own_name_and_checked() {
     assert_eq!((kept.parameters["kokoro_speed"].as_str(), kept.parameters["kokoro_voice"].as_str(), kept.voice.speed.as_deref()), ("1.25", "Dora", Some("1.5")));
     assert_eq!(of("kokoro", "voice", "Nobody").unwrap_err(), "Nobody: voice is one of Heart, Dora");
     assert_eq!(of("kokoro", "warmth", "2").unwrap_err(), "warmth: not something to set of kokoro (voice, speed)");
-    assert_eq!(of("chat", "temperature", "1").unwrap_err(), "chat: it thinks; change_model sets that");
     // Its own again: nothing of it is kept.
     of("kokoro", "speed", "").unwrap();
     assert!(!now(&store).parameters.contains_key("kokoro_speed"));
@@ -94,12 +92,13 @@ fn a_model_file_of_the_persons_own_is_a_model_and_an_endpoint_still_thinks() {
     let kept = now(&store);
     assert_eq!((kept.picked(Role::Think).id.as_str(), kept.parameters["local_temperature"].as_str()), ("local", "0.3"));
     assert_eq!(tools::call(&store, "change_model", json!({ "model": "ears" })).unwrap_err(), "ears: it cannot think");
-    assert!(tools::call(&store, "change_model", json!({ "model": "chat", "option": "temperature", "value": "1" })).unwrap_err().contains("set on the page chat"));
-    // One that is gone gives way to the first of its role, and that is said.
+    assert_eq!(set(&store, json!({ "model": "local", "option": "temperature", "value": "1" })).unwrap_err(), "local: it thinks; change_model sets that");
+    assert!(tools::call(&store, "change_model", json!({ "model": "local", "option": "agreed", "value": "rm" })).unwrap_err().contains("not something to set"), "a yes to a program is given by no tool");
+    // For one that is gone nobody thinks: no other is taken in its place, and that is said.
     let lost = Database::in_memory();
     let mut notes = Vec::new();
     let preferences = Preferences { models: ModelPicks { think: Some("lost".into()), ..ModelPicks::default() }, ..Preferences::default() };
-    assert_eq!(Current::read(&lost, &preferences, "en-US", &mut notes).picked(Role::Think).id, "chat");
+    assert_eq!(Current::read(&lost, &preferences, "en-US", &mut notes).picked(Role::Think).id, "");
     assert_eq!(notes, ["lost: no model here can think; it is left as it was"]);
 }
 
@@ -229,17 +228,13 @@ fn a_server_that_could_never_be_asked_is_refused_with_the_reason() {
 fn no_file_of_the_persons_takes_the_name_of_a_model_the_app_knows() {
     let store = Database::in_memory();
     let text = "Here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:9/v1\n- model: m\n";
-    for shipped in core::shipped() {
+    for shipped in core::shipped().iter().filter(|model| core::shipped_endpoint(&model.id).is_none()) {
         let refused = tools::call(&store, "save_model", json!({ "name": shipped.id, "text": text })).unwrap_err();
         assert!(refused.contains("another name"), "{refused}");
     }
-    // One that was there before is still asked by an instance, and is not listed twice for the chat.
-    store.write_bytes("models/chat.md", text.as_bytes()).unwrap();
-    let mut notes = Vec::new();
-    let current = Current::read(&store, &Preferences::default(), "en-US", &mut notes);
-    assert_eq!(current.models.iter().filter(|model| model.id == "chat").count(), 1);
-    assert!(notes[0].contains("another name"), "{notes:?}");
-    assert!(endpoint(&store, "chat").is_ok());
+    // One named as a program the app knows is the person's own, and used in its place.
+    tools::call(&store, "save_model", json!({ "name": "fm", "text": text })).unwrap();
+    assert_eq!(now(&store).endpoint("fm").unwrap().address, "http://127.0.0.1:9/v1");
 }
 
 /// With the real files, in `DRY_MODELS` by their hash as the app keeps them: said by one, heard by the
@@ -300,4 +295,27 @@ fn a_model_that_cannot_be_read_gives_its_place_back_and_says_why(cx: &mut gpui::
     assert!(told.starts_with("Kokoro: "), "{told}");
     assert_eq!(now(&store).picked(Role::Speak).id, SYSTEM);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Models have one page: nothing the person reads, and no comment, leads to a place that is gone.
+#[test]
+fn nothing_names_a_place_that_models_had_before() {
+    // (Each in two parts, so that this file does not name them.)
+    let gone = [["Model and", " server"], ["Settings, then", " Models"], ["Hearing, speaking", " and thinking"], ["Oír, hablar", " y pensar"], ["home page,", " named"], ["Connect", " a model"], ["found-", "models"], ["command-model", "-form"]].map(|parts| parts.concat());
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut folders: Vec<std::path::PathBuf> = ["ui", "models", "engines", "crates/app/src", "crates/chat", "crates/core/src", "crates/engine/src"].iter().map(|folder| root.join(folder)).collect();
+    let mut read = 0;
+    while let Some(folder) = folders.pop() {
+        for path in std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()) {
+            if path.is_dir() {
+                folders.push(path);
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                read += 1;
+                for place in &gone {
+                    assert!(!text.contains(place), "{}: {place}", path.display());
+                }
+            }
+        }
+    }
+    assert!(read > 300, "{read} files");
 }

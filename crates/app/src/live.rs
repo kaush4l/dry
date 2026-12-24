@@ -63,8 +63,6 @@ pub struct Now<'a> {
     pub network: &'a Network,
     /// Everything the store keeps, in name order.
     pub kept: &'a [crate::store::Entry],
-    /// The server whose models were looked at last.
-    pub looked_models: &'a crate::instances::models::Looked,
     /// The open instance's artifacts as they are now, or why they cannot
     /// be looked at; `None` when none is open, or it runs on a far server.
     pub artifacts: Option<&'a Result<dry_core::engine::Seen, String>>,
@@ -135,7 +133,7 @@ fn open_one<'a>(instances: &'a [Shown], id: Option<&str>) -> Option<&'a Shown> {
 /// What the app's own object `place` holds now, from what the app holds and
 /// the rest of `data`.
 pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
-    let Now { ui, look, page, pet, pets, reactions, low_power, pending, notes, instances, opened, answered_by, known_here, models, new_asks, may_start, network, kept, looked_models, artifacts, sessions, keys, workspace, engines, engine, asks, agents_work, marks, voice, voices, who, speaks_as_the_app, quests, parts } = now;
+    let Now { ui, look, page, pet, pets, reactions, low_power, pending, notes, instances, opened, answered_by, known_here, models, new_asks, may_start, network, kept, artifacts, sessions, keys, workspace, engines, engine, asks, agents_work, marks, voice, voices, who, speaks_as_the_app, quests, parts } = now;
     // Where the instances shown run: here, or on the server connected to.
     let on = match &network.link.link {
         dry_core::instances::Link::Here => shown::On::ThisMachine,
@@ -164,7 +162,7 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
                 ("saving", low_power.name().to_string()),
                 ("theme", look.current().name.clone()),
                 ("variation", look.variation_name().to_string()),
-                ("font", look.font()),
+                ("font", look.font_picked().to_string()),
                 ("language", look.language.name.to_string()),
             ]),
         }],
@@ -234,6 +232,7 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
         "speech-voices" => std::iter::once(BY_LANGUAGE.to_string()).chain(voices.iter().cloned()).map(|name| named(&name)).collect(),
         "on-off" => ["on", "off"].map(named).to_vec(),
         "variations" => look.current().variations().into_iter().map(named).collect(),
+        "fonts" => look.fonts().map(named).collect(),
         "pets" => pets.iter().map(|name| named(name)).collect(),
         "reactions" => Reactions::ALL.iter().map(|(name, _, about)| Record { id: name.to_string(), values: values(&[("name", name.to_string()), ("about", language.say(*about).to_string())]) }).collect(),
         "low-powers" => LowPower::ALL.iter().map(|(name, _, about)| Record { id: name.to_string(), values: values(&[("name", name.to_string()), ("about", language.say(*about).to_string())]) }).collect(),
@@ -276,22 +275,6 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
         // The endpoint files to pick from, and the open instance's pick:
         // none while there is no file, or it runs on a far server.
         "models" => models.iter().map(|name| named(name)).collect(),
-        // The two ways to add a model, on the models page.
-        "model-address" => {
-            let about = match looked_models.address.as_str() {
-                "" => language.say(word::LIVE_MODEL_ADDRESS).to_string(),
-                address => language.fill(word::LIVE_MODELS_FOUND, &[("address", address), ("count", &looked_models.models.len().to_string())]),
-            };
-            vec![Record { id: "model-address".to_string(), values: values(&[("about", about)]) }]
-        }
-        "found-models" => {
-            let line = |(at, name): (usize, &String)| Record { id: format!("found-{}", at + 1), values: values(&[("name", name.clone())]) };
-            looked_models.models.iter().enumerate().map(line).collect()
-        }
-        "command-model" => {
-            let about = language.say(word::LIVE_COMMAND_MODEL);
-            vec![Record { id: "command-model".to_string(), values: values(&[("about", about.to_string())]) }]
-        }
         "asked-model" => open_one(instances, opened).zip(known_here).filter(|_| !models.is_empty()).map(|(one, here)| shown::asked_model(one, here)).into_iter().collect(),
         // Where the instances run, and the + button's words while a new
         // one may be started; or the form that asks for its folder too.
@@ -311,7 +294,6 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
         "connect" => network::connect_card(&network.link, language),
         "asking-there" => network::asking_there(&network.link, language),
         "looked" => network::looked_card(&network.link, language),
-        "model" => vec![Record { id: "model".to_string(), values: values(&[("about", language.say(crate::host::MODELS_PLACE).to_string())]) }],
         // The terminal sessions, the open one, the kinds to start and
         // where one runs; and the Linux machines a browser page runs.
         "sessions" => crate::sessions::shown::lines(sessions, language),
@@ -403,12 +385,9 @@ pub fn tool_behind(place: &str) -> Option<&'static str> {
         "themes" => "save_theme",
         "instance" => "say_to_instance",
         "asked-model" => "change_model",
-        "model-address" => "look_at_models",
-        "command-model" => "add_command_model",
         "new-instance" => "start_instance",
         "new-run" => "start_run",
         "connect" => "connect_by_link",
-        "model" => "save_model",
         "looked" => "pair_with_server",
         "part-text" => "save",
         "part-values" => "set",
@@ -448,11 +427,6 @@ pub fn save(store: &dyn Store, instances: &dyn Steered, place: &Place, id: Optio
             let model = given("model").unwrap_or_default();
             tools::call_on(store, instances, "change_model", json!({ "id": id, "model": model }))
         }
-        // The models page: look at a server, or keep a command.
-        ("model-address", _, Some(_)) => tools::call(store, "look_at_models", json!({ "address": given("address").unwrap_or_default(), "key": given("key").unwrap_or_default() })),
-        ("command-model", _, Some(_)) => {
-            tools::call(store, "add_command_model", json!({ "name": given("name").unwrap_or_default(), "command": given("command").unwrap_or_default() }))
-        }
         // A new instance, in the folder typed when there is one: of the
         // engine the home page shows, where its form is, and opened there.
         ("new-instance", _, Some(_)) => {
@@ -468,12 +442,6 @@ pub fn save(store: &dyn Store, instances: &dyn Steered, place: &Place, id: Optio
             (None, Some(address)) => tools::call(store, "look_at_server", json!({ "address": address })),
             (None, None) => Err("connect: give the server's link, or its address".to_string()),
         },
-        // A model to ask, kept as its endpoint file.
-        ("model", _, Some(_)) => {
-            let written = |name: &str| given(name).unwrap_or_default();
-            let text = crate::instances::models::endpoint_file(written("address"), written("model"), written("holds"));
-            tools::call(store, "save_model", json!({ "name": given("name").unwrap_or_default(), "text": text }))
-        }
         // The code of the server looked at.
         ("looked", _, Some(_)) => tools::call(store, "pair_with_server", json!({ "code": given("code").unwrap_or_default() })),
         // The thing that is open on the page Every part, by the calls every kind has.
@@ -531,7 +499,6 @@ mod tests {
                 may_start: true,
                 network: &connected,
                 kept: &[crate::store::Entry { name: "models/local.md".to_string(), kind: "file", bytes: 1_200 }],
-                looked_models: &crate::instances::models::Looked { address: "http://127.0.0.1:1234/v1".to_string(), key: String::new(), models: vec!["small".to_string()] },
                 artifacts: Some(&Ok(shown::sample_seen())),
                 sessions: &crate::sessions::shown::sample(),
                 keys: &crate::keys::in_force(&Database::in_memory(), "Default", &mut Vec::new()),
@@ -604,7 +571,6 @@ mod tests {
             may_start,
             network: &network::sample_here(),
             kept: &[],
-            looked_models: &crate::instances::models::Looked::default(),
             artifacts: None,
             sessions: &crate::sessions::shown::sample(),
             keys: &crate::keys::in_force(&Database::in_memory(), "Default", &mut Vec::new()),
@@ -722,13 +688,13 @@ mod tests {
         };
         let values = json!([{ "variation": "light", "token": "font-scale-title", "value": "2x" }, { "variation": "light", "token": "font-family-title", "value": "JetBrains Mono" }]);
         tools::call(&store, "save_theme", json!({ "name": "Mine", "values": values })).unwrap();
-        assert_eq!(style(), (2., 700, "JetBrains Mono".to_string()));
+        assert_eq!(style(), (2., 600, "JetBrains Mono".to_string()));
         save("tokens", Some("font-weight-title"), &[("value", "light")]).unwrap();
         assert_eq!(style(), (2., 300, "JetBrains Mono".to_string()));
         // The font the person picks goes over the theme's, until its box is emptied.
-        save("preferences", Some("preferences"), &[("font", "Amarante")]).unwrap();
-        assert_eq!(style().2, "Amarante");
-        save("preferences", Some("preferences"), &[("font", "")]).unwrap();
+        save("preferences", Some("preferences"), &[("font", "JetBrains Mono")]).unwrap();
+        assert_eq!(style().2, "JetBrains Mono");
+        save("preferences", Some("preferences"), &[("font", dry_core::BY_THEME)]).unwrap();
         assert_eq!(style().2, "JetBrains Mono");
         let absent = json!({ "name": "Mine", "values": [{ "variation": "light", "token": "font-family-body", "value": "Nobody Has It" }] });
         assert_eq!(tools::call(&store, "save_theme", absent), Err("[light] font-family-body = \"Nobody Has It\": no font by that name here".into()));
@@ -739,10 +705,7 @@ mod tests {
         tools::call(&store, "start_instance", json!({})).unwrap();
         assert_eq!(save("instance", Some("helper-1"), &[("message", "Hi")]), Ok("helper-1: said".into()));
         assert_eq!(save("instance", Some("helper-1"), &[("message", " ")]), Err("helper-1: Say something first.".into()));
-        // The home page's model form keeps an endpoint file.
-        let kept = save("model", Some("model"), &[("name", "mine"), ("address", "http://127.0.0.1:1234/v1"), ("model", "small")]);
-        assert_eq!(kept, Ok("models/mine.md: kept; an instance that failed for want of it goes on with Try again".into()));
-        assert!(save("model", Some("model"), &[("name", "mine"), ("address", ""), ("model", "small")]).is_err(), "no address, no file");
+        store.write_bytes("models/mine.md", b"Here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:1234/v1\n- model: small\n").unwrap();
         // The instance page's list changes the model the open one asks.
         assert_eq!(save("asked-model", Some("helper-1"), &[("model", "mine")]), Ok("helper-1: asks mine from now on".into()));
         // The home page's form starts one: a blank folder is a new one of its own.

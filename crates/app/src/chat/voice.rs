@@ -343,7 +343,7 @@ pub(crate) trait HasBox: Sized + 'static {
         let Some(Mender { files, agent, .. }) = self.mender(cx).filter(|_| !self.voice().is_mending && !self.is_busy()) else { return };
         let Some(asked) = self.voice().senses.to_mend() else { return };
         self.voice_mut().is_mending = true;
-        let (choices, request) = (crate::models::think::choices(&files, cx), to_the_model(&asked.words));
+        let (choices, request) = (crate::models::think::choices(cx), to_the_model(&asked.words));
         let job = move || async move { chat::inference_of(&files, &choices, &agent)?.ask(&request, None).await };
         work(cx, job, move |page, answer: Result<String, Error>, cx| page.mended(asked, answer, cx));
     }

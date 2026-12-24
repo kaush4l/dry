@@ -10,7 +10,7 @@ use dry_core::ui::{measure, word};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, App, AppContext as _, Entity, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window, div};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Sizable as _, h_flex, v_flex};
+use gpui_component::{Selectable as _, Sizable as _, h_flex, v_flex};
 
 use crate::chat::ink::Ink;
 use crate::components::Typed;
@@ -105,7 +105,7 @@ pub fn draw(id: &str, part: &Part, kept: &mut Typed, ink: &Ink, window: &mut Win
             now.update(cx, |now, _| *now = name.clone());
             window.refresh();
         });
-        if other.name == screen.name { press.primary() } else { press.ghost() }
+        if other.name == screen.name { press.ghost().selected(true) } else { press.ghost() }
     };
     let on_say: genui::OnSay = Rc::new({
         let (now, pressed) = (now.clone(), pressed.clone());

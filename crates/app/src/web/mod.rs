@@ -81,7 +81,7 @@ const NOT_KEPT: &str = "not kept: nothing is saved this visit (the console says 
 /// starts the app on it, and gives the page what `dry.call` goes through,
 /// once the app runs. `page` is the page to show; left out, the dashboard,
 /// whichever page was open when the app was last closed, and the chat while
-/// no model was ever connected.
+/// none is picked to think.
 #[wasm_bindgen]
 pub async fn start(page: Option<String>) -> Result<Dry, JsValue> {
     // Panics and logs go to the browser's console.
@@ -93,6 +93,9 @@ pub async fn start(page: Option<String>) -> Result<Dry, JsValue> {
     if let Err(problem) = chat::prepare().await {
         console::warn_1(&JsValue::from_str(&problem));
     }
+    if let Err(problem) = crate::models::carry::over(&opened.store) {
+        console::warn_1(&JsValue::from_str(&problem));
+    }
     for note in &opened.notes {
         console::warn_1(&JsValue::from_str(note));
     }
@@ -101,8 +104,8 @@ pub async fn start(page: Option<String>) -> Result<Dry, JsValue> {
     let ready = Promise::with_resolvers::<JsValue, JsValue>();
     let resolve = ready.resolve();
     let keep = opened.keep;
-    // Someone new has no model connected, and the chat is where that is done.
-    let page = page.or_else(|| crate::chat::ink::has_no_model().then(|| "chat".to_owned()));
+    // Someone new has no model, and the chat is where one is added first.
+    let page = page.or_else(|| crate::models::is_new_here(&opened.store).then(|| "chat".to_owned()));
     let page = page.as_deref().map(|name| state::ui(&opened.store, &mut Vec::new()).page(name).cloned()).transpose().map_err(|problem| JsValue::from_str(&problem))?;
     // With no page asked for, the page left open last time is forgotten:
     // the app opens on the dashboard at every start (`pages.rs`).

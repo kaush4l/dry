@@ -4,7 +4,6 @@ English
 - title: Chat
 - here: on this computer
 - in-browser: in this browser
-- model-and-server: Model and server
 - clear: Clear
 - say: Say something. Enter sends.
 - send: Send
@@ -43,11 +42,6 @@ English
 - no-skills: No skills for this agent.
 - skill-open: (open)
 - measured: prompt length
-- reasoning: Reasoning
-- most-tokens: Most tokens in an answer
-- not-a-number: Most tokens in an answer: a whole number
-- context: Context length: the prompt's length is measured against it. 64K when none is set.
-- back: Back to the chat
 - stop: Stop
 - stopping: Stopping…
 - others-turn: {name} is still working. It takes one request at a time.
@@ -106,9 +100,6 @@ English
 - unfold-files: Show the files
 - fold-terminal: Put the terminal away
 - unfold-terminal: Show the terminal
-- sent: What the model is sent
-- about-sent: The whole prompt as it would go out now, its template, the system prompt, who answers, and the tools. With the chat it follows what you type.
-- show-prompt: Show it with the chat
 - hide-prompt: Put it away
 
 ## canvas
@@ -124,33 +115,23 @@ English
 - tell: Tell the agent
 
 ## connect
-- title: Connect a model
 - what-dry-is: dry is a chat with an agent that writes files, runs programs in a sandbox (or on this computer, if you choose that in Settings), and changes this app's pages when you ask.
 - what-dry-is-in-a-sandbox: dry is a chat with an agent that writes files, runs programs in a sandbox, and changes this app's pages when you ask.
-- about: It needs a model to think with, and brings none: connect one you have, on a server you have a key for or on your own computer.
-- kind: Kind of API
 - chat-api: Chat completions
 - messages-api: Messages
-- about-kind: The server is asked at its address, then {path}. Nearly every server speaks chat completions; a few speak messages.
 - address: Address
 - address-hint: https://… or http://127.0.0.1:…, most end in /v1
 - key: Key, if the server asks for one
 - key-hint: Leave empty for a server that needs none
-- key-is-set: Set. Type another to replace it
 - not-a-key: That is not a key: a key has no spaces or accented letters inside it.
 - key-in-page: The key is held in this page's memory and sent to that server only. It is gone when you reload or close the page. It cannot be kept here: every page at {site} shares this browser's storage, and any of them could read it.
 - key-in-app: The key is held in memory and sent to that server only. It is gone when the app is closed, unless you keep it.
-- keep-key: Keep it in this computer's password store
+- keep-key: Keep it with your passwords
 - key-not-kept: The password store did not take the key. It is held until the app is closed.
-- key-again: The key was not kept. Type it again to go on with {model}.
 - find: Find its models
-- disconnect: Disconnect
 - asking: Asking the server for its models…
-- found: Models there: {count}. Pick one to connect it.
-- pick: Pick a model
 - filter: Find by name
-- connected: Connected to {model} at {server}.
-- privacy: What you send, and what the agent reads to answer, goes to that server. Everything else stays with you.
+- privacy: What you send, and what the agent reads to answer, goes to the model you use, and nowhere else.
 - before-here: Your browser may ask whether this page may reach devices on your network: allow it. The server must also accept pages from {site}: that is its CORS setting.
 - never-from-here: This browser lets no web page reach a model on your computer. Use a hosted server with a key, another browser such as Chrome or Firefox, or dry's Mac app.
 - not-an-address: That is not an address: it begins with https:// or http://, and what follows a colon is a number.
@@ -161,30 +142,22 @@ English
 - plain-from-https: Your browser did not let this page reach {server}: it is plain http on another computer, and this page is https. Use an https:// address, or dry's Mac app.
 - closed-to-pages: {server} is running, but does not accept this page. In the server's settings turn on CORS for {site}, restart it, then try again.
 - redirected: {server} sends its visitors on to another address. That is not followed, so your key goes nowhere else. Type the address it leads to.
-- key-wanted: {server} asks for a key. Type it above, then try again.
+- key-wanted: {server} asks for a key. Type its address and the key.
 - key-refused: {server} did not accept the key. Check that it is whole, still valid, and for this server.
 - not-found: {server} answers, but has no list of models there. Most addresses end in /v1.
 - refused: {server} answered with an error ({status}).
-- not-an-answer: Something answers at {server}, but not as a model's server does. Check the address, and the kind of API.
+- not-an-answer: Something answers at {server}, but not as a model's server does. Check the address.
 - no-models: {server} answers, and has no model. Load one there, then try again.
 - said: It says: {words}
-- first: Connect a model first: nothing was sent.
+- first: Add a model first: nothing was sent.
 - examples: Something to begin with. A press puts it in the box below.
 - example-program: Write a small Python program that prints the first 20 prime numbers, run it, and show me what it printed.
 - example-answer: Compare three ways to make coffee in a table: how long each takes, what it needs, and how it tastes.
 - example-page: Make a page in this app where I can keep a list of books to read.
 - without: With no model there is still a Linux shell to try: open the Server page and press New instance.
-- answers: How it answers
-- about-answers: What is not set is not sent: many servers refuse what they do not know.
-- not-set: not set
-- temperature: Temperature, 0 to 2. Empty when not set
-- not-asked: {model} answers in the chat now: it was picked in Settings, under Thinking. The server here is not asked.
-- ask-this: Let the server here answer again
-- set-elsewhere: {model} answers in the chat now, and what is set here is not used for it. Its own is in Settings, under Thinking.
-- look-here: Look for a model on this computer
-- more: More
-- about-more: Another server, a key, the kind of API
-- none-here: No model's server answers on this computer, at the ports {ports}. Start one and look again, or give its address under More.
+- none-here: No model runs on this computer. Start your model's program and look again, or type the address of one elsewhere.
+- all-forbidden: This browser lets the page reach nothing on this computer. Allow the local network in the site settings beside the page's address, then look again.
+- too-long: {server} refused what was sent as too long. Set how much this model holds lower, on the page Models.
 
 ## agents
 - new: New agent
@@ -194,9 +167,6 @@ English
 - make: Make it
 - cancel: Cancel
 - attention: Needs attention
-- no-server: No model server was reached
-- about-no-server: Nothing answers at {server}, so no agent can think. Start it, or name another in the chat page's Model and server.
-- try-again: Try again
 - unreadable: Its file cannot be read
 - cannot-start: It cannot start: you are to see a phase before it goes on, and that phase cannot be read
 - without: It works without what cannot be read
@@ -265,16 +235,19 @@ English
 - about-more: How it thinks, what it can use, how it works
 
 ## quests
+- hero: Say it in your own words. It is made, tried by somebody else, and told to you in two sentences.
 - say: What do you want done?
 - give: Give
+- try-explain: Explain how this folder works
+- try-test: Write a test for what has none
+- try-page: Make a page that shows my projects
 - needs-you: Needs you ({count})
 - done: Done ({count})
 - show-all: Show all {count}
 - show-fewer: Show fewer
 - nothing: Nothing is being worked on
-- about: Say what you want in your own words. It is made, tried by somebody else, and told to you in two sentences. You are asked only what nobody else can answer.
-- no-model: No model is connected, so nothing is worked on yet. Connect one on the Chat page.
-- open-chat: Open the Chat page
+- about: What you say above shows here, with how it goes. You are asked only what nobody else can answer.
+- no-model: There is no model to think with, so nothing is worked on yet.
 - elsewhere: Another window works on these. Answer and stop them there.
 - while-open: This works while the page is open. Closed, it goes on where it was at the next visit.
 - begins: the super agent reads it
@@ -477,7 +450,7 @@ English
 - no-voice: There is no voice on this device.
 - not-agreed: You have not said yes to your sound going to {given}. Press the microphone again to be asked.
 - not-reached: What turns speech into words was not reached.
-- not-fetched: {given} is not on this device yet. It is fetched in the settings, under Hearing, speaking and thinking.
+- not-fetched: {given} is not on this device yet. It is fetched on the page Models.
 - no-key: The key it needs is to be in the variable {given}, and it holds none. Set it, and start the app again.
 - not-in-a-page: Not in a page: {given}
 - slow-to-hear: a page has one thread, so 12 seconds of speech take 2.5 seconds, and the page stands still meanwhile. The browser's own listener stays.
@@ -611,7 +584,6 @@ English
 - loading: Being read into memory…
 - loaded: In memory; it is let go after two minutes with nothing to do
 - set-up: Set up; whether it answers is seen when it is asked
-- not-connected: No server is connected yet
 - not-fetched: Not on this device: {bytes} to fetch
 - halted: {have} of {bytes} is here; it goes on from there
 - fetching: Fetching: {have} of {bytes}
@@ -620,7 +592,7 @@ English
 - think: Thinking
 - about-listen: Turns what you say into words. The wake word is always heard by this device itself.
 - about-speak: Reads replies aloud.
-- about-think: Answers in the chat.
+- about-think: Answers in the chat, and does the work of the agents that have no model of their own.
 - of-system: of this device
 - of-here: in this app
 - of-server: a server
@@ -636,14 +608,99 @@ English
 - ask: {bytes} from {hosts}, under {licences}. The files are kept in this app’s own folder, checked against their SHA-256, and can be removed here. That site sees your address and what is fetched. Working, it takes up to {memory}.
 - goes-to: What you give it goes to {server}
 - languages: Languages: {languages}
-- set-there: Its answers are set on the chat’s page.
-- open-chat: Open the chat
 - less: Less
 - more: More
 - default: as it comes
 - own: the language’s own
 - on: On
 - off: Off
+- about: Who thinks, hears and speaks for you: one of each for the whole app.
+- add: Add a model
+- close: Close
+- back: Back
+- settings: Settings
+- type-key: Type the key
+- wants-key: its key is needed
+- here: on this computer
+- on-this-device: on this device
+- at: at {server}
+- none: No model
+- chip: Who thinks: {model}. Pick another
+- chip-gone: {model} is gone
+- for-all: Thinks for every agent
+- only-for: Only for {agent}
+- the-apps-again: Use the app's again
+- all: All models and their settings
+- reads: Reads about {words} words at once.
+- short-tasks: Good for short tasks.
+- said-by-you: Set by you.
+- said-by-server: Said by the server.
+- said-by-file: From its file.
+- said-by-nobody: Not told: this is a guess. If you know it, set it.
+- needs-one: It needs a model to think with, and none is here yet.
+- gone: {model}, which thought until now, is gone. Nothing is asked until you use another.
+- cannot-now: {model} cannot be asked in the chat now. Use another, or add one.
+- use-named: Use {name}
+- use-as: Use it by {kind}
+- use-another: Use another
+- key-again: {model} needs its key again. It goes to {server} only.
+- its-key: Its key
+- its-name: The model's name, as its server has it
+- nameless: Type the model's name: the server's list does not have it, or there is no list.
+- not-in-list: Another one, not in this list
+- work-is-there: Work on {server} uses the models of that computer. Here, this needs one of its own.
+- asked-first: It is asked one short question first, to see that it answers.
+- on-this-computer: Found on this computer
+- all-yours: Every model that runs on this computer is yours already.
+- looking: Looking on this computer…
+- more-from: More from {server}
+- and-more: And {count} more: write a part of the name.
+- look-here: Look on this computer
+- look-again: Look again
+- type-address: Type an address
+- other-program: Another program
+- no-program: {program}: there is no such program on this computer.
+- its-line: The program and its arguments, as you would type them
+- about-line: It gets the prompt on its input, and what it writes is the answer. No shell reads the line.
+- fm: This Mac's own model (fm)
+- about-fm: Comes with this Mac. Nothing leaves it.
+- about-program: A program signed in as you. What you send goes to its maker, and each answer counts on your account.
+- ask-program: Use {name}?
+- left-claude: Its own tools are turned off. What your organisation set for it still holds.
+- left-codex: It cannot change your files, but it can still read those you can read, and send what it read to its maker.
+- left-copilot: It may write no file and run no command. Servers of tools you set up for it stay there, but what would ask you is refused.
+- left-own: It runs as you, and may do whatever that program may do.
+- thinks-now: {model} thinks now.
+- back-to: Back to {model}
+- one-quest-at-work: One quest is at work.
+- quests-at-work: {count} quests are at work.
+- one-quest-goes-along: The quest at work goes on with it too
+- quests-go-along: {count} quests at work go on with it too
+- swap-elsewhere: With {model}, what they read is sent away from this computer. Shall they go on with it?
+- swap-smaller: {model} reads less than half as much at once, so they may forget more. Shall they go on with it?
+- swap-not-now: {model} cannot be asked before its key is typed. Shall they wait for it?
+- swap-all: Use it for them too
+- swap-keep: Use it, but not for them
+- one-quest-keeps: One quest goes on with it; it will take the one that thinks then.
+- quests-keep: {count} quests go on with it; they will take the one that thinks then.
+- one-run-elsewhere: One run goes on with the model it began with.
+- runs-elsewhere: {count} runs go on with the models they began with.
+- move-runs: Use this one for them
+- ask-remove: Remove {model}? Its file, its settings and its key go for good.
+- nobody-then: It thinks now: nobody does until you use another.
+- also-set: These agents are set to it, and will ask the app's: {agents}.
+- set-temperature: Temperature
+- about-temperature: 0 gives nearly the same answer each time, higher more surprising ones; left alone, the server's own
+- set-longest-answer: Longest answer
+- about-longest-answer: Where an answer is cut off
+- set-holds: How much it holds
+- about-holds: What it reads and what it answers, together. Left empty, it is as its server says
+- set-reasoning: Reasoning
+- about-reasoning: How long it thinks before it answers, where the model can; with none it is not told
+- set-at-once: Answers at once
+- about-at-once: How many requests its server is sent at the same time; the rest wait in line, your words first. Left alone, 1 on this computer and 4 elsewhere
+- set-quests: The super agent may use it
+- about-quests: It may pick this model for a piece of work; what the work needs is sent there then
 
 ## parts
 - about: What this app is made of and what it keeps, by kind. Open a kind to see its things.
@@ -744,7 +801,7 @@ English
 ## dashboard
 - needs-you: Needs you
 - nothing-needs-you: Nothing that runs needs you
-- no-sessions: None yet
+- no-sessions: No Linux machine runs
 - open-server: Open the server
 - this-app: This app
 - projects: Projects
@@ -755,6 +812,7 @@ English
 - add: Add
 
 ## home
+- about: Start a run with its first words, and follow it here.
 - its-runs: Its runs
 - engine-unread: Its file cannot be read:
 - about-runs: Newest first; a press opens one here
@@ -776,6 +834,7 @@ English
 - back: Back to its engine
 
 ## server
+- about: Linux machines that run inside this app, and their terminals.
 - none-open: No instance is open
 - open-one: Make one, or open one from the list.
 - no-kinds: No other instance can be made on this device.
@@ -790,7 +849,7 @@ English
 - variation: Variation
 - about-variation: Light, dark, or one of the theme's own
 - font: Font
-- about-font: Enter sets one installed here; empty, the theme's
+- about-font: What the app's words are drawn in: the theme's, or one of yours
 - language: Language
 - about-language: What the app and its pages speak
 - wallpaper: Wallpaper
@@ -801,7 +860,6 @@ English
 - about-reactions: To all that happens in the app, to few things (the agent waits, answered or failed), or to none
 - low-power: Low power
 - about-low-power: Fewer pictures of the pet, and no motion; the pet still answers. On, off, or as the system says
-- senses: Hearing, speaking and thinking
 - voice: Voice
 - spoken-language: Spoken language
 - about-spoken-language: What you dictate in, and what replies are read in
@@ -817,14 +875,11 @@ English
 - make: Make
 - values: Values
 - about-values: Each is the theme's until you change it; yours stays on top of any theme. Empty a box to give it back.
-- chats-model: The chat's model
-- about-chats-model: Which model the agents think with, at which server and with which key. It is under Model and server, on the chat's page
-- open-chat: Open the chat
 - permissions: Permissions
 - about-permissions: What this app may do here and who decides it, where agents work, and what they may call
 - open-permissions: Open the permissions
 - models: Models
-- about-models: The models an instance may ask, by address or by command
+- about-models: Who thinks, hears and speaks, and where another is added
 - open-models: Open the models
 - pairing: Pairing
 - about-pairing: Use this app from a phone, or another computer from here
@@ -846,15 +901,6 @@ English
 - palette: Palette
 - about-palette: Everything the app does with one press, to search
 - search: Search and run
-
-## settings-models
-- about: A model is reached at an address, or is a program on this computer
-- by-address: By its address
-- none-looked: No server looked at yet
-- written-out: Written out
-- by-command: By a command
-- kept: Kept
-- none-kept: No model kept yet
 
 ## settings-pairing
 - sessions-there: Sessions on the server
@@ -892,12 +938,6 @@ English
 - pet: Pet
 - projects: Projects
 
-## command-model-form
-- title: A command as a model
-- name: Name
-- command: Command
-- keep: Keep
-
 ## connect-card
 - link: Link
 - connect: Connect
@@ -910,9 +950,6 @@ English
 ## far-session
 - attach: Attach
 
-## found-model
-- keep: Keep
-
 ## instance-panel
 - message: Message
 - send: Send
@@ -922,26 +959,12 @@ English
 - code: Code
 - pair: The words match: pair
 
-## model-address-form
-- title: A server's models
-- address: Address
-- key: Key
-- look: Look
-
 ## model-choice
 - title: Its model
 - when: Changes from its next step on
 - again: Pick the same one again after you change its file.
 - model: Model
 - ask: Ask this one
-
-## model-form
-- title: A model to ask
-- name: Name
-- address: Address
-- model: Model
-- holds: Holds
-- keep: Keep
 
 ## new-instance-card
 - title: Start an instance
@@ -997,11 +1020,7 @@ English
 ## hints
 - part-name: a-name-for-it
 - message: What it should do next
-- key-variable: The variable that holds the key, such as OPENAI_API_KEY
-- model-name: the-models-name
-- holds: The most tokens it reads at once, such as 131072
 - new-run: What it should do
-- font: One installed here, or Amarante
 - project-title: What it is called
 - project-about: What it is
 - theme-name: Its name
@@ -1131,7 +1150,7 @@ English
 - more-hidden: … {count} more lines not shown here
 
 ## tiles
-- no-model: No model is kept, so a run has nothing to ask. Add one on the models page (Settings, then Models), then start the run again.
+- no-model: No model is kept, so a run has nothing to ask. Add one on the page Models, then start the run again.
 - no-words: Say what the run should do first.
 - says: {doing} · {place}
 - one-needs-you: 1 needs you
@@ -1185,8 +1204,6 @@ English
 - none: None
 - no-starting: The server this app is connected to does not let its clients start runs.
 - new-run: Say what a new {engine} should do: one press starts it and tells it.
-- warning: No model is kept
-- about-warning: Nothing can run until one is: an instance has no model to ask. Add one on the models page (Settings, then Models).
 
 ## live
 - projects: Projects
@@ -1200,9 +1217,6 @@ English
 - more: and {count} more
 - not-shown: not shown
 - not-used: Could not be used
-- model-address: Its address, up to the version; it is asked at <address>/models.
-- models-found: Looked at {address}: {count} models. Keep one below, or look at another.
-- command-model: A program that takes the prompt on its input and writes the answer: claude -p, codex exec. It runs on this computer, as you, with its own tools.
 - the-server: the server
 - built-in: built in
 - from-theme: theme
@@ -1274,8 +1288,6 @@ English
 - phone-no-folder: On a phone no folder can be chosen: that is done on the computer the instances run on.
 - page-state: in this page's own storage
 - app-state: in the app's state folder
-- page-models: Kept in this page's own storage, by its name; start an instance to ask it.
-- app-models: Kept as models/<name>.md in the app's state folder; start an instance to ask it.
 
 ## pairing
 - off: Off: no other device can reach this one.
@@ -1416,6 +1428,7 @@ English
 - sandbox: Sandbox
 - computer: Computer
 - by-the-language: By the language
+- by-the-theme: By the theme
 - dawn: Dawn
 - hills: Hills
 - aurora: Aurora

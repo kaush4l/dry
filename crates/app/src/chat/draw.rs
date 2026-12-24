@@ -1,5 +1,4 @@
-//! draw.rs: the chat page's two screens: the chat (its messages, the box to type in, and what
-//! stands beside them), and the settings of what every agent asks.
+//! draw.rs: the chat page: its messages, the box to type in, and what stands beside them.
 
 use std::rc::Rc;
 
@@ -12,16 +11,17 @@ use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, Ke
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::resizable::HandleEdge;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_component::{Disableable, Selectable as _, Sizable, h_flex, v_flex};
 use serde_json::Value;
 
 use super::ink::Ink;
 use super::voice::HasBox as _;
-use super::voice_row::DrawsBox as _;
+use super::voice_row::{self, DrawsBox as _};
 use super::{CHAT_PAGE, Page, Part, Tab, steps};
 use crate::desk::{Question, turn};
 use crate::elements::measured_px;
 use crate::genui;
+use crate::models::{chip, swap};
 use crate::panes;
 use crate::text::InStyle as _;
 
@@ -82,10 +82,7 @@ impl Render for Page {
         let ink = Ink::of(cx);
         crate::chat::ink::hint!(self.said, ink.say.say(word::CHAT_SAY), window, cx);
         let header = self.header(&ink, cx);
-        let body = match self.in_settings {
-            true => self.settings_screen(&ink, cx).into_any_element(),
-            false => self.chat_screen(&ink, window, cx).into_any_element(),
-        };
+        let body = self.chat_screen(&ink, window, cx);
         // How large it is drawn decides what fits side by side; a change is drawn at once.
         let page: Entity<Page> = cx.entity();
         let sees = panes::sees_size(move |size, cx| {
@@ -94,7 +91,7 @@ impl Render for Page {
                 std::mem::replace(&mut page.size, size) != size
             })
         });
-        v_flex().flex_1().min_h_0().w_full().bg(ink.back).text_color(ink.ink).child(header).child(v_flex().relative().flex_1().min_h_0().child(sees).child(body))
+        v_flex().flex_1().min_h_0().w_full().text_color(ink.ink).child(header).child(v_flex().relative().flex_1().min_h_0().child(sees).child(body))
     }
 }
 
@@ -102,7 +99,6 @@ impl Page {
     /// The strip on top: which agent, and what can be done with its chat.
     fn header(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let place = if cfg!(target_family = "wasm") { word::CHAT_IN_BROWSER } else { word::CHAT_HERE };
-        let settings = Button::new("chat-settings").label(ink.say.say(if self.in_settings { word::CHAT_BACK } else { word::CHAT_MODEL_AND_SERVER })).small().ghost().on_click(cx.listener(|page, _, _, cx| page.show_settings(!page.in_settings, cx)));
         let clear = Button::new("chat-clear").label(ink.say.say(word::CHAT_CLEAR)).small().ghost().disabled(self.is_needed_here() || self.has_nothing_to_clear()).on_click(cx.listener(|page, _, _, cx| page.clear(cx)));
         h_flex()
             .flex_none()
@@ -112,30 +108,12 @@ impl Page {
             .py(ink.inset[0])
             .border_b_1()
             .border_color(ink.line)
-            .bg(ink.panel)
             .when(self.room != Room::One, |row| row.child(div().in_style(&ink.heading).child(ink.say.say(word::CHAT_TITLE))))
-            .when(!self.in_settings && self.has_strip, |row| row.child(self.agents_strip(ink, cx)))
+            .when(self.has_strip, |row| row.child(self.agents_strip(ink, cx)))
             .child(div().flex_1())
             .when(self.room != Room::One, |row| row.child(ink.pill(ink.say.say(place))))
-            .when(!self.in_settings, |row| row.child(clear))
-            .child(settings)
-    }
-
-    /// The settings, or the chat again.
-    pub(super) fn show_settings(&mut self, in_settings: bool, cx: &mut Context<Self>) {
-        self.in_settings = in_settings;
-        self.problem = None;
-        self.connect.update(cx, |connect, cx| {
-            connect.is_whole = in_settings;
-            if in_settings {
-                connect.opened(cx);
-            }
-            cx.notify();
-        });
-        if !in_settings {
-            self.preview(cx);
-        }
-        cx.notify();
+            .child(clear)
+            .child(chip::of(Some(&self.open), ink, cx))
     }
 
     /// Have what the model is sent with the messages, seen at once; or no more.
@@ -143,8 +121,8 @@ impl Page {
         self.shows_prompt = shows;
         if shows {
             self.tab = Tab::Prompt;
-            self.show_settings(false, cx);
         }
+        self.preview(cx);
         cx.notify();
     }
 
@@ -162,7 +140,7 @@ impl Page {
             let one = |name: &String| {
                 let opens = name.clone();
                 let button = Button::new(SharedString::from(format!("agent-{name}"))).label(label(name)).small().on_click(cx.listener(move |page, _, window, cx| page.open_chat(opens.clone(), window, cx)));
-                if *name == self.open { button.primary() } else { button.ghost() }
+                if *name == self.open { button.ghost().selected(true) } else { button.ghost() }
             };
             return h_flex().flex_wrap().gap(ink.gap[0]).children(self.agents.iter().map(one)).into_any_element();
         }
@@ -181,29 +159,6 @@ impl Page {
                 })
             })
             .into_any_element()
-    }
-
-    fn settings_screen(&self, ink: &Ink, cx: &mut Context<Self>) -> impl IntoElement {
-        div().id("settings").flex_1().min_h_0().w_full().overflow_y_scroll().child(
-            v_flex()
-                .w_full()
-                .max_w(measured_px(measure::CHAT_FORM, cx))
-                .mx_auto()
-                .p(ink.inset[2])
-                .gap(ink.gap[2])
-                .when_some(self.problem.clone(), |column, problem| column.child(div().text_color(ink.warn).child(problem)))
-                .child(self.connect.clone())
-                .child(self.prompt_card(ink, cx)),
-        )
-    }
-
-    /// What the model is sent, and the button that shows it with the messages, where it follows what is
-    /// typed, or puts it away.
-    fn prompt_card(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let shows = !self.shows_prompt;
-        let button = Button::new("show-prompt").label(ink.say.say(if shows { word::CHAT_SHOW_PROMPT } else { word::CHAT_HIDE_PROMPT })).small();
-        let button = button.on_click(cx.listener(move |page, _, _, cx| page.show_prompt(shows, cx)));
-        ink.card(word::CHAT_SENT).child(ink.hint(word::CHAT_ABOUT_SENT)).child(h_flex().child(button))
     }
 
     fn chat_screen(&mut self, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -293,20 +248,24 @@ impl Page {
         let question = self.asking.as_ref().map(|asking| self.question(asking.number, &asking.question, ink, cx));
         let others = self.running.as_ref().filter(|_| !is_busy).map(|running| ink.note(ink.say.fill(word::CHAT_OTHERS_TURN, &[("name", &running.agent)])));
         let waking = self.is_waking_here().then(|| ink.hint(word::CHAT_GETTING_READY));
-        let length = ink.note(ink.say.fill(word::CHAT_PROMPT_LENGTH, &[("length", &length_of(view.length.as_ref(), ink.say))]));
+        // Until there is a model the length is of no use.
+        let shows = !self.shows_prompt;
+        let length = match (shows, self.settings.is_connected()) {
+            (false, _) => Some(ink.say.say(word::CHAT_HIDE_PROMPT).to_string()),
+            (true, false) => None,
+            (true, true) => Some(ink.say.fill(word::CHAT_PROMPT_LENGTH, &[("length", &length_of(view.length.as_ref(), ink.say))])),
+        };
+        let length = h_flex().children(length.map(|length| Button::new("show-prompt").debug_selector(|| "show-prompt".into()).link().small().max_w_full().label(length).on_click(cx.listener(move |page, _, _, cx| page.show_prompt(shows, cx)))));
         let foot = v_flex()
             .flex_none()
             .p(ink.inset[1])
             .gap(ink.gap[1])
-            .border_t_1()
-            .border_color(ink.line)
-            .bg(ink.panel)
             .when_some(self.problem.clone(), |column, problem| column.child(div().in_style(&ink.note).text_color(ink.warn).child(problem)))
             .children(view.refused.as_ref().map(|problem| ink.note(ink.say.fill(word::CHAT_FILE_REFUSED, &[("problem", &problem.to_string())])).text_color(ink.warn)))
+            .children(self.settings.is_connected().then(|| swap::told(ink, cx)).flatten())
             .children(self.offered(ink, cx))
             .children(self.voice_lines(ink, cx))
-            .child(self.text_box(cx))
-            .child(h_flex().gap(ink.gap[1]).justify_between().child(div().flex_1().min_w_0().child(others.or(waking).unwrap_or(length))).child(self.voice_buttons(ink, cx)).child(self.send_or_stop(ink, cx)));
+            .child(self.composer(others.or(waking).unwrap_or(length).into_any_element(), self.send_or_stop(ink, cx), ink, window, cx));
         v_flex()
             .flex_1()
             .min_w_0()
@@ -327,7 +286,7 @@ impl Page {
     /// Send; while the agent shown works, Stop in its place.
     fn send_or_stop(&self, ink: &Ink, cx: &mut Context<Self>) -> Button {
         let Some(running) = self.running.as_ref().filter(|_| self.is_busy_here()) else {
-            let send = Button::new("send").label(ink.say.say(word::CHAT_SEND)).primary();
+            let send = voice_row::sends("send", ink.say.say(word::CHAT_SEND));
             return send.disabled(self.running.is_some()).on_click(cx.listener(|page, _, window, cx| page.send(window, cx)));
         };
         let is_stopping = running.stop.is_set();
@@ -379,7 +338,7 @@ impl Page {
                 page.part = part;
                 cx.notify();
             }));
-            if self.part == part { button.primary() } else { button.ghost() }
+            if self.part == part { button.ghost().selected(true) } else { button.ghost() }
         });
         let mut pane: Vec<AnyElement> = vec![h_flex().flex_none().flex_wrap().gap(ink.gap[0]).pb(ink.inset[0]).children(parts).into_any_element()];
         match self.part {
@@ -426,20 +385,18 @@ pub(super) fn on_say(cx: &mut Context<Page>) -> genui::OnSay {
     })
 }
 
-/// One message: the person's at the right, a model's reply as a card. `drawn`: the
+/// One message: the person's at the right in a bubble, a model's reply as plain words on the page. `drawn`: the
 /// reply's elements, when it shows any.
 fn said(message: &chat::Shown, drawn: Option<AnyElement>, ink: &Ink) -> AnyElement {
     let bubble = || v_flex().max_w(relative(MESSAGE)).px(ink.inset[1]).py(ink.inset[0]).rounded(ink.round);
     match (message.role, &message.reply) {
-        (Role::Person, _) => h_flex().flex_shrink_0().justify_end().child(bubble().bg(ink.accent).text_color(ink.on_accent).child(message.words.clone())).into_any_element(),
+        (Role::Person, _) => h_flex().flex_shrink_0().justify_end().child(bubble().bg(ink.picked).child(message.words.clone())).into_any_element(),
         (Role::Model, Some(reply)) => bubble()
             .flex_shrink_0()
             // Elements take the room there is; words only what they need.
             .when(drawn.is_some(), |card| card.w(relative(MESSAGE)))
+            .px_0()
             .gap(ink.gap[1])
-            .border_1()
-            .border_color(ink.line)
-            .bg(ink.panel)
             .when_some(message.think.clone(), |card, think| card.child(div().in_style(&ink.note).italic().text_color(ink.soft).child(think)))
             .child(drawn.unwrap_or_else(|| div().child(reply.clone()).into_any_element()))
             .into_any_element(),

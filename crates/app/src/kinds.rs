@@ -433,7 +433,7 @@ pub static EVERY: [Kind; 21] = [
     },
     Kind {
         name: "model",
-        about: "where a model is reached, and how; never its key, only the name of the variable that holds it",
+        about: "who thinks, hears or speaks: a server by its address, or a program by its line, and how much it holds; never its key",
         kept: "models/{name}.md",
         calls: &[List, Read, Save, Set, Remove],
         // (A model's file may be a command line of the person's.)

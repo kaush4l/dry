@@ -140,11 +140,8 @@ mod tests {
             api: "chat".into(),
             address: "http://127.0.0.1:1/v1".into(),
             model: "small".into(),
-            key_from: None,
             limit: 256,
-            limit_key: None,
-            holds: None,
-            command: None,
+            ..Endpoint::default()
         };
         let agent = Agent::new(engine, &Toolbox::of_files().cards(), endpoint).unwrap();
         Asked { agent, run: Run::new("helper"), heard: Some(Heard::Said("What is in notes.txt?".into())) }

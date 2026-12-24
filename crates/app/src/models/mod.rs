@@ -4,18 +4,31 @@
 //!
 //! ```text
 //!   models/{name}/model.md (shipped)  ┐
-//!   state: models/{name}.md (yours)   ├─► Current ─► page.rs      picked and set by the person
-//!   the preferences: models, parameters┘      │ ─► sources.rs    who has the place in the chat's senses
+//!   state: models/{name}.md (yours)   ├─► Current ─► page.rs      the page Models: picked and set by the person
+//!   the preferences: models, parameters┘      │ ─► chip.rs       who answers here, and another in two presses
+//!                                             │ ─► sources.rs    who has the place in the chat's senses
+//!   add.rs     one way to add: what is looked for, typed and found, and the file it becomes (look.rs, file.rs)
+//!   swap.rs    what a swap does to work that goes on, asked or said
+//!   keys.rs    the keys typed, each for its address        programs.rs   the programs on this computer
+//!   carry.rs   the chat's one model of before, once, into a file
 //!   choose.rs  what the tools change: the pointer, a parameter, a model's files
 //!   fetch.rs   a model's files, after a yes, into kept.rs        run.rs   the thread one works on
 //!   server.rs  a server asked to hear or to speak
 //! ```
 
+pub mod add;
+pub mod carry;
+pub mod chip;
 pub mod choose;
+pub mod file;
 pub mod kept;
+pub mod keys;
+pub mod look;
 pub mod page;
+pub mod programs;
 pub mod run;
 pub mod sources;
+pub mod swap;
 pub mod think;
 
 // What reaches the network from here: only a computer does (`host.rs` picks).
@@ -30,19 +43,23 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use dry_core::Preferences;
-use dry_core::models::{self as core, CHAT, Model, ModelPicks, Role, Runs, SYSTEM, Values};
+use dry_core::engine::Endpoint;
+use dry_core::models::{self as core, Model, ModelPicks, Role, Runs, SYSTEM, Values};
 use dry_core::ui::{Language, word};
 use dry_core::voice::{Away, Can, VoicePicks, Why};
+use engine::inference::length::{self, Length, Told};
 use gpui::{App, Global};
 
 use crate::host;
-use crate::instances::models::{MODELS, endpoint, is_endpoint, names_of_files};
+use crate::instances::models::{MODELS, endpoint, names_of_files};
 use crate::store::Store;
 
 /// The models there are, and what the person picked and set, as the state has it now.
 #[derive(Clone, Default)]
 pub struct Current {
     pub models: Vec<Model>,
+    /// Those of them that think, as their files say how each is asked.
+    pub endpoints: BTreeMap<String, Endpoint>,
     pub picks: ModelPicks,
     pub voice: VoicePicks,
     pub parameters: BTreeMap<String, String>,
@@ -74,8 +91,8 @@ pub enum Stand {
     WillAsk,
     /// A server or a program: whether it answers is seen when it is asked.
     SetUp,
-    /// No server is connected on the chat's page.
-    NotConnected,
+    /// The person types its key, and it is not at hand.
+    WantsKey,
     /// It cannot be used here.
     Not(Why),
 }
@@ -84,20 +101,53 @@ impl Current {
     /// The models of `store`, and as `preferences` has them. A file of the person's that cannot be used is
     /// left out, and said.
     pub fn read(store: &dyn Store, preferences: &Preferences, language: &str, notes: &mut Vec<String>) -> Current {
-        let mut models = core::shipped().to_vec();
-        for name in names_of_files(store) {
+        let mut now = Current { models: core::shipped().iter().filter(|model| core::shipped_endpoint(&model.id).is_none()).cloned().collect(), picks: preferences.models.clone(), voice: preferences.voice.clone(), parameters: preferences.parameters.clone(), language: language.to_string(), folder: host::state_folder(store), ..Current::default() };
+        let theirs = names_of_files(store);
+        // A program the app knows is a model once the person uses it, unless a file of theirs has its name.
+        let used = core::presets().iter().filter(|preset| chat::program::IS_BUILT && !theirs.contains(&preset.name) && now.agreed(preset));
+        used.cloned().collect::<Vec<_>>().into_iter().for_each(|preset| now.add(preset));
+        for name in theirs {
             match own(store, &name) {
-                Ok(model) => models.push(model),
+                Ok(Own::Thinks(endpoint)) => now.add(endpoint),
+                Ok(Own::Hears(model)) => now.models.push(model),
                 Err(problem) => notes.push(problem),
             }
         }
         for role in core::ROLES {
             let picked = preferences.models.of(role);
-            if !models.iter().any(|model| model.id == picked && model.roles.contains(&role)) {
+            // (Until one was picked to think, nobody does, and nothing is wrong.)
+            let is_picked = role != Role::Think || preferences.models.think.is_some();
+            if is_picked && !now.models.iter().any(|model| model.id == picked && model.roles.contains(&role)) {
                 notes.push(format!("{picked}: no model here can {}; it is left as it was", role.name()));
             }
         }
-        Current { models, picks: preferences.models.clone(), voice: preferences.voice.clone(), parameters: preferences.parameters.clone(), language: language.to_string(), folder: host::state_folder(store) }
+        now
+    }
+
+    /// One more that thinks.
+    pub fn add(&mut self, endpoint: Endpoint) {
+        self.models.push(core::of_endpoint(&endpoint));
+        self.endpoints.insert(endpoint.name.clone(), endpoint);
+    }
+
+    /// How one that thinks is asked.
+    pub fn endpoint(&self, id: &str) -> Option<&Endpoint> {
+        self.endpoints.get(id)
+    }
+
+    /// Whether a program may be started: the person said yes to its whole line, and to no other. (For `fm`, from
+    /// which nothing leaves the computer, using it is that yes.)
+    pub fn agreed(&self, endpoint: &Endpoint) -> bool {
+        let yes = self.parameters.get(&core::kept_as(&endpoint.name, AGREED));
+        endpoint.program.as_ref().is_some_and(|program| yes.is_some_and(|yes| *yes == program.line()))
+    }
+
+    /// How much one that thinks holds, and who says so.
+    pub fn length(&self, id: &str) -> Option<Length> {
+        let endpoint = self.endpoint(id)?;
+        let set = self.values().named(self.model(id).ok()?, "context").and_then(|tokens| tokens.parse().ok());
+        let says = length::heard(&endpoint.address, &endpoint.model).into_iter().chain(endpoint.says_holds.map(|holds| holds as usize)).min();
+        Some(Told { set, says, file: endpoint.holds.map(|holds| holds as usize) }.length())
     }
 
     pub fn model(&self, id: &str) -> Result<&Model, String> {
@@ -105,13 +155,16 @@ impl Current {
         self.models.iter().find(|model| model.id == id).ok_or_else(|| format!("{id:?}: no model here is called that ({})", known()))
     }
 
-    /// Who the pointer of a role is at; one that is gone gives way to the role's first.
+    /// Who the pointer of a role is at. To hear and to speak, one that is gone gives way to this device; to think
+    /// it does not: then nobody does, as another would cost, or send what is said elsewhere, unasked.
     pub fn picked(&self, role: Role) -> &Model {
-        let first = if role == Role::Think { CHAT } else { SYSTEM };
         let named = |id: &str| self.models.iter().find(|model| model.id == id && model.roles.contains(&role));
-        named(self.picks.of(role)).or_else(|| named(first)).unwrap_or_else(|| {
+        if role == Role::Think {
+            return named(self.picks.of(role)).unwrap_or(core::nobody());
+        }
+        named(self.picks.of(role)).or_else(|| named(SYSTEM)).unwrap_or_else(|| {
             // (Only before the first state was read is there none.)
-            core::shipped().iter().find(|model| model.id == first).expect("the build ships the first of each role")
+            core::shipped().iter().find(|model| model.id == SYSTEM).expect("the build ships the first of each role")
         })
     }
 
@@ -155,8 +208,7 @@ impl Current {
             Runs::System => None,
             Runs::Here => host::cannot_run(model),
             Runs::Server if hears_or_speaks => host::CANNOT_ASK_TO_SPEAK.clone().or_else(|| no_key(model)),
-            Runs::Server if model.id == CHAT => None,
-            Runs::Server | Runs::Command => think::why_not(model).or_else(|| no_key(model)),
+            Runs::Server | Runs::Command => self.endpoint(&model.id).and_then(think::why_not).or_else(|| no_key(model)),
         }
     }
 
@@ -187,16 +239,53 @@ pub fn is_here(address: &str) -> bool {
     engine::inference::address::is_here(address)
 }
 
-/// A file of the person's, `models/{name}.md`: an endpoint that thinks, or a model of any role.
-fn own(store: &dyn Store, name: &str) -> Result<Model, String> {
+/// One thinks, by a server at this address, for a test of who asks it.
+#[cfg(all(test, not(target_family = "wasm")))]
+pub fn stands_in(address: &str, cx: &mut App) {
+    let endpoint = Endpoint::read("local", &format!("Here.\n\n## endpoint\n- api: chat\n- address: {address}\n- model: m\n")).unwrap();
+    let mut current = Current { models: core::shipped().to_vec(), ..Current::default() };
+    current.add(endpoint);
+    current.picks.think = Some("local".into());
+    cx.set_global(CurrentModels(Rc::new(RefCell::new(current))));
+}
+
+/// No model was ever picked to think: someone new.
+pub fn is_new_here(store: &dyn Store) -> bool {
+    crate::state::read_or_new::<Preferences>(store, crate::state::PREFERENCES).models.think.is_none()
+}
+
+/// The setting that keeps the person's yes to a program: its whole line, as it was then.
+pub const AGREED: &str = "agreed";
+
+/// What a file of the person's, `models/{name}.md`, is.
+enum Own {
+    Thinks(Endpoint),
+    Hears(Model),
+}
+
+fn own(store: &dyn Store, name: &str) -> Result<Own, String> {
     let file = format!("{MODELS}/{name}.md");
     let text = store.read_bytes(&file)?.and_then(|bytes| String::from_utf8(bytes).ok()).ok_or_else(|| format!("{file}: not text"))?;
-    if is_endpoint(&text) {
-        // (An instance still asks it by that name.)
-        core::check_is_new(name).map_err(|problem| format!("{problem}. {file} is not offered for the chat"))?;
-        return endpoint(store, name).map(|endpoint| core::of_endpoint(&endpoint));
+    if core::is_endpoint(&text) {
+        core::check_is_new(name).map_err(|problem| format!("{problem}. {file} is not offered"))?;
+        return endpoint(store, name).map(Own::Thinks);
     }
-    read_own(name, &text)
+    read_own(name, &text).map(Own::Hears)
+}
+
+/// What a model is called, for the person: its file may name a word of the app's.
+pub fn called(model: &Model, say: &Language) -> String {
+    shown(&model.name, say)
+}
+
+/// The same of what it is.
+pub fn about(model: &Model, say: &Language) -> String {
+    shown(&model.about, say)
+}
+
+/// Words of a model's file as they are shown: those of the language, where the file names them by their key.
+pub fn shown(words: &str, say: &Language) -> String {
+    say.of(words).unwrap_or(words).to_string()
 }
 
 /// A model file of the person's own, or why it is none that could be used.
@@ -215,10 +304,10 @@ pub fn current(cx: &App) -> Current {
 }
 
 /// How a model stands for a role, this device itself asked too: the person may have allowed its microphone,
-/// or not. For the chat's server, the chat's own settings say whether one is connected.
+/// or not. The key of one that thinks may have to be typed again.
 pub fn stand_of(current: &Current, role: Role, model: &Model, cx: &App) -> Stand {
-    if model.id == CHAT && !crate::chat::connect::settings(&crate::chat::ink::files(), cx).is_connected() {
-        return Stand::NotConnected;
+    if current.endpoint(&model.id).is_some_and(|endpoint| endpoint.asks_key && think::why_not(endpoint).is_none() && !keys::held(&endpoint.address, cx).is_set()) {
+        return Stand::WantsKey;
     }
     let stand = current.stands(model);
     let device = match (role, model.runs) {
@@ -243,7 +332,7 @@ pub fn said(stand: &Stand, say: &Language) -> String {
         Stand::Ready => say.say(word::MODELS_READY).to_string(),
         Stand::WillAsk => say.say(word::VOICE_WILL_ASK).to_string(),
         Stand::SetUp => say.say(word::MODELS_SET_UP).to_string(),
-        Stand::NotConnected => say.say(word::MODELS_NOT_CONNECTED).to_string(),
+        Stand::WantsKey => say.say(word::MODELS_WANTS_KEY).to_string(),
         Stand::Loading => say.say(word::MODELS_LOADING).to_string(),
         Stand::Loaded => say.say(word::MODELS_LOADED).to_string(),
         Stand::NotFetched { bytes, have: 0 } => filled(word::MODELS_NOT_FETCHED, part(0, *bytes)),

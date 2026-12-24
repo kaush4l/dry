@@ -41,9 +41,13 @@ impl Wire for Command {
     }
 
     fn problems(&self, endpoint: &Endpoint) -> Vec<String> {
-        match endpoint.command.as_deref().map(str::trim) {
-            Some(command) if !command.is_empty() => Vec::new(),
-            _ => vec!["`command` is the program to run, as typed in a terminal: claude -p".to_string()],
+        let line = endpoint.command.as_deref().map(str::trim).filter(|command| !command.is_empty());
+        match (line, &endpoint.program) {
+            (Some(_), Some(_)) => vec!["`command` is a whole line and `program` a file with its `arguments`: give one of the two".to_string()],
+            (Some(_), None) => Vec::new(),
+            (None, Some(program)) if program.file.is_empty() || program.file.contains(char::is_whitespace) => vec!["`program` is one word, the program's file; what it is given is in `arguments`".to_string()],
+            (None, Some(_)) => Vec::new(),
+            (None, None) => vec!["`command` is the program to run, as typed in a terminal: claude -p; or `program` is its file, with `arguments`".to_string()],
         }
     }
 

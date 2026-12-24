@@ -211,7 +211,7 @@ fn sign(name: &str, cx: &App) -> Div {
     let alone = |icon: Icon, of| div().flex_none().size(size).flex().items_center().justify_center().child(drawn(icon, colour(of), size * 0.9));
     match name {
         "good" => ring(colour(token::COLOR_SUCCESS)).child(drawn(icon::DONE, colour(token::COLOR_SUCCESS), size * 0.65)),
-        "now" => ring(colour(token::COLOR_ACCENT)).child(div().size(size * 0.5).rounded_full().bg(colour(token::COLOR_ACCENT))),
+        "now" => ring(colour(token::COLOR_GLOW)).child(div().size(size * 0.5).rounded_full().bg(colour(token::COLOR_GLOW))),
         // Half of its centre: it is its turn, and nothing goes on.
         "waits" => ring(quiet).child(div().w(size * 0.25).h(size * 0.5).rounded_l_full().bg(quiet)).child(div().w(size * 0.25)),
         "again" => alone(icon::AGAIN, token::COLOR_TEXT_PRIMARY),

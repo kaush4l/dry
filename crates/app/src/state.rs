@@ -191,10 +191,16 @@ pub fn pet(store: &dyn Store, name: &str) -> Result<Option<Arc<Pet>>, String> {
 #[cfg(not(target_family = "wasm"))]
 pub fn open(root: &Path) -> Result<Box<dyn Store>, String> {
     let database = root.join(DATABASE);
-    match database.is_file() {
-        true => Ok(Box::new(Database::open(&database)?)),
-        false => Ok(Box::new(Files::new(root))),
+    let store: Box<dyn Store> = match database.is_file() {
+        true => Box::new(Database::open(&database)?),
+        false => Box::new(Files::new(root)),
+    };
+    // The chat's model as it was kept before, once, by whoever opens the state first. What is wrong with it is
+    // said, and keeps nobody from the rest.
+    if let Err(problem) = crate::models::carry::over(store.as_ref()) {
+        crate::report(&problem);
     }
+    Ok(store)
 }
 
 /// Everything the app read from state, before anything is drawn.
@@ -372,7 +378,6 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
         may_start,
         network,
         kept: &store.all(),
-        looked_models: &crate::instances::models::looked(store),
         artifacts: artifacts.as_ref(),
         sessions: &sessions,
         keys: &keys,

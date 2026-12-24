@@ -250,17 +250,18 @@ fn repeats_the_key(key: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
     (base, came)
 }
 
+/// The answer's 16,384 tokens are kept free.
 #[test]
-fn the_context_length_is_64k_unless_one_of_the_five_is_picked() {
+fn an_old_file_holds_64k_unless_it_names_another_length() {
     let files = files();
     let store = store_over(&files);
-    assert_eq!(chat::settings(&store).unwrap().context, "64K");
+    assert_eq!(chat::settings(&store).unwrap().context, "", "no file, nothing said");
     files.write("settings.md", "---\nmodel: m\n---\n").unwrap();
     assert_eq!(chat::settings(&store).unwrap().context, "64K");
-    assert_eq!(chat::inference(&chat::settings(&store).unwrap()).window(), Some(65_536));
+    assert_eq!(chat::inference(&chat::settings(&store).unwrap()).window(), Some(49_152));
     for (name, tokens) in chat::CONTEXTS {
         chat::save_settings(&store, &Settings { context: name.into(), ..Settings::default() }).unwrap();
-        assert_eq!(chat::inference(&chat::settings(&store).unwrap()).window(), Some(tokens));
+        assert_eq!(chat::inference(&chat::settings(&store).unwrap()).window(), Some(tokens - 16_384));
     }
     assert_eq!(chat::CONTEXTS.map(|(name, _)| name), ["32K", "64K", "128K", "256K", "1M"]);
     files.write("settings.md", "---\ncontext: 100K\n---\n").unwrap();

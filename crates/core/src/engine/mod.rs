@@ -54,7 +54,7 @@ pub mod wire;
 
 pub use artifact::{Artifact, ArtifactTool, Clock, Outside, Seen};
 pub use card::{Card, Takes};
-pub use endpoint::Endpoint;
+pub use endpoint::{ASKED, DEFAULT_MOST, Endpoint, Program, split};
 pub use file::Engine;
 pub use shorten::Limits;
 pub use remembering::{InMemory, MOST_ORIGINAL, Original, Originals, Remembering, RememberingMachine};

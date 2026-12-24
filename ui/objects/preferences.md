@@ -9,8 +9,7 @@ but for the page: the app opens on the dashboard at every start.
 - saving: one of low-powers
 - theme: one of themes
 - variation: one of variations
-- font: text
-  - hint: {hints.font}
+- font: one of fonts
 - language: one of languages
 
 ## source

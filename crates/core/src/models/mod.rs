@@ -27,15 +27,49 @@ use crate::voice::{Settings, VoicePicks};
 /// The models the app knows of, each by its folder's name, with its file's text.
 const SHIPPED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/models.rs"));
 
+/// What can be set of every server that thinks.
+const OF_A_SERVER: &str = include_str!("../../../../models/server.md");
+
 /// What the device itself brings: who hears and speaks until another is picked.
 pub const SYSTEM: &str = "system";
-/// The server connected on the chat's page: who thinks until another is picked.
+/// The model that thinks where the preferences name none: the one that was connected on the chat's page, before
+/// every model was a file, is kept under this name.
 pub const CHAT: &str = "chat";
 
-/// The models the app knows of. (The build read each, so none fails here.)
+/// The models the app knows of. (The build, or a test, read each, so none fails here.)
 pub fn shipped() -> &'static [Model] {
     static READ: OnceLock<Vec<Model>> = OnceLock::new();
-    READ.get_or_init(|| SHIPPED.iter().filter_map(|(id, text)| Model::read(id, text).ok()).collect())
+    READ.get_or_init(|| {
+        let model = |(id, text): &(&str, &str)| shipped_endpoint(id).map(of_endpoint).or_else(|| Model::read(id, text).ok());
+        SHIPPED.iter().filter_map(model).collect()
+    })
+}
+
+/// The programs the app knows how to ask, each as its file says it. One is offered where it is there.
+pub fn presets() -> &'static [Endpoint] {
+    static READ: OnceLock<Vec<Endpoint>> = OnceLock::new();
+    READ.get_or_init(|| SHIPPED.iter().filter(|(_, text)| is_endpoint(text)).filter_map(|(id, text)| Endpoint::read(id, text).ok()).collect())
+}
+
+/// One of them, by its name.
+pub fn shipped_endpoint(name: &str) -> Option<&'static Endpoint> {
+    presets().iter().find(|preset| preset.name == name)
+}
+
+/// Whether a model's file is an endpoint, which thinks: one that hears or speaks has a `## model` instead.
+pub fn is_endpoint(text: &str) -> bool {
+    !text.lines().any(|line| line.trim_end() == "## model")
+}
+
+/// Nobody: what stands for who thinks while no model does.
+pub fn nobody() -> &'static Model {
+    static NOBODY: OnceLock<Model> = OnceLock::new();
+    NOBODY.get_or_init(|| of_endpoint(&Endpoint::default()))
+}
+
+fn of_a_server() -> &'static [Parameter] {
+    static READ: OnceLock<Vec<Parameter>> = OnceLock::new();
+    READ.get_or_init(|| Model::read_parameters("server.md", OF_A_SERVER).unwrap_or_default())
 }
 
 /// Whether a person's own model may be called `name`.
@@ -51,62 +85,52 @@ pub fn shipped_text(name: &str) -> Option<&'static str> {
     SHIPPED.iter().find(|(id, _)| *id == name).map(|(_, text)| *text)
 }
 
-/// Whether no model the app knows is called that: of two with one name, only one could be picked.
+/// Whether no model the app knows is called that: of two with one name, only one could be picked. A program it
+/// knows how to ask is no such one: a file of the person's by its name stands in its place.
 pub fn check_is_new(name: &str) -> Result<(), String> {
-    if shipped().iter().any(|model| model.id == name) { Err(format!("{name}: a model the app knows already; another name")) } else { Ok(()) }
+    if shipped_endpoint(name).is_none() && shipped().iter().any(|model| model.id == name) { Err(format!("{name}: a model the app knows already; another name")) } else { Ok(()) }
 }
 
-/// A person's endpoint file (`models/local.md`) is a model that thinks. Its parameters are those of
-/// every server asked to think (`models/chat/model.md`).
+/// An endpoint file is a model that thinks. A server has the parameters of every server; of a program, whose
+/// arguments are its own, only what says how it is used.
 pub fn of_endpoint(endpoint: &Endpoint) -> Model {
-    let like = shipped().iter().find(|model| model.id == CHAT);
-    let parameters = like.filter(|_| endpoint.command.is_none()).map(|model| model.parameters.iter().map(|one| as_the_file_says(one, endpoint)).collect());
+    let is_program = endpoint.line().is_some();
+    let is_of_its_use = |one: &&Parameter| !is_program || [MAY_BE_PICKED, "context"].contains(&one.key.as_str());
+    let named = [&endpoint.title, &endpoint.model, &endpoint.name].into_iter().find(|name| !name.is_empty());
     Model {
         id: endpoint.name.clone(),
-        name: endpoint.name.clone(),
+        name: named.cloned().unwrap_or_default(),
         about: endpoint.about.clone(),
         roles: vec![Role::Think],
-        runs: if endpoint.command.is_some() { Runs::Command } else { Runs::Server },
+        runs: if is_program { Runs::Command } else { Runs::Server },
         shape: String::new(),
         languages: Vec::new(),
         licence: String::new(),
         memory: 0,
-        parameters: parameters.unwrap_or_default(),
+        parameters: of_a_server().iter().filter(is_of_its_use).map(|one| as_the_file_says(one, endpoint)).collect(),
         files: Vec::new(),
         api: endpoint.api.clone(),
         address: endpoint.address.clone(),
         model: endpoint.model.clone(),
         key_from: endpoint.key_from.clone().unwrap_or_default(),
-        set_at: String::new(),
         not_in_a_page: String::new(),
     }
 }
 
-/// A parameter of what thinks, with what the endpoint's file says of it in place of the default: how long
-/// an answer may be, and how much the model holds, which is also the most that can be picked.
+/// The parameter by which the person lets the super agent pick a model.
+pub const MAY_BE_PICKED: &str = "quests";
+
+/// A parameter of what thinks, with what the endpoint's file says of it in place of the default: how long an
+/// answer may be, which is never more than the model holds.
 fn as_the_file_says(one: &Parameter, endpoint: &Endpoint) -> Parameter {
     let mut one = one.clone();
-    match (one.key.as_str(), &mut one.kind, endpoint.holds) {
-        ("max-tokens", Kind::Number { least, most, .. }, holds) => {
-            one.default = endpoint.limit.to_string();
-            let limit = endpoint.limit as f32;
-            (*least, *most) = (least.min(limit), holds.map_or(*most, |holds| most.min(holds as f32)).max(limit));
-        }
-        ("context", Kind::OneOf(lengths), Some(holds)) => {
-            let exact = lengths.iter().find(|name| tokens(name) == Some(holds)).cloned().unwrap_or_else(|| holds.to_string());
-            lengths.retain(|name| tokens(name).is_some_and(|tokens| tokens < holds));
-            lengths.push(exact.clone());
-            one.default = exact;
-        }
-        _ => {}
+    if let ("max-tokens", Kind::Number { least, most, .. }) = (one.key.as_str(), &mut one.kind) {
+        one.default = endpoint.limit.to_string();
+        let limit = endpoint.limit as f32;
+        let holds = endpoint.says_holds.or(endpoint.holds);
+        (*least, *most) = (least.min(limit), holds.map_or(*most, |holds| most.min(holds as f32)).max(limit));
     }
     one
-}
-
-/// `64K` as a number of tokens.
-fn tokens(name: &str) -> Option<u32> {
-    let (number, times) = name.strip_suffix('K').map(|number| (number, 1_024)).or_else(|| name.strip_suffix('M').map(|number| (number, 1_024 * 1_024)))?;
-    number.parse::<u32>().ok()?.checked_mul(times)
 }
 
 /// The pointer of each role, as kept: left out, the role's first.
@@ -202,9 +226,9 @@ mod tests {
     use crate::{Document as _, Preferences};
 
     #[test]
-    fn every_role_has_a_shipped_model_to_begin_with_and_it_is_picked() {
+    fn who_hears_and_who_speaks_is_there_to_begin_with_and_it_is_picked() {
         let picks = ModelPicks::default();
-        for role in ROLES {
+        for role in [Role::Listen, Role::Speak] {
             let first = shipped().iter().find(|model| model.id == picks.of(role)).unwrap();
             assert!(first.roles.contains(&role) && first.files.is_empty(), "nothing is to be fetched for it");
         }
@@ -227,7 +251,24 @@ mod tests {
         assert_eq!((model.runs, &model.roles[..]), (Runs::Server, &[Role::Think][..]));
         assert!(model.parameters.iter().any(|one| one.key == "temperature"));
         let program = Endpoint::read("claude", "One.\n\n## endpoint\n- api: command\n- command: claude -p\n").unwrap();
-        assert!(of_endpoint(&program).parameters.is_empty(), "a program takes none of them");
+        assert_eq!(of_endpoint(&program).parameters.iter().map(|one| one.key.as_str()).collect::<Vec<_>>(), ["context", MAY_BE_PICKED], "a program takes none of the others");
+    }
+
+    /// (The build reads the other shipped files; each of these is one that is read here.)
+    #[test]
+    fn each_program_the_app_knows_is_a_file_that_says_what_it_leaves_open() {
+        let texts = SHIPPED.iter().filter(|(_, text)| is_endpoint(text));
+        for (id, text) in texts.clone() {
+            let endpoint = Endpoint::read(id, text).unwrap_or_else(|problems| panic!("{}", problems.join("\n")));
+            let program = endpoint.program.expect("a preset is a program, started with no shell");
+            assert!(program.stays_here || !program.left.is_empty(), "{id}: what goes to its maker is said before it is used");
+            let words = [&endpoint.title, &endpoint.about, &program.left];
+            assert!(words.iter().filter(|key| !key.is_empty()).all(|key| crate::ui::LANGUAGES.iter().all(|language| language.of(key).is_some())), "{id}: in every language");
+        }
+        assert_eq!(presets().iter().map(|preset| preset.name.as_str()).collect::<Vec<_>>(), ["claude", "codex", "copilot", "fm"]);
+        assert_eq!(texts.count(), presets().len());
+        assert_eq!(shipped_endpoint("fm").and_then(|fm| fm.holds), Some(8_192));
+        assert!(check_is_new("fm").is_ok() && check_is_new("kokoro").is_err());
     }
 
     #[test]

@@ -6,6 +6,3 @@ to know about where the work goes on.
   - about: {stand}
   - state: {state}
 - label.quiet: {note}
-- button.small: {open-chat}
-  - call: set-preferences
-    - page: chat

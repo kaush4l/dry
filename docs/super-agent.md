@@ -115,7 +115,7 @@ One record, three depths. Every sentence can be opened into what it rests on.
   the app's model
 ```
 
-- **One model for the whole app**, picked once in Settings, is what every agent asks: Chat, the super agent and all roles.
+- **One model for the whole app**, picked once on the page Models or in the chip with its name, is what every agent asks: Chat, the super agent and all roles.
   It is the pointer `think` of [models.md](models.md), as `listen` and `speak` are.
 - **A pin** is a line in the agent's file, or its row on the Agents page.
 - **The super agent chooses** among the models you connected and marked "the super agent may use". It is told facts only:

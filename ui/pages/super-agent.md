@@ -1,5 +1,5 @@
 The super agent's page (docs/super-agent.md): one box to say what you want
-done, and under it a canvas of what became of all that was said there. First
+done (while it is empty, with a few things to say under it), and below a canvas of what became of all that was said there. First
 one counted sentence; then what needs you, as cards answered with one press;
 then a card for each loop that goes on, with how it goes; then one for each
 that is done, with what came of it. A part with nothing in it is not there. A
@@ -12,6 +12,9 @@ The sentences, the headings and what is said when nothing goes on are values
 of the one record `loops-said`, so that they are in the app's language.
 
 ## content
+- page-title.hero: {quests.hero}
+- model-chip
+- add-model
 - quest-box
 - loops-stand: loops-said
 - quest-question: quest-questions

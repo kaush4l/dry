@@ -52,6 +52,17 @@ pub struct Parameter {
     pub default: String,
     pub unit: String,
     pub only: Option<Only>,
+    /// Few people need it (`behind: more`): a page shows it after a press.
+    pub is_behind: bool,
+}
+
+/// A number as a person writes it: `1,5`, `0.3`, or `64K` and `1M` as computers count.
+fn number(given: &str) -> Option<f32> {
+    let (digits, times) = match given.strip_suffix(['K', 'k']) {
+        Some(digits) => (digits, 1_024.),
+        None => given.strip_suffix('M').map_or((given, 1.), |digits| (digits, 1_048_576.)),
+    };
+    digits.trim().replace(',', ".").parse::<f32>().ok().map(|number| number * times)
 }
 
 /// The most words may hold.
@@ -68,8 +79,8 @@ impl Parameter {
         }
         let refused = |what: String| Err(format!("{given}: {} is {what}", self.name.to_lowercase()));
         match &self.kind {
-            Kind::Number { least, most, .. } => match given.replace(',', ".").parse::<f32>() {
-                Ok(number) if (*least..=*most).contains(&number) => Ok(number.to_string()),
+            Kind::Number { least, most, .. } => match number(given) {
+                Some(number) if (*least..=*most).contains(&number) => Ok(number.to_string()),
                 _ => refused(format!("a number from {least} to {most}")),
             },
             Kind::OneOf(all) => match all.iter().find(|one| one.eq_ignore_ascii_case(given)) {
@@ -106,13 +117,14 @@ mod tests {
     use super::*;
 
     fn of(kind: Kind) -> Parameter {
-        Parameter { key: "k".into(), role: None, name: "Speed".into(), about: String::new(), kind, default: "1".into(), unit: String::new(), only: None }
+        Parameter { key: "k".into(), role: None, name: "Speed".into(), about: String::new(), kind, default: "1".into(), unit: String::new(), only: None, is_behind: false }
     }
 
     #[test]
     fn a_value_is_taken_as_its_kind_says_or_refused_with_what_it_may_be() {
         let number = of(Kind::Number { least: 0.5, most: 2., step: 0.25 });
         assert_eq!(number.check("1,5", &[]).unwrap(), "1.5");
+        assert_eq!(of(Kind::Number { least: 1024., most: 4194304., step: 1024. }).check("128K", &[]).unwrap(), "131072");
         assert_eq!(number.check(" ", &[]).unwrap(), "1", "nothing given: the default");
         assert_eq!(number.check("9", &[]).unwrap_err(), "9: speed is a number from 0.5 to 2");
         assert_eq!(of(Kind::OneOf(vec!["low".into(), "high".into()])).check("HIGH", &[]).unwrap(), "high");

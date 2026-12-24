@@ -382,7 +382,7 @@ fn a_loop_is_opened_and_closed_with_the_keys_and_from_seven_on_each_is_a_line(cx
     let root = std::env::temp_dir().join(format!("dry-loops-{}", std::process::id()));
     std::fs::create_dir_all(root.join("few")).unwrap();
     std::fs::create_dir_all(root.join("many")).unwrap();
-    let cards = |cx: &mut VisualTestContext| boxes(cx).iter().filter(|(id, _)| id.ends_with("(card)") && !id.contains("/3/")).count();
+    let cards = |cx: &mut VisualTestContext| boxes(cx).iter().filter(|(id, _)| id.ends_with("(card)") && !id.contains("/6/")).count();
     let few = window(&root.join("few"), "three", cx);
     assert_eq!(cards(few), 3 + 1, "each loop, and what was off with one");
     let open = || Opened::read(crate::state::open(&root.join("few")).unwrap().as_ref()).quest;
@@ -394,8 +394,34 @@ fn a_loop_is_opened_and_closed_with_the_keys_and_from_seven_on_each_is_a_line(cx
     few.run_until_parked();
     assert_eq!(open(), None);
     let many = window(&root.join("many"), "thirty", cx);
-    let lines = boxes(many).iter().filter(|(id, _)| id.ends_with("its words") && id.contains("/content/4/")).count();
+    let lines = boxes(many).iter().filter(|(id, _)| id.ends_with("its words") && id.contains("/content/7/")).count();
     assert!((9..15).contains(&lines), "{lines} lines, the rest behind a button");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Through a window as a person has it: a press puts the words in the box and gives nothing; typing
+/// goes on after them, since the box has the keys; and an emptied box offers them again.
+#[gpui::test]
+fn a_thing_to_say_is_put_in_the_box_and_not_sent(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!("dry-tries-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let page = window(&root, "empty", cx);
+    let given = || chat::quest::quests(&InAFolder::new(&root).agents().unwrap()).unwrap();
+    let offered = page.debug_bounds("try-1").expect("offered while the box is empty");
+    page.simulate_mouse_move(offered.center(), None, gpui::Modifiers::default());
+    page.simulate_click(offered.center(), gpui::Modifiers::default());
+    page.run_until_parked();
+    assert!(page.debug_bounds("try-1").is_none(), "the box has words now");
+    assert!(given().is_empty(), "nothing is sent before the person sends it");
+    // As many presses as the words have letters, and one for what is typed after them.
+    page.simulate_input("!");
+    let letters = dry_core::ui::LANGUAGES[0].say(dry_core::ui::word::QUESTS_TRY_TEST).chars().count();
+    page.simulate_keystrokes(&vec!["backspace"; letters].join(" "));
+    page.run_until_parked();
+    assert!(page.debug_bounds("try-1").is_none(), "one letter is left, so the typing went on after the words");
+    page.simulate_keystrokes("backspace");
+    page.run_until_parked();
+    assert!(page.debug_bounds("try-1").is_some(), "offered again");
     let _ = std::fs::remove_dir_all(&root);
 }
 

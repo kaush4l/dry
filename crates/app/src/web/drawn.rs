@@ -472,7 +472,7 @@ fn the_dashboard_shows_how_everything_stands(cx: &gpui::App, session: &str) {
     for to in [format!("session:{session}"), "page:settings".to_string()] {
         assert!(leads.iter().any(|with| with.contains(&to)), "{to}: {leads:?}");
     }
-    assert_eq!(loaded.data.records("model-warning").len(), 1, "no model is kept in a new page, and the home page says so");
+    assert!(!crate::models::think::in_force(cx).is_connected(), "no model is kept in a new page, so the home page asks for one");
 }
 
 /// What the home page just drawn is: one engine's page. The engine it

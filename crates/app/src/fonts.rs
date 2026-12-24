@@ -1,4 +1,4 @@
-//! The fonts the app draws with: Amarante and JetBrains Mono, which the app
+//! The fonts the app draws with: Amarante, Inter and JetBrains Mono, which the app
 //! carries in itself (so they are there on every machine, and in a browser
 //! page, which has no fonts of its own), and every font installed on the
 //! machine. JetBrains Mono is the fixed-width one, for code
@@ -10,9 +10,19 @@ use std::borrow::Cow;
 use dry_core::DEFAULT_FONT;
 use gpui::App;
 
-/// The built-in font's file, compiled into the app. SIL Open Font License
-/// 1.1: fonts/amarante/OFL.txt travels with it.
+/// The built-in font's file, compiled into the app: Amarante, which is cut
+/// in one weight. SIL Open Font License 1.1: fonts/amarante/OFL.txt travels
+/// with it.
 const BUILT_IN: &[u8] = include_bytes!("../../../fonts/amarante/Amarante-Regular.ttf");
+
+/// A second font to pick, a plain one: Inter, in the three weights the pages
+/// use (words, names, headings), so a heading is drawn as it was cut and not
+/// thickened. SIL Open Font License 1.1: fonts/inter/OFL.txt travels with
+/// them. About 415 KB each.
+const PLAIN: &[u8] = include_bytes!("../../../fonts/inter/Inter-Regular.ttf");
+const PLAIN_MEDIUM: &[u8] = include_bytes!("../../../fonts/inter/Inter-Medium.ttf");
+const PLAIN_SEMIBOLD: &[u8] = include_bytes!("../../../fonts/inter/Inter-SemiBold.ttf");
+const PLAIN_FAMILY: &str = "Inter";
 
 /// The fixed-width font's files, compiled into the app too: JetBrains
 /// Mono, upright and bold. A terminal is a grid: every letter must be as
@@ -47,18 +57,20 @@ pub const FIXED_WEIGHT: f32 = 400.;
 
 /// Give GPUI the built-in fonts, so it draws with them as with ones installed.
 pub fn load(cx: &mut App) {
-    if let Err(e) = cx.text_system().add_fonts(vec![Cow::Borrowed(BUILT_IN), Cow::Borrowed(FIXED_WIDTH), Cow::Borrowed(FIXED_WIDTH_BOLD), Cow::Borrowed(FIXED_WIDTH_MORE)]) {
+    if let Err(e) = cx.text_system().add_fonts(vec![Cow::Borrowed(BUILT_IN), Cow::Borrowed(PLAIN), Cow::Borrowed(PLAIN_MEDIUM), Cow::Borrowed(PLAIN_SEMIBOLD), Cow::Borrowed(FIXED_WIDTH), Cow::Borrowed(FIXED_WIDTH_BOLD), Cow::Borrowed(FIXED_WIDTH_MORE)]) {
         eprintln!("{DEFAULT_FONT} and {FIXED_FAMILY}: not loaded, so not shown: {e}");
     }
 }
 
 /// Every font family the app can draw with, by name: each one installed
-/// now, and the two the app carries. Asked of the OS each time (about 10 ms, for
+/// now, and the ones the app carries. Asked of the OS each time (about 10 ms, for
 /// 180 families), so a font installed while the app runs is there at the
 /// next reload.
 pub fn installed() -> Vec<String> {
     let mut families = listed();
-    families.extend([DEFAULT_FONT, FIXED_FAMILY].map(String::from));
+    families.extend([DEFAULT_FONT, PLAIN_FAMILY, FIXED_FAMILY].map(str::to_string));
+    families.sort();
+    families.dedup();
     families
 }
 
@@ -88,6 +100,8 @@ mod tests {
         assert_eq!(font.family_name(), DEFAULT_FONT);
         let look = dry_core::Look::new(vec![dry_core::Theme::default_theme()]);
         assert_eq!((look.font().as_str(), look.family(dry_core::id::FONT_FAMILY_CODE).as_str()), (DEFAULT_FONT, FIXED_FAMILY));
-        assert!([DEFAULT_FONT, FIXED_FAMILY].iter().all(|carried| installed().iter().any(|family| family == carried)));
+        for carried in [DEFAULT_FONT, PLAIN_FAMILY, FIXED_FAMILY] {
+            assert_eq!(installed().iter().filter(|family| *family == carried).count(), 1, "{carried}");
+        }
     }
 }

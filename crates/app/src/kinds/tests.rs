@@ -198,6 +198,8 @@ fn every_shipped_file_is_in_the_app_and_in_the_list() {
     let store = Database::in_memory();
     for (kind, folder) in folders {
         let kind = named(kind).0;
+        // (`models/server.md` says what can be set of any that a server answers for; it is none itself.)
+        let shipped_in = |folder: &str| shipped_in(folder).into_iter().filter(|name| (kind.name, name.as_str()) != ("model", "server")).collect::<BTreeSet<_>>();
         let plain = |names: Vec<String>| names.into_iter().map(|name| if kind.name == "theme" { dry_core::plain(&name) } else { name }).collect::<BTreeSet<_>>();
         assert_eq!(plain((kind.ships)()), shipped_in(folder), "{}", kind.name);
         assert_eq!(plain(listed(&store, kind)), shipped_in(folder), "{}", kind.name);
@@ -488,6 +490,8 @@ fn what_gives_an_agent_more_is_always_asked_about_and_named() {
             let asked = question(store, tool, with.clone());
             assert!(asked.contains("it would give") && asked.contains(gives), "{tool} {with}: {asked}");
             assert!(!tools::model::may_hold_for_more(store, tool, &with), "{tool} {with}");
+            // (A phone gives no program of another the tools, so the question is not there.)
+            #[cfg(not(target_os = "ios"))]
             assert!(tools::model::runs_unasked(store, tool, &with).unwrap_err().contains("nobody can be asked"), "{tool} {with}");
         }
         // What takes away, or changes only words, runs as the person let it.

@@ -182,7 +182,6 @@ impl Shown {
             ("state", (!questions.is_empty()).then(|| "needs-you".into())),
             ("stand", (!loops.is_empty()).then(|| page.stand(&loops))),
             ("note", note.map(|note| say.say(note).to_string())),
-            ("open-chat", one(word::QUESTS_OPEN_CHAT, by.place == Place::NoModel)),
             ("done", (all > 0).then(|| say.fill(word::QUESTS_DONE, &[("count", &all.to_string())]))),
             ("all", (all > listed).then(|| say.fill(word::QUESTS_SHOW_ALL, &[("count", &all.to_string())]))),
             ("fewer", one(word::QUESTS_SHOW_FEWER, by.opened.all && all > LAST_DONE)),

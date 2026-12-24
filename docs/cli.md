@@ -148,10 +148,10 @@ An instance needs a model. In a state with none, it is made and kept, and says w
 
 ```text
 $ dry new --engine helper --json
-{"done":"helper-1: kept, but it cannot start: No model to ask: fill in A model to ask on the home page, named local, or make the file models/local.md in the state folder, such as\n## endpoint\n- api: chat\n- address: http://127.0.0.1:1234/v1\n- model: the-models-name\nthen press Try again.","id":"helper-1"}
+{"done":"helper-1: kept, but it cannot start: No model to ask: add one on the page Models and use it, or make the file models/local.md in the state folder, such as\n## endpoint\n- api: chat\n- address: http://127.0.0.1:1234/v1\n- model: the-models-name\nthen press Try again.","id":"helper-1"}
 [exit 0]
 $ dry ls
-helper-1  helper  failed: No model to ask: fill in A model to ask on the home…
+helper-1  helper  failed: No model to ask: add one on the page Models and use i…
 [exit 0]
 ```
 

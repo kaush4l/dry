@@ -16,7 +16,7 @@
 //! Each letter of a run is put on its own cell, whatever its own width
 //! (`shape_line`'s forced width): the grid holds in a font that is not
 //! fixed-width too, which is what a browser page has until the app
-//! carries one (it carries only Amarante; see `fonts.rs`).
+//! carries one (it carries only Inter; see `fonts.rs`).
 
 use dry_core::Rgba;
 use dry_core::terminal::Style;

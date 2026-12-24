@@ -27,6 +27,19 @@
 //! is shortened before it no longer fits (`shorten.rs`). Without it, the app
 //! cannot know, and a run is shortened only when the person asks.
 //!
+//! What its server said of that, the app writes beside it as `says_holds`: it
+//! goes before `holds`, which is what was filled in when nobody had said.
+//!
+//! What thinks is written in this one form, whatever it is. A server whose
+//! key the person types into the app says `key: asked`: the key is then with
+//! the app alone, in no file and in no variable. `sees: pictures` and
+//! `makes: pictures` say what its server said of the model.
+//!
+//! A program on this computer says `api: command` and either `command`, a
+//! line as typed in a terminal, or `program` and `arguments`, which no shell
+//! reads (`Program`). The ones the app offers are such files too
+//! (`models/fm/model.md`).
+//!
 //! Reading has two steps: `read` turns the lines into an `Endpoint` (and
 //! notes each line it cannot use, with its number), then `validate` checks
 //! the finished object. A file with any mistake is refused whole.
@@ -38,13 +51,65 @@ use serde::{Deserialize, Serialize};
 /// The most an answer may be, in tokens, when the file does not say.
 pub const DEFAULT_MOST: u32 = 8192;
 
+/// What `key` says where the person types the key into the app.
+pub const ASKED: &str = "asked";
+
+/// What `sees` and `makes` say.
+const PICTURES: &str = "pictures";
+
+/// A program that is started as it is, with no shell in between: what is in
+/// its arguments is never a command.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Program {
+    /// Its file's name, `fm`: looked for in the PATH, then in the usual folders.
+    pub file: String,
+    /// What it is given, split at blanks; `""` is an empty one.
+    #[serde(default)]
+    pub arguments: String,
+    /// What it is given to say whether it is ready, and a line it says then.
+    /// Its exit code is not used: one says it is not well when only another
+    /// of its models is missing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub check: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub check_says: String,
+    /// Nothing given to it leaves this computer.
+    #[serde(default)]
+    pub stays_here: bool,
+    /// What it can still do with its own tools: a sentence, or the key of one
+    /// in the app's words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub left: String,
+}
+
+impl Program {
+    /// The arguments one by one, as the program is given them.
+    pub fn each_argument(&self) -> Vec<String> {
+        split(&self.arguments)
+    }
+
+    /// The whole line, for the person to read and to say yes to.
+    pub fn line(&self) -> String {
+        format!("{} {}", self.file, self.arguments).trim_end().to_string()
+    }
+}
+
+/// `a "" b` as its three words.
+pub fn split(words: &str) -> Vec<String> {
+    words.split_whitespace().map(|word| if word == "\"\"" { String::new() } else { word.to_string() }).collect()
+}
+
 /// One model endpoint, read from its file.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Endpoint {
     /// The file's name, without `.md`.
     pub name: String,
     /// What it is: the file's first words.
     pub about: String,
+    /// What a person calls it, or the key of that in the app's words. Left
+    /// out, it is called as its server calls the model.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     /// Which API it speaks: a wire's name (see `wire::WIRES`).
     pub api: String,
     /// Where it is, up to and including the version: `https://host/v1`.
@@ -66,11 +131,32 @@ pub struct Endpoint {
     /// `None`: the file does not say.
     #[serde(default)]
     pub holds: Option<u32>,
+    /// The same as its server said it, in its list or when it refused a
+    /// prompt that was too long.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says_holds: Option<u32>,
     /// The program that is the model, for the `command` API: `claude -p`.
     /// It is run on this machine, the prompt on its input. `None` for an
     /// API reached at an address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// The same for a program started with no shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Program>,
+    /// The person types its key into the app: it is with the app alone.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub asks_key: bool,
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub sees_pictures: bool,
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub makes_pictures: bool,
+    /// How many requests it answers at once, where the file says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_once: Option<u32>,
+}
+
+fn is_no(it: &bool) -> bool {
+    !it
 }
 
 impl Endpoint {
@@ -93,14 +179,8 @@ impl Endpoint {
         let mut endpoint = Endpoint {
             name: name.to_string(),
             about: outline.about.clone(),
-            api: String::new(),
-            address: String::new(),
-            model: String::new(),
-            key_from: None,
             limit: DEFAULT_MOST,
-            limit_key: None,
-            holds: None,
-            command: None,
+            ..Endpoint::default()
         };
         // The lines that wrote the limit, and the lines that wrote `most`
         // (which no API takes): `api` may come after them, so what to say
@@ -115,7 +195,23 @@ impl Endpoint {
                 "api" => endpoint.api = value,
                 "address" => endpoint.address = value.trim_end_matches('/').to_string(),
                 "model" => endpoint.model = value,
+                "title" => endpoint.title = value,
                 "command" => endpoint.command = Some(value),
+                "program" => endpoint.program.get_or_insert_default().file = value,
+                "arguments" => endpoint.program.get_or_insert_default().arguments = value,
+                "check" => endpoint.program.get_or_insert_default().check = value,
+                "check_says" => endpoint.program.get_or_insert_default().check_says = value,
+                "leaves" if value == "nothing" => endpoint.program.get_or_insert_default().stays_here = true,
+                "leaves" => problems.push(format!("{name}, line {}: `leaves` is nothing, or is left out: then what is given to it goes to its maker", line.number)),
+                "left" => endpoint.program.get_or_insert_default().left = value,
+                "sees" if value == PICTURES => endpoint.sees_pictures = true,
+                "makes" if value == PICTURES => endpoint.makes_pictures = true,
+                "sees" | "makes" => problems.push(format!("{name}, line {}: `{}` is pictures, or is left out", line.number, line.key)),
+                "at_once" => match value.parse::<u32>() {
+                    Ok(most) if (1..=16).contains(&most) => endpoint.at_once = Some(most),
+                    _ => problems.push(format!("{name}, line {}: `at_once` is a number from 1 to 16", line.number)),
+                },
+                "key" if value == ASKED => endpoint.asks_key = true,
                 // (`"key" if ...`: this arm only when the test holds too; the
                 // next `"key"` arms take the rest.)
                 "key" if value.is_empty() => problems.push(format!(
@@ -124,7 +220,7 @@ impl Endpoint {
                 )),
                 "key" if is_variable_name(&value) => endpoint.key_from = Some(value),
                 "key" => problems.push(format!(
-                    "{name}, line {}: `key` is the name of an environment variable (LIKE_THIS) that holds the key, never the key itself",
+                    "{name}, line {}: `key` is the name of an environment variable (LIKE_THIS) that holds the key, or `asked` when the person types it into the app, never the key itself",
                     line.number
                 )),
                 "most" => most_lines.push(line.number),
@@ -146,8 +242,12 @@ impl Endpoint {
                     Ok(holds) if holds > 0 => endpoint.holds = Some(holds),
                     _ => problems.push(format!("{name}, line {}: `holds` is a number of tokens above 0", line.number)),
                 },
+                "says_holds" => match value.parse::<u32>() {
+                    Ok(holds) if holds > 0 => endpoint.says_holds = Some(holds),
+                    _ => problems.push(format!("{name}, line {}: `says_holds` is a number of tokens above 0", line.number)),
+                },
                 other => problems.push(format!(
-                    "{name}, line {}: `{other}` is not something an endpoint has (api, address, model, command, key, holds, and the answer limit: max_tokens, max_completion_tokens or max_output_tokens)",
+                    "{name}, line {}: `{other}` is not something an endpoint has (title, api, address, model, command, program, arguments, check, check_says, leaves, left, key, holds, says_holds, sees, makes, at_once, and the answer limit: max_tokens, max_completion_tokens or max_output_tokens)",
                     line.number
                 )),
             }
@@ -179,10 +279,16 @@ impl Endpoint {
             if !self.address.is_empty() {
                 problems.push(format!("{name}: a command has no `address`; the program is in `command`"));
             }
+            if self.key_from.is_some() || self.asks_key {
+                problems.push(format!("{name}: a program finds its key itself; `key` is for a server"));
+            }
+            if self.holds.is_some_and(|holds| holds <= self.limit) {
+                problems.push(format!("{name}: `holds` counts the answer too, so it is more than `{}` ({})", self.limit_written(), self.limit));
+            }
             return if problems.is_empty() { Ok(()) } else { Err(problems) };
         }
-        if self.command.is_some() {
-            problems.push(format!("{name}: `command` is for the command API; `{}` is reached at its `address`", self.api));
+        if self.command.is_some() || self.program.is_some() {
+            problems.push(format!("{name}: a program (`command`, `program`) is for the command API; `{}` is reached at its `address`", self.api));
         }
         if !self.address.starts_with("http://") && !self.address.starts_with("https://") {
             problems.push(format!("{name}: `address` starts with http:// or https://"));
@@ -199,6 +305,11 @@ impl Endpoint {
             problems.push(format!("{name}: `model` is the model's name, as its server knows it"));
         }
         if problems.is_empty() { Ok(()) } else { Err(problems) }
+    }
+
+    /// The program as one line, however it is written; none for a server.
+    pub fn line(&self) -> Option<String> {
+        self.program.as_ref().map(Program::line).or_else(|| self.command.clone())
     }
 
     /// The key the answer limit is written with, for a message: the one
@@ -265,6 +376,25 @@ mod tests {
         let problems = Endpoint::read("odd", "Odd.\n\n## endpoint\n- api: telepathy\n- speed: fast\n- max_tokens: none\n").unwrap_err();
         for expected in ["`speed` is not something", "`max_tokens` is a number", "telepathy", "`address` starts with", "`model` is the model's name"] {
             assert!(problems.iter().any(|problem| problem.contains(expected)), "{expected}: {problems:?}");
+        }
+    }
+
+    /// The three that think, each a whole file of the one form: a server whose key is typed, a program the
+    /// app offers, and one from before.
+    #[test]
+    fn one_form_says_a_server_and_a_program() {
+        let server = Endpoint::read("far", "There.\n\n## endpoint\n- api: messages\n- address: https://models.example/v1\n- model: large\n- key: asked\n- max_tokens: 16384\n- sees: pictures\n").unwrap();
+        assert!((server.asks_key, server.sees_pictures, server.makes_pictures, server.key_from) == (true, true, false, None));
+        let program = Endpoint::read("small", "Here.\n\n## endpoint\n- api: command\n- program: small\n- arguments: ask --tools \"\" --model it\n- check: models\n- check_says: it is here\n- leaves: nothing\n- holds: 8192\n- max_tokens: 2048\n- at_once: 1\n").unwrap();
+        let what = program.program.clone().unwrap();
+        assert_eq!(what.each_argument(), ["ask", "--tools", "", "--model", "it"]);
+        assert_eq!((program.line().unwrap().as_str(), program.holds, program.limit, program.at_once, what.stays_here), ("small ask --tools \"\" --model it", Some(8_192), 2_048, Some(1), true));
+        assert_eq!(serde_json::from_str::<Endpoint>(&serde_json::to_string(&program).unwrap()).unwrap(), program);
+        let line = Endpoint::read("mine", "Here.\n\n## endpoint\n- api: command\n- command: mine -p | tail -1\n").unwrap();
+        assert_eq!((line.line().as_deref(), line.program), (Some("mine -p | tail -1"), None));
+        for (lines, why) in [("- command: a\n- program: b\n", "one of the two"), ("- program: a b\n", "one word"), ("- program: a\n- key: asked\n", "finds its key itself"), ("- program: a\n- holds: 100\n", "counts the answer too"), ("- program: a\n- leaves: some\n", "`leaves` is nothing")] {
+            let problems = Endpoint::read("odd", &format!("Odd.\n\n## endpoint\n- api: command\n{lines}")).unwrap_err();
+            assert!(problems.iter().any(|problem| problem.contains(why)), "{lines}: {problems:?}");
         }
     }
 

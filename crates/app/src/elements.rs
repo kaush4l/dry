@@ -14,10 +14,10 @@ use std::time::Duration;
 use chrono::Timelike as _;
 
 use dry_core::ui::reply::{Picture, cells};
-use dry_core::ui::{AlertLook, ButtonLook, Call, CardLook, Change, Element, InputLook, LabelLook, Measure, Node, NotificationLook, Part, Size, StatusLineLook, TagLook, TerminalLook, ThemeParts, TileLook, Words, measure, pane, word};
+use dry_core::ui::{AlertLook, ButtonLook, Call, CardLook, Change, Element, InputLook, LabelLook, Measure, Node, NotificationLook, PageTitleLook, Part, Size, StatusLineLook, TagLook, TerminalLook, ThemeParts, TileLook, Words, measure, pane, word};
 use dry_core::{Region, id as token};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, App, AppContext, BoxShadow, Context, Div, Entity, InteractiveElement, IntoElement, Keystroke, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, div, point, px, relative};
+use gpui::{AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, Keystroke, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, div, px, relative};
 use gpui_component::accordion::Accordion;
 use gpui_component::alert::Alert;
 use gpui_component::avatar::Avatar;
@@ -47,7 +47,7 @@ use gpui_component::progress::Progress;
 use gpui_component::radio::RadioGroup;
 use gpui_component::rating::Rating;
 use gpui_component::resizable::HandleEdge;
-use gpui_component::select::{Select, SelectEvent, SelectItem, SelectState};
+use gpui_component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
 use gpui_component::separator::Separator;
 use gpui_component::shimmer::ShimmerText;
 use gpui_component::skeleton::Skeleton;
@@ -74,8 +74,9 @@ use crate::components::{Typed, arrive};
 // set is not: a browser would fetch each one from another site.) An icon
 // left out of this list is a gap on the screen, which the gallery shows.
 gpui_kit_assets::icon_assets!(pub Icons, [
-    ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, Close, Copy, Ear, EarOff, Ellipsis, File, Folder, Inbox, Info, Loader,
-    MessageSquare, Mic, MicOff, Minus, PanelBottom, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Square, Star, StarFill, TriangleAlert, Volume2, VolumeX,
+    Activity, ArrowLeft, ArrowUp, Bot, Cat, Columns2, Cpu, Database, FileText, Keyboard, LayoutDashboard, MessageSquare, Palette, Server, Settings2, ShieldCheck, Smartphone, Sparkles, Terminal, Type,
+    Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, Close, Copy, Ear, EarOff, Ellipsis, File, Folder, Inbox, Info, Loader,
+    Mic, MicOff, Minus, PanelBottom, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Square, Star, StarFill, TriangleAlert, Volume2, VolumeX,
 ]);
 
 /// Draw one element of the skeleton. Every element comes through here, so
@@ -154,7 +155,7 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::Notification { label, message, title, look } => {
             notification(id, shown(label), shown(message), title.map(shown), themed(look, NotificationLook::THEMES, "notification", NotificationLook::named, cx))
         }
-        Element::PageTitle => page_title(cx),
+        Element::PageTitle { about, look } => page_title(about.map(shown), themed(look, PageTitleLook::THEMES, "page-title", PageTitleLook::named, cx), cx),
         Element::Palette { hint } => palette(id, hint.map(shown), kept, cx),
         Element::Pagination { pages } => pagination(id, pages, kept, cx),
         Element::Popover { text, holds } => popover(id, shown(text), holds, kept),
@@ -177,14 +178,16 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::Tab { holds } => tab(id, &holds, kept, window, cx),
         Element::Table { columns, holds } => table(id, &columns, &holds, cx),
         Element::Tag { text, look, size } => tag(shown(text), themed(look, TagLook::THEMES, "tag", TagLook::named, cx), size),
-        Element::Tile { name, about, state, meter, open, call, look } => {
-            let said = Said { name: shown(name), about: about.map(shown), state: state.as_deref().map(str::to_string), meter: meter.as_deref().and_then(percent), open: open.is_some() };
+        Element::Tile { name, about, icon, state, meter, open, call, look } => {
+            let said = Said { name: shown(name), about: about.map(shown), icon, state: state.as_deref().map(str::to_string), meter: meter.as_deref().and_then(percent), open: open.is_some() };
             tile(id, said, themed(look, TileLook::THEMES, "tile", TileLook::named, cx) == TileLook::Figure, call, kept, cx)
         }
         // Not `themed`: how high a terminal is, is its page's to say, not a theme's.
         Element::Terminal { id: which, look } => terminal(id, shown(which), look, kept, cx),
         Element::Tooltip { text, holds } => tooltip(id, shown(text), &holds, kept, window, cx),
         Element::Models => crate::models::page::draw(&id, kept, cx),
+        Element::AddModel => crate::models::add::draw(&id, kept, cx),
+        Element::ModelChip => crate::models::chip::draw(cx),
         Element::Wallpaper => crate::wallpaper::pick::draw(&id, kept, cx),
         Element::Workspace { layout } => workspace(id, layout.as_deref(), kept, window, cx),
         Element::Chat => crate::chat::draw(&id, kept, window, cx),
@@ -473,18 +476,17 @@ fn card(title: Option<SharedString>, look: CardLook, holds: &[Node], kept: &mut 
 /// A card as a layer of glass on the work canvas (glass.rs): a tint of
 /// `color-card` the canvas's frost shows through (never a second frost),
 /// a rim of `color-glass-edge`, a `color-highlight` line along its top
-/// where light catches it, a small soft shadow under it (it is a thin
-/// layer, nearer than the canvas), and corners concentric with the
-/// canvas's. Colour sits on what it holds, never on the tint.
+/// where light catches it, and corners concentric with the canvas's. No
+/// shadow: the tint is thin, so one under it would show through and make
+/// the card darker than what it lies on. Colour sits on what it holds, never on the tint.
 fn glass_card(title: Option<SharedString>, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let look = &cx.global::<bridge::CurrentLook>().0;
     let radius = px(glass::card_radius(look));
-    let inset = px(look.size(token::SPACE_INSET_MD));
+    let inset = px(look.size(token::SPACE_INSET_LG));
     let tint = hsla(look.color(token::COLOR_CARD));
     let edge = hsla(look.color(token::COLOR_GLASS_EDGE));
     let highlight = hsla(look.color(token::COLOR_HIGHLIGHT));
-    let shadow = BoxShadow { color: hsla(look.color(token::COLOR_SHADOW)), offset: point(px(0.), px(2.)), blur_radius: px(8.), spread_radius: px(0.), inset: false };
-    let heading = hsla(look.color(token::COLOR_TEXT_SECONDARY));
+    let heading = hsla(look.color(token::COLOR_TEXT_PRIMARY));
     // The highlight runs between the corners' curves, so it never crosses the rim.
     let shine = div().absolute().top_0().left(radius).right(radius).h(px(1.)).bg(highlight);
     v_flex()
@@ -497,9 +499,8 @@ fn glass_card(title: Option<SharedString>, holds: &[Node], kept: &mut Typed, win
         .bg(tint)
         .border_1()
         .border_color(edge)
-        .shadow(vec![shadow])
         .child(shine)
-        .when_some(title, |card, title| card.child(div().in_style(&style(text::LABEL, cx)).text_color(heading).child(title)))
+        .when_some(title, |card, title| card.child(div().in_style(&style(text::HEADING, cx)).text_color(heading).child(title)))
         .child(stack(holds, kept, window, cx))
         .into_any_element()
 }
@@ -514,7 +515,7 @@ fn change(change: &Change, kept: &mut Typed, window: &mut Window, cx: &mut App) 
             let (state, new) = select_state(&id, value.clone().map(shown), holds, kept, window, cx);
             if new {
                 window
-                    .subscribe(&state, cx, move |_, event: &SelectEvent<Vec<Offer>>, window, cx| {
+                    .subscribe(&state, cx, move |_, event: &SelectEvent<SearchableVec<Offer>>, window, cx| {
                         if matches!(event, SelectEvent::Confirm(Some(_))) {
                             crate::change(call.clone(), &keeps, window, cx);
                         }
@@ -606,7 +607,7 @@ impl Render for Clock {
         }));
         v_flex()
             .child(Label::new(now.format("%H:%M").to_string()).in_style(&style(text::CLOCK, cx)))
-            .child(Label::new(crate::words::today(&now, crate::chat::ink::language(cx))))
+            .child(Label::new(crate::words::today(&now, crate::chat::ink::language(cx))).text_color(cx.theme().muted_foreground))
     }
 }
 
@@ -905,7 +906,7 @@ fn qr(link: SharedString) -> AnyElement {
                 continue;
             }
             let (row, column) = ((place / width + BORDER) as f32, (place % width + BORDER) as f32);
-            let corner = bounds.origin + point(px(column * square), px(row * square));
+            let corner = bounds.origin + gpui::point(px(column * square), px(row * square));
             window.paint_quad(gpui::fill(gpui::Bounds::new(corner, gpui::size(px(square), px(square))), gpui::black()));
         }
     };
@@ -937,17 +938,27 @@ fn label(text: SharedString, about: Option<SharedString>, state: Option<&str>, l
         LabelLook::Code => return written(&text, about, cx),
         LabelLook::Line => return written_line(&text, cx),
         LabelLook::Figure => return figure(text, about, state, cx),
+        LabelLook::Heading => return heading(text, about, cx),
         _ => {}
     }
     // Free to narrow below its words' width, so long words wrap in the room
     // it is given instead of pushing past it.
     let label = Label::new(text).min_w_0().when_some(about, |label, about| label.secondary(about));
     match look {
-        LabelLook::Heading => label.in_style(&style(text::HEADING, cx)),
         LabelLook::Quiet => label.in_style(&style(text::SMALL, cx)).text_color(cx.theme().muted_foreground),
         _ => label,
     }
     .into_any_element()
+}
+
+/// What heads a group on a page. Its quieter words are smaller, beside it while both fit on its line
+/// and under it where they do not, so they never read as one sentence with it.
+fn heading(text: SharedString, about: Option<SharedString>, cx: &App) -> AnyElement {
+    let look = &cx.global::<CurrentLook>().0;
+    let (above, between) = (px(look.size(token::SPACE_GAP_LG)), px(look.size(token::SPACE_GAP_MD)));
+    let about = about.map(|about| div().min_w_0().in_style(&style(text::SMALL, cx)).text_color(cx.theme().muted_foreground).child(about));
+    let named = div().min_w_0().in_style(&style(text::HEADING, cx)).child(text);
+    h_flex().w_full().min_w_0().flex_wrap().items_baseline().pt(above).gap_x(between).child(named).children(about).into_any_element()
 }
 
 /// Words that change from moment to moment, where nothing opens the rest of them: one line, cut where it is too long,
@@ -1037,9 +1048,26 @@ fn written_line(text: &str, cx: &App) -> AnyElement {
 }
 
 /// The name of the page shown, from where its file is.
-fn page_title(cx: &App) -> AnyElement {
-    let name = cx.global::<CurrentSource>().0.title();
-    Label::new(name).min_w_0().in_style(&style(text::TITLE, cx)).into_any_element()
+fn page_title(about: Option<SharedString>, look: PageTitleLook, cx: &App) -> AnyElement {
+    /// How much larger the name is at the head of a page that is one box.
+    const HERO: f32 = 1.4;
+    let source = &cx.global::<CurrentSource>().0;
+    let (picture, name) = (crate::icons::of_page(&source.name), source.title());
+    let quiet = cx.theme().muted_foreground;
+    let titled = style(text::TITLE, cx);
+    let is_hero = look == PageTitleLook::Hero;
+    let about = about.map(|about| div().min_w_0().text_color(cx.theme().muted_foreground).child(about));
+    let name = Label::new(name).min_w_0().in_style(&if is_hero { titled.times(HERO, 1.25) } else { titled });
+    let look = &cx.global::<CurrentLook>().0;
+    let (within, around) = (px(look.size(token::SPACE_GAP_SM)), px(look.size(token::SPACE_INSET_LG)));
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(within)
+        .when(is_hero, |title| title.items_center().text_center().gap(within * 2.).py(around).child(text::sign(picture).size(body(cx) * 2.).text_color(quiet)))
+        .child(name)
+        .children(about)
+        .into_any_element()
 }
 
 /// The small button that opens the command palette (`palette/overlay.rs`):
@@ -1123,7 +1151,10 @@ fn row(holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> A
 }
 
 /// What a select keeps: what it offers, and the one picked.
-pub type Picked = SelectState<Vec<Offer>>;
+pub type Picked = SelectState<SearchableVec<Offer>>;
+
+/// More to pick from than this, and the list has a box to look for one in.
+const MANY: usize = 20;
 
 /// One a select offers: what is kept when it is picked, and what the person reads for it.
 #[derive(Clone)]
@@ -1156,11 +1187,12 @@ fn select_state(id: &str, value: Option<SharedString>, holds: &[Part], kept: &mu
     let at = value.as_ref().and_then(|value| offers.iter().position(|offer| offer == value)).unwrap_or_default();
     // Made again when what it offers or what is picked elsewhere changes.
     let began = format!("{}\n{}\n{}", language.code, value.unwrap_or_default(), offers.join("\n"));
-    let offers = offers.into_iter().map(|value| Offer { title: frame::said(&value, language).unwrap_or_else(|| value.clone()), value }).collect();
+    let is_long = offers.len() > MANY;
+    let offers: Vec<Offer> = offers.into_iter().map(|value| Offer { title: frame::said(&value, language).unwrap_or_else(|| value.clone()), value }).collect();
     let mut new = false;
     let state = kept.get_or_make_from(id, &began, || {
         new = true;
-        cx.new(|cx| Picked::new(offers, Some(IndexPath::default().row(at)), window, cx))
+        cx.new(|cx| Picked::new(SearchableVec::new(offers), Some(IndexPath::default().row(at)), window, cx).searchable(is_long))
     });
     (state, new)
 }
@@ -1189,7 +1221,10 @@ fn grid(holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
     // Two fit a phone's column beside one another, one a narrow column of
     // the frame. A tile is as wide as its line lets it be, never narrower
     // than this while there is room.
-    let least = measured_px(measure::GRID_TILE, cx);
+    // Figures need less, and fill their last line: they are read one by one,
+    // not compared down a column, and a wide one has room for its words.
+    let is_figures = holds.iter().all(|node| matches!(&node.element, Element::Tile { look: TileLook::Figure, .. }));
+    let least = measured_px(measure::GRID_TILE, cx) * if is_figures { 0.8 } else { 1. };
     let place = || div().flex_grow(1.).flex_shrink(1.).flex_basis(least).min_w_0();
     let mut drawn = Vec::with_capacity(holds.len());
     for node in holds {
@@ -1199,7 +1234,7 @@ fn grid(holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         };
         drawn.push(measured(held.pb(gap), std::slice::from_ref(node), cx));
     }
-    let empty = (0..EMPTY_PLACES).map(|_| place().h(px(0.)));
+    let empty = (0..if is_figures { 0 } else { EMPTY_PLACES }).map(|_| place().h(px(0.)));
     div().w_full().flex().flex_row().flex_wrap().items_stretch().gap_x(gap).children(drawn).children(empty).into_any_element()
 }
 
@@ -1208,8 +1243,8 @@ fn grid(holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
 /// the `empty` holds (a button that leads to where one is added).
 fn nothing_here(title: SharedString, about: Option<SharedString>, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let quiet = hsla(cx.global::<CurrentLook>().0.color(token::COLOR_TEXT_SECONDARY));
-    let words = Label::new(title).min_w_0().text_color(quiet).when_some(about, |label, about| label.secondary(about));
-    let row = h_flex().w_full().min_w_0().flex_wrap().gap(gap(cx)).child(words);
+    let words = [Some(title), about].into_iter().flatten().map(|words| div().min_w_0().text_color(quiet).child(words));
+    let row = h_flex().w_full().min_w_0().flex_wrap().gap(gap(cx)).children(words);
     measured(row, holds, cx).children(inside(holds, kept, window, cx)).into_any_element()
 }
 
@@ -1221,7 +1256,7 @@ fn nothing_here(title: SharedString, about: Option<SharedString>, holds: &[Node]
 /// one holds two tiles side by side; a wide one two as well, and a little
 /// more, so both fit beside the frame's own in a laptop's window.)
 fn columns(id: &str, holds: &[Part], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
-    let between = px(cx.global::<CurrentLook>().0.size(token::SPACE_GAP_LG));
+    let between = px(cx.global::<CurrentLook>().0.size(token::SPACE_GAP_LG)) * 2.;
     let drawn: Vec<Div> = holds
         .iter()
         .map(|part| {
@@ -1267,6 +1302,7 @@ fn columns(id: &str, holds: &[Part], kept: &mut Typed, window: &mut Window, cx: 
 struct Said {
     name: SharedString,
     about: Option<SharedString>,
+    icon: Option<Words>,
     state: Option<String>,
     meter: Option<f32>,
     open: bool,
@@ -1283,8 +1319,8 @@ fn percent(words: &str) -> Option<f32> {
 const TILE_TINT: f32 = 0.14;
 
 /// One thing as a tile (`ui/elements/tile.md`): its mark top left, its
-/// name under the mark, and one quieter line under the name, each cut to
-/// one line; as a figure, no mark and the name large. A tile whose thing
+/// name under the mark, and quieter words under the name: one line of
+/// them, or two where the thing does not run; as a figure, no mark and the name large. A tile whose thing
 /// needs the person, works or failed is tinted with that state's colour,
 /// the one its mark has (`mark`); one at rest has the theme's quiet fill,
 /// and one that ended says its words quieter still. So no state is told
@@ -1308,19 +1344,26 @@ fn tile(id: SharedString, said: Said, figure: bool, call: Option<Call>, kept: &T
     // Tinted while its mark is a full dot: something goes on, or is wrong.
     let fill = match marked {
         Some((colour, true)) => hsla(look.color(colour)).opacity(TILE_TINT),
-        _ => theme.muted,
+        _ => hsla(look.color(token::COLOR_CARD)),
+    };
+    let edge = match marked {
+        Some((colour, true)) => hsla(look.color(colour)).opacity(TILE_TINT * 2.),
+        _ => theme.border,
     };
     let across = body(cx) * 0.6;
-    // The mark's place is kept on a tile with no state too, so every tile
-    // of a grid is as high as the next, whatever it stands for.
-    let dot = (!figure).then(|| {
-        let place = div().flex_none().size(across).rounded_full();
-        match marked {
-            Some((colour, true)) => place.bg(hsla(look.color(colour))),
-            Some((colour, false)) => place.border_1().border_color(hsla(look.color(colour))),
-            None => place,
-        }
+    let dot = marked.map(|(colour, full)| {
+        let (place, colour) = (div().flex_none().size(across).rounded_full(), hsla(look.color(colour)));
+        if full { place.bg(colour) } else { place.border_1().border_color(colour) }
     });
+    // The picture stands in a small well of its own, so pictures of any
+    // form line up down a grid. The well's height holds on a tile with a
+    // mark alone, so every tile of a grid is as high as the next.
+    let well = body(cx) * 2.;
+    let picture = said.icon.as_deref().map(|icon| {
+        let corners = px(look.size(token::RADIUS_SM));
+        h_flex().flex_none().size(well).justify_center().rounded(corners).border_1().border_color(theme.border).bg(theme.muted).child(text::picture(icon).size(well * 0.55).text_color(quiet))
+    });
+    let signs = (!figure && (picture.is_some() || dot.is_some())).then(|| h_flex().w_full().h(well).items_start().justify_between().mb(within).child(div().children(picture)).children(dot));
     let spoken = match (state, &said.about) {
         (Some(state), Some(about)) => format!("{}, {}: {about}", said.name, state.replace('-', " ")),
         (Some(state), None) => format!("{}, {}", said.name, state.replace('-', " ")),
@@ -1331,13 +1374,18 @@ fn tile(id: SharedString, said: Said, figure: bool, call: Option<Call>, kept: &T
     // longer than the tile, so every tile of a grid is as high as the next.)
     let name = div().relative().w_full().min_w_0().truncate().map(|name| if figure { name.in_style(&style(text::STAT, cx)) } else { name.in_style(&style(text::LABEL, cx)) });
     let name = name.when(ended, |name| name.text_color(quiet)).child(said.name).children(probe(format!("{id}, its name"), cx));
-    let about = said.about.map(|about| div().relative().w_full().min_w_0().truncate().in_style(&style(text::SMALL, cx)).text_color(quiet).child(about).children(probe(format!("{id}, its words"), cx)));
+    // What does not run says its words in up to two lines. The words of what
+    // runs change as it goes on, and a line that came and went would move
+    // every tile under it, so those keep to one.
+    let is_still = state.is_none() && !figure;
+    let about = said.about.map(|about| div().relative().w_full().min_w_0().map(|line| if is_still { line.whitespace_normal().line_clamp(2).text_ellipsis() } else { line.truncate() }).in_style(&style(text::SMALL, cx)).text_color(quiet).child(about).children(probe(format!("{id}, its words"), cx)));
     // A small bar at the tile's foot: how much of the most is in use.
     let meter = said.meter.map(|percent| {
         let colour = hsla(look.color(token::COLOR_ACCENT));
         div().w_full().h(px(4.)).rounded_full().bg(colour.opacity(0.2)).child(div().h_full().w(relative(percent / 100.)).rounded_full().bg(colour))
     });
-    let words = v_flex().w_full().min_w_0().items_start().gap(within).children(dot).child(name).children(about).children(meter);
+    // (`self_start`: the library centres what a button holds, and a tile beside a higher one is as high.)
+    let words = v_flex().w_full().min_w_0().self_start().items_start().gap(within * 0.5).children(signs).child(name).children(about).children(meter);
     let kept = kept.clone();
     let press = Button::new(id)
         .ghost()
@@ -1356,7 +1404,7 @@ fn tile(id: SharedString, said: Said, figure: bool, call: Option<Call>, kept: &T
         .child(words)
         .when_some(call, |button, call| button.on_click(move |_, window, cx| crate::press(call.clone(), &kept, window, cx)));
     // (A column, so the button grows to the height its line of the grid has.)
-    v_flex().w_full().min_w_0().rounded(radius).bg(fill).child(press).into_any_element()
+    v_flex().w_full().min_w_0().rounded(radius).border_1().border_color(edge).bg(fill).child(press).into_any_element()
 }
 
 fn separator() -> AnyElement {
@@ -1372,7 +1420,7 @@ fn separator() -> AnyElement {
 fn mark(state: &str) -> (dry_core::ColourToken, bool) {
     match state {
         "needs-you" => (token::COLOR_WARNING, true),
-        "working" => (token::COLOR_ACCENT, true),
+        "working" => (token::COLOR_GLOW, true),
         "failed" => (token::COLOR_ERROR, true),
         "ended" | "shipped" => (token::COLOR_TEXT_DISABLED, false),
         "yours" | "changed" => (token::COLOR_ACCENT, true),
@@ -1690,7 +1738,7 @@ mod tests {
     #[test]
     fn each_state_of_a_status_line_has_its_mark() {
         assert_eq!(mark("needs-you"), (token::COLOR_WARNING, true));
-        assert_eq!(mark("working"), (token::COLOR_ACCENT, true));
+        assert_eq!(mark("working"), (token::COLOR_GLOW, true));
         assert_eq!(mark("failed"), (token::COLOR_ERROR, true));
         assert_eq!(mark("waiting"), (token::COLOR_TEXT_SECONDARY, false));
         assert_eq!(mark("ended"), (token::COLOR_TEXT_DISABLED, false));

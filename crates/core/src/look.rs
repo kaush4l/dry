@@ -7,6 +7,9 @@ use crate::{
     ColourToken, DEFAULT_FONT, FontToken, PictureName, PictureToken, Preferences, Rgba, ScaleToken, Setting, SizeToken, TOKENS, Theme, TokenId, VARIATIONS, WeightToken, id,
 };
 
+/// What stands for a font that was not picked: the shown theme's.
+pub const BY_THEME: &str = "By the theme";
+
 /// Which layer a value shown comes from: the last one that sets it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Layer {
@@ -160,6 +163,17 @@ impl Look {
             Setting::Weight(weight) => weight,
             other => unreachable!("a weight token holds {other:?}"),
         }
+    }
+
+    /// The font the person picked, or `BY_THEME`.
+    pub fn font_picked(&self) -> &str {
+        self.picked.as_deref().unwrap_or(BY_THEME)
+    }
+
+    /// The fonts to pick from: the theme's, then every family this machine has. (The system's own, named with a
+    /// dot first, are not for a person to pick.)
+    pub fn fonts(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(BY_THEME).chain(self.fonts.iter().map(String::as_str).filter(|name| !name.starts_with('.')))
     }
 
     /// The font all text is drawn in.

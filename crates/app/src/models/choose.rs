@@ -5,8 +5,8 @@ use dry_core::Preferences;
 use dry_core::models::{Model, Role, SYSTEM, kept_as};
 use dry_core::ui::LANGUAGES;
 
-use super::{Current, Stand, kept, megabytes, said};
-use crate::host;
+use super::{Current, Stand, called, kept, megabytes, said, shown};
+use crate::{host, state};
 
 /// Point a role to a model, when it can do that here now.
 pub fn point(preferences: &mut Preferences, current: &Current, role: Role, id: &str) -> Result<(), String> {
@@ -25,9 +25,6 @@ pub fn point(preferences: &mut Preferences, current: &Current, role: Role, id: &
 
 /// Set one parameter of a model; an empty value is its own again.
 pub fn set(preferences: &mut Preferences, model: &Model, key: &str, value: &str) -> Result<(), String> {
-    if !model.set_at.is_empty() && !super::think::is_of_its_use(key) {
-        return Err(format!("{}: its answers are set on the page {}", model.id, model.set_at));
-    }
     let keys = || model.parameters.iter().map(|one| one.key.as_str()).collect::<Vec<_>>().join(", ");
     let one = model.parameters.iter().find(|one| one.key == key).ok_or_else(|| format!("{key}: not something to set of {} ({})", model.id, keys()))?;
     let voices: Vec<String> = super::sources::voices(model).into_iter().map(|voice| voice.name).collect();
@@ -64,6 +61,27 @@ pub fn may_send(preferences: &mut Preferences, current: &Current, listens: &Mode
     Ok(())
 }
 
+/// Take one of the person's own away, for good: who thought by it is nobody then, and no other in its place. What
+/// was set of it goes too, so that a later one of its name does not begin with it.
+#[allow(clippy::needless_pass_by_ref_mut)] // it reads the state again
+pub fn take_away(id: &str, cx: &mut gpui::App) -> Result<(), String> {
+    crate::with_store(cx, |store| {
+        let runs: Vec<String> = crate::instances::all(store, &mut Vec::new()).into_iter().filter(|one| one.instance.model == id).map(|one| one.instance.id).collect();
+        if !runs.is_empty() {
+            return Err(format!("{id}: {} asks it; have it ask another first, on its own page", runs.join(", ")));
+        }
+        let mut preferences: Preferences = state::changeable(state::read_or_new(store, state::PREFERENCES))?;
+        if preferences.models.think.as_deref() == Some(id) {
+            preferences.models.think = None;
+        }
+        let parameters = super::current(cx).model(id)?.parameters.iter().map(|one| one.key.clone()).chain([super::AGREED.to_string()]).collect::<Vec<_>>();
+        parameters.iter().for_each(|key| drop(preferences.parameters.remove(&kept_as(id, key))));
+        state::write(store, state::PREFERENCES, None, &preferences)?;
+        crate::tools::call(store, "remove", serde_json::json!({ "kind": "model", "name": id })).map(drop)
+    })??;
+    crate::reload(cx)
+}
+
 /// Fetch a model's files, stop that, or remove them.
 pub fn files(current: &Current, id: &str, what: &str) -> Result<String, String> {
     let model = current.model(id)?;
@@ -93,11 +111,11 @@ pub fn all(current: &Current, roles: &[Role]) -> String {
         lines.push(format!("{}:", role.name()));
         for model in current.models.iter().filter(|model| model.roles.contains(role)) {
             let mark = if current.picked(*role).id == model.id { "*" } else { " " };
-            lines.push(format!(" {mark} {}: {}. {}", model.id, model.name, said(&current.stands(model), &LANGUAGES[0])));
-            let is_of_role = |one: &&dry_core::models::Parameter| one.role.is_none_or(|of| of == *role) && (model.set_at.is_empty() || super::think::is_of_its_use(&one.key));
+            lines.push(format!(" {mark} {}: {}. {}", model.id, called(model, &LANGUAGES[0]), said(&current.stands(model), &LANGUAGES[0])));
+            let is_of_role = |one: &&dry_core::models::Parameter| one.role.is_none_or(|of| of == *role);
             lines.extend(model.parameters.iter().filter(is_of_role).map(|one| {
                 let now = current.values().of(model, one);
-                format!("     {} = {}: {}", one.key, if now.is_empty() { "its own" } else { &now }, one.about)
+                format!("     {} = {}: {}", one.key, if now.is_empty() { "its own" } else { &now }, shown(&one.about, &LANGUAGES[0]))
             }));
         }
     }

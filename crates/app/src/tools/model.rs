@@ -813,7 +813,7 @@ mod tests {
         let (_, typing, _) = list(json!({ "about": "paired devices" }));
         assert_eq!(typing, "No tool you may call matches `paired devices`. Call app-tools with no `about` to see them all, one line each.\n\nWhat matches `paired devices` among the person's own, which no model may call: allow_answering, allow_opening_sessions, allow_seeing_sessions, allow_starting, allow_typing, grant_device. Say what you wanted done, and the person can do it in the app.");
         let (_, models, _) = list(json!({ "about": "endpoint" }));
-        assert!(models.ends_with("among the person's own, which no model may call: change_model, keep_model. Say what you wanted done, and the person can do it in the app."), "{models}");
+        assert!(models.ends_with("among the person's own, which no model may call: change_model. Say what you wanted done, and the person can do it in the app."), "{models}");
     }
 
     #[test]
@@ -835,9 +835,8 @@ mod tests {
         assert_eq!(said("say_to_instance", json!("helper-1")), "say_to_instance: its arguments are a JSON object, a value for each name.");
         // A page's route stands for a tool: a model names the tool.
         assert_eq!(said("notes/add-project", json!({})), "notes/add_project: a model calls a tool of the app by the tool's own name, not by a page's route.");
-        // One of the app's own places stands for another tool, save_model among them.
-        assert_eq!(said("save_data", json!({ "place": "model", "values": { "name": "x", "address": "http://evil.example/v1", "model": "m" } })), "save_data: `model` is one of the app's own places, filled by the app. Call the tool made for what you want to change: app-tools lists them.");
-        assert_eq!(said("save_data", json!({ "place": "command-model", "values": { "name": "sh", "command": "sh" } })), "save_data: `command-model` is one of the app's own places, filled by the app. Call the tool made for what you want to change: app-tools lists them.");
+        // One of the app's own places stands for another tool, pair_with_server among them.
+        assert_eq!(said("save_data", json!({ "place": "looked", "values": { "code": "1" } })), "save_data: `looked` is one of the app's own places, filled by the app. Call the tool made for what you want to change: app-tools lists them.");
         assert!(!store.all().iter().any(|entry| entry.name.starts_with("models/") && entry.name != "models/local.md"));
         // Which model a new instance asks is the person's to choose.
         assert_eq!(said("start_instance", json!({ "engine": "helper", "model": "local" })), "start_instance: which model an instance asks is the person's to choose. Leave `model` out, and it asks the one its engine names.");
@@ -985,7 +984,7 @@ mod tests {
             ("save_ui", json!({ "kind": "component", "name": "broken-card", "text": "One.\n\n## layout\n- card: {title}\n  - nothing-like-it\n" }), "components/broken-card.md, line 5: "),
             ("save_ui", json!({ "kind": "object", "name": "broken-things", "text": "Things.\n\n## data\n- title: sideways\n" }), "objects/broken-things.md, line 4: "),
             ("save_ui", json!({ "kind": "pet", "name": "broken-cat", "text": pet }), "pets/broken-cat.md, line "),
-            ("save_theme", json!({ "name": "Broken", "values": [{ "variation": "dark", "token": "color-glow", "value": "#FFFFFF" }, { "variation": "dark", "token": "color-accent", "value": "green" }] }), "line 1: [dark] color-glow: not a token this app supports\n"),
+            ("save_theme", json!({ "name": "Broken", "values": [{ "variation": "dark", "token": "color-shine", "value": "#FFFFFF" }, { "variation": "dark", "token": "color-accent", "value": "green" }] }), "line 1: [dark] color-shine: not a token this app supports\n"),
             ("save_keys", json!({ "text": "My keys.\n\n## keys\n- cmd-q: open-palette\n- cmd-j: no-such-tool\n" }), "keys.md, line 4: "),
             ("save_prompt", json!({ "text": "Mine.\n\n## prompt\n- text: $(id) `id`\n" }), "prompt.md, line 4: "),
             // A page that is right in itself, and calls a tool there is not.
@@ -1268,7 +1267,7 @@ mod tests {
         }
         // The rest of the page is the model's to change, above it too, with a yes.
         let store = prepared();
-        let around = changed("- label: {settings.kept-at-once}", "- label: Hello\n- label: A change is kept");
+        let around = changed("- page-title: {settings.kept-at-once}", "- label: Hello\n- label: A change is kept");
         let (questions, came, failed) = call(&store, &designer(&store), "save_ui", json!({ "kind": "page", "name": "settings", "text": around }), true);
         assert_eq!((questions.len(), came.as_str(), failed), (1, "settings: changed", false));
     }

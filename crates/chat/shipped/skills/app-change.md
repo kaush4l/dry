@@ -19,7 +19,7 @@ Everything the app is made of is a text of one kind. A reply only shows somethin
 | key | what a chord calls, by the chord's name; with no name, the person's keys file whole |
 | prompt | what the shell in the app's own Linux machine writes before each command; there is one, so it has no name |
 | word | what the app and its pages say in one language, by the language's code, `en`; `{chat.send}` in a page stands for the word behind that key. The person's own has only the lines they say another way |
-| model | where a model is reached, and how; never its key, only the name of the variable that holds it |
+| model | who thinks, hears or speaks: a server by its address, or a program by its line, and how much it holds; never its key |
 | preference | one choice of the person's: `theme`, `font`, `pet`, `voice.speed`, or a value of their own over any theme, `dark.color-accent` |
 | agent | who the person chats with: the tools it has, its skills, and how it works |
 | role | who the super agent gives an item of a quest to; the same lines as an agent |
@@ -42,7 +42,7 @@ What to do:
 
 What not to do:
 - Do not ask in a reply whether to do it: the app itself shows the change and asks, as you call the tool. When they say no, ask what they want instead; do not send the same again.
-- Never write a `model` line, nor a program an engine starts: they are the person's to choose. Give an agent the tools it needs and no more: each one more is asked about.
+- Never write a `model` line, nor a program an engine starts: they are the person's to choose. Adding, changing and swapping a model is theirs too, on the page Models: name it, and what you would pick. Give an agent the tools it needs and no more: each one more is asked about.
 - Never write a color, a size or a font on a page or a component: they are the theme's. Make a component from elements, not an element.
 - One `button` in a group is the plain one; the others are `button.quiet`. What removes something is `button.danger`, inside a `dialog`.
 

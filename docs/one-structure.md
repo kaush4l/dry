@@ -79,14 +79,15 @@ What need not be chosen is one press away, never gone.
 
 | page | asked for | behind one press |
 |---|---|---|
-| Chat, no model | one press, "Look for a model on this computer": the one model there is taken, several are listed | "More": another server's address, its key, the kind of API |
-| Chat | your words | "Model and server": how it answers (closed until it is opened), and a button that shows what the model is sent, in a tab with the chat |
+| Any page, no model | one press, "Add a model": the one model there is taken, several are listed | "Type an address": another server's address and its key; which kind of server it is, is found by asking |
+| Models | which one is in use | "Settings" of each, and "Remove", which asks once |
+| Chat | your words | the chip with the model's name: another model, or one to add; the line "Prompt length": what the model is sent, in a tab with the chat |
 | Chat, which agent | nothing, until there is an agent of your own or another than `chat` was talked with; then the strip is there | the page Agents, "Chat with it" |
 | Home | the first words of a run, given to the helper | "More": the other engines, a folder of yours |
 | Agents | description, instructions, memory | "More": how it thinks, what it can use, how it works. It opens by itself when something there is wrong |
 
 - **The look** asks `/models` at five ports of this computer, with no key, and only after the press: 1234, 8000, 8080,
-  8873, 11434. A server that asks for a key has its address filled in and "More" opened. A phone has no such button, nor
-  has a browser that lets no page reach its own computer: there "More" is open.
+  8873, 11434. A phone does not look, nor does a browser that lets no page reach its own computer: there the form for an
+  address is open at once.
 - **What stands behind a press is checked too:** `dry --check` draws it open.
 - **That the prompt is shown** is not kept: after the app was closed it is put away again.

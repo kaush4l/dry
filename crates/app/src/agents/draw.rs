@@ -1,6 +1,7 @@
 //! draw.rs: the Agents page: the list of agents, and the open one's overview, its rows in groups.
 
 use chat::{Machine, Note, REASONING};
+use dry_core::models::Role;
 use dry_core::ui::{Word, icon, measure, pane, word};
 use engine::{ArtifactSpec, EngineSpec, Phase};
 use gpui::prelude::FluentBuilder;
@@ -9,13 +10,14 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, Textarea};
 use gpui_component::resizable::HandleEdge;
 use gpui_component::switch::Switch;
-use gpui_component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_component::{Disableable, Selectable as _, Sizable, h_flex, v_flex};
 
 use super::change::{Change, artifact_names, phase_names, phases_in_order, ships, skill_names};
 use super::{Asking, Listed, Page, Row, Shown, Words, folder_of, is_working};
 use crate::chat::ink::{Ink, first_line};
 use crate::chat::plan;
 use crate::elements::measured_px;
+use crate::models::current;
 use crate::panes;
 use crate::text::{InStyle as _, sign};
 use crate::view::Probe;
@@ -66,7 +68,6 @@ impl Render for Page {
             .flex_1()
             .min_h_0()
             .w_full()
-            .bg(ink.back)
             .text_color(ink.ink)
             .child(sees)
             .child(screen.flex_1().min_h_0().w_full().child(list).child(side))
@@ -101,7 +102,6 @@ impl Page {
             .gap(ink.gap[1])
             .border_r_1()
             .border_color(ink.line)
-            .bg(ink.panel)
             .child(lines)
             .child(self.new_button(ink, cx).w_full());
         match panes::fit(self.across.into(), &[pane::AGENTS_LIST], cx) {
@@ -140,7 +140,7 @@ impl Page {
             let name = listed.name.clone();
             let is_open = name == self.open && self.asking != Some(Asking::New);
             let button = Button::new(SharedString::from(format!("agent-{name}"))).label(name.clone()).small().on_click(cx.listener(move |page, _, _, cx| page.open_agent(name.clone(), cx)));
-            if is_open { button.primary() } else { button.ghost() }
+            if is_open { button.ghost().selected(true) } else { button.ghost() }
         };
         let names: Vec<Button> = self.listed.iter().map(one).collect();
         h_flex()
@@ -152,7 +152,6 @@ impl Page {
             .py(ink.inset[0])
             .border_b_1()
             .border_color(ink.line)
-            .bg(ink.panel)
             .children(names)
             .child(div().flex_1())
             .child(self.new_button(ink, cx).ghost())
@@ -176,7 +175,7 @@ impl Page {
     fn overview(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let about = self.shown.as_ref().map(|shown| shown.agent.description.clone()).unwrap_or_default();
         let mut parts = vec![self.head(self.open.clone(), about, ink)];
-        parts.extend(self.attention(ink, cx));
+        parts.extend(self.attention(ink));
         if let Ok(shown) = &self.shown {
             let is_open = self.shows_all(&shown.agent, cx);
             let more = ink.fold("agent-more", word::AGENTS_MORE, is_open).on_click(cx.listener(move |page, _, _, cx| page.show_all(!is_open, cx)));
@@ -197,7 +196,7 @@ impl Page {
     }
 
     /// What keeps the agent from working, when anything does.
-    fn attention(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+    fn attention(&self, ink: &Ink) -> Option<Div> {
         let mut lines: Vec<AnyElement> = Vec::new();
         if let Err(problem) = &self.shown {
             lines.push(warning(word::AGENTS_UNREADABLE, problem.clone(), None, ink));
@@ -215,14 +214,6 @@ impl Page {
             if !files.is_empty() {
                 lines.push(warning(title, files.join("\n"), None, ink));
             }
-        }
-        if self.reached == Some(false) {
-            let about = ink.say.fill(word::AGENTS_ABOUT_NO_SERVER, &[("server", &self.settings.base)]);
-            let again = Button::new("try-again").label(ink.say.say(word::AGENTS_TRY_AGAIN)).small().on_click(cx.listener(|page, _, _, cx| {
-                page.look_for_models(cx);
-                cx.notify();
-            }));
-            lines.push(warning(word::AGENTS_NO_SERVER, about, Some(again), ink));
         }
         (!lines.is_empty()).then(|| group(word::AGENTS_ATTENTION, lines, ink))
     }
@@ -267,10 +258,10 @@ impl Page {
     fn thinks(&self, shown: &Shown, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let agent = &shown.agent;
         let the_apps = |value: &str| ink.say.fill(word::AGENTS_THE_APPS, &[("value", value)]);
-        let (apps_model, apps_level) = (the_apps(&self.settings.model), the_apps(&self.settings.reasoning));
-        let mut models: Vec<String> = self.models.iter().chain(&self.others).cloned().collect();
-        // Its own is there to be seen when its server does not have it now.
-        models.extend(agent.model.iter().filter(|own| !self.models.contains(own) && !self.others.contains(own)).cloned());
+        let (apps_model, apps_level) = (the_apps(&current(cx).picked(Role::Think).id), the_apps(&self.settings.reasoning));
+        let mut models = self.models.clone();
+        // Its own is there to be seen when it cannot be asked now.
+        models.extend(agent.model.iter().filter(|own| !self.models.contains(own)).cloned());
         let model = self.picks(Row::Model, &apps_model, &models, agent.model.as_ref(), Change::Model, ink, cx);
         let level = self.picks(Row::Reasoning, &apps_level, &REASONING.map(str::to_string), agent.reasoning.as_ref(), Change::Reasoning, ink, cx);
         let rows = vec![
@@ -412,7 +403,7 @@ impl Page {
         let button = |(at, (label, value)): (usize, (String, Option<String>))| {
             let is_picked = value.as_ref() == own;
             let button = Button::new(SharedString::from(format!("{row:?}-{at}"))).label(label).small().on_click(cx.listener(move |page, _, _, cx| page.change(row, change(value.clone()), cx)));
-            if is_picked { button.primary() } else { button.outline() }
+            if is_picked { button.outline().selected(true) } else { button.outline() }
         };
         h_flex().w_full().flex_wrap().gap(ink.gap[0]).children(choices.into_iter().enumerate().map(button)).into_any_element()
     }
@@ -454,7 +445,7 @@ impl Page {
             None => None,
         };
         let inside = inside.max_w(measured_px(measure::AGENTS_FORM, cx)).mx_auto().px(if self.narrow { ink.inset[1] } else { ink.inset[2] }).py(ink.inset[1]).children(why.map(|why| ink.note(why)));
-        v_flex().flex_none().w_full().border_t_1().border_color(ink.line).bg(ink.panel).child(inside)
+        v_flex().flex_none().w_full().border_t_1().border_color(ink.line).child(inside)
     }
 
     /// What taking away the open agent is called: one the app ships is put back.

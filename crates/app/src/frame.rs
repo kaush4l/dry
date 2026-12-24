@@ -252,6 +252,7 @@ fn pages(across: bool, kept: &Typed, cx: &App) -> AnyElement {
     let need_you = cx.try_global::<CurrentRunning>().map_or(0, |running| running.quests);
     let look = &cx.global::<CurrentLook>().0;
     let (warns, say) = (hsla(look.color(token::COLOR_WARNING)), look.language);
+    let (quiet, plain) = (hsla(look.color(token::COLOR_TEXT_SECONDARY)), hsla(look.color(token::COLOR_TEXT_PRIMARY)));
     let buttons = names.into_iter().map(|name| {
         let kept = kept.clone();
         let call = pick("page", name);
@@ -265,7 +266,16 @@ fn pages(across: bool, kept: &Typed, cx: &App) -> AnyElement {
         let button = Button::new(SharedString::from(format!("page-{name}")))
             // Words at the start of the line, so a step in shows as one: the
             // library centres a button's own label.
-            .child(h_flex().gap(px(6.)).when(!across, |words| words.w_full()).child(label).children(count))
+            .child(
+                h_flex()
+                    .gap(px(10.))
+                    .when(!across, |words| words.w_full())
+                    // The page shown stands out; the way to the others is quieter.
+                    .text_color(if *name == **shown { plain } else { quiet })
+                    .child(crate::text::sign(crate::icons::of_page(name)).size(px(16.)).flex_none())
+                    .child(div().min_w_0().truncate().child(label))
+                    .children(count),
+            )
             .ghost()
             .accessibility_label(said)
             .selected(*name == **shown)
@@ -275,7 +285,7 @@ fn pages(across: bool, kept: &Typed, cx: &App) -> AnyElement {
     });
     match across {
         true => h_flex().flex_wrap().gap(px(4.)).children(buttons).into_any_element(),
-        false => v_flex().w_full().gap(px(4.)).children(buttons).into_any_element(),
+        false => v_flex().w_full().gap(px(2.)).children(buttons).into_any_element(),
     }
 }
 
@@ -343,7 +353,7 @@ mod tests {
             }
         }
         for language in LANGUAGES {
-            assert!(crate::wallpaper::DRAWN.iter().chain(&[dry_core::voice::BY_LANGUAGE]).all(|name| said(name, language).is_some()));
+            assert!(crate::wallpaper::DRAWN.iter().chain(&[dry_core::voice::BY_LANGUAGE, dry_core::BY_THEME]).all(|name| said(name, language).is_some()));
         }
         assert_eq!((said("light", &LANGUAGES[1]).unwrap(), said("midnight", &LANGUAGES[1])), ("Claro".into(), None));
     }
@@ -362,17 +372,17 @@ mod tests {
         }
     }
 
-    /// As it ships the list is the six places a person goes to, and what
+    /// As it ships the list is the seven places a person goes to, and what
     /// is left out of it is still a page of the app; a page saved while it
     /// runs is listed with them.
     #[test]
-    fn the_page_list_is_the_six_places_and_what_a_person_saved() {
+    fn the_page_list_is_the_seven_places_and_what_a_person_saved() {
         let shows = |ui: &dry_core::ui::Ui| in_the_list(ui, "dashboard").into_iter().map(str::to_string).collect::<Vec<_>>();
         let ui = dry_core::ui::Ui::shipped();
-        assert_eq!(shows(ui), ["dashboard", "chat", "super-agent", "agents", "server", "settings"]);
+        assert_eq!(shows(ui), ["dashboard", "chat", "super-agent", "agents", "models", "server", "settings"]);
         assert!(NOT_IN_THE_LIST.iter().all(|name| ui.page(name).is_ok()));
         let notes = dry_core::ui::File { folder: "pages".into(), name: "notes".into(), text: "## content\n- label: A\n".into() };
-        assert_eq!(shows(&dry_core::ui::Ui::with(&[notes], &dry_core::ui::LANGUAGES[0]).0), ["dashboard", "chat", "super-agent", "agents", "server", "notes", "settings"]);
+        assert_eq!(shows(&dry_core::ui::Ui::with(&[notes], &dry_core::ui::LANGUAGES[0]).0), ["dashboard", "chat", "super-agent", "agents", "models", "server", "notes", "settings"]);
     }
 
     /// Folded into the content, a line of what runs keeps its mark, its

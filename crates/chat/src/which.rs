@@ -14,7 +14,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use engine::inference::local::context_tokens;
 use engine::inference::{Asked, Makes, Picture};
 use engine::{Error, Inference};
 use serde::{Deserialize, Serialize};
@@ -69,13 +68,22 @@ impl Choices {
         Choices { app, name: THE_APPS.to_string(), others: Vec::new() }
     }
 
+    /// The same models with another as the app's, for work that keeps the one it began with; where that one cannot
+    /// be asked now, as they are.
+    pub fn led_by(&self, name: &str) -> Choices {
+        let Some(led) = self.other(name).filter(|choice| choice.why_not.is_none()) else { return self.clone() };
+        let before = Choice { name: self.name.clone(), settings: self.app.clone(), may_be_picked: false, why_not: (!self.app.is_connected()).then(|| "it cannot be asked now".to_string()) };
+        let others = self.others.iter().filter(|choice| choice.name != name).cloned().chain([before]).collect();
+        Choices { app: led.settings.clone(), name: name.to_string(), others }
+    }
+
     fn other(&self, name: &str) -> Option<&Choice> {
         self.others.iter().find(|choice| choice.name == name)
     }
 
     /// The first of the three that there is.
     pub fn choose(&self, pin: Option<&str>, picked: Option<&Pick>) -> Chosen {
-        if let Some(pin) = pin.filter(|pin| *pin != self.name && *pin != self.app.model) {
+        if let Some(pin) = pin.filter(|pin| *pin != self.name) {
             return self.pinned(pin);
         }
         if pin.is_some() {
@@ -92,14 +100,14 @@ impl Choices {
         }
     }
 
-    /// A pin is the name of a model's file; else that of a model on the app's own server.
+    /// A pin is the name of a model's file. One that is gone is not asked of another server: that one would not
+    /// have it.
     fn pinned(&self, pin: &str) -> Chosen {
         let why = "pinned by you".to_string();
         match self.other(pin) {
             Some(Choice { why_not: Some(why), .. }) => self.instead(pin, why),
             Some(choice) => Chosen { name: pin.to_string(), settings: choice.settings.clone(), why, instead: None },
-            // Of one the person named themself, nobody asked what it makes.
-            None => Chosen { name: pin.to_string(), settings: Settings { model: pin.to_string(), sees_pictures: false, makes_pictures: false, ..self.app.clone() }, why, instead: None },
+            None => self.instead(pin, "there is no such model"),
         }
     }
 
@@ -130,7 +138,7 @@ impl Choices {
     pub fn told(&self, tallies: &BTreeMap<String, Tally>) -> String {
         let line = |name: &str| {
             let settings = self.other(name).map_or(&self.app, |choice| &choice.settings);
-            let reads = context_tokens(&settings.context).map(|tokens| format!("reads {tokens} tokens"));
+            let reads = Some(format!("reads {} tokens", settings.told().length().tokens));
             let sees = settings.sees_pictures.then(|| "sees pictures".to_string());
             let is_here = engine::inference::address::is_here(&settings.base);
             let place = if is_here { "on this computer" } else { "elsewhere" };
@@ -233,8 +241,6 @@ mod tests {
         // The person's pin needs no leave of the super agent's.
         assert_eq!(of(Some("closed"), Some("far")), is("closed", "https://closed.example/v1", "closed", "pinned by you"));
         assert_eq!(of(Some("local"), Some("far")).0, "local");
-        // As the Agents page has always kept one: another model of the app's own server.
-        assert_eq!(of(Some("small-4bit"), Some("far")), is("small-4bit", "http://127.0.0.1:1/v1", "small-4bit", "pinned by you"));
     }
 
     #[test]
@@ -246,14 +252,25 @@ mod tests {
             assert!(chosen.instead.unwrap().contains(why), "{wanted}");
         }
         assert!(choices.choose(Some("keyless"), None).instead.unwrap().contains("its key is not here"));
+        // The app's server is not asked for a model it may not have.
+        let gone = choices.choose(Some("small-4bit"), None);
+        assert_eq!((gone.settings.model.as_str(), gone.instead.as_deref()), ("glimmer", Some("small-4bit could not be asked: there is no such model")));
         assert_eq!(choices.to_pick(), ["local", "far"]);
+    }
+
+    #[test]
+    fn work_that_keeps_its_model_asks_that_one_and_the_apps_is_one_of_the_others() {
+        let led = choices().led_by("far");
+        assert_eq!((led.choose(None, None).name.as_str(), led.to_pick()), ("far", vec!["far"]));
+        assert_eq!(led.choose(Some("local"), None).name, "local");
+        assert_eq!(choices().led_by("keyless").name, "local", "one that cannot be asked is not");
     }
 
     #[test]
     fn the_super_agent_is_told_facts_and_only_of_those_it_may_pick() {
         let by_role = [("builder".to_string(), (4, 3))].into();
         let told = choices().told(&[("local".to_string(), Tally { calls: 10, seconds: 85, by_role })].into());
-        assert_eq!(told, "- local: reads 65536 tokens; on this computer; about 8 s an answer here; as builder, 3 of 4 right at the first try\n- far: reads 65536 tokens; elsewhere; not used here yet");
+        assert_eq!(told, "- local: reads 32768 tokens; on this computer; about 8 s an answer here; as builder, 3 of 4 right at the first try\n- far: reads 32768 tokens; elsewhere; not used here yet");
     }
 
     #[test]
@@ -263,6 +280,6 @@ mod tests {
         assert!(value(&lead).contains("glimmer"));
         assert!(value(&lead.asked_as("far", Some("high")).unwrap()).contains("https://far.example/v1"));
         assert!(value(&lead.asked_as("keyless", None).unwrap()).contains("keyless could not be asked: its key is not here"));
-        assert!(value(&lead.asked_as("small-4bit", None).unwrap()).contains("http://127.0.0.1:1/v1"));
+        assert!(value(&lead.asked_as("small-4bit", None).unwrap()).contains("there is no such model"));
     }
 }

@@ -537,12 +537,6 @@ pub const STATE_PLACE: Word = word::HOST_PAGE_STATE;
 #[cfg(not(target_family = "wasm"))]
 pub const STATE_PLACE: Word = word::HOST_APP_STATE;
 
-/// Where a model's endpoint file is kept, for the home page's form.
-#[cfg(target_family = "wasm")]
-pub const MODELS_PLACE: Word = word::HOST_PAGE_MODELS;
-#[cfg(not(target_family = "wasm"))]
-pub const MODELS_PLACE: Word = word::HOST_APP_MODELS;
-
 /// How this device calls itself when it pairs: what the server's list shows.
 /// A browser page does not pair yet.
 #[cfg(target_os = "ios")]
@@ -574,22 +568,22 @@ pub fn offered() -> Vec<Card> {
 }
 
 /// The sentence for an endpoint file that is not there, on a computer:
-/// make the file in the state folder, or fill in the home page's form.
+/// add it on the page Models, or make the file in the state folder.
 #[cfg(not(target_family = "wasm"))]
-pub fn no_model(name: &str, file: &str) -> String {
+pub fn no_model(_name: &str, file: &str) -> String {
     let example = crate::instances::models::ENDPOINT_EXAMPLE;
     format!(
-        "No model to ask: fill in A model to ask on the models page (Settings, then Models), named {name}, or make the file {file} in the state folder, such as\n{example}\nthen press Try again."
+        "No model to ask: add one on the page Models and use it, or make the file {file} in the state folder, such as\n{example}\nthen press Try again."
     )
 }
 
 /// The sentence for an endpoint file that is not there, in a browser page:
-/// the page has no folder to put it in, so its one way in is the home
-/// page's form, which keeps it in the page's own storage.
+/// the page has no folder to put it in, so it is added on the page Models,
+/// which keeps it in the page's own storage.
 #[cfg(target_family = "wasm")]
 pub fn no_model(name: &str, _file: &str) -> String {
     let example = crate::instances::models::ENDPOINT_EXAMPLE;
-    format!("No model to ask: fill in A model to ask on the models page (Settings, then Models), named {name}, such as\n{example}\nthen press Try again.")
+    format!("No model to ask: add one on the page Models and use it, or save one named {name}, such as\n{example}\nthen press Try again.")
 }
 
 /// The real path of a folder the person chose for an instance, or why it

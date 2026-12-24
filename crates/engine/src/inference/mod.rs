@@ -8,6 +8,7 @@
 //! http.rs       one request on a computer          page.rs   the same from a browser page
 //! key.rs        the key, never shown               address.rs   where a key may go
 //! trouble.rs    why there is no answer, by what a person can do about it
+//! length.rs     how much a model holds, and who says so
 //! line.rs       who is answered next, when more ask than the server answers at once
 //! scripted.rs   stands in for a model, in the tests
 //! ```
@@ -16,6 +17,7 @@ pub mod address;
 #[cfg(not(target_family = "wasm"))]
 mod http;
 pub mod key;
+pub mod length;
 pub mod line;
 pub mod local;
 #[cfg(target_family = "wasm")]
@@ -78,8 +80,8 @@ pub trait Inference: Send + Sync {
         Box::pin(async { None })
     }
 
-    /// The most tokens a prompt may have: a fact of the model asked, that a count may first have to
-    /// learn. None when it is not known.
+    /// The most tokens a prompt may have, the answer's place taken off (`length.rs` has who says so): a count
+    /// may first have to learn it. None when it is not known.
     fn window(&self) -> Option<usize> {
         None
     }
