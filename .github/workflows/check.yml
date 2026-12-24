@@ -165,6 +165,8 @@ jobs:
       - name: Test
         run: |
           export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
+          # (All of them together; by itself the runner gives them 20 seconds, which a slow machine needs more than.)
+          export WASM_BINDGEN_TEST_TIMEOUT=120
           cargo test-browser --locked
           cargo test --locked -p engine --test shared --target wasm32-unknown-unknown
           cargo test --locked -p chat --test browser --target wasm32-unknown-unknown
