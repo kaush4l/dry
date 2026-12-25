@@ -90,7 +90,7 @@ pub fn ends(request: usize, cx: &mut App) {
 /// Where the agents are kept: one for the whole app, so that every page reads what another wrote.
 #[cfg(not(target_family = "wasm"))]
 pub fn files() -> Arc<dyn Store> {
-    files_in(std::path::Path::new(crate::state::FOLDER))
+    files_in(&crate::state::folder())
 }
 
 #[cfg(target_family = "wasm")]

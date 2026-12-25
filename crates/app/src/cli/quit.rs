@@ -71,7 +71,7 @@ impl Outcome {
 
 /// `dry quit`: it takes no more words (`parse.rs` read them).
 pub fn quit() -> i32 {
-    let folder = Path::new(state::FOLDER);
+    let folder = &state::folder();
     let outcome = ask(folder, STOPS_WITHIN);
     match outcome.code() {
         DONE => println!("{}", outcome.sentence(folder)),

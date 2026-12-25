@@ -31,6 +31,7 @@
 //! | `engine-tiles` | each engine | the home page showing it |
 //! | `failure-tiles` | what failed, with why | the run, or the session |
 //! | `app-tiles` | the look, and what the state is kept in | the settings |
+//! | `builds` | the last runs told something, newest first, each in numbers | the run on the home page |
 //! | `engine-runs` | the home engine's runs, newest first | the run on the home page |
 
 use dry_core::Record;
@@ -77,6 +78,9 @@ pub struct From<'a> {
     /// What the tiles speak.
     pub language: &'static Language,
 }
+
+/// The most runs the dashboard shows in numbers.
+const MOST_BUILDS: usize = 6;
 
 /// What a press on a tile opens, as a tile's `to` writes it and the tool
 /// `go_to` reads it: a kind, a colon, a name.
@@ -330,6 +334,18 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
                 tile("state", language.say(word::TILES_STATE), &kept_in(from.kept, language), None, None, false, Place::Page("settings/state".to_string())),
             ]
         }
+        // Newest first, as many as can be compared at a glance.
+        "builds" => {
+            let build = |shown: &Instance| {
+                let id = &shown.instance.id;
+                let model = from.asks.iter().find(|(asks, _)| asks == id).map(|(_, model)| model.as_str());
+                let mut values = instances::in_numbers(shown, model, language)?;
+                values.push(("state", running::of_instance(shown, from.on, language).state.word().to_string()));
+                values.push(("to", Place::Run(id.clone()).written()));
+                Some(record(id, &values))
+            };
+            from.instances.iter().rev().filter_map(build).take(MOST_BUILDS).collect()
+        }
         // Newest first: the instances shown are oldest first.
         "engine-runs" => {
             let runs = things.iter().filter(|(_, run)| *run).map(|(one, _)| one);
@@ -440,9 +456,9 @@ mod tests {
     }
 
     /// The names of the objects this file fills.
-    const OBJECTS: [&str; 14] = [
+    const OBJECTS: [&str; 15] = [
         "summary", "waiting", "run-tiles", "session-tiles", "machine-tiles", "device-tiles", "model-tiles", "engine-tiles", "failure-tiles", "app-tiles", "engine-runs", "counts",
-        "home-engine", "new-run",
+        "home-engine", "new-run", "builds",
     ];
 
     fn said(tiles: &[Record]) -> Vec<(String, String, String, String)> {
@@ -481,7 +497,7 @@ mod tests {
     /// always there (the summary, the server, the engines, the app) still is.
     #[test]
     fn with_nothing_running_each_list_is_empty_and_what_is_always_there_stays() {
-        for object in ["waiting", "run-tiles", "session-tiles", "machine-tiles", "model-tiles", "failure-tiles", "engine-runs"] {
+        for object in ["waiting", "run-tiles", "session-tiles", "machine-tiles", "model-tiles", "failure-tiles", "engine-runs", "builds"] {
             assert!(tiles(object, 0, 0, &[]).is_empty(), "{object}");
         }
         assert_eq!(said(&tiles("summary", 0, 0, &[])), [four("0", "need you", "", "page:dashboard"), four("0", "run", "", "page:server"), four("0", "Linux machines in use", "", "page:server")]);
@@ -529,6 +545,20 @@ mod tests {
         assert_eq!(&*counts.words("runs"), "1 needs you, 2 working, 1 waiting, 1 failed, 1 ended");
         assert_eq!(&*counts.words("sessions"), "1 needs you, 2 working, 1 failed, 2 ended");
         assert_eq!(&*counts.words("failures"), "2 to look at");
+    }
+
+    /// The last runs in numbers, newest first and no more than fit a glance,
+    /// each with the model it asks and where a press leads.
+    #[test]
+    fn the_last_runs_stand_in_numbers_with_their_model() {
+        let builds = tiles("builds", 40, 0, &["local"]);
+        assert_eq!(builds.len(), MOST_BUILDS);
+        let number = |record: &Record| record.id.rsplit_once('-').unwrap().1.parse::<u32>().unwrap();
+        assert!(builds.windows(2).all(|two| number(&two[0]) > number(&two[1])), "{builds:?}");
+        for build in &builds {
+            assert_eq!((&*build.words("model"), build.words("to").to_string()), ("local", format!("run:{}", build.id)));
+            assert!(!build.words("asked").is_empty() && !build.words("doing").is_empty());
+        }
     }
 
     /// A Linux machine's tile names whose it is, says its memory, and

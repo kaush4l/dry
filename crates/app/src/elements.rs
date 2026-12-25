@@ -148,25 +148,25 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::Input { hint, value, look: InputLook::Line } => input(id, hint.map(shown), value.map(shown), kept, window, cx),
         Element::Input { hint, value, look: InputLook::Lines } => lines(id, hint.map(shown), value.map(shown), kept, window, cx),
         Element::Kbd { keys } => kbd(shown(keys), cx),
-        Element::Label { text, about, state, look } => label(shown(text), about.map(shown), state.as_deref(), themed(look, LabelLook::THEMES, "label", LabelLook::named, cx), cx),
+        Element::Label { text, about, state, look } => label(&id, shown(text), about.map(shown), state.as_deref(), themed(look, LabelLook::THEMES, "label", LabelLook::named, cx), cx),
         Element::Link { text, address } => link(id, shown(text), shown(address)),
         Element::Loops { holds } => loops::loops(&id, &holds, kept, window, cx),
         Element::Menu { label, holds } => menu(id, shown(label), holds, kept),
         Element::Notification { label, message, title, look } => {
             notification(id, shown(label), shown(message), title.map(shown), themed(look, NotificationLook::THEMES, "notification", NotificationLook::named, cx))
         }
-        Element::PageTitle { about, look } => page_title(about.map(shown), themed(look, PageTitleLook::THEMES, "page-title", PageTitleLook::named, cx), cx),
+        Element::PageTitle { about, look } => page_title(id, about.map(shown), themed(look, PageTitleLook::THEMES, "page-title", PageTitleLook::named, cx), cx),
         Element::Palette { hint } => palette(id, hint.map(shown), kept, cx),
         Element::Pagination { pages } => pagination(id, pages, kept, cx),
         Element::Popover { text, holds } => popover(id, shown(text), holds, kept),
         Element::Progress { percent } => progress(id, percent),
-        Element::Qr { link } => qr(shown(link)),
+        Element::Qr { link } => qr(id, shown(link)),
         Element::Radio { label, value, holds } => radio(id, label.map(shown), value.as_deref(), &holds, kept, cx),
         Element::Rating { stars, label } => rating(id, stars, label.map(shown), kept, cx),
         Element::Row { holds } => row(&holds, kept, window, cx),
         Element::Select { value, label, holds } => select(id, value.map(shown), label.map(shown), &holds, kept, window, cx),
         Element::Separator => separator(),
-        Element::Setting { title, about, holds } => setting(shown(title), about.map(shown), &holds, kept, window, cx),
+        Element::Setting { title, about, holds } => setting(&id, shown(title), about.map(shown), &holds, kept, window, cx),
         Element::Sheet { text, title, holds } => sheet(id, shown(text.clone()), shown(title.unwrap_or(text)), holds, kept),
         Element::Shimmer { text } => shimmer(id, shown(text)),
         Element::Skeleton => skeleton(),
@@ -606,8 +606,8 @@ impl Render for Clock {
             clock.update(cx, |_, cx| cx.notify()).ok();
         }));
         v_flex()
-            .child(Label::new(now.format("%H:%M").to_string()).in_style(&style(text::CLOCK, cx)))
-            .child(Label::new(crate::words::today(&now, crate::chat::ink::language(cx))).text_color(cx.theme().muted_foreground))
+            .child(Label::new(now.format("%H:%M").to_string()).id("time").in_style(&style(text::CLOCK, cx)))
+            .child(Label::new(crate::words::today(&now, crate::chat::ink::language(cx))).id("day").text_color(cx.theme().muted_foreground))
     }
 }
 
@@ -758,8 +758,9 @@ fn form(id: SharedString, keeps: Option<Call>, words: Option<SharedString>, hold
 
 fn hover_card(id: SharedString, text: SharedString, holds: Arc<[Node]>, kept: &Typed) -> AnyElement {
     let kept = kept.clone();
+    let words = Label::new(text).id(part(&id, "words"));
     HoverCard::new(id)
-        .trigger(Label::new(text))
+        .trigger(words)
         .content(move |_, window, cx| body_text(cx).child(stack(&holds, &mut kept.clone(), window, cx)))
         .into_any_element()
 }
@@ -790,13 +791,14 @@ pub fn image(id: SharedString, source: &str, about: Option<SharedString>, kept: 
                 // Being decoded still, or it could not be: `img` alone knows which, and then says so.
                 None => {
                     let broken = crate::chat::ink::language(cx).say(word::ELEMENTS_PICTURE_BROKEN);
-                    let failed = move || Label::new(broken).text_color(quiet).into_any_element();
+                    let words = part(&id, "words");
+                    let failed = move || Label::new(broken).id(words.clone()).text_color(quiet).into_any_element();
                     gpui::img(picture).id(id).with_fallback(failed).into_any_element()
                 }
             }
         }
         crate::pictures::Shown::Waits { problem, loading } => waiting(id, source, problem.clone(), *loading, &state, cx),
-        crate::pictures::Shown::Wrong(problem) => Label::new(problem.clone()).min_w_0().text_color(quiet).into_any_element(),
+        crate::pictures::Shown::Wrong(problem) => Label::new(problem.clone()).id(id).min_w_0().text_color(quiet).into_any_element(),
     };
     let under = about.into_iter().chain(missing.map(SharedString::from)).map(|words| div().w_full().min_w_0().in_style(&style(text::SMALL, cx)).text_color(quiet).child(words));
     v_flex().w_full().min_w_0().items_start().gap(gap(cx)).child(drawn).children(under).into_any_element()
@@ -845,7 +847,7 @@ fn waiting(id: SharedString, source: &str, problem: Option<SharedString>, loadin
         .p(inset)
         .rounded(radius)
         .bg(theme.muted)
-        .child(Label::new(host).min_w_0())
+        .child(Label::new(host).id(part(&id, "words")).min_w_0())
         .child(div().w_full().min_w_0().truncate().in_style(&style(text::NOTE, cx)).text_color(theme.muted_foreground).child(address))
         .children(problem.map(|problem| div().w_full().min_w_0().in_style(&style(text::SMALL, cx)).text_color(theme.danger).child(problem)))
         .child(load)
@@ -888,11 +890,11 @@ fn input_state(id: &str, hint: Option<SharedString>, value: Option<SharedString>
 /// colours of its own: black and white, with a white border four squares
 /// wide, as cameras expect. A link too long for a picture shows as words.
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-fn qr(link: SharedString) -> AnyElement {
+fn qr(id: SharedString, link: SharedString) -> AnyElement {
     const SIDE: f32 = 200.;
     const BORDER: usize = 4;
     let Ok((width, squares)) = dry_server::qr::squares(&link) else {
-        return Label::new(link).into_any_element();
+        return Label::new(link).id(id).into_any_element();
     };
     let across = (width + 2 * BORDER) as f32;
     // A whole number of pixels per square, so no hairline shows between two
@@ -916,8 +918,8 @@ fn qr(link: SharedString) -> AnyElement {
 /// The picture is made by the server's part, which a browser and a phone
 /// do not have: no pairing card is shown there, and the link shows as words.
 #[cfg(any(target_family = "wasm", target_os = "ios"))]
-fn qr(link: SharedString) -> AnyElement {
-    Label::new(link).into_any_element()
+fn qr(id: SharedString, link: SharedString) -> AnyElement {
+    Label::new(link).id(id).into_any_element()
 }
 
 fn kbd(keys: SharedString, cx: &App) -> AnyElement {
@@ -933,17 +935,23 @@ fn kbd(keys: SharedString, cx: &App) -> AnyElement {
         .map_or_else(|_| div().child(keys.clone()).into_any_element(), |keystroke| Kbd::new(keystroke).into_any_element())
 }
 
-fn label(text: SharedString, about: Option<SharedString>, state: Option<&str>, look: LabelLook, cx: &App) -> AnyElement {
+/// The name of one part of an element. Words are told apart by name where a program reads the screen
+/// aloud: two of one name end the app while it is tried, and one of them is not read in a finished one.
+fn part(id: &str, name: &str) -> SharedString {
+    format!("{id}, its {name}").into()
+}
+
+fn label(id: &SharedString, text: SharedString, about: Option<SharedString>, state: Option<&str>, look: LabelLook, cx: &App) -> AnyElement {
     match look {
-        LabelLook::Code => return written(&text, about, cx),
+        LabelLook::Code => return written(id, &text, about, cx),
         LabelLook::Line => return written_line(&text, cx),
-        LabelLook::Figure => return figure(text, about, state, cx),
+        LabelLook::Figure => return figure(id, text, about, state, cx),
         LabelLook::Heading => return heading(text, about, cx),
         _ => {}
     }
     // Free to narrow below its words' width, so long words wrap in the room
     // it is given instead of pushing past it.
-    let label = Label::new(text).min_w_0().when_some(about, |label, about| label.secondary(about));
+    let label = Label::new(text).id(id.clone()).min_w_0().when_some(about, |label, about| label.secondary(about));
     match look {
         LabelLook::Quiet => label.in_style(&style(text::SMALL, cx)).text_color(cx.theme().muted_foreground),
         _ => label,
@@ -974,8 +982,8 @@ fn of_the_moment(words: Div, style: &TextStyle, cx: &App) -> Div {
 
 /// Words to read from across the room, with a mark before them where they have a state. Their quieter words
 /// are beside them, or under them where both do not fit.
-fn figure(text: SharedString, about: Option<SharedString>, state: Option<&str>, cx: &App) -> AnyElement {
-    let large = Label::new(text).min_w_0().in_style(&style(text::FIGURE, cx));
+fn figure(id: &SharedString, text: SharedString, about: Option<SharedString>, state: Option<&str>, cx: &App) -> AnyElement {
+    let large = Label::new(text).id(id.clone()).min_w_0().in_style(&style(text::FIGURE, cx));
     let named = h_flex().min_w_0().gap(gap(cx)).children(state.map(|state| dot(state, cx))).child(large);
     let about = about.map(|about| of_the_moment(div().min_w_0().max_w_full().text_color(cx.theme().muted_foreground), &style(text::BODY, cx), cx).child(about));
     h_flex().w_full().min_w_0().flex_wrap().items_center().gap_x(gap(cx) * 1.5).child(named).children(about).into_any_element()
@@ -996,13 +1004,13 @@ fn written_lines(text: &str) -> Vec<String> {
 /// in a browser page too), on the theme's quiet fill with a small
 /// surface's padding and corners. A line too long for the box wraps in
 /// it. Its quieter words, when it has any, go under the box.
-fn written(text: &str, about: Option<SharedString>, cx: &App) -> AnyElement {
+fn written(id: &SharedString, text: &str, about: Option<SharedString>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let look = &cx.global::<CurrentLook>().0;
     let (inset, radius) = (px(look.size(token::SPACE_INSET_SM)), px(look.size(token::RADIUS_SM)));
     let lines = written_lines(text).into_iter().map(|line| div().w_full().child(SharedString::from(line)));
     let boxed = v_flex().w_full().min_w_0().p(inset).rounded(radius).bg(theme.muted).in_style(&text::code(cx)).children(lines);
-    let about = about.map(|about| Label::new(about).min_w_0().text_color(theme.muted_foreground));
+    let about = about.map(|about| Label::new(about).id(id.clone()).min_w_0().text_color(theme.muted_foreground));
     v_flex().w_full().min_w_0().gap(gap(cx)).child(boxed).children(about).into_any_element()
 }
 
@@ -1048,7 +1056,7 @@ fn written_line(text: &str, cx: &App) -> AnyElement {
 }
 
 /// The name of the page shown, from where its file is.
-fn page_title(about: Option<SharedString>, look: PageTitleLook, cx: &App) -> AnyElement {
+fn page_title(id: SharedString, about: Option<SharedString>, look: PageTitleLook, cx: &App) -> AnyElement {
     /// How much larger the name is at the head of a page that is one box.
     const HERO: f32 = 1.4;
     let source = &cx.global::<CurrentSource>().0;
@@ -1057,7 +1065,7 @@ fn page_title(about: Option<SharedString>, look: PageTitleLook, cx: &App) -> Any
     let titled = style(text::TITLE, cx);
     let is_hero = look == PageTitleLook::Hero;
     let about = about.map(|about| div().min_w_0().text_color(cx.theme().muted_foreground).child(about));
-    let name = Label::new(name).min_w_0().in_style(&if is_hero { titled.times(HERO, 1.25) } else { titled });
+    let name = Label::new(name).id(id).min_w_0().in_style(&if is_hero { titled.times(HERO, 1.25) } else { titled });
     let look = &cx.global::<CurrentLook>().0;
     let (within, around) = (px(look.size(token::SPACE_GAP_SM)), px(look.size(token::SPACE_INSET_LG)));
     v_flex()
@@ -1123,23 +1131,23 @@ fn begins_at(holds: &[Part], value: Option<&str>) -> usize {
 
 fn radio(id: SharedString, label: Option<SharedString>, value: Option<&str>, holds: &[Part], kept: &mut Typed, cx: &mut App) -> AnyElement {
     let picked = remember(kept, &id, cx, || Picks(begins_at(holds, value)));
-    let options = RadioGroup::vertical(id)
+    let options = RadioGroup::vertical(id.clone())
         .children(words(holds))
         .selected_index(Some(picked.read(cx).0))
         .on_click(move |&now, window, cx| set(&picked, Picks(now), window, cx));
-    under(label, options.into_any_element(), cx)
+    under(&id, label, options.into_any_element(), cx)
 }
 
 /// A control under its label, when it has one.
-fn under(label: Option<SharedString>, control: AnyElement, cx: &App) -> AnyElement {
+fn under(id: &SharedString, label: Option<SharedString>, control: AnyElement, cx: &App) -> AnyElement {
     let Some(label) = label else { return control };
-    v_flex().w_full().min_w_0().gap(gap(cx)).child(Label::new(label).min_w_0()).child(control).into_any_element()
+    v_flex().w_full().min_w_0().gap(gap(cx)).child(Label::new(label).id(part(id, "label")).min_w_0()).child(control).into_any_element()
 }
 
 fn rating(id: SharedString, stars: f32, label: Option<SharedString>, kept: &mut Typed, cx: &mut App) -> AnyElement {
     let given = remember(kept, &id, cx, || stars as usize);
-    let stars = Rating::new(id).value(*given.read(cx)).on_click(move |&now, window, cx| set(&given, now, window, cx));
-    under(label, stars.into_any_element(), cx)
+    let stars = Rating::new(id.clone()).value(*given.read(cx)).on_click(move |&now, window, cx| set(&given, now, window, cx));
+    under(&id, label, stars.into_any_element(), cx)
 }
 
 fn row(holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -1177,7 +1185,7 @@ impl SelectItem for Offer {
 
 fn select(id: SharedString, value: Option<SharedString>, label: Option<SharedString>, holds: &[Part], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let list = Select::new(&select_state(&id, value, holds, kept, window, cx).0).into_any_element();
-    under(label, list, cx)
+    under(&id, label, list, cx)
 }
 
 /// What a select keeps, and whether it was made just now.
@@ -1508,12 +1516,12 @@ fn status_line(id: SharedString, name: SharedString, about: Option<SharedString>
 /// is given (a list, a box to type in) gets a third, and never less than it
 /// needs; others, their own width. Where that leaves the words less than
 /// `WORDS`, the control goes on a line of its own under them, all of it wide.
-fn setting(title: SharedString, about: Option<SharedString>, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
+fn setting(id: &SharedString, title: SharedString, about: Option<SharedString>, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let fills = holds.iter().any(|node| matches!(node.element, Element::Select { .. } | Element::Input { .. } | Element::FolderPicker { .. } | Element::Change { .. }));
     let quiet = cx.theme().muted_foreground;
     const WORDS: f32 = 130.;
     // (They grow a thousand to one: beside the words the control stays as wide as it wants, and alone it takes the line.)
-    let words = v_flex().flex_grow(1000.).flex_shrink(1.).flex_basis(px(WORDS)).min_w_0().child(Label::new(title)).children(about.map(|about| Label::new(about).text_color(quiet)));
+    let words = v_flex().flex_grow(1000.).flex_shrink(1.).flex_basis(px(WORDS)).min_w_0().child(Label::new(title).id(part(id, "title"))).children(about.map(|about| Label::new(about).id(part(id, "about")).text_color(quiet)));
     let control = h_flex().flex_none().justify_end().gap(gap(cx)).when(fills, |control| control.flex_grow(1.).flex_basis(relative(1. / 3.)));
     let control = measured(control, holds, cx).children(inside(holds, kept, window, cx));
     let row = h_flex().flex_wrap().w_full().gap(gap(cx)).child(words).child(control);
@@ -1565,7 +1573,7 @@ fn slider(id: SharedString, label: SharedString, range: Range, kept: &mut Typed,
     let step = range.step.filter(|step| *step > 0.).unwrap_or(1.);
     let state = kept.get_or_make(&id, || cx.new(|_| SliderState::new().min(min).max(max).step(step).default_value(range.value.unwrap_or(min))));
     let now = number(state.read(cx));
-    let words = h_flex().w_full().gap(gap(cx)).child(div().flex_1().min_w_0().child(Label::new(label.clone()))).child(Label::new(now).flex_none());
+    let words = h_flex().w_full().gap(gap(cx)).child(div().flex_1().min_w_0().child(Label::new(label.clone()).id(part(&id, "label")))).child(Label::new(now).id(part(&id, "number")).flex_none());
     v_flex().w_full().gap(gap(cx)).child(words).child(Slider::new(&state).accessibility_label(label)).into_any_element()
 }
 
@@ -1630,12 +1638,12 @@ fn spinner(size: Size) -> AnyElement {
 
 fn stepper(id: SharedString, label: Option<SharedString>, value: Option<&str>, holds: &[Part], kept: &mut Typed, cx: &mut App) -> AnyElement {
     let step = remember(kept, &id, cx, || begins_at(holds, value));
-    let steps = Stepper::new(id)
+    let steps = Stepper::new(id.clone())
         .w_full()
         .items(holds.iter().map(|part| StepperItem::new().child(shown(part.words.clone()))))
         .selected_index(*step.read(cx))
         .on_click(move |&now, window, cx| set(&step, now, window, cx));
-    under(label, steps.into_any_element(), cx)
+    under(&id, label, steps.into_any_element(), cx)
 }
 
 fn switch(id: SharedString, label: Option<SharedString>, on: bool, kept: &mut Typed, cx: &mut App) -> AnyElement {
@@ -1681,8 +1689,8 @@ fn table(id: SharedString, columns: &str, holds: &[Part], cx: &App) -> AnyElemen
         TableRow::new().children((0..columns).map(cell).collect::<Vec<_>>())
     };
     let table = Table::new().id(format!("{id}, its table")).children(head).child(TableBody::new().children(holds.iter().map(row)));
-    let table = div().id(id).w_full().overflow_x_scroll().child(div().w_full().min_w(least).child(table));
-    under(title, table.into_any_element(), cx)
+    let table = div().id(id.clone()).w_full().overflow_x_scroll().child(div().w_full().min_w(least).child(table));
+    under(&id, title, table.into_any_element(), cx)
 }
 
 fn tag(text: SharedString, look: TagLook, size: Size) -> AnyElement {

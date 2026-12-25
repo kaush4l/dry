@@ -23,6 +23,7 @@ use serde::Serialize;
 
 use super::{Asking, Instance, Whole};
 use crate::store::Store;
+use crate::tools::milliseconds_now;
 
 /// The folder in the store that holds one folder per instance.
 pub const FOLDER: &str = "instances";
@@ -99,7 +100,10 @@ pub fn next_number(store: &dyn Store) -> u32 {
 /// instance document before it.
 pub fn write(store: &dyn Store, mut whole: Whole) -> Result<Whole, String> {
     whole.instance.version = whole.instance.version.max(highest_version(store)).saturating_add(1);
-    whole.instance.asked = match whole.want() {
+    let want = whole.want();
+    let works = whole.instance.failed.is_none() && matches!(want, Ok(Want::Model(_) | Want::Tool(_)));
+    whole.instance.time = whole.instance.time.then(works, milliseconds_now());
+    whole.instance.asked = match want {
         Ok(Want::Person(call)) => whole.instance.asked.take().filter(|asked| asked.call == call).or(Some(Asking { call, since: whole.instance.version })),
         _ => None,
     };

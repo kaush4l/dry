@@ -173,8 +173,8 @@ fn site_is_there(run: &Run, when: &str) {
 #[test]
 fn two_are_made_at_once_each_in_its_copy_and_what_needs_both_finds_both() {
     let run = run("side", site(), FAR, pages);
-    let (most, _, rest) = most_at_once(&run);
-    assert_eq!((most, rest), (2, Some(Rest::Ended)));
+    let (most, why, rest) = most_at_once(&run);
+    assert_eq!((most, rest), (2, Some(Rest::Ended)), "{why:?} {:?} {:?}", run.job().in_turn, run.machine.asked.lock().unwrap());
     site_is_there(&run, "at once");
     assert!(!copies(&run).exists(), "the copies are gone");
     // (Only the last, which was alone, was tried in the folder itself.)
@@ -291,7 +291,8 @@ fn what_nobody_could_join_stays_in_its_copy_and_the_folder_has_the_first_alone()
         _ => "true".into(),
     });
     going(&run, || {
-        if run.job().items.len() == 3 {
+        // (Once its copy is whole and written down: one the app was closed in the middle of is thrown away by nobody.)
+        if run.job().items.get(2).is_some_and(|item| item.has_copies) {
             job::change(&run.files, &run.job().name, |job| job.leave(3, "never mind")).unwrap();
             return true;
         }

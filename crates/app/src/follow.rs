@@ -11,6 +11,8 @@
 //!                            are its artifacts as the page shows them? ── yes ──► nothing is done
 //!                                   │ no (a minute passed on its clock, a command wrote a file it shows)
 //!                            put them in the artifact cards ──► fill the page ──► draw
+//!                      ──► every second, while any run is at work:
+//!                            how long it was, in the dashboard's numbers of it ──► fill the page ──► draw
 //!   the answer is whole ──► came_back ──► reload (all of it, once)
 //! ```
 //!
@@ -38,6 +40,7 @@ use gpui::{App, Global};
 
 use crate::instances::seeing::{self, Looking};
 use crate::instances::{growing, shown};
+use crate::tools::milliseconds_now;
 use crate::view::{CurrentSkeleton, CurrentSource};
 
 /// How often the window looks whether the answer grew: ten times a second
@@ -50,7 +53,10 @@ const TURNS: &str = "turns";
 /// The object whose records are the open instance's artifacts.
 const ARTIFACTS: &str = "artifacts";
 
-/// Every how many looks the artifacts are looked at: once a second. They
+/// The object whose records are the last runs, each in numbers.
+const BUILDS: &str = "builds";
+
+/// Every how many looks the artifacts and the time at work are looked at: once a second. They
 /// are files on disk, and none of them changes faster than a person reads.
 const ARTIFACTS_EVERY: u32 = 10;
 
@@ -70,6 +76,10 @@ struct Following {
     /// looked at again. `None`: there are none to look at, or nothing is
     /// going on that would change them before the next reload.
     artifacts: Option<Looking>,
+    /// The runs at work, each with how long it was when the last reload read it.
+    at_work: Vec<(String, u64)>,
+    /// When that was, in milliseconds since 1970.
+    read: u64,
     /// How many looks there were since the last reload.
     looks: u32,
     /// Whether the timer runs already, so there is never a second.
@@ -86,8 +96,9 @@ pub fn keep_up(cx: &mut App, data: Data, cards: &[Summary], files: Option<Lookin
     let seen = id.as_deref().and_then(|id| written(cx, id));
     let artifacts = files.filter(|files| goes_on(cards, &files.id));
     let looking = cx.try_global::<Following>().is_some_and(|following| following.looking);
-    let start = (id.is_some() || artifacts.is_some()) && !looking;
-    cx.set_global(Following { id, data, seen, artifacts, looks: 0, looking: looking || start });
+    let at_work: Vec<_> = cards.iter().filter(|card| goes_on(cards, &card.id)).map(|card| (card.id.clone(), card.took)).collect();
+    let start = (id.is_some() || artifacts.is_some() || !at_work.is_empty()) && !looking;
+    cx.set_global(Following { id, data, seen, artifacts, at_work, read: milliseconds_now(), looks: 0, looking: looking || start });
     if start {
         look_again_and_again(cx);
     }
@@ -127,7 +138,7 @@ fn look_again_and_again(cx: &mut App) {
 /// not as shown. Gives whether to look again.
 fn look(cx: &mut App) -> bool {
     let following = cx.global_mut::<Following>();
-    if following.id.is_none() && following.artifacts.is_none() {
+    if following.id.is_none() && following.artifacts.is_none() && following.at_work.is_empty() {
         following.looking = false;
         return false;
     }
@@ -141,6 +152,7 @@ fn look(cx: &mut App) -> bool {
     }
     if at_artifacts {
         show_artifacts(cx);
+        show_time(cx);
     }
     true
 }
@@ -173,6 +185,29 @@ fn show_artifacts(cx: &mut App) {
     }
     following.data.replace(ARTIFACTS, cards);
     draw_if_changed(cx);
+}
+
+/// Put how long the runs at work were by now in the dashboard's numbers of them.
+fn show_time(cx: &mut App) {
+    let language = crate::chat::ink::language(cx);
+    let following = cx.global_mut::<Following>();
+    let mut builds = following.data.records(BUILDS).to_vec();
+    // (`saturating_sub`: 0 when the clock was set back meanwhile.)
+    put_time(&mut builds, &following.at_work, milliseconds_now().saturating_sub(following.read), language);
+    if builds != following.data.records(BUILDS) {
+        following.data.replace(BUILDS, builds);
+        draw_if_changed(cx);
+    }
+}
+
+/// The time of each run `at_work`, `passed` milliseconds after it was read. The others keep theirs.
+fn put_time(builds: &mut [dry_core::Record], at_work: &[(String, u64)], passed: u64, language: &dry_core::ui::Language) {
+    for build in builds {
+        let Some((_, took)) = at_work.iter().find(|(id, _)| *id == build.id) else { continue };
+        if let Some((_, time)) = build.values.iter_mut().find(|(name, _)| name == "time") {
+            *time = shown::time_taken(took + passed, language);
+        }
+    }
 }
 
 /// The artifact cards of an instance kept here, as its files are at `clock`.
@@ -234,6 +269,14 @@ mod tests {
     use std::time::Instant;
 
     const LOCAL: &[u8] = b"Here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:8873/v1\n- model: small\n";
+
+    #[test]
+    fn the_time_of_a_run_at_work_goes_on_and_of_no_other() {
+        let build = |id: &str| dry_core::Record { id: id.into(), values: vec![("name".into(), id.into()), ("time".into(), "2 s".into())] };
+        let mut builds = [build("works"), build("waits")];
+        put_time(&mut builds, &[("works".into(), 2_000)], 60_000, &LANGUAGES[0]);
+        assert_eq!(builds.each_ref().map(|build| build.words("time").to_string()), ["1 min 2 s", "2 s"]);
+    }
 
     /// A store with `helper-1` open on its page, its model asked.
     fn asking_the_model(store: &dyn Store) {

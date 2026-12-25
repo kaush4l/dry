@@ -352,6 +352,10 @@ mod tests {
     /// Two requests, each of its own pane: the person opens another instance between their first commands.
     #[gpui::test]
     fn each_request_stays_in_its_own_instance_until_it_ends_itself(cx: &mut gpui::TestAppContext) {
+        // On a system no Linux machine runs on there is no instance to stay in.
+        if host::sandbox().is_err() {
+            return;
+        }
         let root = std::env::temp_dir().join(format!("dry-two-in-use-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         cx.update(|cx| {
@@ -386,6 +390,10 @@ mod tests {
     /// The person opens another instance while it goes on, or before it goes on another day.
     #[gpui::test]
     async fn a_quest_stays_in_the_instance_its_files_are_in(cx: &mut gpui::TestAppContext) {
+        // On a system no Linux machine runs on there is no instance to stay in.
+        if host::sandbox().is_err() {
+            return;
+        }
         let root = std::env::temp_dir().join(format!("dry-quest-instance-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let opens = |id: &str, cx: &mut gpui::TestAppContext| cx.update(|cx| crate::with_store(cx, |store| tools::call(store, "set_preferences", json!({ "session": id })).unwrap()).unwrap());

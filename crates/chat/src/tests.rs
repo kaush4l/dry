@@ -269,6 +269,29 @@ fn an_old_file_holds_64k_unless_it_names_another_length() {
     assert!(chat::save_settings(&store, &Settings { context: "2M".into(), ..Settings::default() }).is_err());
 }
 
+/// One agent is pinned to a program (`printf` stands for one): it is asked for the agent, and for the work of a
+/// quest, as a server would be.
+#[cfg(unix)]
+#[test]
+fn a_program_is_asked_for_an_agent_and_for_the_work_of_a_quest_as_a_server_is() {
+    let answer = "think [It is known.]\\nact [reply(\"It is 51.\")]".to_string();
+    let program = chat::Program { file: "/usr/bin/printf".into(), arguments: vec![answer], ..chat::Program::default() };
+    let settings = Settings { program: Some(program), holds: Some(8_192), ..Settings::default() };
+    assert!(settings.is_connected() && settings.place() == "printf" && !settings.stays_here());
+    let mine = chat::Choice { name: "mine".into(), settings, may_be_picked: true, why_not: None };
+    let choices = chat::Choices { others: vec![mine], ..chat::Choices::only(Settings { base: "http://127.0.0.1:9".into(), model: "m".into(), ..Settings::default() }) };
+    let store = store();
+    chat::agents::set(&store, "chat", "model", "mine").unwrap();
+    let inference = chat::inference_of(&store, &choices, "chat").unwrap();
+    assert_eq!(inference.window(), Some(8_192));
+    let sent = pollster::block_on(chat::send(&store, &tools(), inference, "chat", "What is 17 times 3?", &chat::Stop::default()));
+    assert_eq!(sent.reply.unwrap(), "It is 51.");
+
+    let item = engine::inference::line::Stand { rank: engine::inference::line::Rank::Item, ..Default::default() };
+    let asked = chat::inference_in(&choices.choose(None, Some(&chat::which::Pick { model: "mine".into(), why: "it is quick".into() })).settings, item);
+    assert!(pollster::block_on(asked.ask("What is 17 times 3?", None)).unwrap().contains("It is 51."));
+}
+
 /// The theme tools read the app's themes and pick one: what `list` gives reaches the model, and
 /// what `apply` picks is left for the app to show.
 #[test]

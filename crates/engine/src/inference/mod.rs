@@ -9,6 +9,7 @@
 //! key.rs        the key, never shown               address.rs   where a key may go
 //! trouble.rs    why there is no answer, by what a person can do about it
 //! length.rs     how much a model holds, and who says so
+//! program.rs    a program on this computer that thinks
 //! line.rs       who is answered next, when more ask than the server answers at once
 //! scripted.rs   stands in for a model, in the tests
 //! ```
@@ -22,6 +23,7 @@ pub mod line;
 pub mod local;
 #[cfg(target_family = "wasm")]
 pub mod page;
+pub mod program;
 pub mod scripted;
 pub mod trouble;
 

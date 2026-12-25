@@ -917,7 +917,7 @@ fn a_preference_taken_away_is_as_the_app_ships_it() {
     for given in [None, Some("")] {
         let store = Database::in_memory();
         let shipped = |name: &str| (named("preference").0.read)(&store, name).unwrap().text;
-        for (name, value) in [("font", "Menlo"), ("theme", "Terminal"), ("variation", "light"), ("language", "es"), ("page", "home"), ("pet", "none"), ("reactions", "few"), ("saving", "off"), ("engine", "helper"), ("voice.speed", "1.5"), ("voice.wake-word", "hey boat"), ("dark.color-accent", "#112233")] {
+        for (name, value) in [("font", "Amarante"), ("theme", "Terminal"), ("variation", "light"), ("language", "es"), ("page", "home"), ("pet", "none"), ("reactions", "few"), ("saving", "off"), ("engine", "helper"), ("voice.speed", "1.5"), ("voice.wake-word", "hey boat"), ("dark.color-accent", "#112233")] {
             let before = (named("preference").0.list)(&store, "").unwrap();
             if let Err(why) = call(&store, "set", json!({ "address": format!("preference/{name}"), "value": value })) {
                 panic!("{name}: {why}");

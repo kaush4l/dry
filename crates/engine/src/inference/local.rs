@@ -200,10 +200,10 @@ impl Inference for Local {
 }
 
 /// What a model that takes no pictures is told in place of one.
-const UNSEEN: &str = "(The picture could not be shown to you: this model takes words only. Go by what the tool said in words, and do not describe the picture.)";
+pub(super) const UNSEEN: &str = "(The picture could not be shown to you: this model takes words only. Go by what the tool said in words, and do not describe the picture.)";
 
 /// Who says how much it holds, for a person.
-fn by(length: Length) -> &'static str {
+pub(super) fn by(length: Length) -> &'static str {
     match length.from {
         length::From::Person => "set by the person",
         length::From::Server => "said by the server",

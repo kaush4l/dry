@@ -14,6 +14,7 @@
 //! | `computer/` | what an agent does on this computer: its folder's files, its commands, what goes on, and what a server of its says | | `Computer` | |
 //! | `ptys.rs` | the terminals that stay open, for the whole program: a shell or an agent's own program in a real terminal | | `Ptys`, `ptys::answer` | `Scripted` (core) |
 //! | `pty.rs` | makes one such terminal and starts a program in it: the calls to the system | | `pty::open` | |
+//! | `session.rs` | a run inside a program's own session, and the server its tools are at | | `session::ask` | |
 //! | `piped.rs` | the programs that stay with plain pipes, for the whole program: an MCP server | | `piped::answer` | `piped::Scripted` (core) |
 //! | `shell.rs` | `sh -c` for one line, or why this system starts none | | `shell`, `CANNOT_START` | |
 //! | `toolbox.rs` | the tools this host offers | | `toolbox` | |
@@ -55,6 +56,7 @@ pub mod shell;
 pub mod stepper;
 pub mod saved;
 pub mod sealed;
+pub mod session;
 pub mod stop;
 pub mod terminal;
 pub mod toolbox;

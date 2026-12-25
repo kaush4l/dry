@@ -12,6 +12,9 @@
 // A folder of files: the desktop's; a browser gives a page no folder.
 #[cfg(not(target_family = "wasm"))]
 mod files;
+// The person's own engines, in a folder beside the state.
+#[cfg(not(target_family = "wasm"))]
+pub mod personal;
 // The browser's store: it keeps the database in memory and hands out its
 // bytes to keep as one file. Desktop tests check it; the desktop app has
 // no use for it, so it is not built there.

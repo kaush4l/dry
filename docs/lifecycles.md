@@ -54,7 +54,7 @@ A request is all that happens between your message and the end of the answer. Th
 - **Starts:** you send words, or press a button in a reply that speaks for you. A model must be connected. The Chat page runs one request at a time.
 - **Goes round:** the prompt is built new each time: instructions, tools, skills, the plan, context (what is true now), history. There is no limit on rounds unless the agent has one.
 - **Asks you:** a tool that writes to the app waits for Allow or Refuse. Stop counts as no.
-- **Stop** ends the waiting at once, and the command that runs in the Linux machine. A program the agent started to run on its own goes on.
+- **Stop** ends the waiting at once, and the command that runs in the Linux machine. A program that thinks for the agent ends too, with all it started. A program the agent started to run on its own goes on.
 - **Waits in line** where more ask one server than it answers at once: 1 on this computer, 4 elsewhere, until you set it. First what you said, then the super agent, then the items of all quests in turn, an answer each. One that was passed over 8 times goes next. A request that was stopped keeps its place until the server is done with it, on a computer. Waiting is no sign that something is off, and no part of the ten minutes an answer may take. (Measured with a model of 30 billion on this computer: with two chats in turn, the server kept what it had read of each, so nothing is gained by letting one go on for several answers.)
 - **Kept:** each message, as it comes, in the agent's history. How the request ended is its last line.
 - **Ends** as one of the four states of `RequestState` ([state.rs](../crates/chat/src/state.rs)): Replied, Stopped, Unread, Failed. A request with none was cut off, for example by a closed page. It does not go on by itself.
@@ -118,6 +118,16 @@ Where the chat's data is a database (in a browser always), there is no file to o
     - long: 2000
 
 These two are what counts when they are left out; the ranges are as above. An instance keeps the engine it was started with, so a change counts for the next one. This engine keeps no last messages beside its notes, so it has no `keep-last`. The most that any tool gives back (48 KB) is no number of an engine: tools and terminals on another machine keep to it too.
+
+**All that is yours, in one folder.** On a computer, make a folder `personal/` where the app starts from. While it is there, what you write is read from it and written to it: `personal/engines/`, `models/`, `themes/`, `pages/`, `objects/`, `components/`, `words/`, `pets/`, `keys.md`, `prompt.md`, each named as it would be in `state/`. The memory is in it too, in `personal/state/`: the runs with their history and folders, the chats, what is set. A `state/` from before goes on being the memory until you move it, with the app closed: `mv state personal/state`. What you wrote and is still in the memory is read as well; where both have a file, the one in `personal/` counts. Git ignores `personal/`, so what ships is only ever the default; nothing in the code names anything of yours. No agent's file tools reach it, and `--copy-to` copies the memory alone. An engine names the servers whose tools it uses, and the program can stand there as well:
+
+    ## mcp
+    - maker: /the/whole/path/personal/tools/maker
+      - tools: build, look
+
+You are asked before such a program is started, once for each run. `tools: *` offers all it has.
+
+**What a run took** stands on the dashboard under Runs, for the last six: how it stands, the model it asks, the time its model and tools worked (not what it waited for you), its answers, its tool calls, how many failed, and its tokens. Start two runs with the same first words and another model each to compare them.
 
 ## 3. The plan
 
@@ -318,7 +328,7 @@ You have all of it on one page: **Settings, Every part**. It lists the kinds; a 
 - **An agent that could do more** is always asked about, however freely you let its kind be changed. What every agent, role and engine can do is compared before and after the change, whichever file it is in: the calls it may make, where it works, its folder, who it may give work to, its steps, the phases that wait for your word, and what an engine is offered in each of its phases. The question has it under `it would give`: `the agent chat could call env, terminal`. Which model is asked, and which programs an engine starts, only you change.
 - **What an agent names** is not taken away while it is named: you are told who uses it. An agent that answers now, or is on the team of the one that does, is not removed before that is over, whichever way it is asked for. So is a role, or an agent that may join, while a quest that has not ended has an item for it, or it works on one; a role of yours over one that ships can be put back all the same. An agent of your own goes with its team, its chat and its memory, and the question says how much was said. Where yours is over one that ships, removing it puts back what ships, and the chat and the notes stay.
 - **A theme's pictures** are told by name and size. Their bytes go only to a person who asks for them (`"with_files": "yes"`), to copy a theme or send it.
-- **Kept:** `state/pages/{name}/page.md`, `state/pets/{name}/pet.md`, `state/themes/{name}/theme.md`, `state/engines/{name}.md`; what an agent is made of is where the chat keeps it, `state/chat/`, in files or in its database. What is shown now is in the preferences.
+- **Kept:** `state/pages/{name}/page.md`, `state/pets/{name}/pet.md`, `state/themes/{name}/theme.md`, `state/engines/{name}.md` (each in `personal/` instead, once there is one: section 2); what an agent is made of is where the chat keeps it, `state/chat/`, in files or in its database. What is shown now is in the preferences.
 - **A value changed** in a Markdown file leaves its comments and the order of its lines. When the last value of a section goes, what you noted there stays under the section's name in a comment. Records that came to stand in another order are written whole, so theirs do not stay. A TOML file is written whole, so its comments do not stay.
 - **Copied** to the database and back by `--copy-to`: everything the state keeps. What is no state (the folders of the engines' work, the chat's own store, the web build, what the running host says of itself, what goes on at this moment) stays where it is.
 - **A record that ships** and that you changed goes back to what ships when it is removed, as any other. Removed as it ships, it is taken away. So is a shipped key. The page Every part lists both as taken away by you; open one there and press Put back. To save it as it ships does the same.

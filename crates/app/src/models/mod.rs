@@ -104,7 +104,7 @@ impl Current {
         let mut now = Current { models: core::shipped().iter().filter(|model| core::shipped_endpoint(&model.id).is_none()).cloned().collect(), picks: preferences.models.clone(), voice: preferences.voice.clone(), parameters: preferences.parameters.clone(), language: language.to_string(), folder: host::state_folder(store), ..Current::default() };
         let theirs = names_of_files(store);
         // A program the app knows is a model once the person uses it, unless a file of theirs has its name.
-        let used = core::presets().iter().filter(|preset| chat::program::IS_BUILT && !theirs.contains(&preset.name) && now.agreed(preset));
+        let used = core::presets().iter().filter(|preset| programs::CAN_BE_RUN && !theirs.contains(&preset.name) && now.agreed(preset));
         used.cloned().collect::<Vec<_>>().into_iter().for_each(|preset| now.add(preset));
         for name in theirs {
             match own(store, &name) {

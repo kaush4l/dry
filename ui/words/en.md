@@ -624,6 +624,7 @@ English
 - here: on this computer
 - on-this-device: on this device
 - at: at {server}
+- by-program: by a program signed in as you
 - none: No model
 - chip: Who thinks: {model}. Pick another
 - chip-gone: {model} is gone
@@ -663,7 +664,7 @@ English
 - its-line: The program and its arguments, as you would type them
 - about-line: It gets the prompt on its input, and what it writes is the answer. No shell reads the line.
 - fm: This Mac's own model (fm)
-- about-fm: Comes with this Mac. Nothing leaves it.
+- about-fm: Comes with this Mac. Nothing leaves it. It is small: one short step at a time, and it loses its way in a chat.
 - about-program: A program signed in as you. What you send goes to its maker, and each answer counts on your account.
 - ask-program: Use {name}?
 - left-claude: Its own tools are turned off. What your organisation set for it still holds.
@@ -799,6 +800,10 @@ English
 - state: State
 
 ## dashboard
+- runs: Runs
+- about-runs: How each stands, and what it took
+- no-runs: No run yet
+- start-run: Start one on the page Home with its first words.
 - needs-you: Needs you
 - nothing-needs-you: Nothing that runs needs you
 - no-sessions: No Linux machine runs
@@ -983,6 +988,15 @@ English
 - name: Name
 - text: Text
 
+## build-card
+- model: Model
+- time: Time at work
+- answers: Answers of the model
+- calls: Tool calls
+- failed: Failed calls
+- read: Tokens read
+- wrote: Tokens written
+
 ## project-card
 - title: Title
 - about: About
@@ -1085,6 +1099,8 @@ English
 - bytes-unsent: {count} bytes typed here were not sent.
 
 ## instances
+- seconds: {seconds} s
+- minutes: {minutes} min {seconds} s
 - ready: Ready for its first words
 - done: Done; say more to go on
 - thinking: Asking the model

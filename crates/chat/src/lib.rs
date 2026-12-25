@@ -18,7 +18,6 @@ pub mod live;
 mod machine;
 mod memory;
 mod preview;
-pub mod program;
 pub mod quest;
 pub mod records;
 pub mod rights;
@@ -41,6 +40,7 @@ pub use kept::{Place, keep_in, kept, over_shipped, place};
 
 use std::sync::{Arc, Mutex};
 
+use engine::inference::address::is_here;
 use engine::inference::key::Key;
 use engine::inference::line::Stand;
 use engine::inference::length::Told;
@@ -48,6 +48,8 @@ use engine::inference::local::{Api, context_tokens, listed};
 use engine::inference::trouble::Trouble;
 use engine::inference::Makes;
 pub use engine::inference::local::Listed;
+pub use engine::inference::program::Program;
+use engine::inference::program::ByProgram;
 use engine::record::written;
 use engine::{EngineSpec, Error, Inference, Kind, Local, Message, ReactEngine, Record, Role, Store, Toolbox, read};
 pub use engine::{Plan, Standing, Step, Stop, Word};
@@ -107,7 +109,7 @@ pub struct Settings {
     pub at_once: Option<usize>,
     /// A program on this computer, in place of a server.
     #[serde(skip)]
-    pub program: Option<program::Program>,
+    pub program: Option<Program>,
 }
 
 /// How a setting that is not set is written: a line with nothing on it is not kept.
@@ -154,6 +156,16 @@ impl Settings {
     /// What each has said of how much the model holds.
     pub fn told(&self) -> Told {
         Told { set: context_tokens(&self.context), says: self.says, file: self.holds }
+    }
+
+    /// Who answers, by the server's address or the program's name: each has a line of its own.
+    pub fn place(&self) -> &str {
+        self.program.as_ref().map_or(self.base.as_str(), Program::name)
+    }
+
+    /// Nothing that is said to it leaves this computer.
+    pub fn stays_here(&self) -> bool {
+        self.program.as_ref().map_or_else(|| is_here(&self.base), |program| program.stays_here)
     }
 
     pub fn api(&self) -> Api {
@@ -262,7 +274,7 @@ pub fn inference(settings: &Settings) -> Arc<dyn Inference> {
 /// Asked by whoever stands so in its server's line.
 pub fn inference_in(settings: &Settings, stand: Stand) -> Arc<dyn Inference> {
     if let Some(program) = &settings.program {
-        return program::inference(program, settings, stand);
+        return Arc::new(ByProgram { program: program.clone(), max_tokens: settings.max_tokens, told: settings.told(), stand: Stand { at_once: settings.at_once, ..stand } });
     }
     Arc::new(Local {
         api: settings.api(),

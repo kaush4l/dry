@@ -10,7 +10,6 @@
 //!
 //! Only the ways there are where the app runs are shown; with one alone, that one is open.
 
-use chat::program::IS_BUILT;
 use dry_core::engine::Endpoint;
 use dry_core::models::{Role, kept_as};
 use dry_core::ui::{Word, word};
@@ -68,6 +67,15 @@ enum There {
     Failed(Trouble, bool),
 }
 
+/// The file of a line that was typed. A program that the app knows is shown a picture in its own way, whatever
+/// else it is given.
+fn typed(file: &str, arguments: &str) -> String {
+    let known = dry_core::models::presets().iter().find_map(|preset| preset.program.as_ref().filter(|program| program.file == file));
+    let ways = known.map(|program| [("picture", &program.picture), ("picture_says", &program.picture_says)]);
+    let picture: String = ways.into_iter().flatten().filter(|(_, way)| !way.is_empty()).map(|(key, way)| format!("- {key}: {way}\n")).collect();
+    format!("A program on this computer.\n\n## endpoint\n- api: command\n- program: {file}\n- arguments: {}\n{picture}", arguments.trim())
+}
+
 /// The adding is over: a model was put to use, or the person closed it.
 pub struct Closed;
 impl EventEmitter<Closed> for Add {}
@@ -111,7 +119,7 @@ impl Add {
             add.look_here(cx);
         }
         add.look_at_theirs(cx);
-        if !can_look_here() && !IS_BUILT {
+        if !can_look_here() && !programs::CAN_BE_RUN {
             add.go(Way::Address, cx);
         }
         add
@@ -195,7 +203,7 @@ impl Add {
         }
         self.here = Look::Asking;
         self.answered.clear();
-        if IS_BUILT {
+        if programs::CAN_BE_RUN {
             work(cx, || async { programs::there() }, |add, there, _| add.programs = there);
         }
         let addresses = look::here();
@@ -388,7 +396,7 @@ impl Add {
             return cx.notify();
         }
         let name = free_name(file, &current(cx));
-        let text = format!("A program on this computer.\n\n## endpoint\n- api: command\n- program: {file}\n- arguments: {}\n", arguments.trim());
+        let text = typed(file, arguments);
         match Endpoint::read(&name, &text) {
             Ok(program) => self.use_program(&program, cx),
             Err(problems) => {
@@ -481,7 +489,7 @@ impl Add {
             ways.push(look.when(is_first, |look| look.primary()).on_click(cx.listener(|add, _, _, cx| add.look_here(cx))).into_any_element());
         }
         ways.push(button("type-address", word::MODELS_TYPE_ADDRESS).on_click(cx.listener(|add, _, _, cx| add.go(Way::Address, cx))).into_any_element());
-        if IS_BUILT && programs::CAN_BE_RUN {
+        if programs::CAN_BE_RUN {
             ways.push(button("type-program", word::MODELS_OTHER_PROGRAM).on_click(cx.listener(|add, _, _, cx| add.go(Way::Program, cx))).into_any_element());
         }
         if can_look && cfg!(target_family = "wasm") {
@@ -548,7 +556,7 @@ impl Add {
     }
 
     fn back(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Button> {
-        (can_look_here() || IS_BUILT).then(|| Button::new("add-back").small().ghost().label(ink.say.say(word::MODELS_BACK)).on_click(cx.listener(|add, _, _, cx| add.go(Way::Found, cx))))
+        (can_look_here() || programs::CAN_BE_RUN).then(|| Button::new("add-back").small().ghost().label(ink.say.say(word::MODELS_BACK)).on_click(cx.listener(|add, _, _, cx| add.go(Way::Found, cx))))
     }
 
     fn program(&self, ink: &Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {

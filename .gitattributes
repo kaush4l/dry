@@ -1,0 +1,4 @@
+# Every file ends its lines the same way on every system: the app and its tests are built from them.
+* text=auto eol=lf
+# (A licence, as its makers wrote it.)
+lanes/chat/fonts/Inter-LICENSE -text

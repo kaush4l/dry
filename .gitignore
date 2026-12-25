@@ -1,6 +1,8 @@
 /target
 /state.txt
 /state/
+# All that is one person's: what they wrote, the programs it starts, the memory. Never shared.
+/personal/
 /state.db
 /state.txt.tmp
 /models.json.tmp

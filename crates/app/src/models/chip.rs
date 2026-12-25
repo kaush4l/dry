@@ -90,6 +90,9 @@ pub fn where_it_is(now: &Current, model: &Model, ink: &Ink, cx: &App) -> String 
     if endpoint.asks_key && !keys::held(&endpoint.address, cx).is_set() {
         return ink.say.say(word::MODELS_WANTS_KEY).to_string();
     }
+    if endpoint.program.as_ref().is_some_and(|program| !program.stays_here) {
+        return ink.say.say(word::MODELS_BY_PROGRAM).to_string();
+    }
     if endpoint.program.is_some() || endpoint.command.is_some() || is_here(&endpoint.address) {
         return ink.say.say(if cfg!(target_os = "ios") { word::MODELS_ON_THIS_DEVICE } else { word::MODELS_HERE }).to_string();
     }

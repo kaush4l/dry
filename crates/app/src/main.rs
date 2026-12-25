@@ -249,7 +249,7 @@ fn main() {
             // calls any; a model the `open` ones, the `asks` ones after the
             // person's yes, and never a `person` one.
             // As the person has them, in the state here.
-            let marks = state::open(Path::new(state::FOLDER)).map(|store| tools::may::Marks::read(store.as_ref())).unwrap_or_default();
+            let marks = state::open(&state::folder()).map(|store| tools::may::Marks::read(store.as_ref())).unwrap_or_default();
             // (Of what the app keeps, by its kind: `see page`, `change page`.)
             let tools = tools::list();
             let names = tools.iter().map(|tool| tool.name.to_string()).chain(tools::may::every());
@@ -262,7 +262,7 @@ fn main() {
         Some("--copy-to") => std::process::exit(copy_from_terminal(&arguments[1..])),
         // What the microphone, the recogniser and the voices can do here.
         // It asks the person nothing.
-        Some("--check-senses") => match state::open(Path::new(state::FOLDER)) {
+        Some("--check-senses") => match state::open(&state::folder()) {
             Ok(store) => return println!("{}", voice::check::from_terminal(store.as_ref())),
             Err(problem) => {
                 eprintln!("{problem}");
@@ -309,9 +309,9 @@ fn main() {
         }
     };
     // Someone new has no model, and the chat is where one is added first. (Nor for the check, which asks for none.)
-    let is_new = named.is_none() && !check && state::open(Path::new(state::FOLDER)).is_ok_and(|store| models::is_new_here(store.as_ref()));
+    let is_new = named.is_none() && !check && state::open(&state::folder()).is_ok_and(|store| models::is_new_here(store.as_ref()));
     let page = named.or(is_new.then_some(chat::CHAT_PAGE)).map(|named| {
-        let folder = PathBuf::from(state::FOLDER);
+        let folder = state::folder();
         state::open(&folder).and_then(|store| state::ui(store.as_ref(), &mut Vec::new()).page(named).cloned()).unwrap_or_else(|problem| {
             eprintln!("{problem}");
             std::process::exit(2);
@@ -321,11 +321,11 @@ fn main() {
     // the dashboard. Not when a page was asked for, which shows instead and
     // leaves what is kept alone; so never for the check.
     if named.is_none()
-        && let Err(problem) = state::open(Path::new(state::FOLDER)).and_then(|store| pages::forget_remembered(store.as_ref()))
+        && let Err(problem) = state::open(&state::folder()).and_then(|store| pages::forget_remembered(store.as_ref()))
     {
         report(&format!("the page left open last time still opens, since the preferences could not be changed: {problem}"));
     }
-    run(StateSource::Folder(PathBuf::from(state::FOLDER)), page, move |cx| {
+    run(StateSource::Folder(state::folder()), page, move |cx| {
         if check {
             // Once the window is open: `run` does it then (`OnceOpen`).
             cx.set_global(OnceOpen(Box::new(draw_in_every_theme)));
@@ -340,7 +340,7 @@ fn main() {
             #[cfg(not(target_os = "ios"))]
             alerts::begin(cx);
             voice::begin(cx);
-            host_here(cx, Path::new(state::FOLDER));
+            host_here(cx, &state::folder());
         }
     });
 }
@@ -927,7 +927,7 @@ fn call_from_terminal(arguments: &[String]) -> i32 {
             return 2;
         }
     };
-    let store = match state::open(Path::new(state::FOLDER)) {
+    let store = match state::open(&state::folder()) {
         Ok(store) => store,
         Err(problem) => {
             eprintln!("{problem}");
@@ -959,7 +959,7 @@ fn call_from_terminal(arguments: &[String]) -> i32 {
 /// code is as for `--call`.
 #[cfg(not(target_family = "wasm"))]
 fn copy_from_terminal(arguments: &[String]) -> i32 {
-    let root = Path::new(state::FOLDER);
+    let root = &state::folder();
     let database = root.join(state::DATABASE);
     let files = store::Files::new(root);
     let copied = match arguments {
@@ -1265,6 +1265,7 @@ fn end_all_at_quit(cx: &mut App) {
         dry_agent::ptys::close_all();
         #[cfg(not(target_os = "ios"))]
         dry_agent::piped::kill_all();
+        dry_agent::session::end_all();
         async {}
     })
     .detach();

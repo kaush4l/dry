@@ -178,7 +178,10 @@ fn a_command_here_stands_as_the_person_has_it() {
     assert!(has(&said("computer", Asks::EveryCommand), "will-ask") && has(&said("computer", Asks::OnceARequest), "will-ask"));
     let never = said("computer", Asks::Never);
     assert!(has(&never, "ready") && never.words("about").contains("nobody asks you"), "{never:?}");
-    assert!(said("sandbox", Asks::Never).words("about").contains("Agents work in the sandbox now"));
+    // (Where no Linux machine runs, the record says that instead.)
+    if host::sandbox().is_ok() {
+        assert!(said("sandbox", Asks::Never).words("about").contains("Agents work in the sandbox now"));
+    }
 }
 
 #[test]

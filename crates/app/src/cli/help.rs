@@ -35,7 +35,7 @@ const ALL: &[About] = &[
         name: "new",
         usage: "dry new <kind> [--folder <path>] [--json]\n       dry new --engine <name> [--say <words>] [--folder <path>] [--json]",
         does: "start a session (shell, claude, codex) or an instance (--engine helper), and print its id",
-        more: "A session is a program in a terminal the host runs; its kinds are those the host lists (`dry ls --json`, under `kinds`). It starts in --folder, or in the home folder.\nAn instance is an agent with a run: --engine names its engine (helper, builder, designer, or one of your own from state/engines), --say its first words. Without --say it waits for them (`dry send`).\nOn stdout: the new id, alone. With --json: {\"done\":\"...\",\"id\":\"shell-1\"}.",
+        more: "A session is a program in a terminal the host runs; its kinds are those the host lists (`dry ls --json`, under `kinds`). It starts in --folder, or in the home folder.\nAn instance is an agent with a run: --engine names its engine (helper, builder, designer, or one of your own from personal/engines or state/engines), --say its first words. Without --say it waits for them (`dry send`).\nOn stdout: the new id, alone. With --json: {\"done\":\"...\",\"id\":\"shell-1\"}.",
     },
     About {
         name: "ls",

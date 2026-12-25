@@ -897,6 +897,7 @@ that does not fit is left out, and said.
 | `models.here` | on this computer |
 | `models.on-this-device` | on this device |
 | `models.at` | at {server} |
+| `models.by-program` | by a program signed in as you |
 | `models.none` | No model |
 | `models.chip` | Who thinks: {model}. Pick another |
 | `models.chip-gone` | {model} is gone |
@@ -936,7 +937,7 @@ that does not fit is left out, and said.
 | `models.its-line` | The program and its arguments, as you would type them |
 | `models.about-line` | It gets the prompt on its input, and what it writes is the answer. No shell reads the line. |
 | `models.fm` | This Mac's own model (fm) |
-| `models.about-fm` | Comes with this Mac. Nothing leaves it. |
+| `models.about-fm` | Comes with this Mac. Nothing leaves it. It is small: one short step at a time, and it loses its way in a chat. |
 | `models.about-program` | A program signed in as you. What you send goes to its maker, and each answer counts on your account. |
 | `models.ask-program` | Use {name}? |
 | `models.left-claude` | Its own tools are turned off. What your organisation set for it still holds. |
@@ -1064,6 +1065,10 @@ that does not fit is left out, and said.
 | `pages.permissions` | Permissions |
 | `pages.every-part` | Every part |
 | `pages.state` | State |
+| `dashboard.runs` | Runs |
+| `dashboard.about-runs` | How each stands, and what it took |
+| `dashboard.no-runs` | No run yet |
+| `dashboard.start-run` | Start one on the page Home with its first words. |
 | `dashboard.needs-you` | Needs you |
 | `dashboard.nothing-needs-you` | Nothing that runs needs you |
 | `dashboard.no-sessions` | No Linux machine runs |
@@ -1207,6 +1212,13 @@ that does not fit is left out, and said.
 | `pane-mark.name` | Pane {name} |
 | `part-form.name` | Name |
 | `part-form.text` | Text |
+| `build-card.model` | Model |
+| `build-card.time` | Time at work |
+| `build-card.answers` | Answers of the model |
+| `build-card.calls` | Tool calls |
+| `build-card.failed` | Failed calls |
+| `build-card.read` | Tokens read |
+| `build-card.wrote` | Tokens written |
 | `project-card.title` | Title |
 | `project-card.about` | About |
 | `project-card.uses` | Uses |
@@ -1284,6 +1296,8 @@ that does not fit is left out, and said.
 | `sessions.runs-on` | Running. |
 | `sessions.byte-unsent` | 1 byte typed here was not sent. |
 | `sessions.bytes-unsent` | {count} bytes typed here were not sent. |
+| `instances.seconds` | {seconds} s |
+| `instances.minutes` | {minutes} min {seconds} s |
 | `instances.ready` | Ready for its first words |
 | `instances.done` | Done; say more to go on |
 | `instances.thinking` | Asking the model |
@@ -2748,6 +2762,25 @@ When a command on this computer waits for the person's yes, a record each.
 | `name` | text | — |
 | `about` | text | — |
 
+### builds, from the app
+
+The last runs that were told something, newest first, each in numbers: what was asked (`asked`), how it stands (`state`, one of the five words of `running`, and `doing` in words), the model it asks, how long its models and tools worked (`time`: what it waited for you is not in it), how many answers the model gave, how many tool calls were done, how many of those failed, and the tokens read and written over the whole run. Give two runs the same first words and another model each, and they show side by side how each did. `to` is what a press opens, as the tool `go-to` takes it.
+
+| Value | Kind | Hint |
+|---|---|---|
+| `name` | text | — |
+| `asked` | text | — |
+| `doing` | text | — |
+| `state` | text | — |
+| `model` | text | — |
+| `time` | text | — |
+| `answers` | text | — |
+| `calls` | text | — |
+| `failed` | text | — |
+| `read` | text | — |
+| `wrote` | text | — |
+| `to` | text | — |
+
 ### changed, from the app
 
 The files the open instance changed with its own tools, against what they were before: the title says how much, the lines say what.
@@ -2860,7 +2893,7 @@ The engines there are, a tile each: its name, and what its file says it is for. 
 
 ### engines, from the app
 
-The engines there are to start an instance of, from the files in `engines/`, the app's own and then the person's in the state: each one's name, and what its file says it is for, in its first words, or why its file cannot be read. A record's id is the engine's name, as `start-instance` takes it. There is none where no instance may be started from here: on a phone that is connected to no server, or on a server that lets its clients steer and not start.
+The engines there are to start an instance of, from the files in `engines/`, the app's own and then the person's, in the state or in the folder `personal/`: each one's name, and what its file says it is for, in its first words, or why its file cannot be read. A record's id is the engine's name, as `start-instance` takes it. There is none where no instance may be started from here: on a phone that is connected to no server, or on a server that lets its clients steer and not start.
 
 | Value | Kind | Hint |
 |---|---|---|
@@ -3745,6 +3778,7 @@ component works for every object that has the values it names.
 | `app-card` | The app as it runs: its look, and how much it keeps. It changes when the app does. |
 | `artifact-card` | One artifact of an instance: its name, its kind, what that kind means, and what the model is shown of it now, as it was written: a plan's check boxes and indents line up. |
 | `asking-there-card` | The two buttons that ask something of the server this app is paired with: its sessions, and a new shell on it. They are not there where this app cannot connect. |
+| `build-card` | One run in numbers: what it was asked, how it stands, and what it took. A press on its name opens the run. |
 | `changed-file` | One file an instance changed: how much, and the lines. |
 | `connect-card` | The two ways to connect to a server, each a box of its own: the link its pairing card shows, or its address, to see its check words first. |
 | `connection-card` | This app's connection to a server: how it stands, what the server refused last, and the button that ends it. |

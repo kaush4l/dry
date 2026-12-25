@@ -249,6 +249,47 @@ fn used(shown: &Shown, language: &Language) -> String {
     language.fill(said, &[("read", &with_commas(used.read, comma)), ("wrote", &with_commas(used.wrote, comma)), ("full", &full)])
 }
 
+/// What a run came to, in numbers, for the dashboard: what it was asked,
+/// how it stands, and what it took. Two runs told the same show side by side
+/// how two models did it. `None` before its first words. `model`: the one
+/// it asks, when that is known here.
+pub fn in_numbers(shown: &Shown, model: Option<&str>, language: &Language) -> Option<Vec<(&'static str, String)>> {
+    let turns = &shown.run.turns;
+    let asked = turns.iter().find_map(|turn| match turn {
+        Turn::Person { words } => Some(words.trim()),
+        _ => None,
+    })?;
+    let answers = turns.iter().filter(|turn| matches!(turn, Turn::Model(_))).count();
+    let steps = || turns.iter().filter_map(|turn| if let Turn::Tool(step) = turn { Some(step) } else { None });
+    // (One the person refused, or that is not done yet, did nothing.)
+    let done = steps().filter(|step| step.came_back.is_some() && step.allowed != Some(false)).count();
+    let failed = steps().filter(|step| step.failed && step.allowed != Some(false)).count();
+    let comma = language.say(word::INSTANCES_COMMA);
+    let used = shown.instance.used;
+    // (A server that does not count says nothing: a dash, not a nought.)
+    let tokens = |count: u64| if used.read + used.wrote == 0 { "–".to_string() } else { with_commas(count, comma) };
+    Some(vec![
+        ("name", shown.instance.name.clone()),
+        ("asked", at_most(asked, MOST_LINE)),
+        ("doing", doing(shown, language)),
+        ("model", model.unwrap_or("–").to_string()),
+        ("time", time_taken(shown.instance.took, language)),
+        ("answers", answers.to_string()),
+        ("calls", done.to_string()),
+        ("failed", failed.to_string()),
+        ("read", tokens(used.read)),
+        ("wrote", tokens(used.wrote)),
+    ])
+}
+
+/// How long something took: `42 s`, `3 min 5 s`.
+pub fn time_taken(milliseconds: u64, language: &Language) -> String {
+    let seconds = milliseconds.div_ceil(1000);
+    let (minutes, rest) = (seconds / 60, seconds % 60);
+    let said = if minutes == 0 { word::INSTANCES_SECONDS } else { word::INSTANCES_MINUTES };
+    language.fill(said, &[("minutes", &minutes.to_string()), ("seconds", &rest.to_string())])
+}
+
 /// A number with a comma after every three digits: `12,300`; `comma` is
 /// what the language writes there.
 fn with_commas(number: u64, comma: &str) -> String {
@@ -547,6 +588,28 @@ mod tests {
         assert_eq!(with_growing(writing, None, &LANGUAGES[0]), whole);
         // Nothing written yet shows nothing.
         assert_eq!(with_growing(whole.clone(), Some(&Growing::default()), &LANGUAGES[0]), whole);
+    }
+
+    #[test]
+    fn a_run_in_numbers_counts_what_was_done_and_not_what_was_refused() {
+        let numbers = |shown: &Shown, model: Option<&str>| in_numbers(shown, model, &LANGUAGES[0]).unwrap().into_iter().map(|(name, said)| format!("{name}: {said}")).collect::<Vec<_>>();
+        let mut one = shown(&Want::Nothing, None);
+        let refused = Call { id: "call-2".into(), name: "terminal".into(), with: json!({}) };
+        one.run.turns.push(Turn::Tool(Step { call: refused, allowed: Some(false), came_back: Some("They said no.".into()), failed: true }));
+        one.instance.took = 185_000;
+        one.instance.used = dry_core::engine::Used { read: 12_300, wrote: 840 };
+        assert_eq!(
+            numbers(&one, Some("local")),
+            ["name: helper 1", "asked: Read it", "doing: Done; say more to go on", "model: local", "time: 3 min 5 s", "answers: 2", "calls: 1", "failed: 1", "read: 12,300", "wrote: 840"]
+        );
+        // What is not known is a dash: a far server's model, and tokens its server did not count.
+        one.instance.used = dry_core::engine::Used::default();
+        one.instance.took = 41_200;
+        let unknown = numbers(&one, None);
+        assert_eq!([&unknown[3], &unknown[4], &unknown[8]], ["model: –", "time: 42 s", "read: –"]);
+        // Before its first words there is nothing to count.
+        one.run.turns.clear();
+        assert_eq!(in_numbers(&one, None, &LANGUAGES[0]), None);
     }
 
     #[test]

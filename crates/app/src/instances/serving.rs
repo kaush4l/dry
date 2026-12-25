@@ -172,6 +172,7 @@ pub fn call(job: &Job, call: &Call, machine: &mut dyn Machine) -> Heard {
 /// Gives how many programs were ended.
 pub fn stop(id: &str) -> usize {
     all().retain(|(of, _), _| of != id);
+    dry_agent::session::end(id);
     dry_agent::piped::kill_session(id)
 }
 

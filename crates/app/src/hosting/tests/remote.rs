@@ -48,6 +48,8 @@ fn a_phone_paired_as(scratch: &Scratch, host: &Host, grant: &str, name: &str) ->
     let shown = host.server().invite.expect("a code is open");
     assert_eq!(shown.grant.map(Grant::word), Some(grant), "the code carries what the button said");
     let paired = dry_client::pair(&Invite::read(&shown.link).unwrap(), name).unwrap();
+    // (The host looks again by itself, a moment later: the card is read as it is after that.)
+    host.look();
     as_device(scratch, &paired.token)
 }
 

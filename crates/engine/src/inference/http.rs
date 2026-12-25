@@ -60,7 +60,7 @@ fn agent(asked: &Exchange) -> ureq::Agent {
 }
 
 /// What `work` gives, without the caller's thread standing still for it; none if it panicked.
-async fn on_a_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(super) async fn on_a_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let waiting: Arc<Mutex<Option<Waker>>> = Arc::default();
     let waiter = waiting.clone();
     let (give, given) = std::sync::mpsc::channel();

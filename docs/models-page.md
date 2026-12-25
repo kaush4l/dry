@@ -5,8 +5,7 @@ There are 3 different entries, and different places and not clear.* And: *We jus
 and command line tools, and we can have suggestion presets to show the arguments for command line things, specifically
 the FM, and use FM to be the baseline of an agent.*
 
-This was the design. **It is built, but for programs**: their files are read and shown, and the chat does not think with
-one yet (`IS_BUILT` in [program.rs](../crates/chat/src/program.rs)), so none is offered. Where what was built differs from
+This was the design. **It is built.** Where what was built differs from
 the drawings, section 14 says so, with what was settled of the 23 findings of those who read the design. What was measured
 says so; what was not is in section 13.
 
@@ -241,20 +240,26 @@ about: models.fm-about
 leaves: nothing
 ```
 
-- `arguments` is split at blanks and given to the program as it is. No shell reads it. `""` is an empty argument.
+- `arguments` is split as it would be typed, with `"…"` and `'…'` around what has blanks, and given to the program as it
+  is. No shell reads it. `""` is an empty argument.
+- `picture` is what the program is given besides to be shown a picture, and `picture_says` what is said to it after the
+  prompt instead; `{file}` in them is the picture's file. A line typed for one of the four gets that one's own.
+- `count` is what the program is given to count tokens, `without` the variables of this app it does not get. Both are part
+  of the line that the person says yes to.
 - The prompt goes in on the program's input, never as an argument, where other programs could read it. What the program
   writes is the answer.
 - `check` is asked without a prompt to see that it is ready. **Its exit code is not used**: `fm models` ends with 1 on
-  this Mac although `system` is there, since the other model, `pcc`, is not. The line is read.
+  this Mac although `system` is there, since the other model, `pcc`, is not. The line is read by how it begins: the name
+  of the model stands after it.
 - A parameter may name an argument: `as: --model {value}`. It is one argument, and a value beginning with `-` is
   refused.
-- A program runs in a new empty folder, and Stop ends it with all it started. Today a program runs through `sh -c` in
-  the app's folder, and Stop ends only the shell.
+- A program runs in a new empty folder, and Stop ends it with all it started. (In a run of an engine it is still started
+  through `sh -c` in the app's folder, and Stop ends only the shell.)
 - The person's own older `command:` lines keep their meaning, shell and all. A file of theirs named like a preset wins
   over it, and its row says "Yours: runs with its own tools".
 
 **Finding one.** The preset's program is looked for in the PATH, then in the usual folders (a list in data), since an
-app opened from the Finder has a short PATH. The file itself is started, never an alias. That matters: on the Mac used
+app opened from the Finder has a short PATH. Not there either: the person's shell is asked once where it looks. The file itself is started, never an alias. That matters: on the Mac used
 here an alias of the person's gives one of these programs leave to do everything. Not found: not offered.
 
 **What each preset turns off, and what is left.** Read from each program's `--help` and version; none was given a
@@ -510,5 +515,16 @@ names of `save`, so that a person's scripts go on; `keep_model` is gone. A lengt
 model's file as `says_holds`, beside `holds`, which is what was filled in beforehand. "Already yours" is said only when
 nothing new was found. There is no closed line "Not here".
 
-**The seam for programs.** `chat::program` finds the file and holds `IS_BUILT`; the presets, their check, the question
-and the yes are there. Who builds the asking switches it on, and the rows, the form and the chip follow.
+**Programs.** [program.rs](../crates/engine/src/inference/program.rs) asks one, behind the same abstract as the servers: for the
+chat, the super agent and those it makes.
+
+- **It is waited for as long as it works.** Only Stop ends it: it is told to end, and one second later killed, with all it
+  started. What made itself a group of its own is not ended with it. If the app itself is ended, the program ends its answer
+  alone, and its empty folder stays with the system's temporary files.
+- **How long its answer may be** cannot be told to it. That room is only kept free.
+- **It sees a picture where its file says how** (`picture`, `picture_says`): the picture lies as a file in its empty folder
+  while it runs. `fm`, `claude` and `codex` each said what was in one (2026-12-24); `copilot` said that no model was
+  available to the account, so its way is from its help alone. One that fails with the picture is asked again in words.
+- **In a page and on a phone** none is offered, and one that is picked says that it runs on a computer.
+- **`fm` can be picked, and is no use as the chat:** it goes round in circles there. Its row says that it is for one short step.
+  What it is good for is in [baseline.md](baseline.md).

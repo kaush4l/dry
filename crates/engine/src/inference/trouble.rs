@@ -84,7 +84,12 @@ fn servers_words(body: &str, key: &Key) -> String {
     });
     let words = told.unwrap_or_else(|| if body.trim_start().starts_with('<') { String::new() } else { body.to_string() });
     // The key first: cut short, a part of it would no longer be found.
-    let words = key.hidden_in(&words).split_whitespace().collect::<Vec<_>>().join(" ");
+    short(&key.hidden_in(&words))
+}
+
+/// Somebody's own words on one line, and no more of them than a person reads.
+pub(super) fn short(words: &str) -> String {
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.chars().count() <= MOST_WORDS { words } else { format!("{}…", words.chars().take(MOST_WORDS).collect::<String>()) }
 }
 

@@ -545,7 +545,6 @@ mod tests {
         let ways = [
             "state/models/local.md",
             "./state//models/local.md",
-            "STATE/models/local.md",
             "src/../state/models/local.md",
             "door/models/local.md",
             "model-link.md",
@@ -555,7 +554,9 @@ mod tests {
             "later.md",
             "state",
         ];
-        for path in ways {
+        // Where the disk tells capitals apart, `STATE` is another folder, and no way in.
+        let capitals = top.join("STATE").exists().then_some("STATE/models/local.md");
+        for path in ways.into_iter().chain(capitals) {
             assert!(folder.read(path).is_err(), "read {path}");
             assert!(folder.write(path, "forged").is_err(), "write {path}");
         }

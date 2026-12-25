@@ -183,7 +183,7 @@ pub fn run(arguments: &[String]) -> Option<i32> {
 
 /// Do one command, in the state folder here, saying things to the terminal.
 fn carry_out(command: &Command) -> i32 {
-    let folder = Path::new(state::FOLDER);
+    let folder = &state::folder();
     match command {
         Command::Help(None) => print!("{}", help::all()),
         Command::Help(Some(topic)) => print!("{}", help::of(topic)),

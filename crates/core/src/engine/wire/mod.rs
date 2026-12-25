@@ -22,6 +22,7 @@ mod messages;
 mod names;
 mod pieces;
 mod responses;
+pub mod session;
 
 pub use pieces::{Growing, Listener, Piece, whole_body};
 
@@ -142,7 +143,7 @@ pub trait Wire: Sync {
 /// Every wire the app has. The one list.
 // (`&'static dyn Wire`: a wire of any class that lives as long as the
 // program does.)
-pub static WIRES: &[&dyn Wire] = &[&chat::Chat, &responses::Responses, &messages::Messages, &command::Command];
+pub static WIRES: &[&dyn Wire] = &[&chat::Chat, &responses::Responses, &messages::Messages, &command::Command, &session::Session];
 
 /// The wire with this name, or which names there are.
 pub fn named(api: &str) -> Result<&'static dyn Wire, String> {

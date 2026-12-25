@@ -749,7 +749,7 @@ impl HasBox for Page {
     }
 
     fn mender(&self, _: &App) -> Option<Mender> {
-        self.settings.is_connected().then(|| Mender { files: self.files.clone(), agent: self.open.clone(), server: self.settings.base.clone() })
+        self.settings.is_connected().then(|| Mender { files: self.files.clone(), agent: self.open.clone(), server: self.settings.place().to_string() })
     }
 
     fn is_busy(&self) -> bool {

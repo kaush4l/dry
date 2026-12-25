@@ -140,8 +140,7 @@ impl Choices {
             let settings = self.other(name).map_or(&self.app, |choice| &choice.settings);
             let reads = Some(format!("reads {} tokens", settings.told().length().tokens));
             let sees = settings.sees_pictures.then(|| "sees pictures".to_string());
-            let is_here = engine::inference::address::is_here(&settings.base);
-            let place = if is_here { "on this computer" } else { "elsewhere" };
+            let place = if settings.stays_here() { "on this computer" } else { "elsewhere" };
             let known = tallies.get(name).map(Tally::told).unwrap_or_else(|| "not used here yet".to_string());
             let facts: Vec<String> = reads.into_iter().chain(sees).chain([place.to_string(), known]).collect();
             format!("- {name}: {}", facts.join("; "))

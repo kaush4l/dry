@@ -43,9 +43,16 @@ use crate::tools::may::Marks;
 #[cfg(not(target_family = "wasm"))]
 use crate::store::{Files, Database};
 
-/// The state folder, in the folder the app starts from.
+/// The state folder's name.
 #[cfg(not(target_family = "wasm"))]
 pub const FOLDER: &str = "state";
+
+/// The state folder of the folder the app starts from: the memory, inside
+/// the personal folder or alone (`store/personal.rs`).
+#[cfg(not(target_family = "wasm"))]
+pub fn folder() -> std::path::PathBuf {
+    crate::store::personal::memory(Path::new(""))
+}
 
 /// On a phone, start from the app's own `Documents` folder, so `state/`
 /// is `Documents/state`. The folder an iPhone app is started from is not
@@ -187,7 +194,8 @@ pub fn pet(store: &dyn Store, name: &str) -> Result<Option<Arc<Pet>>, String> {
 }
 
 /// The store the state in `root` is kept in: its database, while there is
-/// one, else its files.
+/// one, else its files; with what the person wrote in their personal
+/// folder (`store/personal.rs`).
 #[cfg(not(target_family = "wasm"))]
 pub fn open(root: &Path) -> Result<Box<dyn Store>, String> {
     let database = root.join(DATABASE);
@@ -195,6 +203,7 @@ pub fn open(root: &Path) -> Result<Box<dyn Store>, String> {
         true => Box::new(Database::open(&database)?),
         false => Box::new(Files::new(root)),
     };
+    let store = crate::store::personal::Personal::with(store, root);
     // The chat's model as it was kept before, once, by whoever opens the state first. What is wrong with it is
     // said, and keeps nobody from the rest.
     if let Err(problem) = crate::models::carry::over(store.as_ref()) {

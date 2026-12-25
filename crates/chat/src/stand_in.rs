@@ -1,6 +1,6 @@
 //! stand_in.rs: for tests, an app behind the desk that does an agent's work in a temporary folder of
-//! this Mac, as the instance would in its machine. A command may write only there, and reaches no
-//! network but this Mac itself (`sandbox-exec`). Pages are fetched with curl and shown as text; the
+//! this computer, as the instance would in its machine. A command may write only there, and on a Mac
+//! it reaches no network but the Mac itself (`fenced`). Pages are fetched with curl and shown as text; the
 //! tests that ask the real model see them with Chrome (`stand_in/browser.mjs`).
 
 use std::collections::BTreeMap;
@@ -75,7 +75,7 @@ impl StandIn {
         StandIn { desk, asked, home, answering: Some(answering) }
     }
 
-    /// Where the folder `/home/user/{name}` is on this Mac.
+    /// Where the folder `/home/user/{name}` is on this computer.
     pub fn folder(&self, name: &str) -> PathBuf {
         self.home.join(name)
     }
@@ -101,7 +101,8 @@ struct Machine {
     started: BTreeMap<Key, Started>,
     /// The port that is a folder's own.
     given: BTreeMap<String, u16>,
-    /// The process group of every command, so that nothing it left behind goes on after the test.
+    /// The process groups that still go on, so that nothing a command left behind goes on after the test. One that
+    /// is over is not kept: its number may be another test's command by then.
     groups: Vec<u32>,
     browser: Option<Browser>,
 }
@@ -133,9 +134,37 @@ fn end_of(words: String) -> String {
     if over == 0 { words } else { format!("[the first {over} letters are left out]\n{}", words.chars().skip(over).collect::<String>()) }
 }
 
-/// To a command and all that it started. One that has ended is there no more, which is fine.
-fn signal(name: &str, group: u32) {
-    let _ = Command::new("kill").args([format!("-{name}"), "--".into(), format!("-{group}")]).stderr(Stdio::null()).status();
+/// A shell command that may write only under `here`, and reaches no network but this Mac itself.
+#[cfg(target_os = "macos")]
+fn fenced(here: &str, script: &str) -> Command {
+    let only_here = format!(
+        "(version 1)(allow default)(deny network*)(allow network* (local ip \"localhost:*\"))(allow network* (remote ip \"localhost:*\"))(deny file-write*)(allow file-write* (subpath \"{here}\") (subpath \"/dev\"))"
+    );
+    let mut fenced = Command::new("sandbox-exec");
+    fenced.args(["-p", &only_here, "sh", "-c", script]);
+    fenced
+}
+
+/// A shell command that may write only under `here`: in a view of the disk of its own, all else is to be
+/// read only. The network is left as it is, since the tests ask the pages it serves from outside of it.
+/// Where `CI` is set it is a plain one: such a machine is thrown away after its tests, and a new Ubuntu
+/// lets no person make a view of their own.
+#[cfg(not(target_os = "macos"))]
+fn fenced(here: &str, script: &str) -> Command {
+    if std::env::var_os("CI").is_some() {
+        let mut plain = Command::new("sh");
+        plain.args(["-c", script]);
+        return plain;
+    }
+    let only_here = r#"mount --bind "$1" "$1" && mount -o remount,bind,ro=recursive / && mount -o remount,bind,rw "$1" && cd "$PWD" && exec sh -c "$2""#;
+    let mut fenced = Command::new("unshare");
+    fenced.args(["--map-root-user", "--mount", "sh", "-c", only_here, "sh", here, script]);
+    fenced
+}
+
+/// To a command and all that it started: whether any of it is still there. (`0` asks only that.)
+fn signal(name: &str, group: u32) -> bool {
+    Command::new("kill").args([format!("-{name}"), "--".into(), format!("-{group}")]).stderr(Stdio::null()).status().is_ok_and(|ended| ended.success())
 }
 
 impl Machine {
@@ -199,7 +228,7 @@ impl Machine {
         }
     }
 
-    /// The agent's folder on this Mac, made when it is not there.
+    /// The agent's folder on this computer, made when it is not there.
     fn made(&self, folder: &str) -> Result<PathBuf, String> {
         let folder = self.home.join(folder.strip_prefix(HOME).unwrap().trim_matches('/'));
         std::fs::create_dir_all(&folder).map_err(|problem| problem.to_string())?;
@@ -211,16 +240,12 @@ impl Machine {
         let port = self.port_of(folder);
         let folder = self.made(folder)?;
         let here = self.home.to_str().unwrap();
-        let only_here = format!(
-            "(version 1)(allow default)(deny network*)(allow network* (local ip \"localhost:*\"))(allow network* (remote ip \"localhost:*\"))(deny file-write*)(allow file-write* (subpath \"{here}\") (subpath \"/dev\"))"
-        );
         let out = std::fs::File::create(written_to).map_err(|problem| problem.to_string())?;
         let script = format!("{{ {}\n}} 2>&1", command.replace("/tmp", &format!("{here}/tmp")).replace(HOME, here));
-        let child = Command::new("sandbox-exec")
-            .args(["-p", &only_here, "sh", "-c", &script])
+        let child = fenced(here, &script)
             .current_dir(folder)
             .env("HOME", &self.home)
-            // What the machine has, and not all that this Mac has.
+            // What the machine has, and not all that this computer has.
             .env("PATH", format!("{here}/tmp/bin:/usr/bin:/bin:/usr/sbin:/sbin"))
             .env("TMPDIR", self.home.join("tmp"))
             .env("PYTHONUNBUFFERED", "1")
@@ -233,6 +258,11 @@ impl Machine {
             .map_err(|problem| problem.to_string())?;
         self.groups.push(child.id());
         Ok(child)
+    }
+
+    /// A command is over: its group is kept only while something it left behind goes on.
+    fn is_over(&mut self, command: u32) {
+        self.groups.retain(|group| *group != command || signal("0", *group));
     }
 
     /// What a command wrote, with the machine's names for its folders.
@@ -257,6 +287,7 @@ impl Machine {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
+        self.is_over(child.id());
         let words = end_of(self.read_back(&written));
         match code {
             Some(0) => Ok(format!("instance 1: {words}[exit 0]")),
@@ -414,5 +445,29 @@ fn read(folder: &Path, path: &str) -> Value {
         // As much of it as the machine gives (`unkernel/tools.js`).
         Ok(text) => json!({ "path": path, "text": text.chars().take(40_000).collect::<String>(), "cut": text.chars().count() > 40_000 }),
         Err(_) => json!({ "path": path, "problem": "it is not there any more" }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_still_goes_on_is_ended_with_the_machine() {
+        let home = std::env::temp_dir().join(format!("dry-stand-in-{}-groups", std::process::id()));
+        std::fs::create_dir_all(home.join("tmp")).unwrap();
+        let home = home.canonicalize().unwrap();
+        let mut machine = Machine { home: home.clone(), started: BTreeMap::new(), given: BTreeMap::new(), groups: Vec::new(), browser: None };
+        let mut runs = |command: &str| {
+            let mut child = machine.spawned("/home/user/a", command, &home.join("tmp/written")).unwrap();
+            child.wait().unwrap();
+            machine.is_over(child.id());
+            machine.groups.len()
+        };
+        assert_eq!((runs("echo one"), runs("sleep 60 &"), runs("echo two")), (0, 1, 1));
+        let left = machine.groups[0];
+        drop(machine);
+        assert!((0..100).any(|_| !signal("0", left) || { std::thread::sleep(Duration::from_millis(20)); false }), "what was left behind is ended");
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

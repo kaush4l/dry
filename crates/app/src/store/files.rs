@@ -279,7 +279,7 @@ mod tests {
     fn a_preference_changed_leaves_the_persons_comments_and_order() {
         let root = folder("comments");
         let store = Files::new(&root);
-        let mine = "<!-- my look -->\n\n## look\n- font: Menlo\n<!-- dark at night -->\n- variation: dark\n";
+        let mine = "<!-- my look -->\n\n## look\n- font: Amarante\n<!-- dark at night -->\n- variation: dark\n";
         store.write_bytes("preferences.md", mine.as_bytes()).unwrap();
         crate::tools::call(&store, "set_preferences", serde_json::json!({ "variation": "light" })).unwrap();
         let kept = String::from_utf8(store.read_bytes("preferences.md").unwrap().unwrap()).unwrap();

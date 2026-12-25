@@ -67,7 +67,7 @@ pub fn serve(how: Serve) -> i32 {
 
 /// Be the host of the state folder until told to stop.
 fn host(hangup: Hangup) -> i32 {
-    let folder = Path::new(state::FOLDER);
+    let folder = &state::folder();
     let (quit, asked) = channel();
     // Before anything is started: from here on a stop signal is a word on
     // the channel, never the end of the program with a terminal left open.
@@ -108,6 +108,7 @@ fn host(hangup: Hangup) -> i32 {
     // and every MCP server an instance started is ended.
     dry_agent::ptys::close_all();
     dry_agent::piped::kill_all();
+    dry_agent::session::end_all();
     println!("dry serve: stopped.");
     DONE
 }
@@ -116,7 +117,7 @@ fn host(hangup: Hangup) -> i32 {
 /// background, and say its process id. With one up already, nothing is
 /// started.
 fn detach() -> i32 {
-    let folder = Path::new(state::FOLDER);
+    let folder = &state::folder();
     if let Some(up) = answering(folder) {
         println!("dry serve: a host is up already, on port {} (process {}).", up.port, up.pid);
         return DONE;

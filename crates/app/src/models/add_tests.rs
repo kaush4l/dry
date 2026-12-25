@@ -149,15 +149,93 @@ fn a_server_of_this_machine_is_added_and_the_chat_thinks_with_it(cx: &mut TestAp
     });
     assert_eq!(asked, model);
     println!("{name}: {length:?}");
-    // (Not by its page: in a test that is one thread with the request, and a tool that waits for it never ends.)
+    for (words, right) in [("What is 17 times 3? Say the number only.", "51"), ("A farmer has 17 sheep. All but 9 run away. How many are left? Say the number only.", "9")] {
+        let said = chat_says(words, cx);
+        assert!(said.contains(right), "{said}");
+    }
+}
+
+/// What the chat answers with whoever thinks now.
+/// (Not by its page: in a test that is one thread with the request, and a tool that waits for it never ends.)
+fn chat_says(words: &str, cx: &mut TestAppContext) -> String {
     let choices = cx.update(|cx| think::choices(cx));
     let files = chat::over_shipped(Arc::new(Markdown::new(Arc::new(Memory::default()))));
     let tools = chat::toolbox(Arc::new(std::sync::Mutex::new(chat::Themes::of(Vec::new()))), &chat::Desk::closed());
-    for (words, right) in [("What is 17 times 3? Say the number only.", "51"), ("A farmer has 17 sheep. All but 9 run away. How many are left? Say the number only.", "9")] {
-        let inference = chat::inference_of(&files, &choices, "chat").unwrap();
-        let sent = pollster::block_on(chat::send(&files, &tools, inference, "chat", words, &chat::Stop::default()));
-        let steps: Vec<&str> = sent.steps.iter().map(|(what, _)| what.as_str()).collect();
-        println!("{words}\n  {:?}\n  {steps:?}", sent.reply);
-        assert!(sent.reply.unwrap().contains(right));
-    }
+    let inference = chat::inference_of(&files, &choices, "chat").unwrap();
+    let sent = pollster::block_on(chat::send(&files, &tools, inference, "chat", words, &chat::Stop::default()));
+    let steps: Vec<&str> = sent.steps.iter().map(|(what, _)| what.as_str()).collect();
+    println!("{words}\n  {:?}\n  {steps:?}", sent.reply);
+    sent.reply.unwrap()
+}
+
+/// `printf` stands for a program that thinks: it writes one answer, whatever is on its input.
+#[cfg(unix)]
+#[gpui::test]
+fn a_program_is_typed_agreed_to_and_the_chat_thinks_with_it(cx: &mut TestAppContext) {
+    let (_folder, window) = window("add-line", cx);
+    let line = r#"printf 'think [It is known.]\nact [reply("It is 51.")]'"#;
+    window
+        .update(cx, |add, window, cx| {
+            add.line.update(cx, |box_, cx| box_.set_value(line.to_string(), window, cx));
+            add.use_line(cx);
+        })
+        .unwrap();
+    assert_eq!(thinks(cx), None, "it waits for a yes");
+    let asked = window.update(cx, |add, _, _| add.asks.clone()).unwrap().unwrap();
+    assert_eq!(asked.line().as_deref(), Some(line));
+    window.update(cx, |add, _, cx| add.agree(&asked, cx)).unwrap();
+    assert_eq!(thinks(cx).as_deref(), Some("printf"));
+    assert_eq!(cx.update(|cx| think::in_force(cx).place().to_string()), "printf");
+    assert_eq!(chat_says("What is 17 times 3?", cx), "It is 51.");
+}
+
+/// `claude -p` and nothing more is enough; its way to see a picture is known.
+#[test]
+fn a_typed_line_of_a_program_that_is_known_sees_pictures_in_its_way() {
+    let read = |file: &str, arguments: &str| Endpoint::read("mine", &typed(file, arguments)).unwrap();
+    let (known, other) = (read("claude", "-p"), read("other", "--say 'two words'"));
+    assert_eq!(known.line().as_deref(), Some("claude -p; with a picture: @{file}"));
+    assert!(known.sees_pictures && !other.sees_pictures);
+    assert_eq!(other.line().as_deref(), Some("other --say 'two words'"));
+}
+
+/// The same with a real one: `DRY_LINE='…' cargo test -p dry a_program_of_this_machine -- --ignored`. What it is
+/// asked is made up here; one that is signed in as the person counts it on their account.
+#[cfg(unix)]
+#[gpui::test]
+#[ignore = "asks the program whose line DRY_LINE has"]
+fn a_program_of_this_machine_is_typed_and_the_chat_thinks_with_it(cx: &mut TestAppContext) {
+    let line = std::env::var("DRY_LINE").expect("DRY_LINE: a program and its arguments, as they would be typed");
+    let (_folder, window) = window("add-real-line", cx);
+    window
+        .update(cx, |add, window, cx| {
+            add.line.update(cx, |box_, cx| box_.set_value(line, window, cx));
+            add.use_line(cx);
+        })
+        .unwrap();
+    let asked = window.update(cx, |add, _, _| add.asks.clone()).unwrap().unwrap();
+    window.update(cx, |add, _, cx| add.agree(&asked, cx)).unwrap();
+    let said = chat_says("What is 17 times 3? Say the number only.", cx);
+    assert!(said.contains("51"), "{said}");
+}
+
+/// The program that comes with a Mac: used by one press, and asked one bare question. (In the chat it goes
+/// round in circles: docs/baseline.md.) Not tried where it is not there:
+/// `cargo test -p dry the_program_of_this_mac -- --ignored`.
+#[cfg(unix)]
+#[gpui::test]
+#[ignore = "asks the model that comes with this Mac"]
+fn the_program_of_this_mac_is_used_by_one_press_and_answers_a_bare_question(cx: &mut TestAppContext) {
+    let Some(program) = programs::there().into_iter().find(|preset| preset.name == "fm") else { return println!("it is not on this computer: not tried") };
+    let (_folder, window) = window("add-fm", cx);
+    window.update(cx, |add, _, cx| add.use_program(program, cx)).unwrap();
+    assert_eq!(thinks(cx).as_deref(), Some("fm"));
+    let asked = cx.update(|cx| think::in_force(cx));
+    let model = chat::inference(&asked);
+    assert_eq!((model.window(), asked.max_tokens, asked.stays_here()), (Some(8_192), 2_048, true));
+    assert!(pollster::block_on(model.count("one two three")).is_some_and(|tokens| (3..10).contains(&tokens)));
+    assert!(pollster::block_on(model.ask("What is 17 times 3? Say the number only.", None)).unwrap().contains("51"));
+    // Longer than it holds: told in words, and nothing breaks.
+    let told = pollster::block_on(model.ask(&"hello there ".repeat(9_000), None)).unwrap_err().to_string();
+    assert!(told.contains("too long for fm"), "{told}");
 }

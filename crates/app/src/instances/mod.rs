@@ -63,6 +63,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::host;
 use crate::store::Store;
+use crate::tools::milliseconds_now;
 pub use documents::{all, read};
 use documents::{next_number, write};
 
@@ -75,7 +76,9 @@ pub const ENGINE: &str = "helper";
 /// answering. Its own words, so the caller can tell it from other refusals.
 pub const NO_LONGER_WAITING: &str = "that question is no longer the one waiting, so the answer was not given.";
 
-/// The folder in the store that holds the person's own engine files:
+/// The folder in the store that holds the person's own engine files (on a
+/// disk `personal/engines/`, once there is a `personal/`:
+/// `store/personal.rs`):
 /// `engines/adder.md` is the engine `adder`. An engine is one Markdown
 /// file (`dry_core::engine::Engine`), so a person makes one by hand; it is
 /// where an engine names the MCP servers whose tools it may use. A name
@@ -165,9 +168,38 @@ pub struct Instance {
     // (`default`: one kept before this was there reads as `None`.)
     #[serde(default)]
     pub asked: Option<Asking>,
+    /// How long its models and tools have worked for it.
+    // (`default`: one kept before this was there reads as no time.)
+    #[serde(default)]
+    pub time: Time,
     /// Grows by one at every write, so a page or a client knows to read again.
     #[serde(default)]
     pub version: u64,
+}
+
+/// How long an instance was at work: while its run waited for a model or a
+/// tool. What it waited for the person is not counted, so the same task
+/// given to two models can be compared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Time {
+    /// What is over, in milliseconds.
+    pub took: u64,
+    /// Since when it works now, in milliseconds since 1970; `None` while it
+    /// waits for the person.
+    pub since: Option<u64>,
+}
+
+impl Time {
+    /// As it is from `now` on, when it works then or does not.
+    pub fn then(self, works: bool, now: u64) -> Time {
+        Time { took: self.up_to(now), since: works.then_some(now) }
+    }
+
+    /// All of it, up to `now`.
+    pub fn up_to(self, now: u64) -> u64 {
+        // (`saturating_sub`: 0 when the clock was set back meanwhile.)
+        self.took + self.since.map_or(0, |since| now.saturating_sub(since))
+    }
 }
 
 /// One asking of the person. A call can be asked about twice, so the call's
@@ -299,6 +331,7 @@ impl Whole {
             card.full = agent.full(&self.run);
             card.phase = phase_in_words(agent, &self.run);
         }
+        card.took = instance.time.up_to(milliseconds_now());
         if let (Some(asks), Some(asked)) = (&mut card.asks, &instance.asked) {
             asks.id = asked.id();
         }
@@ -358,7 +391,7 @@ pub fn start_in(store: &dyn Store, engine: &str, model: Option<&str>, folder: Op
     };
     let id = format!("{}-{number}", engine.name);
     before::forget_all(store, &id)?;
-    let instance = Instance { id, number, engine: engine.name.clone(), model, works_in, mode: host::MODE, agent, failed, answered_by: BTreeMap::new(), asked: None, version: 0 };
+    let instance = Instance { id, number, engine: engine.name.clone(), model, works_in, mode: host::MODE, agent, failed, answered_by: BTreeMap::new(), asked: None, time: Time::default(), version: 0 };
     write(store, Whole { instance, run: Run::new(&engine.name) })
 }
 
@@ -528,12 +561,15 @@ pub fn reopen_all(store: &dyn Store) -> Result<usize, String> {
     for mut whole in all(store, &mut Vec::new()) {
         let reopened = whole.run.clone().reopened();
         let is_unmarked = whole.instance.asked.is_none() && matches!(whole.want(), Ok(Want::Person(_)));
-        if reopened == whole.run && !is_unmarked {
+        // The time the app was closed is not time it worked.
+        let was_working = whole.instance.time.since.take().is_some();
+        let is_changed = reopened != whole.run || is_unmarked;
+        if !is_changed && !was_working {
             continue;
         }
         whole.run = reopened;
         write(store, whole)?;
-        changed += 1;
+        changed += usize::from(is_changed);
     }
     Ok(changed)
 }
@@ -749,6 +785,29 @@ mod tests {
         steer(store, &id, Steer::Say("List the folder".into()), &offered_here()).unwrap();
         let asked = read(store, &id).unwrap().want().unwrap();
         (id, asked)
+    }
+
+    #[test]
+    fn the_time_at_work_leaves_out_what_it_waited_for_the_person() {
+        let time = Time::default().then(true, 1_000).then(true, 4_000).then(false, 5_000);
+        assert_eq!(time, Time { took: 4_000, since: None });
+        assert_eq!(time.up_to(900_000), 4_000, "waiting adds nothing");
+        assert_eq!(time.then(true, 900_000).up_to(901_500), 5_500);
+        assert_eq!(time.then(true, 900_000).up_to(1), 4_000, "a clock set back takes nothing away");
+
+        let store = store();
+        let (id, asked) = asking_the_model(&store);
+        let time = || read(&store, &id).unwrap().instance.time;
+        assert!(time().since.is_some(), "it asks the model");
+        heard(&store, &id, &asked, Ok(reply("Done.", &[]))).unwrap();
+        assert_eq!(time().since, None, "it waits for the person");
+        // Closed in the middle of an answer: what the app was closed for is not counted.
+        steer(&store, &id, Steer::Say("More".into()), &offered_here()).unwrap();
+        let mut whole = read(&store, &id).unwrap();
+        whole.instance.time = Time { took: 7, since: Some(1) };
+        store.write_bytes(&documents::instance_document(&id), &serde_json::to_vec(&whole.instance).unwrap()).unwrap();
+        assert_eq!(reopen_all(&store), Ok(0), "its run did not change");
+        assert!(time().took == 7 && time().since.is_some_and(|since| since > 1), "{:?}", time());
     }
 
     #[test]

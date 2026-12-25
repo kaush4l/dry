@@ -14,7 +14,6 @@ use std::sync::Arc;
 use chat::{Choices, Settings};
 use dry_core::models::Role;
 use dry_core::ui::{Language, Word, word};
-use engine::inference::address::is_here;
 use engine::inference::length;
 use gpui::{AnyElement, App, Global, InteractiveElement as _, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _};
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -53,11 +52,10 @@ impl Global for LastSwap {}
 
 /// What there is to ask about, when quests are at work.
 fn concern(from: &Settings, to: &Settings) -> Option<Concern> {
-    let is_near = |settings: &Settings| settings.program.is_some() || is_here(&settings.base);
     if !to.is_connected() {
         return Some(Concern::NotNow);
     }
-    if is_near(from) && !is_near(to) {
+    if from.stays_here() && !to.stays_here() {
         return Some(Concern::Elsewhere);
     }
     (to.told().length().tokens * 2 < from.told().length().tokens).then_some(Concern::Smaller)

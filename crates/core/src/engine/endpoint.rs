@@ -63,16 +63,40 @@ const PICTURES: &str = "pictures";
 pub struct Program {
     /// Its file's name, `fm`: looked for in the PATH, then in the usual folders.
     pub file: String,
-    /// What it is given, split at blanks; `""` is an empty one.
+    /// What it is given, as it would be typed (`split`).
     #[serde(default)]
     pub arguments: String,
-    /// What it is given to say whether it is ready, and a line it says then.
+    /// What it is given to say whether it is ready, and how the line begins
+    /// that it says then.
     /// Its exit code is not used: one says it is not well when only another
     /// of its models is missing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub check: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub check_says: String,
+    /// What it is given besides to be shown a picture, `{file}` standing for
+    /// the picture's file: `--image {file}`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub picture: String,
+    /// What is said to it after the prompt instead, for one that is shown a
+    /// picture so: `@{file}`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub picture_says: String,
+    /// All it is given instead of `arguments`, for a run to go on inside its
+    /// own session: it then writes what it does, a line of JSON for each.
+    /// `{address}` stands for where the engine's tools are, `{instructions}`
+    /// for the file of its instructions; the key to the tools is in the
+    /// variable `DRY_TOOLS_KEY` (`wire/session.rs`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub session: String,
+    /// What it is given to count the tokens of what is on its input: it then
+    /// writes the number alone.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub count: String,
+    /// The variables it does not get of those this app has, split at blanks:
+    /// one may let it do more than its arguments do.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub without: String,
     /// Nothing given to it leaves this computer.
     #[serde(default)]
     pub stays_here: bool,
@@ -88,15 +112,34 @@ impl Program {
         split(&self.arguments)
     }
 
-    /// The whole line, for the person to read and to say yes to.
+    /// The whole line, for the person to read and to say yes to: all it is
+    /// started with, and what is kept from it.
     pub fn line(&self) -> String {
-        format!("{} {}", self.file, self.arguments).trim_end().to_string()
+        let count = if self.count.is_empty() { String::new() } else { format!("; {} {}", self.file, self.count) };
+        let picture = [&self.picture, &self.picture_says].into_iter().filter(|given| !given.is_empty()).map(|given| format!("; with a picture: {given}")).collect::<String>();
+        let without = if self.without.is_empty() { String::new() } else { format!(" (without {})", self.without) };
+        let session = if self.session.is_empty() { String::new() } else { format!("; in a run: {} {}", self.file, self.session) };
+        format!("{}{picture}{count}{session}{without}", format!("{} {}", self.file, self.arguments).trim_end())
     }
 }
 
-/// `a "" b` as its three words.
-pub fn split(words: &str) -> Vec<String> {
-    words.split_whitespace().map(|word| if word == "\"\"" { String::new() } else { word.to_string() }).collect()
+/// A line as its words, as a person types them: `a "" 'b c'` is three. What is
+/// between two quotes is as it stands; nothing else means anything here.
+pub fn split(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quote) = (Vec::new(), None::<String>, None);
+    for letter in line.chars() {
+        match quote {
+            Some(open) if letter == open => quote = None,
+            None if letter == '"' || letter == '\'' => {
+                quote = Some(letter);
+                word.get_or_insert_default();
+            }
+            None if letter.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(letter),
+        }
+    }
+    words.extend(word);
+    words
 }
 
 /// One model endpoint, read from its file.
@@ -201,6 +244,18 @@ impl Endpoint {
                 "arguments" => endpoint.program.get_or_insert_default().arguments = value,
                 "check" => endpoint.program.get_or_insert_default().check = value,
                 "check_says" => endpoint.program.get_or_insert_default().check_says = value,
+                "count" => endpoint.program.get_or_insert_default().count = value,
+                "picture" | "picture_says" if !value.contains("{file}") => problems.push(format!("{name}, line {}: `{}` has {{file}} where the picture's file goes", line.number, line.key)),
+                "picture" => {
+                    endpoint.program.get_or_insert_default().picture = value;
+                    endpoint.sees_pictures = true;
+                }
+                "picture_says" => {
+                    endpoint.program.get_or_insert_default().picture_says = value;
+                    endpoint.sees_pictures = true;
+                }
+                "session" => endpoint.program.get_or_insert_default().session = value,
+                "without" => endpoint.program.get_or_insert_default().without = value,
                 "leaves" if value == "nothing" => endpoint.program.get_or_insert_default().stays_here = true,
                 "leaves" => problems.push(format!("{name}, line {}: `leaves` is nothing, or is left out: then what is given to it goes to its maker", line.number)),
                 "left" => endpoint.program.get_or_insert_default().left = value,
@@ -247,7 +302,7 @@ impl Endpoint {
                     _ => problems.push(format!("{name}, line {}: `says_holds` is a number of tokens above 0", line.number)),
                 },
                 other => problems.push(format!(
-                    "{name}, line {}: `{other}` is not something an endpoint has (title, api, address, model, command, program, arguments, check, check_says, leaves, left, key, holds, says_holds, sees, makes, at_once, and the answer limit: max_tokens, max_completion_tokens or max_output_tokens)",
+                    "{name}, line {}: `{other}` is not something an endpoint has (title, api, address, model, command, program, arguments, check, check_says, picture, picture_says, session, count, without, leaves, left, key, holds, says_holds, sees, makes, at_once, and the answer limit: max_tokens, max_completion_tokens or max_output_tokens)",
                     line.number
                 )),
             }
@@ -402,6 +457,21 @@ mod tests {
     fn an_address_with_a_name_and_password_is_refused() {
         let problems = Endpoint::read("local", &LOCAL.replace("http://127.0.0.1", "http://me:secret@127.0.0.1")).unwrap_err();
         assert!(problems[0].contains("no `@`"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_line_is_split_as_it_is_typed_and_nothing_in_it_is_a_command() {
+        assert_eq!(split(r#"-p --tools "" --say 'be  kind' it"s o"k $(ls); -"#), ["-p", "--tools", "", "--say", "be  kind", "its ok", "$(ls);", "-"]);
+        assert_eq!(split("  "), [""; 0]);
+    }
+
+    #[test]
+    fn the_line_the_person_says_yes_to_has_all_a_program_is_started_with_and_what_is_kept_from_it() {
+        let line = |more: &str| Endpoint::read("mine", &format!("Mine.\n\n## endpoint\n- api: command\n- program: mine\n- arguments: -p\n{more}")).unwrap().line().unwrap();
+        assert_eq!(line(""), "mine -p");
+        assert_eq!(line("- picture: --image {file}\n"), "mine -p; with a picture: --image {file}");
+        assert!(Endpoint::read("mine", "Mine.\n\n## endpoint\n- api: command\n- program: mine\n- picture: --image\n").unwrap_err()[0].contains("{file}"));
+        assert_eq!(line("- count: tokens\n- without: MINE_MAY\n"), "mine -p; mine tokens (without MINE_MAY)");
     }
 
     #[test]

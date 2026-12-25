@@ -5,12 +5,13 @@
 //! | `works_in`        | the folder                          | closed to its file tools |
 //! |-------------------|-------------------------------------|--------------------------|
 //! | `None`            | `<state>/folders/helper-1`, made when first needed | nothing: only its own files are there |
-//! | `Some("/a/b")`    | `/a/b`, which must be there already | the app's state folder, when `/a/b` holds it |
+//! | `Some("/a/b")`    | `/a/b`, which must be there already | the app's state folder and the personal one, when `/a/b` holds them |
 //!
 //! The state folder holds every run, the endpoint files and the server's
 //! key. An agent that could write there could change its own run or the
 //! address its model is asked at, so its file tools never can (`DiskFolder::
-//! without`). The terminal tool is no such box: a command runs as the
+//! without`). The personal folder says which programs an engine starts, so
+//! it is closed as well. The terminal tool is no such box: a command runs as the
 //! person, which is why it asks first.
 //!
 //! The desktop's only: a browser page and a phone cannot choose a folder
@@ -25,6 +26,7 @@ use dry_core::engine::Folder;
 
 use super::{Instance, folder};
 use crate::store::Store;
+use crate::store::personal;
 
 /// The real path of a folder the person chose, or why an instance cannot
 /// work there.
@@ -50,6 +52,9 @@ fn check(typed: &str, home: Option<&Path>, state: Option<&Path>) -> Result<Strin
     }
     if state.is_some_and(|state| is_inside(&real, state)) {
         return Err(format!("{typed:?}: is the app's own state. Choose another folder."));
+    }
+    if state.is_some_and(|state| is_inside(&real, &personal::of(state))) {
+        return Err(format!("{typed:?}: is your personal folder. Choose another folder."));
     }
     // (`to_str`: `None` for a path that is not text.)
     real.to_str().map(str::to_string).ok_or_else(|| format!("{typed:?}: its path is not text, so it cannot be kept."))
@@ -94,7 +99,7 @@ pub fn open(store: &dyn Store, instance: &Instance) -> Result<DiskFolder, String
     if chosen(store, works_in).as_ref() != Ok(works_in) {
         return Err("The folder it works in is not there any more, or another was put in its place. Put it back, then press Try again.".to_string());
     }
-    Ok(DiskFolder::open(Path::new(works_in))?.without(state))
+    Ok(DiskFolder::open(Path::new(works_in))?.without(state).without(&personal::of(state)))
 }
 
 /// As `open`, for a reader who needs only the files.

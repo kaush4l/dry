@@ -624,6 +624,7 @@ Español
 - here: en este equipo
 - on-this-device: en este dispositivo
 - at: en {server}
+- by-program: con un programa que usa tu cuenta
 - none: Sin modelo
 - chip: Quién piensa: {model}. Elegir otro
 - chip-gone: {model} ya no está
@@ -663,7 +664,7 @@ Español
 - its-line: El programa y sus argumentos, como los escribirías
 - about-line: Recibe el texto por su entrada, y lo que escribe es la respuesta. Ninguna shell lee la línea.
 - fm: El modelo propio de este Mac (fm)
-- about-fm: Viene con este Mac. Nada sale de él.
+- about-fm: Viene con este Mac. Nada sale de él. Es pequeño: un paso corto cada vez, y en un chat se pierde.
 - about-program: Un programa que entra con tu cuenta. Lo que envías va a quien lo hace, y cada respuesta cuenta en tu cuenta.
 - ask-program: ¿Usar {name}?
 - left-claude: Sus propias herramientas están desactivadas. Lo que tu organización puso para él sigue valiendo.
@@ -799,6 +800,10 @@ Español
 - state: Estado
 
 ## dashboard
+- runs: Tareas
+- about-runs: Cómo va cada una y cuánto costó
+- no-runs: Aún no hay ninguna tarea
+- start-run: Empieza una en la página Inicio con sus primeras palabras.
 - needs-you: Te necesita
 - nothing-needs-you: Nada de lo que está en marcha te necesita
 - no-sessions: No hay ninguna máquina Linux en marcha
@@ -983,6 +988,15 @@ Español
 - name: Nombre
 - text: Texto
 
+## build-card
+- model: Modelo
+- time: Tiempo de trabajo
+- answers: Respuestas del modelo
+- calls: Usos de herramientas
+- failed: Usos fallidos
+- read: Tokens leídos
+- wrote: Tokens escritos
+
 ## project-card
 - title: Título
 - about: Descripción
@@ -1085,6 +1099,8 @@ Español
 - bytes-unsent: No se enviaron {count} bytes escritos aquí.
 
 ## instances
+- seconds: {seconds} s
+- minutes: {minutes} min {seconds} s
 - ready: Lista para sus primeras palabras
 - done: Terminó; di algo más para seguir
 - thinking: Preguntando al modelo

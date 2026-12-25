@@ -113,6 +113,11 @@ pub struct Summary {
     /// `None` when the endpoint's file does not say. (Added within protocol 1.)
     #[serde(default)]
     pub full: Option<u64>,
+    /// How long its models and tools worked for it, in milliseconds: the
+    /// time it waited for the person is not in it. (Added within protocol 1:
+    /// a card from an older server reads as 0.)
+    #[serde(default)]
+    pub took: u64,
     /// Where its run is in its engine's phases, in words: `build (2 of 3)`.
     /// `None` when the engine has no phases. (Added within protocol 1: a
     /// card from an older server reads as in none.)
@@ -247,6 +252,7 @@ pub fn summary(id: &str, name: &str, folder: &str, want: &Want, run: &Run, probl
         lacks: Vec::new(),
         used: run.used(),
         full: None,
+        took: 0,
         phase: None,
         version,
     }

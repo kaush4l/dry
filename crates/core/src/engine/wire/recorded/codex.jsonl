@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"one"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll use the available calculation tool to add 1234 and 4321.","phase":"commentary"}}
+{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"dry","tool":"calc__add","arguments":{"a":1234,"b":4321},"result":null,"error":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"dry","tool":"calc__add","arguments":{"a":1234,"b":4321},"result":{"content":[{"type":"text","text":"5555"}],"structured_content":null},"error":null,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"1234 + 4321 = 5555.","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":44777,"cached_input_tokens":31216,"cache_write_input_tokens":0,"output_tokens":151,"reasoning_output_tokens":38}}

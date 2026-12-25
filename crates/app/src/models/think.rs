@@ -6,9 +6,8 @@
 
 use std::sync::Arc;
 
-use chat::program::{IS_BUILT, Program};
-use chat::{Choice, Choices, Settings};
-use dry_core::engine::Endpoint;
+use chat::{Choice, Choices, Program, Settings};
+use dry_core::engine::{Endpoint, split};
 use dry_core::models::{Model, Role};
 use dry_core::voice::Why;
 use engine::Store;
@@ -30,7 +29,7 @@ pub fn why_not(endpoint: &Endpoint) -> Option<Why> {
     let is_known = Api::named(&endpoint.api).is_some();
     let why = match (&endpoint.command, &endpoint.program) {
         (Some(_), _) => "it is a line for a shell, which answers an instance of an engine, not the chat",
-        (None, Some(_)) if !IS_BUILT => "the chat cannot think with a program yet",
+        (None, Some(_)) if !programs::CAN_BE_RUN => "it is a program: it runs on a computer, not in a web page or on a phone",
         (None, Some(_)) => return None,
         _ if !is_known => "the chat asks a server by the chat or the messages API, and this file names another: it is only for an instance's runs",
         _ => return None,
@@ -82,7 +81,7 @@ fn settings(model: &Model, current: &Current, held: Held) -> Settings {
         None => Key::default(),
     };
     // A program is only named here where it was found and may be run.
-    let program = endpoint.program.as_ref().filter(|_| current.agreed(endpoint)).and_then(|program| Some(Program { file: programs::find(&program.file)?.to_string_lossy().into_owned(), arguments: program.each_argument() }));
+    let program = endpoint.program.as_ref().filter(|_| current.agreed(endpoint)).and_then(|program| Some(Program { file: programs::find(&program.file)?.to_string_lossy().into_owned(), arguments: program.each_argument(), picture: split(&program.picture), picture_says: program.picture_says.clone(), count: split(&program.count), without: split(&program.without), stays_here: program.stays_here }));
     let settings = Settings {
         api: endpoint.api.clone(),
         base: endpoint.address.clone(),

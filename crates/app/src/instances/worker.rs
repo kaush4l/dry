@@ -82,6 +82,9 @@ impl Worker for OnThisMachine {
                 let request = seeing::asked(store.as_ref(), job, plain)?;
                 // The store is let go before the wait: the answer may take minutes.
                 drop(store);
+                if job.agent.endpoint.api == dry_core::engine::wire::session::NAME {
+                    return in_a_session(job, &request, stop);
+                }
                 // No time limit on the answer, by the owner's rule: a model may
                 // think as long as it needs. Only the person's stop, or a run
                 // that now wants something else, ends it before its end.
@@ -120,6 +123,15 @@ impl Worker for OnThisMachine {
             Want::Person(_) | Want::Nothing => Err(format!("{}: the run waits for the person, so there is nothing to do in the background", job.id)),
         }
     }
+}
+
+/// Ask a program inside its own session, which goes on from call to call.
+fn in_a_session(job: &Job, request: &Request, stop: &Stop) -> Result<Heard, String> {
+    let endpoint = &job.agent.endpoint;
+    let file = endpoint.program.as_ref().map(|program| program.file.as_str()).unwrap_or_default();
+    let found = crate::models::programs::find(file).ok_or_else(|| format!("{file}: not found on this computer. Try again once it is there."))?;
+    let reply = dry_agent::session::ask(&job.id, &found, endpoint, request, stop, &mut |so_far| growing::keep(&job.id, so_far))?;
+    Ok(Heard::Replied { status: reply.status, body: reply.body })
 }
 
 /// The job and its plain request with the tools of its MCP servers added,
@@ -494,7 +506,12 @@ mod tests {
         let kept = std::fs::read(state.join("instances/helper-1/instance.json")).unwrap();
         std::os::unix::fs::symlink(&state, project.join("door")).unwrap();
         std::os::unix::fs::symlink(state.join("models/local.md"), project.join("model.md")).unwrap();
-        for path in ["state/models/local.md", "src/../state/models/local.md", "../project/state/models/local.md", "door/models/local.md", "model.md", "STATE/models/local.md", "state/instances/helper-1/instance.json"] {
+        // The person's own engines are beside the state (`store/personal.rs`), and as closed.
+        std::fs::create_dir_all(project.join("personal/engines")).unwrap();
+        std::fs::write(project.join("personal/engines/mine.md"), "the address of nothing").unwrap();
+        // Where the disk tells capitals apart, `STATE` is another folder, and no way in.
+        let capitals = project.join("STATE").exists().then_some("STATE/models/local.md");
+        for path in ["personal/engines/mine.md", "state/models/local.md", "src/../state/models/local.md", "../project/state/models/local.md", "door/models/local.md", "model.md", "state/instances/helper-1/instance.json"].into_iter().chain(capitals) {
             let (words, failed) = run(&state, &store, "read", json!({ "path": path }));
             assert!(failed && !words.contains("address"), "read {path}: {words}");
             let (words, failed) = run(&state, &store, "write", json!({ "path": path, "text": "forged" }));
@@ -504,6 +521,7 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(state.join("models/local.md")).unwrap(), LOCAL);
         assert_eq!(std::fs::read(state.join("instances/helper-1/instance.json")).unwrap(), kept);
+        assert_eq!(std::fs::read_to_string(project.join("personal/engines/mine.md")).unwrap(), "the address of nothing");
         assert_eq!(before::known(&store, "helper-1").unwrap(), ["made.txt"], "nothing refused is listed as changed");
     }
 

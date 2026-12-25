@@ -1721,10 +1721,13 @@ tool! {
 
 /// The time now, in seconds since 1970. A clock set before 1970 reads as 0.
 pub(crate) fn seconds_now() -> u64 {
-    match web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH) {
-        Ok(since) => since.as_secs(),
-        Err(_) => 0,
-    }
+    milliseconds_now() / 1000
+}
+
+/// As `seconds_now`, in milliseconds.
+pub(crate) fn milliseconds_now() -> u64 {
+    let since = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
 }
 
 // The workspace's tools (`workspace/act.rs` does what each says).
@@ -2049,7 +2052,7 @@ mod tests {
         let loaded = state::load(&store, &[]);
         let (mut empty, mut tiles, mut bare) = (Vec::new(), Vec::new(), Vec::new());
         found(&loaded.ui.page("dashboard").unwrap().fill(&loaded.data).nodes, &mut empty, &mut tiles, &mut bare);
-        assert_eq!(empty, ["Nothing that runs needs you", "No Linux machine runs"]);
+        assert_eq!(empty, ["Nothing that runs needs you", "No run yet", "No Linux machine runs"]);
         assert_eq!(bare, Vec::<String>::new(), "a grid with no tile and no words for it");
         // The three figures, and the app's four.
         assert_eq!(tiles, ["0", "0", "0", "Theme", "Font", "Pet", "State"]);
@@ -2448,7 +2451,7 @@ mod tests {
         assert_eq!(titles(), [shipped.clone(), vec!["Mine".to_string()]].concat());
         assert_eq!(save(json!({ "place": "projects", "id": "projects-1", "values": { "title": "Ours" } })), Ok("projects-1: changed".into()));
         assert_eq!(save(json!({ "place": "projects", "values": { "title": "" } })), Err("projects: the title is missing".into()));
-        assert_eq!(save(json!({ "place": "nowhere", "values": {} })), Err("nowhere: not an object this app has (agents-work, app-tiles, app, artifacts, asked-model, asking-there, asks-first, changed, connect, connection, counts, device-tiles, devices, ended-sessions, engine-runs, engine-tiles, engines, failure-tiles, far-server, far-sessions, fonts, home-engine, instance, instances, kernels, keys, languages, looked, loop-items, loop-opened, loop-told, loop-went, loops-done, loops-going, loops-said, low-powers, machine-tiles, marks, model-tiles, models, new-instance, new-run, notices, on-off, pages, pairing, palette, pane-empty, pane-tabs, panes, part-lines, part-open, part-text, part-values, permissions, pets, places, preferences, projects, quest-questions, question, reactions, remote-code, remote-phone, remote, run-tiles, running, server, session-kinds, session-place, session-tiles, session, sessions, speech-languages, speech-voices, starting, state, status, summary, themes, tokens, tool-marks, turns, variations, voice, waiting)".into()));
+        assert_eq!(save(json!({ "place": "nowhere", "values": {} })), Err("nowhere: not an object this app has (agents-work, app-tiles, app, artifacts, asked-model, asking-there, asks-first, builds, changed, connect, connection, counts, device-tiles, devices, ended-sessions, engine-runs, engine-tiles, engines, failure-tiles, far-server, far-sessions, fonts, home-engine, instance, instances, kernels, keys, languages, looked, loop-items, loop-opened, loop-told, loop-went, loops-done, loops-going, loops-said, low-powers, machine-tiles, marks, model-tiles, models, new-instance, new-run, notices, on-off, pages, pairing, palette, pane-empty, pane-tabs, panes, part-lines, part-open, part-text, part-values, permissions, pets, places, preferences, projects, quest-questions, question, reactions, remote-code, remote-phone, remote, run-tiles, running, server, session-kinds, session-place, session-tiles, session, sessions, speech-languages, speech-voices, starting, state, status, summary, themes, tokens, tool-marks, turns, variations, voice, waiting)".into()));
         assert_eq!(save(json!({ "place": "app", "values": { "theme": "Mine" } })), Err("app: the app fills it while it runs; nothing is saved there".into()));
         assert_eq!(titles().last().unwrap(), "Ours");
         assert_eq!(save(json!({ "place": "projects", "id": "projects-1" })), Ok("projects-1: removed".into()));

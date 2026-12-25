@@ -206,7 +206,7 @@ impl Beside<'_> {
             _ => return None,
         };
         let spec = role.and_then(|role| worker(&self.hands.files, "one", self.job.role_beneath(&role), &[]).ok());
-        Some(self.hands.choices().choose(spec.and_then(|spec| spec.model).as_deref(), picked.as_ref()).settings.base)
+        Some(self.hands.choices().choose(spec.and_then(|spec| spec.model).as_deref(), picked.as_ref()).settings.place().to_string())
     }
 
     /// Whether one more who asks this server is done sooner by beginning now.

@@ -207,7 +207,7 @@ impl HasBox for Ask {
 
     fn mender(&self, cx: &App) -> Option<Mender> {
         let files = ink::files();
-        let server = Some(think::in_force(cx)).filter(|app| app.is_connected())?.base;
+        let server = Some(think::in_force(cx)).filter(|app| app.is_connected())?.place().to_string();
         Some(Mender { files, agent: FIRST.to_string(), server })
     }
 

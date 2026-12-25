@@ -53,14 +53,7 @@ impl Wire for Command {
 
     fn request(&self, _endpoint: &Endpoint, prompt: Prompt) -> Request {
         let mut text = prompt.system().trim().to_string();
-        for turn in prompt.turns {
-            let said = match turn {
-                Turn::Person { words } => format!("Person: {words}"),
-                Turn::Model(answer) if answer.words.is_empty() => continue,
-                Turn::Model(answer) => format!("You: {}", answer.words),
-                Turn::Tool(step) => format!("Tool {}: {}", step.call.name, step.came_back.as_deref().unwrap_or("not done")),
-                Turn::Notes(notes) => format!("Person: {}", notes.as_told()),
-            };
+        for said in conversation(prompt.turns) {
             text.push_str("\n\n");
             text.push_str(&said);
         }
@@ -86,6 +79,18 @@ impl Wire for Command {
     fn whole(&self, events: &[Value]) -> Option<Value> {
         events.first().cloned()
     }
+}
+
+/// Everything that was said and done, as a text for each.
+pub(super) fn conversation(turns: &[Turn]) -> Vec<String> {
+    let told = turns.iter().filter_map(|turn| match turn {
+        Turn::Person { words } => Some(format!("Person: {words}")),
+        Turn::Model(answer) if answer.words.is_empty() => None,
+        Turn::Model(answer) => Some(format!("You: {}", answer.words)),
+        Turn::Tool(step) => Some(format!("Tool {}: {}", step.call.name, step.came_back.as_deref().unwrap_or("not done"))),
+        Turn::Notes(notes) => Some(format!("Person: {}", notes.as_told())),
+    });
+    told.collect()
 }
 
 #[cfg(test)]

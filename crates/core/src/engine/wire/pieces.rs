@@ -166,8 +166,8 @@ mod tests {
 
     #[test]
     fn a_recorded_stream_gives_the_same_call_on_every_api() {
-        // Every API reached at an address; a command streams nothing.
-        assert_eq!(RECORDED.len(), WIRES.len() - 1);
+        // Every API reached at an address; the other two are programs.
+        assert_eq!(RECORDED.len(), WIRES.len() - 2);
         for (api, reply) in RECORDED {
             let wire = named(api).unwrap();
             let answer = wire.answer(&whole_body(wire, reply).unwrap()).unwrap();

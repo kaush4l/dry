@@ -56,10 +56,16 @@ pub fn for_an_instance(store: &dyn Store, name: &str) -> Result<Endpoint, String
     if endpoint.asks_key {
         return Err(format!("{name}: its key is with the app only, and a run asks its model by itself. Write the name of the environment variable that holds the key as `key:` in {}", model_file(name)));
     }
-    if endpoint.program.is_some() {
-        return Err(format!("{name}: it is a program the app starts for the chat; a run asks a server, or a program written as one `command:` line"));
+    let Some(program) = &endpoint.program else { return Ok(endpoint) };
+    // A program goes on by itself inside its own session, once the person said yes to its whole line.
+    let Some(in_a_session) = dry_core::engine::wire::session::of(&endpoint) else {
+        return Err(format!("{name}: it is a program the app starts for the chat; a run asks a server, a program that has a `session:` line, or one written as one `command:` line"));
+    };
+    let preferences: dry_core::Preferences = state::read_or_new(store, state::PREFERENCES);
+    if preferences.parameters.get(&dry_core::models::kept_as(name, crate::models::AGREED)) != Some(&program.line()) {
+        return Err(format!("{name}: a run starts this program only after you said yes to it on the page Models"));
     }
-    Ok(endpoint)
+    Ok(in_a_session)
 }
 
 /// The endpoint file named, read; a missing one says how to make it, and
@@ -176,6 +182,22 @@ mod tests {
         assert_eq!(to_ask(&store), ["local", "named"]);
         assert!(for_an_instance(&store, "asked").unwrap_err().contains("with the app only"));
         assert!(for_an_instance(&store, "mine").unwrap_err().contains("a program the app starts for the chat"));
+    }
+
+    #[test]
+    fn a_program_goes_on_in_its_session_once_the_person_said_yes_to_its_line() {
+        let store = kept_with(&[]);
+        crate::tools::call(&store, "save", serde_json::json!({ "kind": "model", "name": "mine", "text": "Mine.\n\n## endpoint\n- api: command\n- program: mine\n- session: go on\n" })).unwrap();
+        assert!(for_an_instance(&store, "mine").unwrap_err().contains("only after you said yes"));
+        let agree = |name: &str| {
+            let line = endpoint(&store, name).unwrap().line().unwrap();
+            let mut preferences: dry_core::Preferences = state::read_or_new(&store, state::PREFERENCES);
+            preferences.parameters.insert(dry_core::models::kept_as(name, crate::models::AGREED), line);
+            state::write(&store, state::PREFERENCES, None, &preferences).unwrap();
+        };
+        agree("mine");
+        assert_eq!(for_an_instance(&store, "mine").unwrap().api, "session");
+        assert_eq!(to_ask(&store), ["mine"]);
     }
 
     #[test]

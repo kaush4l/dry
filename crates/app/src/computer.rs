@@ -15,6 +15,8 @@ use dry_agent::Stop;
 use dry_agent::computer::{Computer, Home};
 use futures_channel::oneshot;
 
+use crate::store::personal;
+
 static COMPUTER: LazyLock<Arc<Computer>> = LazyLock::new(|| {
     #[cfg(test)]
     dry_agent::shell::of_a_test();
@@ -27,9 +29,9 @@ static HAS: OnceLock<String> = OnceLock::new();
 const PROGRAMS: [&str; 16] = ["python3", "uv", "bun", "node", "npm", "deno", "git", "gh", "cargo", "go", "java", "swift", "clang", "make", "docker", "sqlite3"];
 
 /// Do one piece of work, as `act` in `unkernel/tools.js` takes and answers it. `closed`: the folder no
-/// agent's files reach, the app's own state.
+/// agent's files reach, the app's own state; the personal one is closed with it.
 pub async fn act(home: &str, closed: Option<&Path>, what: &str, given: &str) -> Result<String, String> {
-    let home = Home { folder: folder(home)?, closed: closed.map(Path::to_path_buf).into_iter().collect() };
+    let home = Home { folder: folder(home)?, closed: closed.iter().flat_map(|state| [state.to_path_buf(), personal::of(state)]).collect() };
     let stop = Stop::default();
     // Let go of, this future is dropped, and what it holds with it: the work is stopped then.
     let _stops = StopsWithIt(stop.clone());
