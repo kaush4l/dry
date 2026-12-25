@@ -212,7 +212,7 @@ impl Machine {
                 Ok(said)
             }
             Work::Preview { folder, port, path, width } => {
-                let own = self.ports_in(folder);
+                let own = self.ports_soon_in(folder);
                 if let Some(port) = port.filter(|port| !own.contains(port)) {
                     return Err(format!("instance 1: nothing of your folder answers on port {port}"));
                 }
@@ -317,7 +317,12 @@ impl Machine {
         }
         let child = self.spawned(folder, command, &self.log(&key))?;
         self.started.insert(key.clone(), Started { child, command: command.into(), began: Instant::now(), is_suspended: false });
+        // As a real machine looks at it first: until it says or serves something, for ten seconds at most (a slow computer needs some).
         std::thread::sleep(Duration::from_millis(700));
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(10) && self.told(&key)["state"] == "running" && self.written(&key).is_empty() && self.ports_in(folder).is_empty() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         match self.told(&key)["code"].as_i64() {
             Some(code) => Err(format!("instance 1: {name} ended at once with exit code {code}:\n{}", self.written(&key))),
             None => Ok(format!("instance 1: {name} runs")),
@@ -360,6 +365,19 @@ impl Machine {
 
     fn ports_in(&self, folder: &str) -> Vec<u16> {
         self.started.iter().filter(|((of, _), _)| of == folder).flat_map(|(_, started)| ports(started.child.id())).collect()
+    }
+
+    /// The same, waited for while something that was started goes on: on a slow computer a server needs seconds to begin.
+    fn ports_soon_in(&mut self, folder: &str) -> Vec<u16> {
+        let began = Instant::now();
+        loop {
+            let ports = self.ports_in(folder);
+            let goes_on = self.started.iter_mut().any(|((of, _), started)| of == folder && !started.is_suspended && started.child.try_wait().is_ok_and(|ended| ended.is_none()));
+            if !ports.is_empty() || !goes_on || began.elapsed() > Duration::from_secs(20) {
+                return ports;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn on_page(&mut self, asked: Value) -> Result<String, String> {
