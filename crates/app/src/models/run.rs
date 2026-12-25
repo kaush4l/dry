@@ -478,7 +478,11 @@ mod tests {
         says.expect(&thread, &say("three"));
         assert_eq!(waited(|| long(says.made())), 3);
         assert_eq!(waited(|| says.made()), Ok(Made::All));
-        std::thread::sleep(Duration::from_millis(60));
+        // It is made while nobody asks for it: nothing of the first is left to come.
+        waited(|| {
+            assert!(says.made().is_none());
+            (!says.made.is_empty()).then_some(())
+        });
         says.say(&thread, &say("three"));
         assert_eq!(long(says.made()), Some(5), "it was there already");
         says.say(&thread, &say("four"));
