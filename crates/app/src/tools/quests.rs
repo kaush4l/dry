@@ -5,7 +5,11 @@ use chat::quest::depth::{Record as Whole, markdown};
 use chat::quest::{self, asks};
 
 use super::*;
-use crate::quests::shown::{Depth, Opened};
+use crate::quests::shown::Depth;
+use crate::tasks::{LEAD, Opened, Side};
+
+/// The pages of the details of what is open (`quests/opened.rs`).
+const PAGES: [&str; 4] = ["steps", "files", "judged", "about"];
 
 fn told(problem: engine::Error) -> String {
     problem.to_string()
@@ -104,27 +108,69 @@ tool! {
 }
 
 tool! {
-    /// Open a quest on the page Super agent, and say what came of it until
-    /// now. Without a quest, every quest there is, a line each.
+    /// Open a quest on the page Super agent, beside the map, and say what came
+    /// of it until now. Without a quest what is open is closed, and every quest
+    /// there is said, a line each.
     fn open_quest(
         store: &dyn Store,
-        /// The quest's name; left out, none is opened.
+        /// The quest's name, or "the super agent"; left out, none is open.
         quest: Option<String>,
-        /// How deep: "nutshell" (two sentences), "dive" (half a page) or
-        /// "deep dive" (all that is kept). Left empty, the quest is closed.
+        /// The name of one item of it, as the page has it ("1.2"); left out,
+        /// all of it.
+        item: Option<String>,
+        /// How much is said back: "nutshell" (two sentences), "dive" (half a
+        /// page) or "deep dive" (all that is kept). Left out: nutshell.
         depth: Option<String>,
+        /// How near the page shows it: "short", or "details". Left out: as it
+        /// was last.
+        side: Option<String>,
+        /// The page of its details: "steps", "files", "judged" or "about".
+        page: Option<String>,
+        /// Whose turn on it, by its number in the quest's record, from 1.
+        turn: Option<String>,
+        /// Which step of that turn, from 1; 0 is what it was given.
+        step: Option<String>,
+        /// "yes": what is cut where it is long is there whole.
+        whole: Option<String>,
     ) -> Result<String, String> {
+        let some = |name: Option<String>| name.map(|name| name.trim().to_string()).filter(|name| !name.is_empty());
+        let number = |what: &str, words: Option<String>| some(words).map(|words| words.parse::<usize>().map_err(|_| format!("{words}: no number of a {what}"))).transpose();
         let files = store.agents()?;
-        let Some(name) = quest.filter(|name| !name.trim().is_empty()) else {
+        let before = Opened::read(store);
+        let Some(name) = some(quest) else {
             let line = |name: String| quest::quest(&files, &name).ok().map(|quest| format!("- {name}: {}{}", crate::quests::shown::title(&quest), if quest.ended.is_some() { " (done)" } else { "" }));
             let lines: Vec<String> = quest::quests(&files).map_err(told)?.into_iter().filter_map(line).collect();
+            Opened { all: before.all, side: before.side, ..Opened::default() }.keep(store)?;
             return Ok(if lines.is_empty() { "no quest yet".to_string() } else { lines.join("\n") });
         };
-        let whole = Whole::read(&files, &name).map_err(told)?;
-        let opened = Opened::read(store);
-        let depth = depth.filter(|depth| !depth.trim().is_empty()).map(|depth| Depth::named(&depth)).transpose()?;
-        Opened { quest: depth.map(|_| name.clone()), depth: depth.unwrap_or_default(), ..opened }.keep(store)?;
-        Ok(depth.map_or(format!("{name}: closed"), |depth| markdown(&depth.parts(&whole))))
+        let (item, page) = (some(item), some(page));
+        let depth = some(depth).map(|depth| Depth::named(&depth)).transpose()?.unwrap_or_default();
+        let (turn, step) = (number("turn", turn)?, number("step", step)?);
+        let page = page.map(|page| PAGES.contains(&page.as_str()).then_some(page.clone()).ok_or(format!("{page}: no such page; there are {}", PAGES.join(", ")))).transpose()?;
+        let record = Some(&name).filter(|name| *name != LEAD).map(|name| Whole::read(&files, name).map_err(told)).transpose()?;
+        if let (Some(record), Some(item)) = (&record, &item) {
+            let is_there = record.jobs.iter().any(|job| (1..=job.items.len()).any(|n| quest::name_of(&job.name, n) == *item));
+            is_there.then_some(()).ok_or_else(|| format!("{item}: {name} has no such item"))?;
+        }
+        // (What is picked of one is kept while that one is open, until another page or turn is.)
+        let kept = Some(&before).filter(|before| (before.quest.as_ref(), &before.item) == (Some(&name), &item));
+        let side = match some(side) {
+            Some(side) => Side::named(&side)?,
+            None if page.is_some() => Side::Details,
+            None => before.side,
+        };
+        let opened = Opened {
+            quest: Some(name.clone()),
+            item,
+            side,
+            page: page.clone().or(kept.and_then(|kept| kept.page.clone())),
+            turn: turn.or(kept.and_then(|kept| kept.turn)),
+            step: step.or(kept.filter(|kept| turn.is_none() || turn == kept.turn).and_then(|kept| kept.step)),
+            whole: some(whole).as_deref() == Some("yes"),
+            all: before.all,
+        };
+        opened.keep(store)?;
+        Ok(record.map_or(format!("{name}: open"), |record| markdown(&depth.parts(&record))))
     }
 }
 

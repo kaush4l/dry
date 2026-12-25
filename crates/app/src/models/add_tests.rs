@@ -239,3 +239,57 @@ fn the_program_of_this_mac_is_used_by_one_press_and_answers_a_bare_question(cx: 
     let told = pollster::block_on(model.ask(&"hello there ".repeat(9_000), None)).unwrap_err().to_string();
     assert!(told.contains("too long for fm"), "{told}");
 }
+
+/// A program beside the one server found is no choice that must be made first: it waits for a yes.
+#[gpui::test]
+fn a_program_that_is_here_too_does_not_keep_the_only_server_from_being_used(cx: &mut TestAppContext) {
+    let (_folder, window) = window("add-beside", cx);
+    window
+        .update(cx, |add, _, cx| {
+            add.programs = vec![dry_core::models::shipped_endpoint("claude").unwrap()];
+            add.looked(Ok(vec![offer("large-1")]), cx);
+        })
+        .unwrap();
+    assert_eq!(thinks(cx).as_deref(), Some("large-1"));
+}
+
+/// Where the app's model is a program with no yes, the card asks for it; a no leaves the other ways.
+#[cfg(unix)]
+#[gpui::test]
+fn what_a_model_lacks_is_asked_for_where_it_is_wanted(cx: &mut TestAppContext) {
+    let (_folder, _window) = window("add-lacks", cx);
+    cx.update(|cx| {
+        let text = "## endpoint\n- api: command\n- program: printf\n- arguments: x\n";
+        ink::try_keep("save", json!({ "kind": "model", "name": "mine", "text": text }), cx).unwrap();
+        swap::to("mine", cx);
+    });
+    assert_eq!(thinks(cx), None, "it waits for a yes");
+    let needs = cx.add_window(|_, cx| Needs::new(cx));
+    let add = needs.update(cx, |needs, window, cx| { let _ = needs.render(window, cx); needs.add.clone() }).unwrap().expect("the card is open");
+    cx.update(|cx| {
+        assert_eq!(add.read(cx).asks.as_ref().map(|one| one.name.clone()).as_deref(), Some("mine"));
+        add.update(cx, |add, cx| add.agree(&add.asks.clone().unwrap(), cx));
+    });
+    assert_eq!(thinks(cx).as_deref(), Some("mine"));
+    assert_eq!(cx.update(|cx| current(cx).endpoints.len()), 1, "no second file of it");
+}
+
+/// The key a card asks for is typed on another page, and that model is taken away later: the card asks for it no more.
+#[gpui::test]
+fn a_card_does_not_go_on_asking_for_what_was_given_elsewhere(cx: &mut TestAppContext) {
+    let (_folder, window) = window("add-elsewhere", cx);
+    cx.update(|cx| {
+        let text = Offer { has_key: true, ..offer("large-1") }.text();
+        ink::try_keep("save", json!({ "kind": "model", "name": "far", "text": text }), cx).unwrap();
+        // (Not by `swap::to`, which asks first while a quest works: another test's may.)
+        ink::try_keep("change_model", json!({ "model": "far" }), cx).unwrap();
+    });
+    // Drawn once, and then no more: its page is not the one shown.
+    let needs = cx.update(|cx| cx.new(Needs::new));
+    let asks = |cx: &mut TestAppContext| needs.read_with(cx, |needs, _| needs.add.is_some());
+    window.update(cx, |_, window, cx| needs.update(cx, |needs, cx| drop(needs.render(window, cx)))).unwrap();
+    assert!(asks(cx), "it asks for the key");
+    cx.update(|cx| keys::hold("http://127.0.0.1:9/v1", Key::of("dummy-key-1").unwrap(), cx));
+    cx.run_until_parked();
+    assert!(!asks(cx));
+}

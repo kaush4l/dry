@@ -161,7 +161,7 @@ mod tests {
     fn a_mistake_names_its_screen() {
         let wrong = |text: &str| read(text).err().unwrap();
         assert_eq!(wrong("## list\n- button: Add\n  - shows: add"), "the screen list: a button shows add, and there is no such screen (there are: list)");
-        assert!(wrong("## list\n- chart: One\n  - label: x").starts_with("the screen list, line 1: `chart`: not an element"));
+        assert!(wrong("## list\n- graph: One\n  - label: x").starts_with("the screen list, line 1: `graph`: not an element"));
         assert!(wrong("## list\n- button: Go\n  - call: set-preferences\n    - page: home").contains("in a mockup nothing is done yet"));
         assert!(wrong("## a\n- label: x\n## a\n- label: y").contains("two screens are called a"));
     }

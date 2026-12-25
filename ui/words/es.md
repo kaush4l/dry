@@ -7,9 +7,8 @@ Español
 - clear: Vaciar
 - say: Escribe algo. Intro lo envía.
 - send: Enviar
-- thinking: pensando…
 - turn-chat: Espera al chat con {who}, que cambia la app ahora
-- turn-quest: Espera al encargo {who}, que cambia la app ahora
+- turn-quest: Espera a la tarea {who}, que cambia la app ahora
 - turn-elsewhere: Espera a otra ventana, que cambia la app ahora
 - reading: Leyendo {name}…
 - prompt-length: Longitud del prompt: {length}
@@ -19,6 +18,8 @@ Español
 - length-unknown: no se sabe
 - prompts-sent: Prompts enviados en la última petición: {count}
 - engine-stopped: Se detuvo: {problem}
+- not-an-agent: El modelo no responde como debe hacerlo un agente. Usa otro modelo.
+- why: Por qué
 - file-refused: Tu archivo no se usa hasta que se corrija esto; se usa el que viene con la aplicación. {problem}
 - you-stopped: Lo detuviste.
 - allow: Permitir
@@ -132,9 +133,9 @@ Español
 - asking: Preguntando al servidor por sus modelos…
 - filter: Buscar por nombre
 - privacy: Lo que envías, y lo que el agente lee para responder, va al modelo que usas y a ningún otro sitio.
-- before-here: Tu navegador puede preguntar si esta página puede acceder a los dispositivos de tu red: permítelo. El servidor también debe aceptar páginas de {site}: es su ajuste de CORS.
+- before-here: Tu navegador puede preguntar si esta página puede acceder a los dispositivos de tu red: permítelo.
 - never-from-here: Este navegador no deja que ninguna página web acceda a un modelo de tu equipo. Usa un servidor con clave, otro navegador como Chrome o Firefox, o la app de dry para Mac.
-- not-an-address: Eso no es una dirección: empieza por https:// o http://, y tras los dos puntos va un número.
+- not-an-address: Eso no es una dirección: es un nombre o un número, como 127.0.0.1:1234 o https://models.example.com/v1.
 - key-needs-https: No se envió nada. {server} es http sin cifrar a otro equipo, y cualquiera por el camino podría leer la clave. Usa su dirección https://, o deja la clave vacía.
 - nothing-here: Nada responde en {server}. Inicia el servidor del modelo en este equipo y revisa el número tras los dos puntos.
 - nothing-there: Nada responde en {server}. Revisa la dirección y tu conexión.
@@ -144,12 +145,15 @@ Español
 - redirected: {server} envía a sus visitantes a otra dirección. No se sigue, para que tu clave no vaya a otro sitio. Escribe la dirección a la que lleva.
 - key-wanted: {server} pide una clave. Escribe su dirección y la clave.
 - key-refused: {server} no aceptó la clave. Comprueba que esté entera, que siga siendo válida y que sea de este servidor.
+- key-next: Pide una clave. Escríbela arriba.
 - not-found: {server} responde, pero no tiene ahí una lista de modelos. Casi todas las direcciones acaban en /v1.
 - refused: {server} respondió con un error ({status}).
 - not-an-answer: Algo responde en {server}, pero no como el servidor de un modelo. Revisa la dirección.
 - no-models: {server} responde, y no tiene ningún modelo. Carga uno allí e inténtalo de nuevo.
 - said: Dice: {words}
 - first: Añade antes un modelo: no se envió nada.
+- first-key: Escribe antes su clave: no se envió nada.
+- first-yes: Dile antes que sí: no se envió nada.
 - examples: Algo para empezar. Al pulsarlo queda en el cuadro de abajo.
 - example-program: Escribe un pequeño programa en Python que muestre los primeros 20 números primos, ejecútalo y enséñame lo que mostró.
 - example-answer: Compara en una tabla tres formas de hacer café: cuánto tarda cada una, qué necesita y a qué sabe.
@@ -187,6 +191,7 @@ Español
 - reasoning: Razonamiento
 - about-reasoning: Cuánto piensa antes de responder.
 - the-apps: El de la app: {value}
+- not-set: sin poner
 - memory: Memoria
 - about-memory: Guarda lo que conviene saber de un chat al siguiente.
 - note-work: Lo que anotó
@@ -230,7 +235,7 @@ Español
 - about-delete-shipped: ¿Dejar {name} como venía con la app? Lo que cambiaste se va, y no se puede deshacer. Su chat, su memoria y sus archivos se quedan.
 - keep: Conservarlo
 - is-working: Está trabajando. Páralo antes en la página del chat.
-- in-a-quest: El encargo {quest} lo necesita. Podrás borrarlo cuando termine.
+- in-a-quest: La tarea {quest} lo necesita. Podrás borrarlo cuando termine.
 - more: Más
 - about-more: Cómo piensa, qué puede usar, cómo trabaja
 
@@ -246,25 +251,25 @@ Español
 - show-all: Mostrar los {count}
 - show-fewer: Mostrar menos
 - nothing: No hay nada en marcha
+- begin: Cómo va
 - about: Lo que digas arriba aparece aquí, con cómo va. Solo te preguntan lo que nadie más puede responder.
 - no-model: No hay modelo con el que pensar, así que aún no se trabaja en nada.
 - elsewhere: Otra ventana trabaja en estos. Responde y para allí.
 - while-open: Esto trabaja mientras la página está abierta. Cerrada, sigue donde estaba en la próxima visita.
 - begins: el superagente lo lee
-- of: {done} de {items}
 - decides: el superagente lo mira
 - waits: te espera
-- waits-folder: espera a otro encargo en la misma carpeta
+- waits-folder: espera a otra tarea en la misma carpeta
 - long: {calls} llamadas en esta parte y aún no hay nada entregado. Sigue hasta que lo pares.
 - stopped: parado por ti
 - stopping: para tras este paso
 - rests: sigue en un momento
 - wrong: No pudo seguir: {why}
 - may: ¿Se puede hacer esto?
-- stuck: «{item}» no pudo seguir. ¿Probar otra vez?
-- untried: «{item}» está hecho y no se pudo probar. ¿Intentarlo otra vez?
+- stuck: no pudo seguir. ¿Probar otra vez? «{item}»
+- untried: está hecho y no se pudo probar. ¿Intentarlo otra vez? «{item}»
 - yes: Sí
-- yes-quest: Sí, para este encargo
+- yes-quest: Sí, para esta tarea
 - no: No
 - again: Otra vez
 - leave: Dejarlo
@@ -273,19 +278,15 @@ Español
 - needs-it: «{item}» lo necesita.
 - needs-it-all: El trabajo lo necesita.
 - to-yes: se hace, esta vez
-- to-yes-quest: se hace, y nadie vuelve a preguntar por esto ({kind}) hasta que acabe este encargo
+- to-yes-quest: se hace, y nadie vuelve a preguntar por esto ({kind}) hasta que acabe esta tarea
 - to-no: no se hace, y el trabajo sigue sin ello
 - to-again: esa parte empieza de nuevo
 - to-try-again: alguien prueba lo que se hizo
 - to-leave: esa parte queda sin hacer, y así se cuenta
 - to-leave-untried: se cuenta como hecho y no probado
 - meanwhile: Mientras tanto se sigue con «{item}».
-- meanwhile-nothing: Mientras tanto este encargo espera. Los demás siguen.
-- nutshell: En breve
-- dive: Con más detalle
-- deep-dive: Todo
+- meanwhile-nothing: Mientras tanto esta tarea espera. Los demás siguen.
 - close: Cerrar
-- stop: Parar
 - go-on: Seguir
 - forget: Olvidarlo
 - answer: La respuesta
@@ -314,15 +315,21 @@ Español
 - as-of: a las {time}
 - not-known: no se sabe qué pasa ahora
 - where: Otra ventana trabaja en esto. Responde allí.
-- makes: el {who} lo hace
-- tries-it: el {who} lo prueba
-- waits-model: espera al modelo
+- its-model: su modelo
+- gets-ready: da su siguiente paso
+- in-line: en la cola de {what}
+- asked-now: espera la respuesta de {what}
+- thinks-now: {what} piensa
+- writes-now: {what} escribe
+- runs-now: ejecuta {what}
+- says-nothing: nada de {what}
+- stop: Parar
 - minutes: {minutes} min
-- given: encargado hace {minutes} min
 - is-measured: se mide
 - in-round: ronda {round}
 - before: antes
 - rounds: {number}: {best} como mejor, {before} antes
+- rounds-new: {number}: {best} como mejor
 - rounds-wanted: {rounds}, se busca {wanted}
 - bar-kept: {round}: {number}, se queda
 - bar-aside: {round}: {number}, no se queda
@@ -335,25 +342,14 @@ Español
 - went-measured: «{item}», {round}: {number}
 - went-no-number: «{item}», {round}: sin número
 - kept: mejor, se queda
+- kept-mended: no es mejor, y se queda, porque lo que debía superar resultó estar mal
 - not-better: no es mejor, no se queda
 - put-aside: no se queda: {why}
-- made-step: hecho
 - is-made: se hace
-- made-again: se rehace
-- tried: probado
 - is-tried: se prueba
-- not-tried: sin probar
-- as-said: como dijiste
-- never: No debe pasar: {what}
-- done-when: Listo cuando: {when}
-- since: Después dijiste, y eso cuenta primero: «{what}»
-- goes-on-from: Se había empezado, y sigue desde lo que hay.
 - seen: Lo vio el {who}: {saw}
 - found: Se encontró mal: {what}
 - none-yet: ninguna llamada aún
-- runs: {call} en marcha
-- all-of-it: Todo
-- seen-of: {done} de {items} vistos
 - went: Cómo fue
 - went-given: Lo encargaste
 - went-lead: El superagente lo miró
@@ -361,7 +357,6 @@ Español
 - went-tried: Se probó «{item}»
 - went-off: «{item}» iba mal
 - went-answered: Te preguntaron: {what}
-- went-before: {count} cosas anteriores están en «Todo»
 - sign-good: visto y bien
 - sign-now: en marcha
 - sign-waits: espera su turno
@@ -371,15 +366,14 @@ Español
 - sign-next: por venir
 - say-more: ¿Qué debería ser distinto?
 - tell: Decirlo
+- unsent: Aún no está dicho: nadie lo tiene.
 - send-back: Devolver
 - send-back-say: ¿Qué no está bien?
 - sent-back: Lo devolviste: «{what}»
-- helper: El {who} es un {role}, hecho solo para este encargo.
+- helper: El {who} es un {role}, hecho solo para esta tarea.
 - helper-told: Se le dijo: {told}
 - helper-without: No tiene {calls}.
 - left-out: Se dejó fuera, como querías: {why}
-- side-by-side: {count} a la vez
-- own-copy: copia propia
 - in-turn: Uno tras otro: {why}.
 - in-turn-model: el modelo responde a uno cada vez
 - in-turn-folder: uno trabaja en la carpeta misma
@@ -428,6 +422,140 @@ Español
 - came-taken-back: lo retiraste mientras tanto
 - came-role: sigue el {who}
 - came-model: sigue el modelo {who}
+- lead: superagente
+- may-of: {task}: ¿puede hacerse?
+- changes-one: Cambia esta app: 1 línea.
+- changes: Cambia esta app: {count} líneas.
+- see-it: Verlo
+- wrong-one: 1 estaba mal, y se rehace
+- wrong-many: {count} estaban mal, y se rehacen
+- back-one: devolviste 1
+- back-many: devolviste {count}
+- step-said: lo dices
+- step-made: alguien lo hace
+- step-tried: otro lo prueba
+- step-told: te lo cuentan
+- together: Todo junto
+- you: tú
+- best: mejor
+- measured: medición
+- is-made-again: se rehace
+- waits-tester: espera a que lo prueben
+- in-its-turn: ya le tocará
+- after: después de: {item}
+- not-begun: aún sin empezar
+- left: se dejó fuera
+- good-of: {done} de {items} bien
+- sign-made: hecho, aún sin probar
+- sign-you: te necesita
+- sign-wrong: se encontró mal
+- sign-off: parado
+- sign-did: funcionó
+- sign-failed: no funcionó
+- in-short: En breve
+- details: Detalles
+- steps: Pasos
+- files: Archivos
+- judged: Juicio
+- facts: Datos
+- thousands: .
+- seconds: {seconds} s
+- the-map: El mapa
+- then-again: Entonces se rehace.
+- all-hear: Lo oyen los {count}.
+- one-hears: Lo oye quien trabaja en ello.
+- stop-all: Parar toda la tarea
+- try-n: Intento {number}
+- where-it-stands: Cómo está
+- what-next: Qué viene ahora
+- behind: Detrás de esto
+- you-said-since: Dijiste después, y cuenta primero
+- not-to-happen: No debe pasar
+- when-done: Listo cuando
+- see-proof: Ver la prueba
+- last-did: Lo último: {what}
+- what-was-off: Qué iba mal
+- by-the-app: {time}, lo vio la app
+- what-was-done: Qué se hizo
+- by-the-lead: por el superagente
+- by-the-code: por la app
+- you-had-said: Qué habías dicho antes
+- side-by-side-said: Solo están uno junto a otro: la app no puede saber si concuerdan. Si no, dilo abajo.
+- next-stuck: Se te pregunta si se intenta otra vez.
+- next-stopped: Nada, hasta que lo dejes seguir.
+- next-try: El {tester} lo prueba y dice si es lo que pediste.
+- next-measure: El {who} lo entrega, la app lo mide y se queda lo mejor. Al final el {tester} prueba el mejor.
+- next-again: El {who} lo entrega otra vez. Luego se prueba todo de nuevo.
+- next-make: El {who} lo entrega. Luego el {tester} lo abre y mira si es lo que pediste.
+- instead: Se pidió a {model} en su lugar: {why}
+- calls-one: 1 llamada
+- calls-many: {count} llamadas
+- files-one: 1 archivo
+- files-many: {count} archivos
+- found-one: 1 vez mal
+- found-many: {count} veces mal
+- not-yet: El {who} aún no ha empezado.
+- was-given: Se le dio esto
+- was-told: Se le dijo: {what}
+- handed-in: entregó: {what}
+- did-write: escribió {what}
+- did-change: cambió {what}
+- did-run: ejecutó {what}
+- did-open: abrió {what}
+- did-open-many: abrió {count} archivos y habilidades
+- and-more: {what}, y {count} más
+- it-said: Dijo
+- it-did: Hizo
+- it-got: Recibió
+- it-handed-in: Entregó
+- it-changed: Cambió
+- see-lines: Ver las líneas
+- all-lines: Mostrar las {count} líneas
+- no-files: No ha escrito ningún archivo con sus propias herramientas. Lo que escribieron sus órdenes no se muestra.
+- what-it-wrote: Qué escribió
+- lines: {count} líneas
+- file-changed: {added} líneas más, {removed} menos
+- nobody-yet: Nadie lo ha probado todavía.
+- who-will: Quién lo hará
+- will-try: {who}, según «Listo cuando» y lo que dijiste después.
+- told-now: Qué se le dice ahora al {who}
+- nothing-off: Nada.
+- it-helped: Sí: no volvió a pasar.
+- it-did-not: No: volvió a pasar.
+- not-known-yet: Aún no se sabe. No se ha entregado desde entonces.
+- did-it-help: ¿Sirvió?
+- found-right: {who}: está bien, intento {number}
+- found-wrong: {who}: está mal, intento {number}
+- found-untried: {who}: no se pudo probar, intento {number}
+- proof: La prueba
+- in-its-steps: En sus pasos
+- against: Según
+- maker-said: Qué dijo el {who} al entregarlo
+- to-the-letter: Las palabras de arriba de quien lo probó, tal cual.
+- changed-since: Cambiado desde entonces
+- not-held: Nadie lo comparó con tus palabras: {why}
+- for-item: {who}, para la parte {item}
+- fact-who: Quién
+- fact-model: Modelo
+- fact-place: Lugar
+- in-a-copy: una copia propia
+- in-the-folder: la carpeta misma
+- fact-folder: Carpeta
+- asked-times: {calls} veces
+- letters-sent: {letters} letras enviadas
+- fact-asked: Se preguntó a su modelo
+- fact-can: Qué puede hacer
+- lead-can: Repartir trabajo, decir cuándo está listo, decirle más a alguien, devolver, parar y preguntarte. No tiene archivos y no ejecuta nada.
+- looks-one: miró tus tareas 1 vez
+- looks-many: miró tus tareas {count} veces
+- lead-rests: Descansa. Se le pregunta cuando dices algo, cuando algo va mal y cuando una tarea acaba.
+- lead-looks: Mira «{task}».
+- now: Ahora
+- what-it-did: Qué hizo
+- what-it-can: Qué puede hacer
+- why-one-model: el único modelo de la app
+- why-pinned: lo elegiste tú
+- the-apps: el de la app
 
 ## panes
 - edge: Borde de {name}: las flechas lo mueven, Retroceso le devuelve su primer tamaño
@@ -639,6 +767,12 @@ Español
 - said-by-file: De su archivo.
 - said-by-nobody: No se dijo: es una suposición. Si lo sabes, ponlo.
 - needs-one: Necesita un modelo para pensar, y aún no hay ninguno.
+- nobody-now: Ahora no piensa nadie.
+- wants-yes: Espera tu sí
+- only-runs: es una línea para una shell, que responde a una instancia de un motor, no al chat
+- only-on-a-computer: es un programa: funciona en un equipo, no en una página web ni en un teléfono
+- only-its-api: el chat pregunta a un servidor por la API de chat o la de mensajes, y este archivo nombra otra: solo sirve para el trabajo de una instancia
+- say-yes: Decirle que sí
 - gone: {model}, que pensaba hasta ahora, ya no está. No se pregunta nada hasta que uses otro.
 - cannot-now: Ahora no se puede preguntar a {model} en el chat. Usa otro, o añade uno.
 - use-named: Usar {name}
@@ -652,6 +786,7 @@ Español
 - work-is-there: El trabajo en {server} usa los modelos de ese equipo. Aquí hace falta uno propio.
 - asked-first: Antes se le hace una pregunta corta, para ver que responde.
 - on-this-computer: Encontrados en este equipo
+- programs-here: Programas de este equipo. Entran con tu cuenta: lo que envías va a quien los hace, y cada respuesta cuenta en tu cuenta.
 - all-yours: Todos los modelos que funcionan en este equipo ya son tuyos.
 - looking: Buscando en este equipo…
 - more-from: Más de {server}
@@ -673,17 +808,17 @@ Español
 - left-own: Funciona en tu nombre, y puede hacer todo lo que ese programa pueda.
 - thinks-now: Ahora piensa {model}.
 - back-to: Volver a {model}
-- one-quest-at-work: Hay un encargo en marcha.
-- quests-at-work: Hay {count} encargos en marcha.
-- one-quest-goes-along: El encargo en marcha también sigue con él
-- quests-go-along: Los {count} encargos en marcha también siguen con él
+- one-quest-at-work: Hay una tarea en marcha.
+- quests-at-work: Hay {count} tareas en marcha.
+- one-quest-goes-along: La tarea en marcha también sigue con él
+- quests-go-along: Las {count} tareas en marcha también siguen con él
 - swap-elsewhere: Con {model}, lo que leen sale de este equipo. ¿Siguen con él?
 - swap-smaller: {model} lee menos de la mitad a la vez, así que pueden olvidar más. ¿Siguen con él?
 - swap-not-now: A {model} no se le puede preguntar hasta escribir su clave. ¿Lo esperan?
 - swap-all: Usarlo también para ellos
 - swap-keep: Usarlo, pero no para ellos
-- one-quest-keeps: Un encargo sigue con él; tomará el que piense entonces.
-- quests-keep: {count} encargos siguen con él; tomarán el que piense entonces.
+- one-quest-keeps: Una tarea sigue con él; tomará el que piense entonces.
+- quests-keep: {count} tareas siguen con él; tomarán el que piense entonces.
 - one-run-elsewhere: Una tarea sigue con el modelo con el que empezó.
 - runs-elsewhere: {count} tareas siguen con los modelos con los que empezaron.
 - move-runs: Usar este para ellas
@@ -702,6 +837,24 @@ Español
 - about-at-once: Cuántas peticiones recibe su servidor a la vez; las demás esperan, tus palabras primero. Sin tocar, 1 en este equipo y 4 en otro
 - set-quests: El superagente puede usarlo
 - about-quests: Puede elegir este modelo para un trabajo; entonces lo que el trabajo necesita va allí
+- device: Este dispositivo
+- about-device: Lo que trae este dispositivo: su propio reconocedor y sus propias voces, o los del navegador.
+- about-kokoro: Lee en voz alta, en inglés y en español.
+- about-whisper: Entiende unos cien idiomas, entre ellos el inglés y el español. Cuando oye silencio puede escribir palabras que nadie dijo.
+- set-away: El sonido puede salir de este dispositivo
+- about-away: Algunos navegadores envían lo que dices a quien los hace para pasarlo a palabras; el chat te pregunta antes de la primera vez
+- set-voice: Voz
+- about-voice: Quién lee las respuestas en voz alta, de las voces de este dispositivo
+- about-voice-each: Quién lee las respuestas en voz alta; cada voz sabe un idioma
+- set-speed: Velocidad
+- about-speed: 1 es la propia de la voz
+- about-speed-pitch: 1 es la propia de la voz; el tono no cambia
+- set-pause: Pausa
+- about-pause: Cuánto tiempo callas antes de que lo dicho se pase a palabras
+- set-loudness: Cuenta como voz
+- about-loudness: Lo alto que hablas como mínimo; lo que suena más bajo nunca se escucha
+- times: veces
+- seconds: segundos
 
 ## parts
 - about: De qué está hecha esta app y qué guarda, por clases. Abre una clase para ver lo que hay en ella.
@@ -857,6 +1010,8 @@ Español
 - about-font: Con qué se dibujan las palabras de la app: la del tema, o una de las tuyas
 - language: Idioma
 - about-language: El que hablan la app y sus páginas
+- opens: Primera página
+- about-opens: La página en la que se abre la app cada vez que empieza
 - wallpaper: Fondo
 - company: Compañía
 - pet: Mascota
@@ -1043,12 +1198,19 @@ Español
 - silence: Segundos, de 0.5 a 10
 
 ## running
-- heading: En marcha
+- heading: Trabajando
+- ready-as: Listo: {model}
+- no-model: Aún no hay modelo
+- needs-key: {model} necesita su clave
+- needs-yes: {model} espera tu sí
+- chat: Chat
+- asks: te pregunta si puede ejecutar {what}
 - one-needs-you: 1 te necesita
 - need-you: {count} te necesitan
 - rang: Sonó el timbre: puede que te espere
 - nothing-needs-you: Ahora nada te necesita.
 - ended: {count} terminados
+- at-rest: {count} en reposo
 - on: En {name}
 
 ## sessions
@@ -1259,6 +1421,7 @@ Español
 - page: página
 - instance: instancia
 - session: sesión
+- task: tarea
 - go: ir
 - workspace: espacio de trabajo
 - start-session: iniciar una sesión
@@ -1386,6 +1549,7 @@ Español
 - unreached: No se pudo llegar a {name}: {why} Conéctate otra vez para volver a intentarlo.
 
 ## elements
+- pick-a-day: Elige un día
 - choose: Elegir…
 - save: Guardar
 - picture-broken: No se pudo leer esta imagen.

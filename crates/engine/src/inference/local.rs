@@ -19,7 +19,7 @@
 //! Let go of before it has answered, a browser's fetch is ended; a computer's call ends by itself, and
 //! nobody hears it.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
@@ -30,7 +30,8 @@ use crate::inference::key::Key;
 use crate::inference::length::{self, Length, Told};
 use crate::inference::line::{Stand, Turn};
 use crate::inference::trouble::{Trouble, refused};
-use crate::inference::{Asked, Exchange, Inference, Makes, Picture, Reply};
+use crate::inference::pieces::{Came, Hears, Pieces};
+use crate::inference::{Asked, Comes, Exchange, Inference, Makes, Picture, Reply};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::inference::http::exchange;
@@ -109,6 +110,8 @@ pub struct Local {
     pub told: Told,
     /// The server asked for `max_completion_tokens` in place of `max_tokens`.
     pub says_completion: AtomicBool,
+    /// Its server gives no answer in pieces, and said so.
+    pub says_no_pieces: AtomicBool,
     /// Who asks, and so when it is answered.
     pub stand: Stand,
 }
@@ -126,6 +129,7 @@ impl Default for Local {
             max_tokens: 4096,
             told: Told::default(),
             says_completion: AtomicBool::new(false),
+            says_no_pieces: AtomicBool::new(false),
             stand: Stand::default(),
         }
     }
@@ -149,7 +153,7 @@ impl Inference for Local {
                 return None;
             }
             let body = json!({"model": self.model, "prompt": text});
-            let counted = asked(self.api, &self.base, &self.key, "/tokenize", Some(body), None).await.ok()?;
+            let counted = asked(self.api, &self.base, &self.key, "/tokenize", Some(body), None, None).await.ok()?;
             if let Some(says) = length::listed(&counted) {
                 length::hear(&self.base, &self.model, says);
             }
@@ -212,6 +216,13 @@ pub(super) fn by(length: Length) -> &'static str {
     }
 }
 
+/// Whether a server refused a request because it was to be answered in pieces. One that is busy, or speaks of what
+/// is `upstream` of it, refused no such thing: asked again at once it would only have more to do.
+fn gives_no_pieces(status: u16, words: &str) -> bool {
+    let names_it = words.to_lowercase().split(|letter: char| !letter.is_alphanumeric()).any(|word| word.starts_with("stream"));
+    names_it && matches!(status, 400 | 404 | 405 | 415 | 422 | 501)
+}
+
 fn told(trouble: Trouble) -> Error {
     Error::Model(trouble.to_string())
 }
@@ -224,18 +235,22 @@ impl Local {
 
     /// The model's answer to one user message with this content: words, or words and a picture.
     async fn answer(&self, content: Value) -> Result<String, Trouble> {
-        let answer = match self.asked_once(&content).await {
-            // A prompt that was too long: the server is believed, and what it names holds from now on.
-            Err(Trouble::Refused { address, words, .. }) if length::is_too_long(&words) => {
-                let holds = length::named(&words);
-                if let Some(holds) = holds {
-                    length::hear(&self.base, &self.model, holds);
+        let answer = loop {
+            match self.asked_once(&content).await {
+                // A prompt that was too long: the server is believed, and what it names holds from now on.
+                Err(Trouble::Refused { address, words, .. }) if length::is_too_long(&words) => {
+                    let holds = length::named(&words);
+                    if let Some(holds) = holds {
+                        length::hear(&self.base, &self.model, holds);
+                    }
+                    return Err(Trouble::TooLong { address, holds });
                 }
-                return Err(Trouble::TooLong { address, holds });
+                // Some servers take the limit only by its newer name, and say so: that name from now on.
+                Err(Trouble::Refused { words, .. }) if words.contains(NEWER_LIMIT) && !self.says_completion.swap(true, Ordering::Relaxed) => {}
+                // Nor does every one give an answer in pieces. (Each is asked anew at most once for either.)
+                Err(Trouble::Refused { status, words, .. }) if self.hears().is_some() && gives_no_pieces(status, &words) => self.says_no_pieces.store(true, Ordering::Relaxed),
+                answered => break answered?,
             }
-            // Some servers take the limit only by its newer name, and say so: that name from now on.
-            Err(Trouble::Refused { words, .. }) if words.contains(NEWER_LIMIT) && !self.says_completion.swap(true, Ordering::Relaxed) => self.asked_once(&content).await?,
-            answered => answered?,
         };
         let words = match self.api {
             Api::Chat => answer["choices"][0]["message"]["content"].as_str().map(str::to_string),
@@ -247,13 +262,21 @@ impl Local {
 
     async fn asked_once(&self, content: &Value) -> Result<Value, Trouble> {
         let turn = self.stand.turn(&self.base).await;
-        asked(self.api, &self.base, &self.key, self.api.path(), Some(self.body(content)), Some(turn)).await
+        asked(self.api, &self.base, &self.key, self.api.path(), Some(self.body(content)), Some(turn), self.hears()).await
+    }
+
+    /// Whoever hears the answer while it is made. None where nobody does, or its server gives none in pieces.
+    fn hears(&self) -> Option<Hears> {
+        self.stand.hears.clone().filter(|_| !self.says_no_pieces.load(Ordering::Relaxed))
     }
 
     fn body(&self, content: &Value) -> Value {
         let mut body = json!({"model": self.model, "messages": [{"role": "user", "content": content}]});
         let limit = if self.says_completion.load(Ordering::Relaxed) { NEWER_LIMIT } else { "max_tokens" };
         body[limit] = json!(self.max_tokens);
+        if self.hears().is_some() {
+            body["stream"] = json!(true);
+        }
         if let Some(temperature) = self.temperature {
             body["temperature"] = json!(temperature);
         }
@@ -289,7 +312,7 @@ pub struct Listed {
 pub async fn listed(api: Api, base: &str, key: &Key) -> Result<Vec<Listed>, Trouble> {
     // The messages API gives 20 at a time when it is not told how many.
     let path = if api == Api::Messages { "/models?limit=1000" } else { "/models" };
-    let list = asked(api, base, key, path, None, None).await?;
+    let list = asked(api, base, key, path, None, None, None).await?;
     let entries = list["data"].as_array().or_else(|| list["models"].as_array()).ok_or_else(|| Trouble::NotAnAnswer { address: base.to_string(), why: "there is no list of models in it".into() })?;
     let one = |entry: &Value| Some(Listed { name: entry["id"].as_str().or_else(|| entry["name"].as_str())?.to_string(), makes: makes_of(entry), holds: length::listed(entry) });
     let mut models: Vec<Listed> = entries.iter().filter_map(one).collect();
@@ -329,19 +352,31 @@ fn is_an_address(address: &str) -> bool {
 
 /// One request, and the JSON it is answered with. Every request to a model's server goes through
 /// here, so this is the one place a key is let go of.
-async fn asked(api: Api, base: &str, key: &Key, path: &'static str, body: Option<Value>, turn: Option<Turn>) -> Result<Value, Trouble> {
+async fn asked(api: Api, base: &str, key: &Key, path: &'static str, body: Option<Value>, turn: Option<Turn>, hears: Option<Hears>) -> Result<Value, Trouble> {
     if !is_an_address(base) {
         return Err(Trouble::NotAnAddress(base.to_string()));
     }
     if key.is_set() && !may_carry_a_key(base) {
         return Err(Trouble::KeyNeedsHttps(base.to_string()));
     }
-    let going = Exchange { address: base.to_string(), path, headers: headers(api, key), body, key: key.clone(), _turn: turn };
+    let pieces = hears.map(|hears| Arc::new(Mutex::new(Some(Pieces::of(api, hears)))));
+    let comes = pieces.clone().map(|pieces| Box::new(move |bytes: &[u8]| held(&pieces).iter_mut().for_each(|pieces| pieces.take(bytes))) as Comes);
+    let going = Exchange { address: base.to_string(), path, headers: headers(api, key), body, key: key.clone(), _turn: turn, comes };
     let Reply { status, body } = exchange(going).await?;
     if !(200..300).contains(&status) {
         return Err(refused(base, status, &body, key));
     }
-    serde_json::from_str(&body).map_err(|_| Trouble::NotAnAnswer { address: base.to_string(), why: "it is not JSON".into() })
+    let no_answer = |why: &str| Trouble::NotAnAnswer { address: base.to_string(), why: why.into() };
+    match pieces.and_then(|pieces| held(&pieces).take()).map_or(Came::Nothing, Pieces::end) {
+        Came::Whole(answer) => Ok(answer),
+        Came::BrokeOff => Err(no_answer("it broke off in the middle")),
+        Came::Wrong(said) => Err(refused(base, status, &said.to_string(), key)),
+        Came::Nothing => serde_json::from_str(&body).map_err(|_| no_answer("it is not JSON")),
+    }
+}
+
+fn held(pieces: &Mutex<Option<Pieces>>) -> MutexGuard<'_, Option<Pieces>> {
+    pieces.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn headers(api: Api, key: &Key) -> Vec<(&'static str, String)> {

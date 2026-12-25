@@ -12,6 +12,7 @@ use serde_json::json;
 
 use super::{Current, called, current, keys, swap, think};
 use crate::chat::ink::{self, Changed, Ink};
+use crate::running::Answers;
 
 /// The page all models are on.
 pub const PAGE: &str = "models";
@@ -21,10 +22,24 @@ pub fn draw(cx: &App) -> AnyElement {
     of(None, &Ink::of(cx), cx)
 }
 
+/// Whether the app's own model would answer, with its short name. Its key is read, once, where it is kept and not at hand.
+pub fn answers<R>(cx: &mut App, says: impl FnOnce(Answers, &mut App) -> R) -> R {
+    let now = cx.try_global::<super::CurrentModels>().map(|now| now.0.borrow().clone()).unwrap_or_default();
+    let Some(id) = now.picks.think.as_deref().filter(|_| think::is_set(&now)) else { return says(Answers::Nobody, cx) };
+    if now.wants_yes(id) {
+        return says(Answers::WantsYes(id), cx);
+    }
+    if super::add::lacks_its_key(&now, id, cx) {
+        keys::read_for(&now, &[], cx);
+        return says(Answers::LacksItsKey(id), cx);
+    }
+    says(Answers::Ready(id), cx)
+}
+
 /// The chip, for this agent where one is named.
 pub fn of(agent: Option<&str>, ink: &Ink, cx: &App) -> AnyElement {
     let now = current(cx);
-    let pin = agent.and_then(|agent| chat::agents::agent(&ink::files(), agent).ok()?.model);
+    let pin = agent.and_then(pin_of);
     let shown = pin.clone().or_else(|| now.picks.think.clone());
     let name = |id: &str| now.model(id).map_or(id.to_string(), |model| called(model, ink.say));
     let label = match (&pin, &shown) {
@@ -33,7 +48,8 @@ pub fn of(agent: Option<&str>, ink: &Ink, cx: &App) -> AnyElement {
         (None, Some(id)) => name(id),
         (None, None) => ink.say.say(word::MODELS_NONE).to_string(),
     };
-    let rows: Vec<(String, String, String)> = thinking(&now).map(|model| (model.id.clone(), called(model, ink.say), where_it_is(&now, model, ink, cx))).collect();
+    // (A program's yes is given for the app: one agent is not set to a program that has none.)
+    let rows: Vec<(String, String, String)> = thinking(&now).filter(|model| pin.is_none() || !now.wants_yes(&model.id)).map(|model| (model.id.clone(), called(model, ink.say), where_it_is(&now, model, ink, cx))).collect();
     let head = match &pin {
         Some(_) => ink.say.fill(word::MODELS_ONLY_FOR, &[("agent", agent.unwrap_or_default())]),
         None => ink.say.say(word::MODELS_FOR_ALL).to_string(),
@@ -63,10 +79,15 @@ pub fn of(agent: Option<&str>, ink: &Ink, cx: &App) -> AnyElement {
                 menu = menu.item(PopupMenuItem::new(apps).on_click(move |_, _, cx| pin_to(&agent, "", cx)));
             }
             menu = along.iter().fold(menu, |menu, along| menu.item(PopupMenuItem::label(along.clone())));
-            let add = PopupMenuItem::new(add).on_click(|_, _, cx| super::page::open_adding(cx));
+            let add = PopupMenuItem::new(add).on_click(|_, _, cx| super::add::open(None, cx));
             menu.separator().item(add).item(PopupMenuItem::new(all).on_click(|_, _, cx| ink::pick(json!({ "page": PAGE }), cx)))
         })
         .into_any_element()
+}
+
+/// The model this agent is set to, where it has one of its own.
+pub fn pin_of(agent: &str) -> Option<String> {
+    chat::agents::agent(&ink::files(), agent).ok()?.model
 }
 
 /// So much of a name that the chip fits beside the rest on a phone; the menu has all of it.
@@ -89,6 +110,9 @@ pub fn where_it_is(now: &Current, model: &Model, ink: &Ink, cx: &App) -> String 
     let Some(endpoint) = now.endpoint(&model.id) else { return String::new() };
     if endpoint.asks_key && !keys::held(&endpoint.address, cx).is_set() {
         return ink.say.say(word::MODELS_WANTS_KEY).to_string();
+    }
+    if now.wants_yes(&model.id) {
+        return ink.say.say(word::MODELS_WANTS_YES).to_string();
     }
     if endpoint.program.as_ref().is_some_and(|program| !program.stays_here) {
         return ink.say.say(word::MODELS_BY_PROGRAM).to_string();

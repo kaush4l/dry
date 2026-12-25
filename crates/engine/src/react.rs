@@ -580,6 +580,7 @@ impl ReactEngine {
         let found = self.tools.find(&name);
         let input = found.as_ref().map_or(given.clone(), |tool| tool.input(&given));
         (self.watch)("call", &name);
+        (self.watch)("with", &input);
         let came = match found {
             // Let go of, a command in the machine is ended there.
             Some(tool) if tool.is_half_named(&given) => Err(format!("this call has more in it than {}: end each call with its own ), and write the next after a comma", tool.args.join(", "))),

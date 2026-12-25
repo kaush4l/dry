@@ -167,7 +167,7 @@ fn it_counts_where_its_file_says_how_and_it_does_not_get_what_is_kept_from_it() 
 fn whoever_stops_it_ends_all_it_started_and_only_then_is_the_next_one_asked() {
     let folder = Folder::new();
     let mut program = folder.program("goes-on", "trap '' TERM\ncd \"$(dirname \"$0\")\"\nsh -c 'trap \"\" TERM; echo $$ > child; while :; do sleep 0.1; done' &\necho $$ > itself\nwhile :; do sleep 0.1; done");
-    program.stand = Stand { rank: Rank::Person, at_once: Some(1), tells: None };
+    program.stand = Stand { rank: Rank::Person, at_once: Some(1), ..Stand::default() };
     let mut cx = Context::from_waker(Waker::noop());
     let mut asking = Box::pin(program.ask("hello", None));
     assert!(asking.as_mut().poll(&mut cx).is_pending());

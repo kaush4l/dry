@@ -92,7 +92,10 @@ pub(super) fn lines(placed: &[Placed]) -> Vec<String> {
             let region = if one.region.is_empty() { "layout" } else { &one.region };
             let fields: Vec<&str> = one.fills.iter().flat_map(|fills| &fills.fields).map(|field| field.words.as_str()).collect();
             let fields = if fields.is_empty() { String::new() } else { format!(" ({})", fields.join(", ")) };
-            format!("{region}: {}{look}{words}{fields}", one.element)
+            let order = one.shows.iter().filter_map(|shows| shows.order.written()).map(|order| format!(", order: {order}"));
+            let only = one.shows.iter().flat_map(|shows| &shows.only).map(|only| format!(", only: {}", only.written()));
+            let shown: String = order.chain(only).collect();
+            format!("{region}: {}{look}{words}{fields}{shown}", one.element)
         })
         .collect()
 }
@@ -142,8 +145,8 @@ fn list(placed: &[Placed], scope: Scope) -> Vec<Node> {
 /// One element into `held`: none, once or more, as the record says.
 fn add(placed: &Placed, scope: Scope, held: &mut Vec<Node>) {
     if let Some(shows) = &placed.shows {
-        let records = scope.data.records(&shows.object);
-        for record in records {
+        let records = shown(shows, scope.data);
+        for record in &records {
             let at = format!("{}/{}", placed.id, record.id);
             let inside = Scope { record: Some(record), values: &shows.values, at: &at, region: region(&placed.region, scope.region), ..scope };
             held.extend(list(&shows.layout, inside));
@@ -162,7 +165,7 @@ fn add(placed: &Placed, scope: Scope, held: &mut Vec<Node>) {
                 held.push(node(placed, scope, Some((index, item))));
             }
         }
-        Some((name, ValueKind::OptionalText | ValueKind::Lines | ValueKind::Folder)) => {
+        Some((name, kind)) if kind.may_be_blank() => {
             if scope.record.and_then(|record| record.some(name)).is_some() {
                 held.push(node(placed, scope, None));
             }
@@ -171,7 +174,7 @@ fn add(placed: &Placed, scope: Scope, held: &mut Vec<Node>) {
             let made = node(placed, scope, None);
             // A box whose every element is left out would only be a gap.
             let is_empty = match &made.element {
-                Element::Row { holds } | Element::Loops { holds } | Element::Card { title: None, holds, .. } => holds.is_empty(),
+                Element::Row { holds } | Element::Card { title: None, holds, .. } => holds.is_empty(),
                 _ => false,
             };
             let is_a_gap = !placed.elements.is_empty() && is_empty;
@@ -180,13 +183,31 @@ fn add(placed: &Placed, scope: Scope, held: &mut Vec<Node>) {
     }
 }
 
+/// The records a list shows, in the order it shows them.
+fn shown<'a>(shows: &check::Shows, data: &'a Data) -> Vec<&'a Record> {
+    let mut records: Vec<&Record> = data.records(&shows.object).iter().filter(|record| are_so(&shows.only, record)).collect();
+    shows.order.sort(&mut records, |record, value| record.words(value).to_string());
+    records
+}
+
+fn are_so(only: &[check::Only], record: &Record) -> bool {
+    only.iter().all(|one| one.holds(&record.words(&one.value.name)))
+}
+
 /// The value on an element's own line that says whether it is there, and
-/// how many times: one that may be left out, or a list.
+/// how many times: one that may be left out, or a list. Words around the only
+/// value in them go with it.
 fn own_value<'a>(placed: &Placed, scope: Scope<'a>) -> Option<(&'a str, &'a ValueKind)> {
     let first = contract(placed).data.first()?;
     let (_, words) = placed.data.iter().find(|(name, _)| *name == first.name)?;
-    let value = scope.values.iter().find(|value| Some(value.name.as_str()) == field(words))?;
-    matches!(value.kind, ValueKind::OptionalText | ValueKind::Lines | ValueKind::Folder | ValueKind::List).then_some((value.name.as_str(), &value.kind))
+    let find = |name: Option<&str>| scope.values.iter().find(|value| Some(value.name.as_str()) == name);
+    if let Some(value) = find(field(words)) {
+        return (value.kind.may_be_blank() || value.kind == ValueKind::List).then_some((value.name.as_str(), &value.kind));
+    }
+    // `Seen on {date}` says nothing without the date; what is pressed or holds others stays.
+    let only_tells = matches!(contract(placed).holds, check::Holds::Nothing) && placed.calls.is_empty();
+    let [name] = check::values_in(words)[..] else { return None };
+    find(Some(name)).filter(|value| only_tells && value.kind.may_be_blank()).map(|value| (value.name.as_str(), &value.kind))
 }
 
 fn contract(placed: &Placed) -> &'static Contract {
@@ -272,9 +293,14 @@ impl Made<'_> {
     /// Words written in a component with a record's values inside them:
     /// in `Remove {name}?` the `{name}` becomes the record's name, and
     /// `{id}` its id. A value the record does not have becomes nothing. On
-    /// a page there is no record, and a brace is a letter like any other.
+    /// a page there is no record: a count is filled in, `{count films}`, and
+    /// any other brace is a letter.
     fn with_values(&self, words: &str) -> Words {
-        if self.scope.record.is_none() || !words.contains('{') {
+        if self.scope.record.is_none() {
+            let count = |count: &check::Count| self.scope.data.records(&count.object).iter().filter(|record| are_so(&count.only, record)).count().to_string();
+            return self.placed.counts.iter().fold(words.to_string(), |words, (written, counts)| words.replace(&format!("{{{written}}}"), &count(counts))).into();
+        }
+        if !words.contains('{') {
             return words.into();
         }
         let (mut filled, mut rest) = (String::new(), words);
@@ -301,6 +327,7 @@ impl Made<'_> {
     fn of_record(&self, value: &str) -> Option<Words> {
         match value {
             "id" => Some(self.record().id.as_str().into()),
+            _ if self.scope.values.iter().any(|known| known.name == value && known.kind == ValueKind::YesNo) => Some(self.record().some(value).unwrap_or("no".into())),
             _ => self.record().some(value),
         }
     }
@@ -345,17 +372,26 @@ impl Made<'_> {
     }
 
     /// The fields of a form that fills something in: each asked for as the
-    /// object says, typed in a box, picked from a list, or a folder chosen.
+    /// object says: typed in a box, turned on or off, picked from a list or a
+    /// calendar, or a folder chosen.
     fn fields(&self, fills: &Fills) -> Arc<[Part]> {
         let form = id(self.placed, self.scope);
         let record = self.filled(fills);
         let region = region(&self.placed.region, self.scope.region);
         let part = |field: &check::Field| {
-            let now = record.and_then(|record| record.some(&field.value.name));
+            let now = record.and_then(|record| record.some(&field.value.name)).or_else(|| field.value.kind.usual().map(Words::from));
             let hint = field.value.hint.as_deref().map(Words::from);
             let element = match &field.offers {
-                None if field.value.kind == ValueKind::Folder => Element::FolderPicker { hint, value: now },
-                None => Element::Input { hint, value: now, look: if field.value.kind == ValueKind::Lines { InputLook::Lines } else { InputLook::Line } },
+                // (Kept before the value had this kind, it is shown as it is, to be mended.)
+                None if now.as_deref().is_some_and(|now| field.value.kind.kept(now).is_err()) => Element::Input { hint, value: now, look: InputLook::Line },
+                None => match field.value.kind {
+                    ValueKind::Folder => Element::FolderPicker { hint, value: now },
+                    ValueKind::YesNo => Element::Switch { label: None, on: now.as_deref().is_some_and(check::is_yes) },
+                    ValueKind::Lines => Element::Input { hint, value: now, look: InputLook::Lines },
+                    ValueKind::Number | ValueKind::OptionalNumber | ValueKind::NumberOr(_) => Element::Input { hint, value: now, look: InputLook::Number },
+                    ValueKind::Date | ValueKind::OptionalDate => Element::Input { hint, value: now, look: InputLook::Date },
+                    _ => Element::Input { hint, value: now, look: InputLook::Line },
+                },
                 Some((object, name)) => {
                     let option = |record: &Record| Part { words: record.words(name), call: None, holds: Arc::from([]) };
                     Element::Select { value: now, label: None, holds: self.scope.data.records(object).iter().map(option).collect() }
@@ -404,7 +440,8 @@ impl Made<'_> {
             return self.fields(fills);
         }
         let part = |part: &check::PlacedPart| Part {
-            words: part.words.as_str().into(),
+            // (A component's parts say what is written; a page's may count.)
+            words: if self.scope.record.is_none() { self.with_values(&part.words) } else { part.words.as_str().into() },
             call: part.call.as_ref().map(|called| call(called, self.scope)),
             holds: list(&part.elements, self.scope).into(),
         };
@@ -448,7 +485,7 @@ pub(super) fn calls(placed: &[Placed], data: &Data) -> Vec<(String, Call)> {
 fn collect(placed: &[Placed], scope: Scope, found: &mut Vec<(String, Call)>) {
     for one in placed {
         if let Some(shows) = &one.shows {
-            for record in scope.data.records(&shows.object) {
+            for record in shown(shows, scope.data) {
                 let at = format!("{}/{}", one.id, record.id);
                 collect(&shows.layout, Scope { record: Some(record), values: &shows.values, at: &at, ..scope }, found);
             }

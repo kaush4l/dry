@@ -8,6 +8,35 @@ Three things to know first:
 - **Shipped and kept.** The app brings its own files, compiled into the program: after you edit one, build the app again. When you change such a thing inside the app, a copy of yours is kept and is read instead. From then on, editing the shipped file changes nothing for you until your copy is gone.
 - **Where yours are kept.** On a computer, in `state/`, in the folder the app starts from (the agents in `state/chat/`). In a browser, in databases that the browser keeps: there you have no file to open, so use the app's pages, or edit the shipped file and build.
 
+## What you see of it
+
+Every state is said in one way, wherever it is shown. Under the list of pages, on every page, stands the app's own state, and under that a line for each thing that runs, what needs you first. A press opens it where it is worked on.
+
+| the app says | when | a press |
+|---|---|---|
+| **No model yet** | none is connected: nothing can answer | opens Models |
+| **Ready: local** | nothing runs, and this model would answer | |
+| **At work** | a chat, a task, an engine or a program is at work | |
+| **far needs its key**, **fm waits for your yes** | the model is picked, and cannot be asked until then | opens Models |
+| **1 needs you** | something asked you, a task went wrong, or a model said nothing for long. (An engine or a program that failed is marked so on its own line, and not counted here.) | |
+
+A thing that runs is in one of five states ([running.rs](../crates/app/src/running.rs)): needs you, at work, waits, failed, ended. While a model is asked, its line says which moment it is, with a clock that goes on ([moments.rs](../crates/app/src/moments.rs)). A chat and a task say it in the same words:
+
+| it says | what goes on | what you can do |
+|---|---|---|
+| takes its next step | the app puts together what the model is sent, and asks its server how long that is | stop it |
+| in line for local · 4 s | another request is answered first (section 2) | stop it, or set how many its server answers at once |
+| waits for local to answer · 9 s | it was sent, and nothing came back yet | stop it |
+| local is thinking · 12 s | thoughts come; the last of them stand under it | stop it |
+| local is writing · 3 s | words come; the last of them stand under it | stop it |
+| runs terminal.run · 40 s | a tool runs; under it, what it was given | stop it |
+| waits for you | a yes, or an answer, is needed | answer |
+| nothing from local · 2 min 5 s | for two minutes nothing was heard | stop it |
+
+All of it goes on while you look at another window: on a Mac, where the system slows down an app whose window is covered, this one asks not to be slowed (`keeps_its_pace` in [host.rs](../crates/app/src/host.rs)). The Mac itself may still go to sleep, and then the work waits.
+
+What you do yourself shows at once: a change is on the page before anything is sent, one that is refused says why where you made it, and one that needs time (to connect, to start a machine, to fetch a model) says that it is at work until it is done.
+
 ## 1. An agent
 
 An agent is a folder, `agents/{name}/`: `agent.md` (who it is), `memory/` (its notes: `MEMORY.md` about the work, `USER.md` about you), and `history.jsonl` (the chat, one message on a line).
@@ -535,7 +564,7 @@ What you want done, until it is ([super-agent.md](super-agent.md)). It has your 
 - **The super agent** is asked at four moments and has other calls at each: at the start (answer, ask, start the job), when you say more (doubt, add, leave out, ask you, or say why nothing has to be done), at a sign (nudge, split, another role, model or person, stop, ask you), and when nothing is left (all is there, doubt, add). What it orders is held against the rules of a job, and what is refused comes back to it with the reason. It sees the record and nothing else, and keeps a memory of its own.
 - **The short way:** a reply is one answer of the model. One item that showed itself, or a question that was looked up, is told in the words of who did it, without a sentence that has a number no call showed: no tester, no last look, no summary. One item that another tried needs no summary.
 - **No answer** at the start or in the last look: it is asked once more, a little later. Then the quest stops and you are told why; or, where all is made and tried, it ends and says that nobody held it against your words. A reply after a list that was refused is no end either: it is told so once, and then you are.
-- **You say more to it** in the box at the foot of an opened quest, at any time, and send a part back under that part. While a job goes on section 13 says what comes of it. Before there is one, the super agent reads it with the rest; after the end it is asked anew with your new words and what came of the old, in the same folder. The super agent passes nothing on: the code does, so nothing is lost or said otherwise. "How it went" has your words with who they were put to and what became of them. The box keeps what you typed until it is sent, also while another quest is open or this one ends. In a window that does not do the work there is none.
+- **You say more to it** in the box of what is open, at any time; of a part that is made the same box sends it back. While a job goes on section 13 says what comes of it. Before there is one, the super agent reads it with the rest; after the end it is asked anew with your new words and what came of the old, in the same folder. The super agent passes nothing on: the code does, so nothing is lost or said otherwise. "How it went" has your words with who they were put to and what became of them. The box is at the foot of what is open and stays there while you write; on a phone, or where there is little height, it stands above the words. It keeps what you typed until it is sent, and says that nobody has it yet, also while another quest is open or this one ends. In a window that does not do the work there is none.
 - **Three shapes of work.** Nobody picks one: the code reads it from the form, and the page shows it. **Once:** it is made, and another tries it. **Side by side,** where two items do not need each other: below. **Round by round,** where the form names a measure:
 
 ```
@@ -608,10 +637,13 @@ What you want done, until it is ([super-agent.md](super-agent.md)). It has your 
 | the order in which a model is chosen | [which.rs](../crates/chat/src/which.rs) |
 | which models the super agent may use | the page Models, under Thinking, "The super agent may use it"; off until you say so |
 | how the page is laid out, and its words | [super-agent.md](../ui/pages/super-agent.md), `quest-question`, `loops-…` and `loop-…` in [ui/components](../ui/components), `quests` in [ui/words](../ui/words) |
-| what the page says of a quest | [shown.rs](../crates/app/src/quests/shown.rs) |
+| what whoever works on a task tells the canvas: the one form for all of them | `Told` in [tasks/mod.rs](../crates/app/src/tasks/mod.rs) |
+| what the page says of a task: on the map; opened, in short and in its details | [shown.rs](../crates/app/src/quests/shown.rs); [opened.rs](../crates/app/src/quests/opened.rs), its steps read by [steps.rs](../crates/app/src/quests/steps.rs) |
 | what it says of this moment, how often that is written, and when it is too old | [now.rs](../crates/app/src/quests/now.rs), `AGAIN`, `STILL` and `OLD` |
-| how the loops stand beside each other, from how many on each is a line, and how many lines are shown | [loops.md](../ui/elements/loops.md), its measures; drawn by [loops.rs](../crates/app/src/quests/loops.rs) |
-| how a flow is drawn, and its signs | [flow.md](../ui/elements/flow.md) and [loops.rs](../crates/app/src/quests/loops.rs), `sign` |
+| how the places stand and the lines between them, and how narrow a map has one column | [map.md](../ui/elements/map.md), its measures; drawn by [map.rs](../crates/app/src/tasks/map.rs) |
+| from how many tasks on each has a small place | `MANY` in [tasks/mod.rs](../crates/app/src/tasks/mod.rs) |
+| how wide what is open is beside the map, and what it leaves the map | `quests-beside` in [panes.md](../ui/panes.md) |
+| how a flow is drawn, and its signs | [flow.md](../ui/elements/flow.md) and [signs.rs](../crates/app/src/tasks/signs.rs), `sign` |
 | what each press does | [tools/quests.rs](../crates/app/src/tools/quests.rs) |
 | when a quest is begun, and where | [quests.rs](../crates/app/src/quests.rs) |
 

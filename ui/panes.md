@@ -61,3 +61,9 @@ The tool `set-preferences` does the same with `panes`.
 - min: 220
 - max: 640
 - leaves: 380
+
+## quests-beside
+- width: 420
+- min: 340
+- max: 900
+- leaves: 440

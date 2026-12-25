@@ -281,6 +281,23 @@ pub use crate::web::battery::{follow as follow_power, is_low as saves_power};
 #[cfg(not(target_family = "wasm"))]
 pub fn follow_power(_cx: &mut gpui::App) {}
 
+/// A Mac slows an app down whose window is covered: its clocks and its
+/// network then answer after 10 to 20 seconds, and with them a model's words,
+/// a task's next step and whoever asks the app's server. This app works for the
+/// person while they look elsewhere, so it asks not to be slowed, for as long
+/// as it runs. The Mac itself may still go to sleep.
+#[cfg(target_os = "macos")]
+pub fn keeps_its_pace() {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    let why = NSString::from_str("tasks, chats and sessions go on while the window is covered");
+    let asked = NSProcessInfo::processInfo().beginActivityWithOptions_reason(NSActivityOptions::UserInitiatedAllowingIdleSystemSleep, &why);
+    // It counts until it is let go of, and that is when the app ends.
+    std::mem::forget(asked);
+}
+/// Elsewhere no system does that to an app with a window, or none lets it be asked.
+#[cfg(not(target_os = "macos"))]
+pub fn keeps_its_pace() {}
+
 /// Stop the Linux machine `id`, one that belongs to no session that runs
 /// (an instance's): it ends now, and what was in its memory with it.
 #[cfg(target_family = "wasm")]

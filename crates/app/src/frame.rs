@@ -32,7 +32,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dry_core::id as token;
-use dry_core::ui::{Call, Element, Given, Language, Node, StatusLineLook, word};
+use dry_core::ui::{Call, Element, Given, Language, Node, word};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, App, Global, IntoElement, ParentElement, SharedString, Styled, Window, div, px};
 use gpui_component::Selectable as _;
@@ -76,7 +76,8 @@ const MOST_FOLDED: f32 = 200.;
 /// how many need the person. Made again whenever state is read (`of`).
 pub struct CurrentRunning {
     pub lines: Rc<[Node]>,
-    pub need_you: usize,
+    /// How many more are at rest (`running::rests`): they are one line.
+    pub rest: usize,
     /// How many of the super agent's quests do: the page list says so beside its page.
     pub quests: usize,
 }
@@ -93,8 +94,12 @@ impl CurrentRunning {
         let in_front = |tab: &&dry_core::Record| tab.some("shown").is_some() && tab.some("focused").is_some() && matches!(&*tab.words("kind"), "session" | "instance");
         let front = data.records("pane-tabs").iter().find(in_front).map(|tab| tab.words("thing"));
         let front = front.as_deref().filter(|_| page == crate::workspace::PAGE);
+        // (The one that is open keeps its line also while it rests.)
+        let rest: Vec<String> = data.records(RUNNING).iter().filter(|one| crate::running::rests(one)).map(|one| format!("/{}/", one.id)).collect();
+        let is_open = |line: &Node| matches!(line.element, Element::StatusLine { open: Some(_), .. });
         let lines: Vec<Node> = ui.frame_list(RUNNING, data).iter().map(|line| shown_on(line, page, front)).collect();
-        CurrentRunning { lines: lines.into(), need_you: crate::running::need_you(data.records(RUNNING)), quests: crate::quests::shown::need_you(data) }
+        let (over, lines): (Vec<Node>, Vec<Node>) = lines.into_iter().partition(|line| !is_open(line) && rest.iter().any(|id| line.id.contains(id.as_str())));
+        CurrentRunning { lines: lines.into(), rest: over.len(), quests: crate::tasks::need_you(data) }
     }
 }
 
@@ -164,53 +169,67 @@ fn palette_button(language: &Language) -> Node {
     Node { id: "frame/palette".into(), region: dry_core::Region::Header, element: Element::Palette { hint: Some(language.say(word::PALETTE_SEARCH).into()) } }
 }
 
-/// The lines of what runs as a folded column shows them: a row stands
-/// before the page's own content there, so it holds only what has not
-/// ended, each cut short (`folded`), and then one line that counts what
-/// has ended, if anything has. A press on that one opens the sessions
-/// page, where each ended session is started again or taken away.
-fn folded_lines(lines: &[Node], language: &Language) -> Vec<Node> {
-    let over = crate::running::State::Ended.word();
-    let has_ended = |node: &&Node| matches!(&node.element, Element::StatusLine { state, .. } if &**state == over);
-    let mut shown: Vec<Node> = lines.iter().filter(|node| !has_ended(node)).map(folded).collect();
-    let ended = lines.iter().filter(has_ended).count();
-    if ended > 0 {
-        let counted = Element::StatusLine { name: crate::running::ended_words(ended, language).into(), about: None, state: over.into(), open: None, call: Some(pick("page", crate::running::SESSIONS_PAGE)), look: StatusLineLook::Plain };
-        shown.push(Node { id: format!("frame/{RUNNING}/ended").into(), region: dry_core::Region::Left, element: counted });
+/// The lines of what runs, each cut short (`folded`) where the column is
+/// folded into a row before the page's own content, and then one line that
+/// counts what rests, if anything does. A press on that one opens the server
+/// page, where each is gone on with, started again or taken away.
+fn folded_lines(lines: &[Node], rest: usize, across: bool, language: &Language) -> Vec<Node> {
+    let mut shown: Vec<Node> = lines.iter().map(|line| if across { folded(line) } else { line.clone() }).collect();
+    if rest > 0 {
+        let counted = Element::StatusLine { name: crate::running::rest_words(rest, language).into(), about: None, state: crate::running::State::Ended.word().into(), open: None, call: Some(pick("page", crate::running::SESSIONS_PAGE)) };
+        shown.push(Node { id: format!("frame/{RUNNING}/rest").into(), region: dry_core::Region::Left, element: counted });
     }
     shown
 }
 
-/// Everything that runs (`CurrentRunning`): a heading, then a line each.
-/// The heading counts those that need the person, in the theme's colour
-/// for what needs attention, when any does; else it only names the list,
-/// quietly. Down a column the lines sit under one another, each as wide as
-/// the column; across, in a row that wraps, each cut short, and those
-/// that have ended as one count (`folded_lines`). Nothing at all while
-/// nothing runs.
+/// The app's own state, which stands there on every page (`running::heading`),
+/// then a line for each thing that runs: the chats that answer, the super
+/// agent's tasks, the instances and the sessions (`CurrentRunning`), what
+/// needs the person first. Down a column the lines sit under one another,
+/// each as wide as the column; across, in a row that wraps, each cut short.
+/// Those at rest are one count (`folded_lines`).
 fn running(across: bool, kept: &mut Typed, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let (lines, need_you) = cx.try_global::<CurrentRunning>().map(|running| (running.lines.clone(), running.need_you))?;
-    if lines.is_empty() {
-        return None;
-    }
+    let (listed, rest) = cx.try_global::<CurrentRunning>().map(|now| (now.lines.clone(), now.rest))?;
     let look = &cx.global::<CurrentLook>().0;
-    let colour = if need_you > 0 { token::COLOR_WARNING } else { token::COLOR_TEXT_SECONDARY };
     let language = look.language;
-    let (colour, gap, inset) = (hsla(look.color(colour)), px(look.size(token::SPACE_GAP_SM)), px(look.size(token::SPACE_INSET_SM)));
-    // In from the edge as far as a line's own words are, so they line up.
-    let heading = div().flex_none().px(inset).in_style(&style(text::LABEL, cx)).text_color(colour).child(crate::running::heading(need_you, look.language));
-    // Across, only what has not ended, and one line for the rest.
-    let lines: Vec<Node> = if across { folded_lines(&lines, language) } else { lines.to_vec() };
-    let mut drawn = Vec::with_capacity(lines.len());
-    for node in lines.iter() {
-        let line = crate::elements::held(node, kept, window, cx);
+    let gap = px(look.size(token::SPACE_GAP_SM));
+    // The chats are at hand (`ink::running`), so their clocks go on while no state is read.
+    let chats = crate::chat::ink::running(language).into_iter().map(|one| {
+        let line = Element::StatusLine { name: one.name.into(), about: Some(one.doing.into()), state: one.state.word().into(), open: None, call: Some(pick("page", one.page)) };
+        Node { id: format!("frame/{RUNNING}/{}", one.id).into(), region: dry_core::Region::Left, element: line }
+    });
+    let mut lines: Vec<Node> = chats.chain(listed.iter().cloned()).collect();
+    lines.sort_by_key(|line| !needs_you(line));
+    let states: Vec<&str> = lines.iter().filter_map(state_of).collect();
+    let ((says, state), is_ready) = crate::models::chip::answers(cx, |model, _| (crate::running::heading(&states, model, language), matches!(model, crate::running::Answers::Ready(_))));
+    // Where it says what the model lacks, a press leads to where one is set.
+    let says_model = !states.iter().any(|state| [crate::running::State::NeedsYou.word(), crate::running::State::Working.word()].contains(state));
+    let call = (says_model && !is_ready).then(|| pick("page", crate::models::chip::PAGE));
+    let heading = Node { id: format!("frame/{RUNNING}/state").into(), region: dry_core::Region::Left, element: Element::StatusLine { name: says.into(), about: None, state: state.word().into(), open: None, call } };
+    // Only what has not ended, and one line for the rest.
+    let lines = [heading].into_iter().chain(folded_lines(&lines, rest, across, language));
+    let mut drawn = Vec::new();
+    for node in lines {
+        let line = crate::elements::held(&node, kept, window, cx);
         let place = div().relative().min_w_0().map(|place| if across { place.flex_none().max_w(px(MOST_FOLDED)) } else { place.w_full() });
         drawn.push(place.child(line).children(probe(format!("{} (statusline)", node.id), cx)));
     }
     Some(match across {
-        true => h_flex().flex_wrap().gap(gap).child(heading).children(drawn).into_any_element(),
-        false => v_flex().w_full().min_w_0().gap(gap).child(heading).children(drawn).into_any_element(),
+        true => h_flex().flex_wrap().gap(gap).children(drawn).into_any_element(),
+        false => v_flex().w_full().min_w_0().gap(gap).children(drawn).into_any_element(),
     })
+}
+
+/// How the thing of this line stands.
+fn state_of(line: &Node) -> Option<&str> {
+    match &line.element {
+        Element::StatusLine { state, .. } => Some(state),
+        _ => None,
+    }
+}
+
+fn needs_you(line: &Node) -> bool {
+    state_of(line) == Some(crate::running::State::NeedsYou.word())
 }
 
 /// A name as the person reads it: `gallery` is Gallery.
@@ -394,43 +413,43 @@ mod tests {
         let line = Node {
             id: "frame/running/1/shell-2/1".into(),
             region: dry_core::Region::Left,
-            element: Element::StatusLine { name: "shell 2".into(), about: Some("Rang the bell: it may wait for you".into()), state: "needs-you".into(), open: Some("yes".into()), call: Some(call.clone()), look: StatusLineLook::Plain },
+            element: Element::StatusLine { name: "shell 2".into(), about: Some("Rang the bell: it may wait for you".into()), state: "needs-you".into(), open: Some("yes".into()), call: Some(call.clone()) },
         };
         let short = folded(&line);
         assert_eq!(short.id, line.id);
-        assert_eq!(short.element, Element::StatusLine { name: "shell 2".into(), about: None, state: "needs-you".into(), open: Some("yes".into()), call: Some(call), look: StatusLineLook::Plain });
+        assert_eq!(short.element, Element::StatusLine { name: "shell 2".into(), about: None, state: "needs-you".into(), open: Some("yes".into()), call: Some(call) });
         let other = Node { id: "x/content/1".into(), region: dry_core::Region::Content, element: Element::Separator };
         assert_eq!(folded(&other), other);
     }
 
-    /// Folded into the content, the list is what has not ended, then one
-    /// line counting what has, which opens the server page; with nothing
-    /// ended there is no such line, and with everything ended only it.
+    /// Folded into the content, the list is a short line each, then one
+    /// line counting what rests, which opens the server page; with nothing
+    /// at rest there is no such line, and with everything at rest only it.
     #[test]
-    fn a_folded_list_shows_what_has_not_ended_and_counts_the_rest() {
+    fn a_folded_list_counts_what_rests() {
         let line = |id: &str, state: &str| Node {
             id: format!("frame/running/1/{id}/1").into(),
             region: dry_core::Region::Left,
-            element: Element::StatusLine { name: id.into(), about: Some("Words".into()), state: state.into(), open: None, call: None, look: StatusLineLook::Plain },
+            element: Element::StatusLine { name: id.into(), about: Some("Words".into()), state: state.into(), open: None, call: None },
         };
-        let said = |lines: &[Node]| -> Vec<(String, String)> {
-            let shown = folded_lines(lines, &LANGUAGES[0]);
+        let said = |lines: &[Node], rest: usize| -> Vec<(String, String)> {
+            let shown = folded_lines(lines, rest, true, &LANGUAGES[0]);
             shown.iter().map(|node| match &node.element {
                 Element::StatusLine { name, state, about: None, .. } => (name.to_string(), state.to_string()),
                 other => panic!("{other:?}"),
             }).collect()
         };
         let pair = |name: &str, state: &str| (name.to_string(), state.to_string());
-        let many = [line("helper-1", "needs-you"), line("shell-1", "working"), line("claude-2", "ended"), line("helper-4", "waiting"), line("codex-3", "failed"), line("shell-6", "ended")];
-        assert_eq!(said(&many), [pair("helper-1", "needs-you"), pair("shell-1", "working"), pair("helper-4", "waiting"), pair("codex-3", "failed"), pair("2 ended", "ended")]);
-        assert_eq!(said(&many[..2]), [pair("helper-1", "needs-you"), pair("shell-1", "working")]);
-        assert_eq!(said(&[line("claude-2", "ended")]), [pair("1 ended", "ended")]);
-        assert!(folded_lines(&[], &LANGUAGES[0]).is_empty());
+        let many = [line("helper-1", "needs-you"), line("shell-1", "working"), line("codex-3", "failed")];
+        assert_eq!(said(&many, 2), [pair("helper-1", "needs-you"), pair("shell-1", "working"), pair("codex-3", "failed"), pair("2 at rest", "ended")]);
+        assert_eq!(said(&many[..2], 0), [pair("helper-1", "needs-you"), pair("shell-1", "working")]);
+        assert_eq!(said(&[], 1), [pair("1 at rest", "ended")]);
+        assert!(folded_lines(&[], 0, true, &LANGUAGES[0]).is_empty());
         // The count opens the server page.
-        let counted = folded_lines(&many, &LANGUAGES[0]).pop().unwrap();
+        let counted = folded_lines(&many, 1, true, &LANGUAGES[0]).pop().unwrap();
         let Element::StatusLine { call: Some(call), .. } = &counted.element else { panic!("{counted:?}") };
         assert_eq!((&*call.tool, &*call.with), ("set_preferences", &[("page".into(), Given::Words("server".into()))][..]));
-        assert_eq!(&*counted.id, "frame/running/ended");
+        assert_eq!(&*counted.id, "frame/running/rest");
     }
 
     /// The frame's header shows the palette's button, before the themes.
@@ -453,11 +472,16 @@ mod tests {
         };
         let mut data = dry_core::ui::Data::new(ui, |_| Vec::new());
         let none = CurrentRunning::of(ui, &data, "home");
-        assert_eq!((none.lines.len(), none.need_you), (0, 0));
+        assert_eq!(none.lines.len(), 0);
         data.replace(RUNNING, vec![record("claude-2", "needs-you", "server"), record("helper-1", "needs-you", "instance"), record("shell-1", "working", "")]);
         let some = CurrentRunning::of(ui, &data, "home");
-        assert_eq!((some.lines.len(), some.need_you), (3, 2));
+        assert_eq!((some.lines.len(), some.lines.iter().filter(|line| needs_you(line)).count()), (3, 2));
         assert!(matches!(&some.lines[0].element, Element::StatusLine { name, state, .. } if &**name == "claude-2" && &**state == "needs-you"), "{:?}", some.lines[0]);
+        // What rests is counted, but for the one that is open.
+        let mut over = data.clone();
+        over.replace(RUNNING, vec![record("shell-1", "ended", ""), record("helper-1", "waiting", "instance"), record("helper-11", "working", "")]);
+        let (shown, away) = (CurrentRunning::of(ui, &over, "instance"), CurrentRunning::of(ui, &over, "home"));
+        assert_eq!((shown.lines.len(), shown.rest, away.lines.len(), away.rest), (2, 1, 1, 2));
         let marked = |page: &str| -> Vec<String> {
             let lines = CurrentRunning::of(ui, &data, page).lines;
             lines.iter().filter_map(|line| match &line.element {
@@ -468,8 +492,8 @@ mod tests {
         assert_eq!(marked("server"), ["claude-2"]);
         assert_eq!(marked("instance"), ["helper-1"]);
         assert!(marked("home").is_empty() && marked("gallery").is_empty());
-        // The app that ships shows the pages alone; a theme's or a person's layout may show both.
-        assert_eq!(dry_core::ui::LAYOUT.left.shows, ["pages"]);
+        // The app that ships shows both; a theme's or a person's layout may show the pages alone.
+        assert_eq!(dry_core::ui::LAYOUT.left.shows, ["pages", "running"]);
     }
 
     /// A pick is a call the tool takes: `set_preferences` with one value.

@@ -1,30 +1,22 @@
-The quest that is open, one record or none: as `loops-going` has it, with the
-person's own words (`wants`), what must not happen (`never`), and the buttons
-that can be pressed now. One that is done has `nutshell-shown` while the
-nutshell is what is shown, else `nutshell`, and so on. `say` is what its own
-box asks for, and `tell` the button of that; without them it has none.
+What is open beside the map, one record or none: a task, one of its parts (`parent` is the
+task's name then), or the super agent itself. `say` is what its box asks for, `tell` the
+button of that and `hear` who is told; with `back` it is that part which is sent back.
+`trail` is who works on it, as the element `flow` takes it, for where the map is not to be seen.
 
 ## data
 - quest: text
 - name: text
-- doing: text, optional
-- state: text
-- steps: text, optional
-- note: text, optional
-- wants: text, optional
-- never: text, optional
-- nutshell-shown: text, optional
-- nutshell: text, optional
-- dive-shown: text, optional
-- dive: text, optional
-- deep-shown: text, optional
-- deep: text, optional
+- parent: text, optional
+- close: text, optional
+- map: text, optional
+- trail: text, optional
+- say: text, optional
+- tell: text, optional
+- back: text, optional
+- hear: text, optional
 - stop: text, optional
 - go-on: text, optional
 - forget: text, optional
-- close: text, optional
-- say: text, optional
-- tell: text, optional
 
 ## source
 - app

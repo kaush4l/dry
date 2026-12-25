@@ -1,7 +1,8 @@
 //! Wake: how another thread has the window read the state again. The
 //! host's thread (after a job came back, a session's program ended, or a
 //! client acted through the server) and the client's threads (after the
-//! mirror changed) each send on a channel; the window waits on its end and
+//! mirror changed) each send on a channel, as does the thread that lists the
+//! installed fonts (`fonts.rs`); the window waits on its end and
 //! reloads. No timer is needed: the other thread says when.
 //!
 //! ```text
@@ -15,7 +16,7 @@
 //! window spawns a task that awaits work done in the background. The
 //! background work here is only the wait (`recv`). It holds one of GPUI's
 //! background threads for as long as the channel is open: one for the
-//! host, one for a connection, one for the host's quit.
+//! host, one for a connection, one for the host's quit, one for the fonts.
 
 use std::sync::mpsc::Receiver;
 

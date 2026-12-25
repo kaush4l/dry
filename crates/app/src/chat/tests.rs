@@ -180,6 +180,22 @@ fn nothing_is_said_for_the_person_while_no_model_is_connected(cx: &mut TestAppCo
     assert_eq!(store.messages("ada").unwrap(), []);
 }
 
+/// What came is no answer of an agent's: the person is told what to do, and the rest is behind a press.
+#[gpui::test]
+fn a_model_that_does_not_answer_as_an_agent_must_is_said_to_be_that_in_plain_words(cx: &mut TestAppContext) {
+    let store = store_over(Arc::new(Memory::default()));
+    let page = page(&store, cx);
+    typed(&page, "Say hello.", cx);
+    let why = "no answer could be read, 3 times running; the last: missing key: act";
+    page.update(cx, |page, _, cx| page.ended(Sent { reply: Err(engine::Error::Unread(why.into())), steps: Vec::new() }, cx)).unwrap();
+    let plain = cx.update(|cx| language(cx).say(word::CHAT_NOT_AN_AGENT));
+    assert_eq!(shows(&page, cx).0.as_deref(), Some(plain));
+    assert_eq!(page.update(cx, |page, _, _| page.stopped["ada"].why.clone()).unwrap().as_deref(), Some(why));
+    let view = page.update(cx, |page, _, _| page.view.clone()).unwrap().unwrap();
+    let told = cx.update(|cx| draw::ended(&View { ended: Some(chat::RequestState::Unread(why.into())), ..view }, &ink::Ink::of(cx)));
+    assert_eq!(told.as_deref(), Some(plain), "also after the app was closed");
+}
+
 /// The agents are a choice only once there is one: until then the Agents page has them.
 #[gpui::test]
 fn the_strip_is_there_once_there_is_an_agent_of_ones_own_or_another_was_talked_with(cx: &mut TestAppContext) {

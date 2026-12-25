@@ -111,16 +111,28 @@ fn write(store: &dyn Store, name: &str, text: &str) -> Result<(), String> {
 }
 
 fn endpoint_of(was: &Settings, model: &str) -> String {
-    let mut text = format!("The server the chat was connected to.\n\n## endpoint\n- api: {}\n- address: {}\n- model: {}\n- max_tokens: {}\n", was.api, on_a_line(&was.base), on_a_line(model), was.max_tokens);
+    let mut text = format!("## endpoint\n- api: {}\n- address: {}\n- model: {}\n- max_tokens: {}\n", was.api, on_a_line(&was.base), on_a_line(model), was.max_tokens);
     // What a list said of pictures it said of that one model.
     let more = [(was.needs_key, "- key: asked\n"), (was.sees_pictures && model == was.model, "- sees: pictures\n"), (was.makes_pictures && model == was.model, "- makes: pictures\n")];
     more.iter().filter(|(is_so, _)| *is_so).for_each(|(_, line)| text.push_str(line));
+    // The old app filled this length in by itself, and nobody set it: so it is only gone by where the server says none.
+    if is_filled_in(was) && was.told().length().tokens > was.max_tokens as usize {
+        text.push_str(&format!("- holds: {}\n", was.told().length().tokens));
+    }
     text
+}
+
+/// The length the old app wrote down before anybody picked one.
+const FILLED_IN: &str = "64K";
+
+/// How much it holds is what the old app began with.
+fn is_filled_in(was: &Settings) -> bool {
+    was.context == FILLED_IN
 }
 
 /// What else was in force, the old file's own defaults with it, so that nothing changes under the person.
 fn in_force(preferences: &mut Preferences, was: &Settings, name: &str) {
-    let context = was.told().set.map(|tokens| tokens.to_string()).unwrap_or_default();
+    let context = was.told().set.filter(|_| !is_filled_in(was)).map(|tokens| tokens.to_string()).unwrap_or_default();
     for (key, value) in [("temperature", &was.temperature), ("reasoning", &was.reasoning), ("context", &context)] {
         if !value.is_empty() {
             preferences.parameters.insert(kept_as(name, key), value.clone());
@@ -204,6 +216,7 @@ mod tests {
         over(&store).unwrap();
         let app = asked(&store).app;
         assert_eq!((app.reasoning.as_str(), app.temperature.as_str(), app.max_tokens, app.told().length().tokens), ("low", "0.2", 16_384, 65_536));
+        assert_eq!(app.told().set, None, "nobody set that length: a server that says another is believed");
         assert!(std::fs::read_to_string(scratch.0.join("chat/settings.md")).unwrap().contains("model: m"), "the old file is left");
     }
 

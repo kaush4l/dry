@@ -255,6 +255,18 @@ mod tests {
         assert_eq!(of_endpoint(&program).parameters.iter().map(|one| one.key.as_str()).collect::<Vec<_>>(), ["context", MAY_BE_PICKED], "a program takes none of the others");
     }
 
+    /// A name or a line of theirs is words, or a key of `models`, which is there in every language.
+    #[test]
+    fn every_key_a_shipped_model_names_is_in_every_language() {
+        for model in shipped() {
+            let words = [&model.name, &model.about].into_iter().chain(model.parameters.iter().flat_map(|one| [&one.name, &one.about, &one.unit]));
+            for key in words.filter(|word| word.starts_with("models.")) {
+                assert!(crate::ui::LANGUAGES.iter().all(|language| language.of(key).is_some()), "{}: {key}", model.id);
+            }
+            assert!(model.about.is_empty() || model.about.starts_with("models."), "{}: {}", model.id, model.about);
+        }
+    }
+
     /// (The build reads the other shipped files; each of these is one that is read here.)
     #[test]
     fn each_program_the_app_knows_is_a_file_that_says_what_it_leaves_open() {

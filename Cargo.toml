@@ -137,7 +137,7 @@ wasmi = { version = "2.0.6", default-features = false, features = ["std", "valid
 # objc2-web-kit is the one crate added, at the family's own 0.3.2.
 # No default features: the defaults turn on every class of a framework.
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSLocale", "NSObject", "NSRange", "NSRunLoop", "NSString", "NSURL", "NSURLRequest", "NSURLResponse"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSLocale", "NSObject", "NSProcessInfo", "NSRange", "NSRunLoop", "NSString", "NSURL", "NSURLRequest", "NSURLResponse"] }
 # objc2-app-kit: on a Mac a web view is a view of AppKit's, so its bindings
 # ask for AppKit's. block2: how a web view takes the script it is given.
 # objc2-core-foundation: the size a web view is made with.

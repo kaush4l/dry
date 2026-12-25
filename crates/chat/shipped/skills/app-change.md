@@ -20,7 +20,7 @@ Everything the app is made of is a text of one kind. A reply only shows somethin
 | prompt | what the shell in the app's own Linux machine writes before each command; there is one, so it has no name |
 | word | what the app and its pages say in one language, by the language's code, `en`; `{chat.send}` in a page stands for the word behind that key. The person's own has only the lines they say another way |
 | model | who thinks, hears or speaks: a server by its address, or a program by its line, and how much it holds; never its key |
-| preference | one choice of the person's: `theme`, `font`, `pet`, `voice.speed`, or a value of their own over any theme, `dark.color-accent` |
+| preference | one choice of the person's: `theme`, `font`, `pet`, `opens`, `voice.speed`, or a value of their own over any theme, `dark.color-accent` |
 | agent | who the person chats with: the tools it has, its skills, and how it works |
 | role | who the super agent gives an item of a quest to; the same lines as an agent |
 | skill | what an agent can read when it needs it; it has those its line `skills` names |

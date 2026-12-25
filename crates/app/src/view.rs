@@ -162,7 +162,7 @@ fn column(name: &'static str, gap: Pixels, drawn: Vec<Drawn>, scroll: &ScrollHan
 
 /// While `dry --check` runs (`Probe`), a layer recording its parent's box
 /// as one that holds elements; nothing otherwise.
-fn holder(cx: &App) -> Option<impl IntoElement> {
+pub fn holder(cx: &App) -> Option<impl IntoElement + use<>> {
     cx.has_global::<Probe>()
         .then(|| gpui::canvas(|bounds, _, cx| cx.global_mut::<Probe>().holders.push(bounds), |_, _, _, _| {}).absolute().inset_0())
 }
@@ -448,7 +448,11 @@ pub struct Stage {
 impl Stage {
     pub fn new(cx: &mut Context<Stage>) -> Stage {
         let place = Place::default();
-        let main = cx.new(|_| Main { pet_place: place.clone(), ..Main::default() });
+        let main = cx.new(|cx| {
+            // The frame says what the chats do, at each moment.
+            cx.observe_global::<crate::chat::ink::Working>(|_, cx| cx.notify()).detach();
+            Main { pet_place: place.clone(), ..Main::default() }
+        });
         cx.observe_global::<crate::voice::Listening>(|_, cx| cx.notify()).detach();
         Stage { glass: cx.new(|_| Backdrop), main, pet: None, place }
     }
@@ -694,7 +698,7 @@ impl Main {
     fn draw(&mut self, page: &Page, region: Region, across: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<Drawn> {
         let skeleton = cx.global::<CurrentSkeleton>().0.clone();
         let mut drawn: Vec<Drawn> =
-            skeleton.in_region(region).map(|node| Drawn { element: elements::draw(node, &mut self.kept, window, cx), fills: elements::fills(node) }).collect();
+            skeleton.in_region(region).map(|node| Drawn { element: elements::draw(node, &mut self.kept, window, cx), fills: elements::fills(node, cx) }).collect();
         // A placed component arrives as an element does: in a column it fills
         // the width it is given, and may narrow so its words wrap.
         let in_column = !matches!(region, Region::Header | Region::Footer);

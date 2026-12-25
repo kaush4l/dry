@@ -1,7 +1,7 @@
-What this device brings: its own recogniser and its own voices, or the browser's.
+models.about-device
 
 ## model
-- name: This device
+- name: models.device
 - role: listen, speak
 - runs: system
 
@@ -9,26 +9,26 @@ What this device brings: its own recogniser and its own voices, or the browser's
 - key: away
 - role: listen
 - only: page
-- name: Sound may leave this device
-- about: Some browsers send what you say to their maker to turn it into words; the chat asks you before the first time
+- name: models.set-away
+- about: models.about-away
 - kind: switch
 - default: off
 
 ## parameter
 - key: voice
 - role: speak
-- name: Voice
-- about: Who reads replies aloud, of the voices on this device
+- name: models.set-voice
+- about: models.about-voice
 - kind: voice
 
 ## parameter
 - key: speed
 - role: speak
-- name: Speed
-- about: 1 is the voice's own
+- name: models.set-speed
+- about: models.about-speed
 - kind: number
 - least: 0.5
 - most: 2
 - step: 0.25
 - default: 1
-- unit: times
+- unit: models.times

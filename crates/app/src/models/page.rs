@@ -23,7 +23,7 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use serde_json::json;
 
-use super::add::{Add, Closed};
+use super::add::{Add, Closed, Wanted, take_wanted};
 use super::{Current, CurrentModels, Stand, about, called, current, kept, megabytes, said, shown, stand_of, swap};
 use crate::chat::ink::{self, Changed, Ink, keep, try_keep};
 use crate::components::Typed;
@@ -42,16 +42,6 @@ impl Global for Told {}
 pub fn tell(problem: String, cx: &mut App) {
     crate::report(&problem);
     cx.set_global(Told(Some(problem)));
-}
-
-/// The person pressed "Add a model" somewhere that is not this page.
-struct WantsAdding;
-impl Global for WantsAdding {}
-
-/// Show the page, with the adding open.
-pub fn open_adding(cx: &mut App) {
-    cx.set_global(WantsAdding);
-    ink::pick(json!({ "page": super::chip::PAGE }), cx);
 }
 
 /// The roles in the order of the page: who thinks is what is changed most.
@@ -91,7 +81,7 @@ impl Models {
         // (A key was typed, or an agent was set to another.)
         cx.observe_global::<Changed>(Models::look).detach();
         cx.observe_global::<swap::LastSwap>(|_, cx| cx.notify()).detach();
-        cx.observe_global::<WantsAdding>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<Wanted>(|_, cx| cx.notify()).detach();
         let mut page = Models { current: Current::default(), stands: BTreeMap::new(), runs: Vec::new(), asks: None, add: None, open: None, asks_remove: None, boxes: BTreeMap::new(), is_watching: false };
         page.look(cx);
         page
@@ -128,12 +118,12 @@ impl Models {
         cx.set_global(Told(kept.err()));
     }
 
-    /// The adding, or the box for the key of this one.
-    fn open_add(&mut self, key_for: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+    /// The adding, or what asks for the key of this one, or for a yes to it.
+    fn open_add(&mut self, one: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         swap::is_past(cx);
         cx.set_global(Told(None));
-        let add = cx.new(|cx| match key_for {
-            Some(id) => Add::key_for(id, window, cx),
+        let add = cx.new(|cx| match one {
+            Some(id) => Add::for_one(id, window, cx),
             None => Add::new(window, cx),
         });
         cx.subscribe(&add, |page: &mut Models, _, _: &Closed, cx| {
@@ -249,7 +239,12 @@ impl Models {
         // The person sees what will run before they pick it.
         let program = Some(&model.program).filter(|line| !line.is_empty()).cloned();
         let state = match current.endpoint(&model.id) {
-            Some(_) => format!("{}. {}", kind_first(&super::chip::where_it_is(current, model, ink, cx)), self.length(model, current, ink)),
+            Some(endpoint) => {
+                // (More than one may answer on this computer.)
+                let server = Some(&endpoint.address).filter(|address| engine::inference::address::is_here(address)).and_then(|address| dry_core::models::host(address));
+                let place = [Some(super::chip::where_it_is(current, model, ink, cx)), server.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join(", ");
+                format!("{}. {}", kind_first(&place), self.length(model, current, ink))
+            }
             None => format!("{}. {}", kind_first(kind), said(&stand, ink.say)),
         };
         let words = v_flex()
@@ -257,7 +252,7 @@ impl Models {
             // Narrower than this, what can be pressed goes under it.
             .min_w(gpui::rems(14.))
             .child(div().child(SharedString::from(called(model, ink.say))))
-            .child(ink.note(about(model, ink.say)))
+            .children(Some(about(model, ink.say)).filter(|about| !about.is_empty()).map(|about| ink.note(about)))
             .child(ink.note(state))
             .children([languages, goes_to, program].into_iter().flatten().map(|line| ink.note(line)));
         let row = h_flex().w_full().flex_wrap().items_start().gap(ink.gap[1]).child(words).child(self.presses(role, model, is_picked, is_open, &stand, has_some, ink, cx));
@@ -296,7 +291,7 @@ impl Models {
         let mut presses: Vec<AnyElement> = Vec::new();
         match stand {
             // The device's own can be gone back to, whatever it lacks now; and who is in use says so.
-            Stand::Not(_) if model.runs != Runs::System && !is_picked => {}
+            Stand::Not(_) | Stand::ThinksNot(_) if model.runs != Runs::System && !is_picked => {}
             Stand::NotFetched { bytes, have } => {
                 let words = if *have > 0 { say.say(word::MODELS_GO_ON).to_string() } else { say.fill(word::MODELS_FETCH, &[("bytes", &megabytes(*bytes))]) };
                 let asked = id.clone();
@@ -309,9 +304,16 @@ impl Models {
                 let id = id.clone();
                 presses.push(button("stop", say.say(word::MODELS_STOP).to_string()).on_click(cx.listener(move |page, _, _, cx| page.stop(&id, cx))).into_any_element());
             }
-            Stand::WantsKey => {
+            Stand::WantsKey | Stand::WantsYes => {
                 let id = id.clone();
-                presses.push(button("key", say.say(word::MODELS_TYPE_KEY).to_string()).on_click(cx.listener(move |page, _, window, cx| page.open_add(Some(&id), window, cx))).into_any_element());
+                // (Who is in use stays so while it waits for that.)
+                presses.extend(is_picked.then(in_use));
+                let words = match stand {
+                    Stand::WantsKey => word::MODELS_TYPE_KEY,
+                    _ if is_picked => word::MODELS_SAY_YES,
+                    _ => word::MODELS_USE,
+                };
+                presses.push(button("key", say.say(words).to_string()).on_click(cx.listener(move |page, _, window, cx| page.open_add(Some(&id), window, cx))).into_any_element());
             }
             _ => presses.push(if is_picked { in_use() } else { use_it(cx) }),
         }
@@ -458,7 +460,7 @@ impl Models {
                 };
                 let shown = match now.as_str() {
                     "" => ink.say.say(word::MODELS_DEFAULT).to_string(),
-                    now => format!("{now} {}", one.unit).trim_end().to_string(),
+                    now => format!("{now} {}", shown(&one.unit, ink.say)).trim_end().to_string(),
                 };
                 h_flex()
                     .gap(ink.gap[0])
@@ -517,9 +519,8 @@ impl Render for Models {
         let (current, ink) = (self.current.clone(), Ink::of(cx));
         let told = cx.try_global::<Told>().and_then(|told| told.0.clone());
         let told = told.map(|told| div().id("models-told").role(gpui::Role::Alert).w_full().in_style(&ink.small).text_color(ink.warn).child(told));
-        if cx.has_global::<WantsAdding>() {
-            cx.remove_global::<WantsAdding>();
-            self.open_add(None, window, cx);
+        if let Some(one) = take_wanted(cx) {
+            self.open_add(one.as_deref(), window, cx);
         }
         let swapped = swap::told(&ink, cx);
         // While one is added there is nothing else to look at.

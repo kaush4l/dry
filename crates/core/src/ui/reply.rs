@@ -18,6 +18,7 @@
 
 use std::fmt::Write as _;
 
+pub use super::chart::cells;
 use super::check::{self, Contract, Holds, Inside, Kind, Placed, SAY};
 use super::{Call, Node, Words, fill, outline};
 
@@ -495,11 +496,6 @@ pub(super) fn is_a_control(element: &str) -> bool {
     CONTROLS.iter().any(|(name, ..)| *name == element)
 }
 
-/// The cells of a table's line: what is between each `|`.
-pub fn cells(line: &str) -> Vec<&str> {
-    line.trim().trim_matches('|').split('|').map(str::trim).collect()
-}
-
 /// Every table whose lines do not have the same cells: a sentence each.
 fn uneven_tables(placed: &[Placed]) -> Vec<String> {
     let mut problems = Vec::new();
@@ -664,12 +660,15 @@ pub fn guide() -> String {
     out
 }
 
+/// Looks that are for the app's own pages: the guide does not tell of them.
+const OF_PAGES: [&str; 5] = ["label.name", "label.moment", "label.under", "input.number", "input.date"];
+
 /// One element in the guide, written as it is in a reply: its line and
 /// what it is, its looks, then its keys.
 fn told(contract: &Contract) -> String {
     let about = contract.about.split_once(". ").map_or(contract.about.as_str(), |(first, _)| first).trim_end_matches('.');
     let first = contract.data.first().map(|datum| format!(": {}", datum.name)).unwrap_or_default();
-    let looks: Vec<String> = contract.looks.iter().skip(1).map(|look| format!("{}.{look}", contract.name)).collect();
+    let looks: Vec<String> = contract.looks.iter().skip(1).map(|look| format!("{}.{look}", contract.name)).filter(|look| !OF_PAGES.contains(&look.as_str())).collect();
     let looks = if looks.is_empty() { String::new() } else { format!(" (or {})", looks.join(", ")) };
     let mut told = format!("- {}{first}   # {about}{looks}\n", contract.name);
     for datum in contract.data.iter().skip(1) {

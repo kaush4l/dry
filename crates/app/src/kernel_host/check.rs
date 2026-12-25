@@ -489,7 +489,13 @@ const BUN: [Act; 9] = [
 fn works(id: &str, acts: &[Act]) -> Result<(), Failed> {
     for &(what, given, holds, failed) in acts {
         let began = Instant::now();
-        let came = kernels::ask_and_wait(&in_the_app(), "act", vec![id.to_string(), what.to_string(), given.to_string()], AT_MOST).map_err(Failed::Wrong)?;
+        let asked = || kernels::ask_and_wait(&in_the_app(), "act", vec![id.to_string(), what.to_string(), given.to_string()], AT_MOST).map_err(Failed::Wrong);
+        let mut came = asked()?;
+        // (A start waits a moment for the port, and says when it is not there yet: a server may need longer on a busy Mac.)
+        while what == "runs" && !came.contains(holds) && began.elapsed() < AT_MOST {
+            std::thread::sleep(Duration::from_millis(200));
+            came = asked()?;
+        }
         println!("{id}: the chat's {what}, {:.0} ms: {came}", began.elapsed().as_secs_f32() * 1000.0);
         expect(came.contains(holds) && came.contains(&format!(r#""failed":{failed}"#)), || format!("{what} {given} gave back {came}"))?;
     }

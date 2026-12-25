@@ -11,15 +11,17 @@ use super::Page;
 use super::ink::Ink;
 use super::voice::HasBox as _;
 use crate::elements::measured_px;
+use crate::models::current;
 use crate::text::InStyle as _;
 
 const EXAMPLES: [Word; 3] = [word::CONNECT_EXAMPLE_PROGRAM, word::CONNECT_EXAMPLE_ANSWER, word::CONNECT_EXAMPLE_PAGE];
 
 impl Page {
-    /// None once a model is connected and something was said.
+    /// None once a model is connected and something was said, unless the person wants another.
     pub(super) fn first_screen(&self, nothing_said: bool, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let is_connected = self.settings.is_connected();
-        if is_connected && !nothing_said {
+        let is_wanted = !is_connected || self.needs.read(cx).is_open(cx);
+        if !is_wanted && !nothing_said {
             return None;
         }
         let example = |(at, example): (usize, Word)| {
@@ -45,9 +47,9 @@ impl Page {
             .flex_shrink_0()
             .gap(ink.gap[2])
             .when(nothing_said, |screen| screen.child(div().child(ink.say.say(if crate::host::CANNOT_USE_THIS_COMPUTER.is_some() { word::CONNECT_WHAT_DRY_IS_IN_A_SANDBOX } else { word::CONNECT_WHAT_DRY_IS }))))
-            .when(!is_connected, |screen| screen.child(self.needs.clone()))
+            .when(is_wanted, |screen| screen.child(self.needs.clone()))
             .when(nothing_said, |screen| screen.child(v_flex().gap(ink.gap[1]).child(ink.hint(word::CONNECT_EXAMPLES)).children(examples)))
-            .when(!is_connected, |screen| screen.child(ink.hint(word::CONNECT_WITHOUT)));
+            .when(current(cx).endpoints.is_empty() && !is_connected, |screen| screen.child(ink.hint(word::CONNECT_WITHOUT)));
         Some(screen.into_any_element())
     }
 

@@ -37,7 +37,7 @@ use super::cycle::{Watching, watching};
 use super::shape;
 use super::depth::Record;
 use super::how::How;
-use super::moment::{Does as Doing, Moments};
+use super::moment::Moments;
 use super::watch::{self, First, Seen, Sign};
 use super::{By, End, Nudge, Quest, Turn, change, now, quest};
 use super::parts::{AtOnce, OWN, key};
@@ -448,21 +448,13 @@ impl Hands {
         let counts = counted.clone();
         // (The super agent decides in the middle of an item's turn: that is then what goes on there.)
         let works = Arc::new(self.moments.of(&at.quest, &by().map_or(String::new(), |(job, n)| key(&job, n)), &at.chat));
-        let (waits, sees) = (works.clone(), works.clone());
+        let sees = works.clone();
         let rank = if at.role == SUPER_AGENT { Rank::SuperAgent } else { Rank::Item };
-        let stand = Stand { rank, tells: Some(Arc::new(move |is_waiting| waits.does(if is_waiting { Doing::WaitsForModel } else { Doing::IsAnswered }))), ..Stand::default() };
+        let stand = works.stand(rank);
         let came = match engine_with(spec, (self.asking)(&chosen, stand), &self.files, &toolbox) {
             Ok(engine) => {
                 let mut engine = engine.watching(move |what, text| {
-                    match what {
-                        "call" => sees.does(Doing::Runs(text.to_string())),
-                        "the model's words" | "summed up" => sees.does(Doing::GetsReady),
-                        "tool" => {
-                            sees.gave(text);
-                            sees.does(Doing::GetsReady);
-                        }
-                        _ => {}
-                    }
+                    sees.sees(what, text);
                     if what == "prompt" || what == "summing up" {
                         let mut counts = counts.borrow_mut();
                         counts.0 += 1;

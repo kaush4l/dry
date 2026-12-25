@@ -8,9 +8,7 @@ theme's warning colour, a full dot), `working` (the accent, a full dot),
 whose it is: `yours` or `changed` (the accent, a full dot), `shipped` (the
 quietest, a ring); any other word is drawn as `waiting`. `open` holds
 any words while it is the one shown, which marks the line as a picked page
-is marked, and nothing otherwise. As a heading it stands at the head of a
-card, its name larger; with no `call` nothing opens the rest of its words: its
-name is never cut then, and in a narrow window `about` always has two lines.
+is marked, and nothing otherwise.
 
 ## data
 - name: text
@@ -18,7 +16,3 @@ name is never cut then, and in a narrow window `about` always has two lines.
 - state: text
 - open: text, optional
 - call: tool
-
-## looks
-- plain
-- heading

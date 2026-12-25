@@ -47,7 +47,7 @@ use std::rc::Rc;
 use dry_core::Preferences;
 use dry_core::engine::Endpoint;
 use dry_core::models::{self as core, Model, ModelPicks, Role, Runs, SYSTEM, Values};
-use dry_core::ui::{Language, word};
+use dry_core::ui::{Language, Word, word};
 use dry_core::voice::{Away, Can, VoicePicks, Why};
 use engine::inference::length::{self, Length, Told};
 use gpui::{App, Global};
@@ -95,6 +95,10 @@ pub enum Stand {
     SetUp,
     /// The person types its key, and it is not at hand.
     WantsKey,
+    /// It is a program, and the person has not said yes to its line, or it has another now.
+    WantsYes,
+    /// It thinks for no agent, or not here.
+    ThinksNot(Word),
     /// It cannot be used here.
     Not(Why),
 }
@@ -137,8 +141,12 @@ impl Current {
         self.endpoints.get(id)
     }
 
-    /// Whether a program may be started: the person said yes to its whole line, and to no other. (For `fm`, from
-    /// which nothing leaves the computer, using it is that yes.)
+    /// It could think, and waits for the person's yes to its line.
+    pub fn wants_yes(&self, id: &str) -> bool {
+        self.endpoint(id).is_some_and(|endpoint| endpoint.program.is_some() && think::why_not(endpoint).is_none() && !self.agreed(endpoint))
+    }
+
+    /// Whether a program may be started: the person said yes to its whole line, and to no other.
     pub fn agreed(&self, endpoint: &Endpoint) -> bool {
         let yes = self.parameters.get(&core::kept_as(&endpoint.name, AGREED));
         endpoint.program.as_ref().is_some_and(|program| yes.is_some_and(|yes| *yes == program.line()))
@@ -186,12 +194,16 @@ impl Current {
 
     /// How a model stands for a role, asking nobody. For the device's own, the device says (`Can`).
     pub fn stands(&self, model: &Model) -> Stand {
+        if let Some(why) = self.endpoint(&model.id).and_then(think::why_not) {
+            return Stand::ThinksNot(why);
+        }
         if let Some(why) = self.why_not(model) {
             return Stand::Not(why);
         }
         match model.runs {
             Runs::Here => {}
             Runs::System => return Stand::Ready,
+            Runs::Command if self.wants_yes(&model.id) => return Stand::WantsYes,
             Runs::Server | Runs::Command => return Stand::SetUp,
             Runs::Plug => {
                 return match run::stage(&self.folder.clone().unwrap_or_default(), &model.id) {
@@ -224,7 +236,7 @@ impl Current {
             Runs::Plug if host::IS_A_PAGE => Some(Why::NotInAPage("It is a program, and a page starts none.".into())),
             Runs::Plug => host::cannot_run(model),
             Runs::Server if hears_or_speaks => host::CANNOT_ASK_TO_SPEAK.clone().or_else(|| no_key(model)),
-            Runs::Server | Runs::Command => self.endpoint(&model.id).and_then(think::why_not).or_else(|| no_key(model)),
+            Runs::Server | Runs::Command => no_key(model),
         }
     }
 
@@ -349,11 +361,13 @@ pub fn said(stand: &Stand, say: &Language) -> String {
         Stand::WillAsk => say.say(word::VOICE_WILL_ASK).to_string(),
         Stand::SetUp => say.say(word::MODELS_SET_UP).to_string(),
         Stand::WantsKey => say.say(word::MODELS_WANTS_KEY).to_string(),
+        Stand::WantsYes => say.say(word::MODELS_WANTS_YES).to_string(),
         Stand::Loading => say.say(word::MODELS_LOADING).to_string(),
         Stand::Loaded => say.say(word::MODELS_LOADED).to_string(),
         Stand::NotFetched { bytes, have: 0 } => filled(word::MODELS_NOT_FETCHED, part(0, *bytes)),
         Stand::NotFetched { bytes, have } => filled(word::MODELS_HALTED, part(*have, *bytes)),
         Stand::Fetching { bytes, have } => filled(word::MODELS_FETCHING, part(*have, *bytes)),
+        Stand::ThinksNot(why) => say.say(*why).to_string(),
         Stand::Not(why) => why.said(say),
     }
 }

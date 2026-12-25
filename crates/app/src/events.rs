@@ -198,6 +198,26 @@ fn clock(cx: &App) -> Task<()> {
     })
 }
 
+/// Read everything again when a new day has begun: how many days it is until something is counted anew.
+pub fn each_day(cx: &mut App) {
+    let day = || chrono::Local::now().date_naive();
+    cx.spawn(async move |cx| {
+        let mut was = day();
+        loop {
+            cx.background_executor().timer(CLOCK).await;
+            if day() != was {
+                was = day();
+                cx.update(|cx| {
+                    if let Err(problem) = crate::reload(cx) {
+                        crate::report(&format!("the new day is not shown: {problem}"));
+                    }
+                });
+            }
+        }
+    })
+    .detach();
+}
+
 /// The time of day that came between two looks at the clock: the last, when
 /// more than one did.
 fn came(was: f64, now: f64) -> Option<Event> {

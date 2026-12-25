@@ -64,7 +64,10 @@ pub fn ships_models() -> Vec<String> {
 }
 
 pub fn models(store: &dyn Store) -> Vec<(String, String)> {
-    ships_models().into_iter().chain(models::names_of_files(store)).map(|name| (name, String::new())).collect()
+    let theirs = models::names_of_files(store);
+    // (One of theirs by the name of one the app knows stands in its place.)
+    let shipped = ships_models().into_iter().filter(|name| !theirs.contains(name)).collect::<Vec<_>>();
+    shipped.into_iter().chain(theirs).map(|name| (name, String::new())).collect()
 }
 
 pub fn model(store: &dyn Store, name: &str) -> Result<Thing, String> {
@@ -108,12 +111,13 @@ pub fn model_used_by(store: &dyn Store, name: &str) -> Vec<String> {
 // ── The preferences ──────────────────────────────────────────────────────
 
 /// Those `set_preferences` takes as one word each, and the section each is kept in.
-const PREFERENCES: [(&str, &str); 11] = [
+const PREFERENCES: [(&str, &str); 12] = [
     ("theme", "look"),
     ("variation", "look"),
     ("font", "look"),
     ("language", "look"),
     ("page", "view"),
+    ("opens", "view"),
     ("pet", "view"),
     ("reactions", "view"),
     ("saving", "view"),
@@ -285,7 +289,7 @@ pub fn record_plan(store: &dyn Store, name: &str, want: &Want) -> Result<Plan, S
         Want::Text { text, .. } => {
             // A box left blank is a value not given.
             let values: Vec<(String, String)> = pairs(text)?.into_iter().filter(|(_, words)| !words.trim().is_empty()).collect::<BTreeMap<_, _>>().into_iter().collect();
-            place.check(&values)?;
+            let values = place.kept(&values)?;
             let taken = |id: &str| place.ships(id) || kept.records.iter().any(|record| record.id == id);
             let free = || (1..).map(|n| format!("{}-{n}", place.name)).find(|id| !taken(id)).expect("some number is free");
             let id = if id.is_empty() { free() } else { id.to_string() };

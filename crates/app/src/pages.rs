@@ -8,7 +8,7 @@
 //!
 //! | rule | where |
 //! |---|---|
-//! | the app opens on the dashboard at every start, unless `--page` or the address asks for another, or no model was ever picked to think: then on the chat | `forget_remembered`, called at the start (`main`, `web::start`) |
+//! | the app opens on the dashboard at every start, or on the page the person made its first (the preference `opens`), unless `--page` or the address asks for another, or no model was ever picked to think: then on the chat | `opens`, and `forget_remembered`, called at the start (`main`, `web::start`) |
 //! | the list shows the dashboard first, home second, settings last | `in_order` |
 //! | a pinned page is never taken away, and a change that breaks it is never kept | `stays`, asked by the kind `page` (`kinds/ui.rs`) |
 //! | a pinned page's own content is put back as shipped | removing it, as any thing is removed (`kinds/ui.rs`) |
@@ -16,8 +16,8 @@
 //! The page shown is still a preference, kept as a press leaves it, so a
 //! press, a key, a tool and a model all open a page the same way
 //! (`set_preferences`). Only the start differs: it forgets the page kept by
-//! the last run, and with none kept the dashboard is the one shown
-//! (`OPENING`). So the page a person left open yesterday does not open
+//! the last run, and puts the person's first page there; with none the
+//! dashboard is the one shown (`OPENING`). So the page a person left open yesterday does not open
 //! today; what the workspace held does, when they go there, since that is
 //! kept by the workspace and not by the page list.
 
@@ -87,15 +87,24 @@ pub fn shown(ui: &Ui, asked: Option<Arc<Source>>, picked: Option<Arc<Source>>) -
     asked.or(picked).unwrap_or_else(opening)
 }
 
+/// The page the app opens on at every start: the one the person picked for it, else the dashboard. An
+/// error when that one is not there any more.
+pub fn opens<'a>(ui: &Ui, picked: Option<&'a str>) -> Result<&'a str, String> {
+    let Some(name) = picked else { return Ok(OPENING) };
+    ui.page(name).map(|_| name).map_err(|problem| format!("the app opens on the dashboard: {problem}"))
+}
+
 /// Forget the page the last run left open, so this start opens on the
-/// dashboard. Called once at the start, when no page was asked for; never
+/// dashboard, or on the page the person made the first (`opens`). Called once at the start, when no page was asked for; never
 /// by `dry --check`, which keeps nothing. Says whether a page was
 /// forgotten. Preferences this app cannot read whole are left as they are,
 /// and the reason is given back: the page they pick then still opens.
 pub fn forget_remembered(store: &dyn Store) -> Result<bool, String> {
     let Some((preferences, format)) = state::read::<Preferences>(store, state::PREFERENCES) else { return Ok(false) };
     let mut preferences = state::changeable(preferences)?;
-    if preferences.view.page.take().is_none() {
+    let left = preferences.view.page.take();
+    preferences.view.page = preferences.view.opens.clone().filter(|name| state::ui(store, &mut Vec::new()).page(name).is_ok());
+    if preferences.view.page == left {
         return Ok(false);
     }
     state::write(store, state::PREFERENCES, format.as_deref(), &preferences)?;
@@ -208,5 +217,31 @@ mod tests {
         let kept: Preferences = state::read_or_new(&store, state::PREFERENCES);
         assert_eq!((kept.view.page, kept.look.variation.as_deref()), (None, Some("dark")));
         assert_eq!(forget_remembered(&store), Ok(false));
+    }
+
+    /// The person's first page is where every start opens, whichever page was left open; one that
+    /// is not there any more is said, and the dashboard opens.
+    #[test]
+    fn the_app_opens_on_the_page_the_person_made_the_first() {
+        let store = Database::in_memory();
+        let set = |given: serde_json::Value| crate::tools::call(&store, "set_preferences", given);
+        let starts = || {
+            forget_remembered(&store).unwrap();
+            let loaded = state::load(&store, &[]);
+            shown(&loaded.ui, None, loaded.shown).name.to_string()
+        };
+        assert!(set(serde_json::json!({ "opens": "nowhere" })).is_err());
+        assert!(set(serde_json::json!({ "page": "server" })).unwrap().ends_with("The app opens on dashboard at every start; `opens` sets that"));
+        set(serde_json::json!({ "opens": "chat" })).unwrap();
+        assert_eq!((starts(), starts()), ("chat".to_string(), "chat".to_string()));
+        set(serde_json::json!({ "page": "server" })).unwrap();
+        assert_eq!(starts(), "chat");
+        let mut kept: Preferences = state::read_or_new(&store, state::PREFERENCES);
+        kept.view.opens = Some("gone".to_string());
+        state::write(&store, state::PREFERENCES, None, &kept).unwrap();
+        assert_eq!(starts(), "dashboard");
+        assert!(state::load(&store, &[]).notes.iter().any(|note| note.contains("gone")));
+        set(serde_json::json!({ "opens": "" })).unwrap();
+        assert_eq!(starts(), "dashboard");
     }
 }

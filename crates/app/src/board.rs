@@ -21,8 +21,8 @@
 //!
 //! | object | what it lists | a press opens |
 //! |---|---|---|
-//! | `summary` | three figures: need you, run, the machines' memory | what needs the person first; the workspace; the sessions |
-//! | `waiting` | what needs the person | the run, or the session |
+//! | `summary` | three figures: need you, run (quests are among both), the machines' memory | what needs the person first; the workspace; the sessions |
+//! | `waiting` | what needs the person | the run, the session, or the super agent's page |
 //! | `run-tiles` | instances not ended, then a count of the ended | the run on the home page |
 //! | `session-tiles` | sessions not ended, then a count of the ended | the session; the server page |
 //! | `machine-tiles` | each Linux machine in use, with its memory | whose it is |
@@ -75,6 +75,10 @@ pub struct From<'a> {
     pub kept: &'a [Entry],
     /// How many changes to the app's own files wait to be kept or dropped.
     pub changes: usize,
+    /// The super agent's quests.
+    pub quests: &'a crate::tasks::Shown,
+    /// The chats that answer now, as the list on every page has them.
+    pub chats: &'a [Running],
     /// What the tiles speak.
     pub language: &'static Language,
 }
@@ -194,6 +198,25 @@ fn asks(from: &From, one: &Running) -> String {
     question.map_or_else(|| one.doing.clone(), |question| question.words("title").to_string())
 }
 
+/// Each quest that needs the person: one that asks something, or could not go on, with its question in a line, then
+/// one whose model has said nothing for long, with that. Each is answered on its page.
+fn quests(from: &From) -> Vec<Record> {
+    let words = |one: &Record, names: [&str; 2]| names.iter().find_map(|name| one.some(name).map(|words| words.to_string())).unwrap_or_default();
+    let asks: Vec<Record> = from.quests.questions.iter().map(|one| tile(&one.id, &words(one, ["title", "line"]), &words(one, ["asks", "line-asks"]), Some(State::NeedsYou), None, false, quests_page())).collect();
+    let needs = running::of_tasks(from.quests).into_iter().filter(|one| one.state == State::NeedsYou);
+    let quiet: Vec<Record> = needs.filter(|one| asks.iter().all(|asked| asked.id != one.id)).map(|one| tile(&one.id, &one.name, &one.doing, Some(one.state), None, false, quests_page())).collect();
+    asks.into_iter().chain(quiet).collect()
+}
+
+/// Each chat that needs the person: it asks for a yes, or its model has said nothing for long.
+fn chats(from: &From) -> Vec<Record> {
+    from.chats.iter().filter(|one| one.state == State::NeedsYou).map(|one| tile(&one.id, &one.name, &one.doing, Some(one.state), None, false, Place::Page(one.page.to_string()))).collect()
+}
+
+fn quests_page() -> Place {
+    Place::Page(crate::quests::ask::PAGE.to_string())
+}
+
 /// The memory the Linux machines use, of the most they may, in MiB: of
 /// those whose use and limit are both known.
 fn memory(from: &From) -> (u64, u64) {
@@ -266,12 +289,14 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
     Some(match object {
         "summary" => {
             let waiting: Vec<&(Running, bool)> = things.iter().filter(|(one, _)| one.state == State::NeedsYou).collect();
-            let run = things.iter().filter(|(one, _)| matches!(one.state, State::NeedsYou | State::Working | State::Waiting)).count();
-            let first = waiting.first().map_or(Place::Page(crate::pages::OPENING.to_string()), |(one, run)| place_of(one, *run));
+            let run = things.iter().filter(|(one, _)| matches!(one.state, State::NeedsYou | State::Working | State::Waiting)).count() + from.quests.run + from.chats.len();
+            let (asks, chats) = (quests(from).len(), chats(from).len());
+            let of_chats = || Place::Page("chat".to_string());
+            let first = waiting.first().map(|(one, run)| place_of(one, *run)).or_else(|| (asks > 0).then(quests_page)).or_else(|| (chats > 0).then(of_chats)).unwrap_or(Place::Page(crate::pages::OPENING.to_string()));
             // A change that waits needs a yes or no too: it stands on the dashboard itself, below.
-            let needs = waiting.len() + from.changes;
+            let needs = waiting.len() + from.changes + asks + chats;
             let need = tile("need-you", &needs.to_string(), language.say(if needs == 1 { word::TILES_NEED_ONE } else { word::TILES_NEED }), (needs > 0).then_some(State::NeedsYou), None, false, first);
-            let running = tile("running", &run.to_string(), language.say(if run == 1 { word::TILES_RUN_ONE } else { word::TILES_RUN }), None, None, false, Place::Page(running::SESSIONS_PAGE.to_string()));
+            let running = tile("running", &run.to_string(), language.say(if run == 1 { word::TILES_RUN_ONE } else { word::TILES_RUN }), None, None, false, if run == from.quests.run && run > 0 { quests_page() } else { Place::Page(running::SESSIONS_PAGE.to_string()) });
             let (used, limit) = memory(from);
             let machines = from.sessions.kernels.len();
             let sessions = || Place::Page(running::SESSIONS_PAGE.to_string());
@@ -284,7 +309,7 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
             };
             vec![need, running, memory]
         }
-        "waiting" => things.iter().filter(|(one, _)| one.state == State::NeedsYou).map(|(one, run)| tile(&one.id, &one.name, &asks(from, one), Some(one.state), None, false, place_of(one, *run))).collect(),
+        "waiting" => things.iter().filter(|(one, _)| one.state == State::NeedsYou).map(|(one, run)| tile(&one.id, &one.name, &asks(from, one), Some(one.state), None, false, place_of(one, *run))).chain(quests(from)).chain(chats(from)).collect(),
         "run-tiles" => not_ended(&things, true, Place::Page(home.to_string()), word::TILES_RUNS_ENDED, language),
         "session-tiles" => not_ended(&things, false, Place::Page(running::SESSIONS_PAGE.to_string()), word::TILES_SESSIONS_ENDED, language),
         "failure-tiles" => things.iter().filter(|(one, _)| one.state == State::Failed).map(|(one, run)| tile(&one.id, &one.name, &one.doing, Some(one.state), None, false, place_of(one, *run))).collect(),
@@ -450,6 +475,8 @@ mod tests {
             look: ["Default", "light", "Amarante", "cat"],
             kept: &[Entry { name: "preferences".to_string(), kind: "document", bytes: 1_200 }],
             changes: 0,
+            quests: &Default::default(),
+            chats: &[],
             language: &LANGUAGES[0],
         };
         records(object, &from).unwrap_or_else(|| panic!("{object}: not one this file fills"))
@@ -488,8 +515,8 @@ mod tests {
     }
 
     fn tiles_from_nothing() -> From<'static> {
-        static NONE: std::sync::LazyLock<(sessions::Shown, ServerCard)> = std::sync::LazyLock::new(|| (sample(0, 0).1, ServerCard::default()));
-        From { instances: &[], on: On::ThisMachine, opened: None, sessions: &NONE.0, models: &[], new_asks: "local", asks: &[], engines: &[], engine: "helper", may_start: true, server: &NONE.1, look: ["Default", "light", "Amarante", "cat"], kept: &[], changes: 0, language: &LANGUAGES[0] }
+        static NONE: std::sync::LazyLock<(sessions::Shown, ServerCard, crate::tasks::Shown)> = std::sync::LazyLock::new(|| (sample(0, 0).1, ServerCard::default(), Default::default()));
+        From { instances: &[], on: On::ThisMachine, opened: None, sessions: &NONE.0, models: &[], new_asks: "local", asks: &[], engines: &[], engine: "helper", may_start: true, server: &NONE.1, look: ["Default", "light", "Amarante", "cat"], kept: &[], changes: 0, quests: &NONE.2, chats: &[], language: &LANGUAGES[0] }
     }
 
     /// With nothing running and nothing kept, every list of things is
@@ -525,6 +552,31 @@ mod tests {
         // A change that waits is counted with them, and is answered on the dashboard.
         let changed = records("summary", &From { changes: 1, ..tiles_from_nothing() }).unwrap();
         assert_eq!(said(&changed)[0], four("1", "needs you", "needs-you", "page:dashboard"));
+        // So is a task, whose work nobody sees from here, and one that asks: with its question, answered on its page.
+        let sample = |name: &str| crate::quests::sample::EVERY.iter().find(|(known, _)| *known == name).unwrap().1.shown();
+        let quests = sample("needs-you");
+        let from = From { quests: &quests, ..tiles_from_nothing() };
+        let summary = said(&records("summary", &from).unwrap());
+        assert_eq!((quests.run, quests.going.len()), (3, 7), "three tasks; the parts of one have a place each, and are not counted");
+        assert_eq!((&summary[0], &summary[1]), (&four("1", "needs you", "needs-you", "page:super-agent"), &four(&quests.run.to_string(), "run", "", "page:super-agent")));
+        let waiting = said(&records("waiting", &from).unwrap());
+        assert_eq!(waiting.len(), quests.questions.len());
+        assert!(waiting.iter().all(|(name, asks, state, goes)| !name.is_empty() && !asks.is_empty() && (&**state, &**goes) == ("needs-you", "page:super-agent")), "{waiting:?}");
+        // One whose model has said nothing for long needs them too, though it asks nothing; and so does a chat that asks.
+        let mut quests = sample("three");
+        let first = running::of_tasks(&quests)[0].id.clone();
+        for place in quests.going.iter_mut().filter(|place| place.id == first) {
+            place.values.retain(|(name, _)| name != "state");
+            place.values.push(("state".to_string(), "needs-you".to_string()));
+        }
+        let needs = running::of_tasks(&quests).iter().filter(|one| one.state == State::NeedsYou).count();
+        assert_eq!((quests.questions.len(), needs), (0, 1));
+        let chat = |state: State| Running { id: "chat-1".into(), name: "Chat".into(), what: "chat".into(), place: String::new(), state, doing: "asks".into(), page: "chat", changed: None, number: 1, is_open: false };
+        for (chats, count) in [(vec![], "1"), (vec![chat(State::Working)], "1"), (vec![chat(State::NeedsYou)], "2")] {
+            let from = From { quests: &quests, chats: &chats, ..tiles_from_nothing() };
+            assert_eq!(&*records("summary", &from).unwrap()[0].words("name"), count);
+            assert_eq!(records("waiting", &from).unwrap().len().to_string(), count);
+        }
     }
 
     /// The runs and the sessions that have not ended are a tile each, what

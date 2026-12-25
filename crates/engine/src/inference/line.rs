@@ -17,6 +17,7 @@ use std::future::poll_fn;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
 
+use super::Hears;
 use super::address::is_here;
 
 /// How many one server answers at once until somebody sets it: on this computer they would share one
@@ -46,6 +47,8 @@ pub struct Stand {
     /// How many its server answers at once; none: as `at_once` has it.
     pub at_once: Option<usize>,
     pub tells: Option<Tells>,
+    /// Told what its model says while it says it; none: the answer comes whole.
+    pub hears: Option<Hears>,
 }
 
 /// One server's line.
@@ -218,7 +221,7 @@ mod tests {
     use super::*;
 
     fn stand(rank: Rank, at_once: usize) -> Stand {
-        Stand { rank, at_once: Some(at_once), tells: None }
+        Stand { rank, at_once: Some(at_once), ..Stand::default() }
     }
 
     type Asks<'a> = Pin<Box<dyn Future<Output = Turn> + 'a>>;

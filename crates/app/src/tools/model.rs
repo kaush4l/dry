@@ -793,7 +793,7 @@ mod tests {
         for tool in marked(May::Person) {
             assert!(!lines[1..].iter().any(|line| line.starts_with(&format!("{tool}:")) || line.starts_with(&format!("{tool} "))), "{tool} is listed");
         }
-        assert!(lines.contains(&"set_preferences: Pick the page, the pet, the theme, the variation and the font the app shows, now and at every start (but the page: the app opens on the dashboard at every start), and set values of the person's own on top of whichever theme is picked."));
+        assert!(lines.contains(&"set_preferences: Pick the page, the pet, the theme, the variation and the font the app shows, now and at every start (but the page: `opens` says which one the app opens on), and set values of the person's own on top of whichever theme is picked."));
         assert!(lines.contains(&"save_data (the person is asked first): Keep a record the pages show, e.g. a project, or change the one with that id: give all its values again."));
 
         // A tool's name: that tool whole, its description and every argument.
@@ -827,7 +827,7 @@ mod tests {
         };
         assert_eq!(said("paint", json!({})), "paint: the app has no tool by that name. app-tools lists the ones you may call.");
         assert_eq!(said("", json!({})), "app-call: name the tool to call, in `tool`. app-tools lists the ones you may call.");
-        assert_eq!(said("set_preferences", json!({ "colour": "red" })), "set_preferences: unknown field `colour`, expected one of `page`, `pet`, `reactions`, `saving`, `theme`, `variation`, `font`, `language`, `instance`, `session`, `engine`, `values`, `panes`");
+        assert_eq!(said("set_preferences", json!({ "colour": "red" })), "set_preferences: unknown field `colour`, expected one of `page`, `opens`, `pet`, `reactions`, `saving`, `theme`, `variation`, `font`, `language`, `instance`, `session`, `engine`, `values`, `panes`");
         // A tool that asks says so before anyone is asked.
         assert_eq!(said("save_theme", json!({ "folder": "x" })), "save_theme: unknown field `folder`, expected one of `name`, `format`, `values`, `pictures`");
         assert_eq!(said("stop_session", json!({})), "stop_session: it needs `id`");

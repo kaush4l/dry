@@ -234,9 +234,32 @@ fn no_file_of_the_persons_takes_the_name_of_a_model_the_app_knows() {
         let refused = tools::call(&store, "save_model", json!({ "name": shipped.id, "text": text })).unwrap_err();
         assert!(refused.contains("another name"), "{refused}");
     }
+    let times = |store: &dyn Store| (crate::kinds::named("model").0.list)(store, "").unwrap().iter().filter(|(name, _)| name == "fm").count();
+    assert_eq!(times(&store), 1);
     // One named as a program the app knows is the person's own, and used in its place.
     tools::call(&store, "save_model", json!({ "name": "fm", "text": text })).unwrap();
     assert_eq!(now(&store).endpoint("fm").unwrap().address, "http://127.0.0.1:9/v1");
+    assert_eq!(times(&store), 1, "it is listed once");
+}
+
+/// A program runs as the person: it thinks only once they said yes to its line, whoever asks for it.
+#[cfg(not(target_os = "ios"))]
+#[test]
+fn no_program_thinks_without_the_persons_yes() {
+    let store = Database::in_memory();
+    let refused = |name: &str| tools::call(&store, "change_model", json!({ "model": name })).unwrap_err();
+    assert!(["claude", "fm"].iter().all(|name| refused(name).contains("say yes to its line")));
+    for (own, preset) in [("mine", "claude"), ("small", "fm")] {
+        let text = core::shipped_text(preset).unwrap();
+        tools::call(&store, "save_model", json!({ "name": own, "text": text })).unwrap();
+    }
+    assert!(["mine", "small"].iter().all(|name| refused(name).contains("say yes to its line")));
+    let current = now(&store);
+    assert_eq!((current.picks.think.as_deref(), current.wants_yes("mine"), current.wants_yes("small")), (None, true, true));
+    assert_eq!(current.stands(current.model("mine").unwrap()), Stand::WantsYes);
+    let line = current.endpoint("mine").unwrap().line().unwrap();
+    tools::call(&store, "change_model", json!({ "model": "mine", "option": super::AGREED, "value": line })).unwrap_err();
+    assert!(!now(&store).agreed(now(&store).endpoint("mine").unwrap()), "no agent says yes for the person");
 }
 
 /// With the real files, in `DRY_MODELS` by their hash as the app keeps them: said by one, heard by the

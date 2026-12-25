@@ -14,11 +14,17 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use engine::inference::line::Stand;
 use engine::inference::{Asked, Makes, Picture};
 use engine::{Error, Inference};
 use serde::{Deserialize, Serialize};
 
-use crate::{Settings, inference};
+use crate::{Settings, inference_in};
+
+/// Why a model is asked, where nobody wrote a reason for it: a page says these in the app's language.
+pub const ONE_MODEL: &str = "the app's one model";
+pub const PINNED: &str = "pinned by you";
+pub const PINNED_TO_IT: &str = "pinned to it";
 
 /// What the app's own model is called where it is not one of the person's files.
 pub const THE_APPS: &str = "the app's";
@@ -87,9 +93,9 @@ impl Choices {
             return self.pinned(pin);
         }
         if pin.is_some() {
-            return self.the_apps("pinned to it");
+            return self.the_apps(PINNED_TO_IT);
         }
-        let Some(picked) = picked else { return self.the_apps("the app's one model") };
+        let Some(picked) = picked else { return self.the_apps(ONE_MODEL) };
         if picked.model == self.name {
             return self.the_apps(&picked.why);
         }
@@ -103,7 +109,7 @@ impl Choices {
     /// A pin is the name of a model's file. One that is gone is not asked of another server: that one would not
     /// have it.
     fn pinned(&self, pin: &str) -> Chosen {
-        let why = "pinned by you".to_string();
+        let why = PINNED.to_string();
         match self.other(pin) {
             Some(Choice { why_not: Some(why), .. }) => self.instead(pin, why),
             Some(choice) => Chosen { name: pin.to_string(), settings: choice.settings.clone(), why, instead: None },
@@ -171,13 +177,15 @@ pub(crate) struct Among {
     choices: Choices,
     own: Arc<dyn Inference>,
     instead: Option<String>,
+    /// How whoever asks stands in the line of its server, and who is told of the answer as it comes.
+    stand: Stand,
 }
 
 impl Among {
-    pub fn of(choices: &Choices, pin: Option<&str>, reasoning: Option<&str>) -> Arc<dyn Inference> {
+    pub fn of(choices: &Choices, pin: Option<&str>, reasoning: Option<&str>, stand: Stand) -> Arc<dyn Inference> {
         let Chosen { settings, instead, .. } = choices.choose(pin, None);
         let settings = Settings { reasoning: reasoning.map_or(settings.reasoning.clone(), str::to_string), ..settings };
-        Arc::new(Among { choices: choices.clone(), own: inference(&settings), instead })
+        Arc::new(Among { choices: choices.clone(), own: inference_in(&settings, stand.clone()), instead, stand })
     }
 }
 
@@ -199,7 +207,7 @@ impl Inference for Among {
     }
 
     fn asked_as(&self, model: &str, reasoning: Option<&str>) -> Option<Arc<dyn Inference>> {
-        Some(Among::of(&self.choices, Some(model), reasoning))
+        Some(Among::of(&self.choices, Some(model), reasoning, self.stand.clone()))
     }
 
     fn about(&self) -> Vec<(String, String)> {
@@ -274,7 +282,7 @@ mod tests {
 
     #[test]
     fn a_member_of_a_team_that_is_pinned_is_asked_by_the_same_order() {
-        let lead = Among::of(&choices(), None, None);
+        let lead = Among::of(&choices(), None, None, Stand::default());
         let value = |inference: &Arc<dyn Inference>| inference.about().into_iter().map(|(_, value)| value).collect::<Vec<_>>().join(" ");
         assert!(value(&lead).contains("glimmer"));
         assert!(value(&lead.asked_as("far", Some("high")).unwrap()).contains("https://far.example/v1"));

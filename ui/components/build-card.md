@@ -3,7 +3,7 @@ press on its name opens the run.
 
 ## layout
 - card
-  - status-line.heading: {name}
+  - status-line: {name}
     - about: {asked}
     - state: {state}
     - call: go-to

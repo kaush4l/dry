@@ -1,5 +1,6 @@
-//! Everything that runs, as one list: each engine instance and each
-//! terminal session, the ones that need the person first. The window's
+//! Everything that runs, as one list: each engine instance, each terminal
+//! session and each task of the super agent (`of_tasks`); the chats that
+//! answer are added as it is drawn (`chat::ink::running`). The ones that need the person first. The window's
 //! frame shows it on every page (`frame.rs`), so nobody opens two pages to
 //! see what waits for them. Words only: nothing here reads or starts
 //! anything, and every rule is a function of what the app already shows.
@@ -9,10 +10,13 @@
 //!                                         ├──► in_order ──► records ──► the object `running`
 //!   the sessions kept, and whose bell ────┘                               │
 //!   rang (`terminals`) ──► of_session                                     ▼
-//!                                      need_you ──► heading      ui/components/running-line.md
+//!                                      heading (`frame.rs`)       ui/components/running-line.md
 //! ```
 //!
-//! One state out of five, the same for both kinds:
+//! One state out of five, the same for every kind. A task needs the person
+//! when it asked, went wrong, or its model said nothing for long; a chat,
+//! when it wants a yes for a tool or its model said nothing for long. The
+//! others:
 //!
 //! | state       | an instance (`Doing`)                 | a session (`sessions::State`) |
 //! |-------------|---------------------------------------|-------------------------------|
@@ -37,6 +41,7 @@ use dry_core::instances::{Doing, Shown as Instance};
 use dry_core::ui::{Language, word};
 
 use crate::instances::shown::{self as instances, On};
+use crate::tasks::Shown;
 use crate::sessions::shown as sessions;
 use crate::sessions::{Session, State as Stands};
 
@@ -45,6 +50,14 @@ pub const INSTANCE_PAGE: &str = "instance";
 
 /// The page a session is opened on.
 pub const SESSIONS_PAGE: &str = "server";
+
+/// What a task is, in the list.
+pub const TASK: &str = "task";
+/// The states as they stand in the list, what needs the person first.
+const STATES: [State; 5] = [State::NeedsYou, State::Working, State::Waiting, State::Failed, State::Ended];
+
+/// The page a task is opened on.
+pub const TASKS_PAGE: &str = crate::quests::ask::PAGE;
 
 /// How one thing that runs stands. In the order the list shows them: what
 /// needs the person first, what is over last.
@@ -98,6 +111,8 @@ pub struct Running {
     pub changed: Option<u64>,
     /// Its number: the one in its id.
     pub number: u32,
+    /// It is the task that is open on the map. (Of the others `records` is told which is open.)
+    pub is_open: bool,
 }
 
 /// How an instance stands, from what its run waits for.
@@ -124,6 +139,42 @@ pub fn session_state(stands: &Stands, rang: bool) -> State {
     }
 }
 
+/// Of the places on the map those that are a whole task, and none of its parts.
+pub fn whole_tasks(places: &[Record]) -> impl Iterator<Item = &Record> {
+    places.iter().filter(|place| place.some("item").is_none() && place.some("joins").is_none())
+}
+
+/// The super agent's tasks that go on, by their places on its map. One that the person stopped waits for nothing; one
+/// that stopped since it went wrong needs them.
+pub fn of_tasks(tasks: &Shown) -> Vec<Running> {
+    let going = whole_tasks(&tasks.going).filter(|place| &*place.words("state") == State::NeedsYou.word() || !tasks.stopped.contains(&place.id));
+    let of = |(at, place): (usize, &Record)| {
+        // How it stands ends with what goes on and its clock: `the super agent reads it · local is thinking · 9 s`.
+        // (One made in parts says it under none of them: it is the end of what is told of it.)
+        let (foot, told) = (place.words("foot"), place.words("spoken"));
+        let foot = if foot.is_empty() { told.strip_prefix(&*place.words("name")).unwrap_or(&told).trim_start_matches(". ") } else { &*foot };
+        let from = foot.rmatch_indices(" · ").nth(1).map_or(0, |(from, dot)| from + dot.len());
+        Running {
+            id: place.id.clone(),
+            name: place.words("name").to_string(),
+            what: TASK.to_string(),
+            place: String::new(),
+            state: match &*place.words("state") {
+                "needs-you" => State::NeedsYou,
+                "working" => State::Working,
+                _ => State::Waiting,
+            },
+            // (A part's name that was cut short leaves no room for what goes on with it, which is what a line is for.)
+            doing: foot[from..].rsplit_once("…: ").map_or(&foot[from..], |(_, goes_on)| goes_on).to_string(),
+            page: TASKS_PAGE,
+            changed: None,
+            number: at as u32,
+            is_open: tasks.going.iter().any(|one| *one.words("quest") == *place.id && one.some("open").is_some()),
+        }
+    };
+    going.enumerate().map(of).collect()
+}
+
 /// The number an id ends in: 12 for `helper-12`, 0 when it ends in none.
 fn number_in(id: &str) -> u32 {
     id.rsplit('-').next().and_then(|last| last.parse().ok()).unwrap_or(0)
@@ -148,6 +199,7 @@ pub fn of_instance(shown: &Instance, on: On, language: &Language) -> Running {
         page: INSTANCE_PAGE,
         changed: Some(card.version),
         number: number_in(&card.id),
+        is_open: false,
     }
 }
 
@@ -165,6 +217,7 @@ pub fn of_session(session: &Session, rang: bool, language: &Language) -> Running
         page: SESSIONS_PAGE,
         changed: None,
         number: session.number,
+        is_open: false,
     }
 }
 
@@ -180,17 +233,33 @@ pub fn in_order(mut things: Vec<Running>) -> Vec<Running> {
 }
 
 /// How many of the object's records need the person.
+#[cfg(test)]
 pub fn need_you(records: &[Record]) -> usize {
     records.iter().filter(|record| &*record.words("state") == State::NeedsYou.word()).count()
 }
 
-/// The words above the list: how many need the person, when any does;
-/// else only what the list is.
-pub fn heading(need_you: usize, language: &Language) -> String {
-    match need_you {
-        0 => language.say(word::RUNNING_HEADING).to_string(),
-        1 => language.say(word::RUNNING_ONE_NEEDS_YOU).to_string(),
-        many => language.fill(word::RUNNING_NEED_YOU, &[("count", &many.to_string())]),
+/// Whether the app's own model would answer now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answers<'a> {
+    Nobody,
+    LacksItsKey(&'a str),
+    /// A program, which waits for the person's yes.
+    WantsYes(&'a str),
+    Ready(&'a str),
+}
+
+/// The app's own state, over the list and on every page: how many need the person, that it is at work, what its model
+/// lacks, or that it is ready, and with whom. And its mark.
+pub fn heading(states: &[&str], model: Answers, language: &Language) -> (String, State) {
+    let is = |state: State| states.iter().filter(|one| **one == state.word()).count();
+    match (is(State::NeedsYou), is(State::Working), model) {
+        (1, ..) => (language.say(word::RUNNING_ONE_NEEDS_YOU).to_string(), State::NeedsYou),
+        (many @ 2.., ..) => (language.fill(word::RUNNING_NEED_YOU, &[("count", &many.to_string())]), State::NeedsYou),
+        (_, 1.., _) => (language.say(word::RUNNING_HEADING).to_string(), State::Working),
+        (_, _, Answers::Nobody) => (language.say(word::RUNNING_NO_MODEL).to_string(), State::NeedsYou),
+        (_, _, Answers::LacksItsKey(model)) => (language.fill(word::RUNNING_NEEDS_KEY, &[("model", model)]), State::NeedsYou),
+        (_, _, Answers::WantsYes(model)) => (language.fill(word::RUNNING_NEEDS_YES, &[("model", model)]), State::NeedsYou),
+        (_, _, Answers::Ready(model)) => (language.fill(word::RUNNING_READY_AS, &[("model", model)]), State::Waiting),
     }
 }
 
@@ -207,10 +276,14 @@ pub fn next_waiting(running: &[Record], page: &str) -> Option<String> {
     waiting.get(next).map(|one| one.id.clone())
 }
 
-/// The words of the one line that stands for every ended thing, in a
-/// folded column: how many there are.
+/// How many have ended, as the dashboard counts them.
 pub fn ended_words(ended: usize, language: &Language) -> String {
     language.fill(word::RUNNING_ENDED, &[("count", &ended.to_string())])
+}
+
+/// The words of the one line that stands for all that rests: how many there are.
+pub fn rest_words(rest: usize, language: &Language) -> String {
+    language.fill(word::RUNNING_AT_REST, &[("count", &rest.to_string())])
 }
 
 /// The object `running`: every instance shown and every session kept, in
@@ -218,7 +291,7 @@ pub fn ended_words(ended: usize, language: &Language) -> String {
 /// has open says so by that page's name (`open`: `instance`, `sessions`),
 /// so whoever draws the list marks it only while that page is the one
 /// shown (`frame::CurrentRunning`): one line at most, and none elsewhere.
-pub fn records(shown: &[Instance], on: On, kept: &sessions::Shown, opened: Option<&str>, language: &Language) -> Vec<Record> {
+pub fn records(shown: &[Instance], on: On, kept: &sessions::Shown, tasks: Vec<Running>, opened: Option<&str>, language: &Language) -> Vec<Record> {
     let of_instances = shown.iter().map(|one| of_instance(one, on, language));
     let of_sessions = kept.sessions.iter().map(|session| of_session(session, kept.rang.contains(&session.id), language));
     let record = |one: Running| {
@@ -232,7 +305,26 @@ pub fn records(shown: &[Instance], on: On, kept: &sessions::Shown, opened: Optio
         }
         Record { id: one.id, values: values.into_iter().map(|(name, words)| (name.to_string(), words)).collect() }
     };
-    in_order(of_instances.chain(of_sessions).collect()).into_iter().map(record).collect()
+    let others = in_order(of_instances.chain(of_sessions).collect()).into_iter().map(record).collect();
+    with_tasks(others, tasks)
+}
+
+/// `listed` with the tasks as they are now, in place of those it had: they are first of what stands the same.
+pub fn with_tasks(listed: Vec<Record>, tasks: Vec<Running>) -> Vec<Record> {
+    let of = |one: Running| {
+        let values = [("name", one.name), ("what", TASK.to_string()), ("state", one.state.word().to_string()), ("doing", one.doing)];
+        let open = one.is_open.then(|| ("open", one.page.to_string()));
+        Record { id: one.id, values: values.into_iter().chain(open).map(|(name, words)| (name.to_string(), words)).collect() }
+    };
+    let mut all: Vec<Record> = tasks.into_iter().map(of).chain(listed.into_iter().filter(|one| &*one.words("what") != TASK)).collect();
+    all.sort_by_key(|one| STATES.iter().position(|state| *state.word() == *one.words("state")));
+    all
+}
+
+/// It is over, or done with its turn: nothing goes on, and nobody waits for it. (A task that waits goes on by itself.)
+pub fn rests(record: &Record) -> bool {
+    let state = record.words("state");
+    &*state == State::Ended.word() || &*state == State::Waiting.word() && &*record.words("what") != TASK
 }
 
 /// `things` things that run, as a person would have them part way through
@@ -461,11 +553,38 @@ mod tests {
     }
 
     #[test]
-    fn the_heading_counts_those_that_need_you_and_only_names_the_list_when_none_does() {
-        assert_eq!([heading(0, &LANGUAGES[0]), heading(1, &LANGUAGES[0]), heading(2, &LANGUAGES[0]), heading(12, &LANGUAGES[0])], ["Running", "1 needs you", "2 need you", "12 need you"]);
+    fn the_heading_says_the_apps_own_state_and_who_needs_you_comes_first() {
+        let says = |states: &[&str], model: Answers| heading(states, model, &LANGUAGES[0]);
+        assert_eq!(says(&[], Answers::Ready("Local")), ("Ready: Local".to_string(), State::Waiting));
+        assert_eq!(says(&["ended", "waiting"], Answers::Ready("Local")).0, "Ready: Local");
+        assert_eq!(says(&[], Answers::LacksItsKey("far")), ("far needs its key".to_string(), State::NeedsYou));
+        assert_eq!(says(&[], Answers::WantsYes("fm")).0, "fm waits for your yes");
+        assert_eq!(says(&[], Answers::Nobody), ("No model yet".to_string(), State::NeedsYou));
+        assert_eq!(says(&["working", "ended"], Answers::Nobody), ("At work".to_string(), State::Working));
+        assert_eq!(says(&["working", "needs-you"], Answers::Ready("Local")), ("1 needs you".to_string(), State::NeedsYou));
+        assert_eq!(says(&["needs-you"; 12], Answers::Ready("Local")).0, "12 need you");
         let record = |state: &str| Record { id: state.to_string(), values: vec![("state".to_string(), state.to_string())] };
         assert_eq!(need_you(&[record("needs-you"), record("working"), record("needs-you"), record("ended")]), 2);
         assert_eq!(need_you(&[]), 0);
+    }
+
+    #[test]
+    fn a_task_that_goes_on_is_a_line_with_what_goes_on_and_one_that_was_stopped_is_none() {
+        let place = |id: &str, state: &str, foot: &str| Record { id: id.to_string(), values: [("name", id), ("state", state), ("foot", foot)].map(|(name, words)| (name.to_string(), words.to_string())).to_vec() };
+        let mut part = place("clock/1.1", "working", "local is thinking · 9 s");
+        part.values.push(("item".to_string(), "1.1".to_string()));
+        let tasks = Shown { going: vec![place("clock", "working", "the builder makes it · local is thinking · 9 s"), part, place("dice", "needs-you", "waits for you"), place("old", "", "stopped"), place("broke", "needs-you", "waits for you")], stopped: vec!["old".to_string(), "broke".to_string()], ..Shown::default() };
+        let said: Vec<(String, State, String)> = of_tasks(&tasks).into_iter().map(|one| (one.id, one.state, one.doing)).collect();
+        assert_eq!(said, [("clock".to_string(), State::Working, "local is thinking · 9 s".to_string()), ("dice".to_string(), State::NeedsYou, "waits for you".to_string()), ("broke".to_string(), State::NeedsYou, "waits for you".to_string())], "one that went wrong needs the person");
+        let shown = records(&[], On::ThisMachine, &sessions::Shown::default(), of_tasks(&tasks), None, &LANGUAGES[0]);
+        assert_eq!(shown.iter().map(|one| &*one.id).collect::<Vec<_>>(), ["dice", "broke", "clock"], "who needs the person is first");
+        // The key that goes to the next one goes on from the task that is open, also where one of its parts is.
+        let goes_on = |from: &str| {
+            let mut listed = tasks.going.clone();
+            listed.iter_mut().filter(|one| one.id == from).for_each(|one| one.values.extend([("quest", from), ("open", "short")].map(|(name, words)| (name.to_string(), words.to_string()))));
+            next_waiting(&with_tasks(Vec::new(), of_tasks(&Shown { going: listed, stopped: tasks.stopped.clone(), ..Shown::default() })), TASKS_PAGE)
+        };
+        assert_eq!([goes_on(""), goes_on("dice"), goes_on("broke")], ["dice", "broke", "dice"].map(|id| Some(id.to_string())));
     }
 
     // ---- the records ----
@@ -473,7 +592,7 @@ mod tests {
     #[test]
     fn every_instance_and_session_is_a_record_in_order_with_its_words() {
         let (shown, kept) = sample(12);
-        let records = records(&shown, On::ThisMachine, &kept, Some("helper-1"), &LANGUAGES[0]);
+        let records = records(&shown, On::ThisMachine, &kept, Vec::new(), Some("helper-1"), &LANGUAGES[0]);
         let said: Vec<(&str, &str)> = records.iter().map(|record| (record.id.as_str(), words(record, "state"))).collect();
         assert_eq!(
             said,
@@ -503,7 +622,7 @@ mod tests {
     fn the_open_instance_and_the_open_session_each_name_the_page_that_has_them_open() {
         let (shown, kept) = sample(12);
         let open = |opened: Option<&str>| -> Vec<(String, String)> {
-            let records = records(&shown, On::ThisMachine, &kept, opened, &LANGUAGES[0]);
+            let records = records(&shown, On::ThisMachine, &kept, Vec::new(), opened, &LANGUAGES[0]);
             records.iter().filter(|record| !words(record, "open").is_empty()).map(|record| (record.id.clone(), words(record, "open").to_string())).collect()
         };
         assert_eq!(open(Some("helper-1")), [("helper-1".to_string(), "instance".to_string()), ("shell-1".to_string(), "server".to_string())]);

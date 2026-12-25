@@ -33,8 +33,18 @@ mod colour;
 mod setting;
 #[path = "src/ui/outline.rs"]
 mod outline;
+// The app puts records in order and counts them: that part goes unused here.
+#[allow(dead_code)]
 #[path = "src/ui/check.rs"]
 mod check;
+// It checks the rows of a chart; what is drawn of them goes unused here.
+#[allow(dead_code)]
+#[path = "src/ui/chart.rs"]
+mod chart;
+// The days are counted by the app, each day.
+#[allow(dead_code)]
+#[path = "src/ui/days.rs"]
+mod days;
 #[path = "src/ui/layout.rs"]
 mod layout;
 #[path = "src/ui/panes.rs"]

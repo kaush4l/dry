@@ -305,7 +305,11 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
     let ui = ui(store, &mut notes);
     let pending = pending(store);
     let shown = preferences.view.page.as_deref().and_then(|name| ui.page(name).cloned().map_err(|problem| notes.push(problem)).ok());
-    let opens = shown.as_ref().map_or(crate::pages::OPENING, |page| &page.name);
+    let page_shown = shown.as_ref().map_or(crate::pages::OPENING, |page| &page.name);
+    let opens = crate::pages::opens(&ui, preferences.view.opens.as_deref()).unwrap_or_else(|problem| {
+        notes.push(problem);
+        crate::pages::OPENING
+    });
     let pets = pet_names(store);
     let named = preferences.view.pet.as_deref().unwrap_or(pet::DEFAULT_PET);
     let (pet, named) = match pet(store, named) {
@@ -371,7 +375,8 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
     let now = Now {
         ui: &ui,
         look: &look,
-        page: opens,
+        page: page_shown,
+        opens,
         pet: named,
         pets: &pets,
         reactions,
@@ -402,6 +407,7 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
         who: &models,
         speaks_as_the_app,
         quests: &quests,
+        chats: &crate::chat::ink::running_in(store, look.language),
         parts: &parts,
     };
     let data = shown_data(store, now, &mut notes);
@@ -442,6 +448,7 @@ pub fn shown_data(store: &dyn Store, now: Now, notes: &mut Vec<String>) -> Data 
     });
     // The shown theme's own records, after each place's: shown, never kept.
     data.add_theme(&now.look.current().name);
+    data.count_days(now.ui, &chrono::Local::now().format("%Y-%m-%d").to_string());
     let now = Now { notes, ..now };
     data.fill_live(now.ui, |place, data| live::records(place, now, data));
     data

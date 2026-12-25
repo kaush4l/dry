@@ -1,12 +1,9 @@
-A loop that is done: its name, all of its nutshell, and how much of it was
-seen.
+A task that is done, in one line: its name, and what came of it.
 
 ## layout
-- card.tile
-  - status-line.heading: {name}
-    - state: ended
-    - call: open-quest
-      - quest: {quest}
-      - depth: nutshell
-  - label: {nutshell}
-  - flow.small: {seen}
+- pick.line: {name}
+  - sign: {sign}
+  - open: {open}
+  - call: open-quest
+    - quest: {quest}
+- label.quiet: {nutshell}

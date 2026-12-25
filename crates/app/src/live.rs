@@ -29,8 +29,10 @@ use crate::{fonts, state, tools};
 pub struct Now<'a> {
     pub ui: &'a Ui,
     pub look: &'a Look,
-    /// The page it opens on.
+    /// The page shown.
     pub page: &'a str,
+    /// The page it opens on, at every start.
+    pub opens: &'a str,
     /// The pet shown, and every one there is to pick.
     pub pet: &'a str,
     pub pets: &'a [String],
@@ -92,7 +94,9 @@ pub struct Now<'a> {
     pub who: &'a crate::models::Current,
     pub speaks_as_the_app: bool,
     /// What the super agent works on, and what came of it.
-    pub quests: &'a crate::quests::shown::Shown,
+    pub quests: &'a crate::tasks::Shown,
+    /// The chats that answer now.
+    pub chats: &'a [crate::running::Running],
     /// What the page Every part has open.
     pub parts: &'a crate::parts::Shown,
 }
@@ -133,7 +137,7 @@ fn open_one<'a>(instances: &'a [Shown], id: Option<&str>) -> Option<&'a Shown> {
 /// What the app's own object `place` holds now, from what the app holds and
 /// the rest of `data`.
 pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
-    let Now { ui, look, page, pet, pets, reactions, low_power, pending, notes, instances, opened, answered_by, known_here, models, new_asks, may_start, network, kept, artifacts, sessions, keys, workspace, engines, engine, asks, agents_work, marks, voice, voices, who, speaks_as_the_app, quests, parts } = now;
+    let Now { ui, look, page, opens, pet, pets, reactions, low_power, pending, notes, instances, opened, answered_by, known_here, models, new_asks, may_start, network, kept, artifacts, sessions, keys, workspace, engines, engine, asks, agents_work, marks, voice, voices, who, speaks_as_the_app, quests, chats, parts } = now;
     // Where the instances shown run: here, or on the server connected to.
     let on = match &network.link.link {
         dry_core::instances::Link::Here => shown::On::ThisMachine,
@@ -157,6 +161,7 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
             id: "preferences".to_string(),
             values: values(&[
                 ("page", page.to_string()),
+                ("opens", opens.to_string()),
                 ("pet", pet.to_string()),
                 ("reactions", reactions.name().to_string()),
                 ("saving", low_power.name().to_string()),
@@ -303,7 +308,7 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
         "kernels" => crate::sessions::shown::kernels(sessions, language),
         // Everything that runs, the instances and the sessions in one
         // list, what needs the person first: the frame shows it on every page.
-        "running" => crate::running::records(instances, on, sessions, opened, language),
+        "running" => crate::running::records(instances, on, sessions, crate::running::of_tasks(quests), opened, language),
         // The sessions whose program has ended, as `sessions` has them: the
         // server page lists these alone, since the frame lists the rest.
         "ended-sessions" => {
@@ -316,7 +321,7 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
         // the pages, what runs, what there is to start, the look, the keys.
         "palette" => {
             let pages = crate::palette::pages(ui);
-            let running = crate::running::records(instances, on, sessions, opened, language);
+            let running = crate::running::records(instances, on, sessions, crate::running::of_tasks(quests), opened, language);
             let ids: Vec<String> = instances.iter().map(|one| one.instance.id.clone()).collect();
             let engines = if may_start { shown::engines(engines, language) } else { Vec::new() };
             let variations: Vec<String> = look.current().variations().into_iter().map(str::to_string).collect();
@@ -346,8 +351,8 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
         "part-lines" => parts.lines.clone(),
         "part-text" => parts.text.clone(),
         "part-values" => parts.values.clone(),
-        "pane-tabs" => crate::workspace::shown::tabs(workspace, &crate::running::records(instances, on, sessions, opened, language), ui),
-        "panes" => crate::workspace::shown::panes(workspace, &crate::running::records(instances, on, sessions, opened, language), ui),
+        "pane-tabs" => crate::workspace::shown::tabs(workspace, &crate::running::records(instances, on, sessions, Vec::new(), opened, language), ui),
+        "panes" => crate::workspace::shown::panes(workspace, &crate::running::records(instances, on, sessions, Vec::new(), opened, language), ui),
         "pane-empty" => crate::workspace::shown::empty(keys, crate::keys::on_a_mac(), language),
         // The dashboard's tiles and the home page's, each from what the
         // rest above is made from (`board.rs`).
@@ -367,6 +372,8 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
                 look: [&look.current().name, look.variation_name(), &look.font(), pet],
                 kept,
                 changes: pending.len(),
+                quests,
+                chats,
                 language,
             };
             crate::board::records(name, &from).unwrap_or_default()
@@ -477,13 +484,15 @@ mod tests {
         // What shows only while connected, and what shows only while not, are
         // each filled in one of the two.
         let (connected, alone) = (network::sample(), network::sample_here());
+        // (Made once: each writes its tasks as files and reads them again.)
+        let quests = crate::quests::sample::EVERY.map(|(_, sample)| sample.shown());
+        let parts = crate::parts::samples(&Database::in_memory());
         for place in ui.places().iter().filter(|place| place.live) {
-            let quests = crate::quests::sample::EVERY.map(|(_, sample)| sample.shown());
-            let parts = crate::parts::samples(&Database::in_memory());
             let now = Now {
                 ui,
                 look: &look,
                 page: "home",
+                opens: "dashboard",
                 pet: "cat",
                 pets: &["cat".to_string()],
                 reactions: dry_core::pet::Reactions::All,
@@ -513,6 +522,7 @@ mod tests {
                 who: &crate::models::Current::default(),
                 speaks_as_the_app: true,
                 quests: &quests[2],
+                chats: &[],
                 parts: &parts[0],
             };
             let mut records = super::records(place, now, &Data::default());
@@ -551,11 +561,12 @@ mod tests {
     fn records_of(place: &str, known_here: &KnownHere, may_start: bool) -> Vec<Record> {
         let look = Look::new(vec![Theme::default_theme()]);
         let ui = Ui::shipped();
-        let quests = crate::quests::shown::Shown::default();
+        let quests = crate::tasks::Shown::default();
         let now = Now {
             ui,
             look: &look,
             page: "home",
+            opens: "dashboard",
             pet: "cat",
             pets: &["cat".to_string()],
             reactions: dry_core::pet::Reactions::All,
@@ -585,6 +596,7 @@ mod tests {
                 who: &crate::models::Current::default(),
             speaks_as_the_app: true,
             quests: &quests,
+            chats: &[],
             parts: &crate::parts::Shown::default(),
         };
         super::records(ui.place(place).unwrap(), now, &Data::default())

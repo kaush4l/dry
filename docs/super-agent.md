@@ -126,10 +126,25 @@ One record, three depths. Every sentence can be opened into what it rests on.
 
 ## 8. The page
 
-Since 2026-12-23 it is a canvas of loops: [loops/design.md](loops/design.md), and what of it stands in
-[loops/plan.md](loops/plan.md). One sentence says what needs you and what goes on, what needs you stands under it, and each
-quest is a tile with its flow. In an opened one each item has its number, such as 1.2, by which the nutshell and the dive
-name it. The first drawing, which it replaces:
+Since 2026-12-24 it is a map: the super agent on top, and a line from it to each task. A quest is called a task on the
+page. One sentence on top says what needs you, with how many are open, at work and off; the oldest question stands there
+whole, with its answers. Each task has a place with who works on it and how that goes: who makes it, who tries it, and the
+super agent. One in parts has a place for each part, and one where they come together. From seven tasks on each has only
+its signs, in one line.
+
+A press on a place opens it beside the map; where the window is too narrow for both, in the map's stead. It is looked at
+in two ways, and the app keeps which you like:
+
+- **In short:** where it stands, what comes next, what you asked and said since, and when it is done.
+- **Details:** four pages. *Steps* has each answer of the model in a line, and of the open one what it said, did and got.
+  *Files* has what it wrote with its own tools. *Judged* says what whoever tried it saw, against what, with the call that
+  showed it. *About* says who, with which model, where, and how it went.
+
+The box to say more, or to send it back, is at the foot of what is open and stays there whatever grows; on a phone it is
+over the words. The arrow keys go from place to place, Enter opens and then goes nearer, Escape goes a step back. Every
+place says in words what its signs show. In an opened one each part has its number, such as 1.2, by which the nutshell and
+the dive name it. What was drawn and settled for this before is in [loops/design.md](loops/design.md) and
+[loops/plan.md](loops/plan.md). The first drawing, which it replaces:
 
 ```text
   ┌ What do you want done?  ……………………………………………………………  [Give] ┐   voice and files as in the chat
@@ -144,7 +159,7 @@ name it. The first drawing, which it replaces:
 ```
 
 It is made of components and objects as every page is, so each part can be changed, and each thing you can do on it is a
-tool. On a phone it is the same list. The menu shows a count when something needs you.
+tool. On a phone the places stand one under the other. The menu shows a count when something needs you.
 
 ## 9. In which order it is built
 
@@ -294,7 +309,7 @@ To run it again: `the_ten_tasks` in [trial.rs](../crates/app/src/desk/trial.rs) 
 - **Files cannot be handed in**, since the chat's box takes none yet. It is one box for both pages, so both will have it.
 - **What the record itself says is in English**: the items' records, and the sentences the code writes for a nutshell. The
   page's own words are in the app's language.
-- **The dashboard's count of what needs you does not count quests.** The menu does.
+- **The dashboard counts quests** among what needs you and what runs, and lists each that asks. A press leads to the super agent's page.
 
 **What may go wrong.** A small local model may split badly: then it fills the split in as a form, item by item. It may
 nudge badly: then the signs' own first answers are used without asking it. More calls take longer on one model server:

@@ -12,7 +12,7 @@ is none of those. Built from what the other objects hold, so nothing is
 listed here that the app does not have.
 
 `name` is what the line says, `kind` a few words on what it is (`page`,
-`instance`, `session`, `workspace`, `start a session`, `theme`, `key`), `keys` the
+`instance`, `session`, `task`, `workspace`, `start a session`, `theme`, `key`), `keys` the
 chord bound to the same call in the keys file, as this machine's keyboard
 has it, and `state` how a thing that runs stands (one of the five words of
 `running`). `tool` is the tool a press calls, as the app calls it, and

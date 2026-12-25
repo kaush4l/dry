@@ -9,7 +9,7 @@ use std::sync::Arc;
 use chat::{Choice, Choices, Program, Settings};
 use dry_core::engine::{Endpoint, split};
 use dry_core::models::{Model, Role};
-use dry_core::voice::Why;
+use dry_core::ui::{LANGUAGES, Word, word};
 use engine::Store;
 use engine::inference::key::Key;
 use engine::inference::local::Api;
@@ -25,16 +25,15 @@ pub const MAY_BE_PICKED: &str = dry_core::models::MAY_BE_PICKED;
 pub const AT_ONCE: &str = "at-once";
 
 /// Why a model cannot answer in the chat at all: it speaks in a way the chat does not.
-pub fn why_not(endpoint: &Endpoint) -> Option<Why> {
+pub fn why_not(endpoint: &Endpoint) -> Option<Word> {
     let is_known = Api::named(&endpoint.api).is_some();
-    let why = match (&endpoint.command, &endpoint.program) {
-        (Some(_), _) => "it is a line for a shell, which answers an instance of an engine, not the chat",
-        (None, Some(_)) if !programs::CAN_BE_RUN => "it is a program: it runs on a computer, not in a web page or on a phone",
-        (None, Some(_)) => return None,
-        _ if !is_known => "the chat asks a server by the chat or the messages API, and this file names another: it is only for an instance's runs",
-        _ => return None,
-    };
-    Some(Why::Failed(why.into()))
+    match (&endpoint.command, &endpoint.program) {
+        (Some(_), _) => Some(word::MODELS_ONLY_RUNS),
+        (None, Some(_)) if !programs::CAN_BE_RUN => Some(word::MODELS_ONLY_ON_A_COMPUTER),
+        (None, Some(_)) => None,
+        _ if !is_known => Some(word::MODELS_ONLY_ITS_API),
+        _ => None,
+    }
 }
 
 /// Every model there is to think, the app's first.
@@ -61,7 +60,7 @@ pub(super) fn among(current: &Current, held: Held) -> Choices {
     let other = |model: &Model| {
         let settings = settings(model, current, held);
         let not_connected = (!settings.is_connected()).then(|| if settings.needs_key { "its key is not here" } else { "it cannot be asked now" });
-        let why_not = current.endpoint(&model.id).and_then(why_not).map(|why| if let Why::Failed(why) = why { why.to_string() } else { "it cannot answer here".to_string() });
+        let why_not = current.endpoint(&model.id).and_then(why_not).map(|why| LANGUAGES[0].say(why).to_string());
         Choice { name: model.id.clone(), may_be_picked: current.values().named(model, MAY_BE_PICKED).as_deref() == Some("on"), why_not: why_not.or(not_connected.map(str::to_string)), settings }
     };
     let others = current.models.iter().filter(|model| model.roles.contains(&Role::Think) && model.id != picked.id).map(other).collect();

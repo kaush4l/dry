@@ -36,7 +36,7 @@ base64 = "0.23.1"
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
 js-sys = "=0.3.107"
-web-sys = { version = "=0.3.107", features = ["Window", "AbortController", "AbortSignal", "Request", "RequestInit", "RequestMode", "RequestRedirect", "RequestCredentials", "ReferrerPolicy", "Response", "ResponseType", "Headers", "Navigator", "Storage", "console"] }
+web-sys = { version = "=0.3.107", features = ["Window", "AbortController", "AbortSignal", "Request", "RequestInit", "RequestMode", "RequestRedirect", "RequestCredentials", "ReadableStream", "ReadableStreamDefaultReader", "ReferrerPolicy", "Response", "ResponseType", "Headers", "Navigator", "Storage", "console"] }
 # The same SQLite, compiled to wasm by clang (a Mac's and Ubuntu's own can).
 rusqlite = { version = "=0.44.0", default-features = false, features = ["ffi-sqlite-wasm-rs", "serialize"] }
 # Never named in the code: turns on the browser's clock and random numbers in the SQLite that

@@ -3,6 +3,7 @@
 //! A redirect is never followed, so a key goes to the address the person named and to no other; and
 //! what is for this computer goes to it directly, never through a proxy.
 
+use std::io::Read as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::time::Duration;
@@ -15,13 +16,15 @@ use super::{Exchange, Reply};
 const MOST_FOR_AN_ANSWER: Duration = Duration::from_secs(600);
 const MOST_FOR_A_LIST: Duration = Duration::from_secs(15);
 
-pub async fn exchange(asked: Exchange) -> Result<Reply, Trouble> {
+pub async fn exchange(mut asked: Exchange) -> Result<Reply, Trouble> {
     let address = asked.address.clone();
     let broke = Trouble::NothingAnswers { address, why: "asking it broke off".into() };
-    on_a_thread(move || sent(&asked)).await.unwrap_or(Err(broke))
+    on_a_thread(move || sent(&mut asked)).await.unwrap_or(Err(broke))
 }
 
-fn sent(asked: &Exchange) -> Result<Reply, Trouble> {
+fn sent(asked: &mut Exchange) -> Result<Reply, Trouble> {
+    let mut comes = asked.comes.take();
+    let asked = &*asked;
     let failed = |problem: ureq::Error| Trouble::NothingAnswers { address: asked.address.clone(), why: asked.key.hidden_in(&problem.to_string()) };
     let agent = agent(asked);
     let url = format!("{}{}", asked.address, asked.path);
@@ -43,8 +46,21 @@ fn sent(asked: &Exchange) -> Result<Reply, Trouble> {
     };
     let mut answer = answered.map_err(failed)?;
     let status = answer.status().as_u16();
-    let body = answer.body_mut().read_to_string().map_err(failed)?;
-    Ok(Reply { status, body })
+    let Some(comes) = comes.as_mut() else {
+        let body = answer.body_mut().read_to_string().map_err(failed)?;
+        return Ok(Reply { status, body });
+    };
+    let (mut body, mut bytes, mut from) = (Vec::new(), [0; 8192], answer.body_mut().as_reader());
+    loop {
+        match from.read(&mut bytes).map_err(|problem| failed(problem.into()))? {
+            0 => break,
+            read => {
+                comes(&bytes[..read]);
+                body.extend_from_slice(&bytes[..read]);
+            }
+        }
+    }
+    Ok(Reply { status, body: String::from_utf8_lossy(&body).into_owned() })
 }
 
 /// ureq is built with no crypto library of its own, and is given ring, as `crates/agent` does.

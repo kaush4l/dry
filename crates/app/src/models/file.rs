@@ -31,7 +31,7 @@ impl Offer {
     /// Its file.
     pub fn text(&self) -> String {
         let Listed { name, makes, holds } = &self.model;
-        let mut text = format!("A server's model.\n\n## endpoint\n- api: {}\n- address: {}\n- model: {}\n", self.api.name(), on_a_line(&self.base), on_a_line(name));
+        let mut text = format!("## endpoint\n- api: {}\n- address: {}\n- model: {}\n", self.api.name(), on_a_line(&self.base), on_a_line(name));
         // (An answer of the usual length does not fit in what is shorter than it: half is the answer's.)
         if let Some(short) = holds.filter(|holds| *holds <= dry_core::engine::DEFAULT_MOST as usize) {
             text.push_str(&format!("- max_tokens: {}\n", (short / 2).max(1)));

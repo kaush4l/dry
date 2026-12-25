@@ -56,6 +56,7 @@ pub use engine::{Plan, Standing, Step, Stop, Word};
 use engine::element::Element;
 use serde::{Deserialize, Serialize};
 
+use crate::quest::moment::Works;
 use crate::team::Shared;
 
 /// Which model is asked, and how. The app makes them of a model's file (`models/{name}.md`); until 2026-12-24 the
@@ -262,8 +263,13 @@ fn values(pairs: &[(&str, &str)]) -> engine::store::Values {
 
 /// The model an agent asks, by the order of `which.rs`, reasoning as its own file says.
 pub fn inference_of(files: &Arc<dyn Store>, choices: &Choices, name: &str) -> Result<Arc<dyn Inference>, Error> {
+    inference_as(files, choices, name, Stand::default())
+}
+
+/// The same, for whoever stands so in its server's line (`Works::stand`: whose page says what goes on at each moment).
+pub fn inference_as(files: &Arc<dyn Store>, choices: &Choices, name: &str, stand: Stand) -> Result<Arc<dyn Inference>, Error> {
     let agent = agents::agent(files, name)?;
-    Ok(which::Among::of(choices, agent.model.as_deref(), agent.reasoning.as_deref()))
+    Ok(which::Among::of(choices, agent.model.as_deref(), agent.reasoning.as_deref(), stand))
 }
 
 /// Asked for the person, so before whoever else waits for its server.
@@ -319,7 +325,7 @@ pub fn clear(files: &Arc<dyn Store>, name: &str) -> Result<(), Error> {
 }
 
 pub fn engine(files: &Arc<dyn Store>, toolbox: &Toolbox, name: &str, inference: Arc<dyn Inference>) -> Result<ReactEngine, Error> {
-    engine_of(&Shared { files: files.clone(), toolbox: toolbox.clone(), inference, stop: Stop::default(), steps: Default::default(), waiting: Vec::new() }, name)
+    engine_of(&Shared { files: files.clone(), toolbox: toolbox.clone(), inference, stop: Stop::default(), steps: Default::default(), waiting: Vec::new(), works: None }, name)
 }
 
 fn engine_of(shared: &Shared, name: &str) -> Result<ReactEngine, Error> {
@@ -353,7 +359,11 @@ fn engine_with(spec: EngineSpec, inference: Arc<dyn Inference>, files: &Arc<dyn 
 async fn work(shared: Shared, name: &str, said: &str) -> Result<String, Error> {
     let (steps, stop) = (shared.steps.clone(), shared.stop.clone());
     let before = if shared.waiting.is_empty() { String::new() } else { format!("{name}: ") };
-    let mut engine = engine_of(&shared, name)?.watching(move |what, text| steps.lock().unwrap().push((format!("{before}{what}"), text.to_string())));
+    let works = shared.works.clone();
+    let mut engine = engine_of(&shared, name)?.watching(move |what, text| {
+        works.iter().for_each(|works| works.sees(what, text));
+        steps.lock().unwrap().push((format!("{before}{what}"), text.to_string()));
+    });
     engine.stop = stop;
     let reply = engine.run(said).await;
     let ended = Message::now(Role::Ended, RequestState::of(&reply).words());
@@ -522,7 +532,12 @@ impl Sent {
 }
 
 pub async fn send(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn Inference>, name: &str, said: &str, stop: &Stop) -> Sent {
-    let shared = Shared { files: files.clone(), toolbox: toolbox.clone(), inference, stop: stop.clone(), steps: Default::default(), waiting: Vec::new() };
+    send_seen(files, toolbox, inference, name, said, stop, None).await
+}
+
+/// The same, and what goes on at each moment is written in `works`.
+pub async fn send_seen(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn Inference>, name: &str, said: &str, stop: &Stop, works: Option<Arc<Works>>) -> Sent {
+    let shared = Shared { files: files.clone(), toolbox: toolbox.clone(), inference, stop: stop.clone(), steps: Default::default(), waiting: Vec::new(), works };
     let kept = shared.steps.clone();
     let reply = work(shared, name, said).await;
     let steps = kept.lock().unwrap().clone();

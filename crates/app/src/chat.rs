@@ -49,6 +49,7 @@ use chat::{Request, Sent, Settings, Stop, Themes, View};
 use dry_core::Event;
 use dry_core::ui::{measure, word};
 use engine::inference::{Asked, Inference};
+use engine::inference::line::Rank;
 use engine::{Error, Picture, Role, Store, Toolbox};
 use futures_channel::{mpsc, oneshot};
 use gpui::{AnyElement, AnyWindowHandle, App, AppContext, AsyncApp, Context, Entity, Image, ImageFormat, IntoElement, ParentElement, ScrollHandle, Styled, WeakEntity, Window, div, px};
@@ -60,13 +61,13 @@ use crate::components::Typed;
 use crate::desk::turn::{self, Who};
 use crate::desk::{self, Question};
 use crate::elements::measured_px;
-use crate::models::add::Needs;
+use crate::models::add::{Needs, lacks_its_key};
 use crate::models::{current, keys, swap, think};
 use crate::sessions::work::Stands;
 use crate::tools::may::{self, May};
 use crate::{events, genui, view};
 use draw::Room;
-use ink::{Changed, ChatWith, language, work};
+use ink::{Changed, ChatWith, Working, language, work};
 use project::Project;
 use voice::{HasBox, Mender, Voice};
 
@@ -143,6 +144,8 @@ struct Asking {
 /// What a request that ended with a problem left for its agent, until the next one.
 struct Stopped {
     problem: String,
+    /// More of it, behind a press: what the model wrote that is no answer.
+    why: Option<String>,
     /// What the person said, when it could not be kept: it goes back in the box.
     unsent: Option<String>,
 }
@@ -212,6 +215,8 @@ struct Page {
     /// The agent whose place to work in is being got ready.
     waking: Option<String>,
     problem: Option<String>,
+    /// The person wants to see why the model's answers could not be used.
+    shows_why: bool,
     /// Why each agent's last request stopped, by its name: another may be shown when it does.
     stopped: BTreeMap<String, Stopped>,
     /// Each keystroke's number: a preview runs only for the last one, once typing pauses.
@@ -266,6 +271,14 @@ impl Page {
         let models = cx.try_global::<crate::models::CurrentModels>().cloned().unwrap_or_default().0;
         let settings = think::in_force(cx);
         let needs = cx.new(Needs::new);
+        // (Its card stands at the end of the messages: there one is wanted.)
+        cx.observe(&needs, |page: &mut Page, needs, cx| {
+            if needs.read(cx).is_open(cx) {
+                page.messages.scroll_to_bottom();
+            }
+            cx.notify();
+        })
+        .detach();
         let mut page = Page {
             said,
             settings,
@@ -304,6 +317,7 @@ impl Page {
             is_following: false,
             waking: None,
             problem: None,
+            shows_why: false,
             stopped: BTreeMap::new(),
             typed: 0,
             is_shown: is_on_its_page(cx),
@@ -342,6 +356,8 @@ impl Page {
         }
         self.live.put_away(&self.set, cx);
         self.open = name;
+        self.shows_why = false;
+        swap::is_past(cx);
         self.see_agents();
         self.view = None;
         self.problem = self.stopped.get(&self.open).map(|stopped| stopped.problem.clone());
@@ -355,13 +371,18 @@ impl Page {
 
     /// Another thinks, or the key of one came: what is shown of it, and what waited for it.
     fn model_changed(&mut self, cx: &mut Context<Self>) {
+        self.see_model(cx);
+        self.wake(cx);
+        cx.notify();
+    }
+
+    /// Who thinks now. With the first that can be asked, nothing is said any more of there being none.
+    fn see_model(&mut self, cx: &App) {
         let is_first = !self.settings.is_connected();
         self.settings = think::in_force(cx);
         if is_first && self.settings.is_connected() {
             self.problem = None;
         }
-        self.wake(cx);
-        cx.notify();
     }
 
     /// What was kept of the last request and of the messages shown.
@@ -375,7 +396,7 @@ impl Page {
 
     /// The agents and the open one as their files have them now.
     fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings = think::in_force(cx);
+        self.see_model(cx);
         self.read_keys(cx);
         self.see_agents();
         self.stopped.retain(|name, _| self.agents.contains(name));
@@ -517,6 +538,9 @@ impl Page {
     /// Show the person this question, whose answer goes there. Gives its number.
     fn ask_the_person(&mut self, question: Question, answer: oneshot::Sender<bool>, cx: &mut Context<Self>) -> usize {
         self.asked += 1;
+        if let Some(running) = &self.running {
+            ink::asks(running.number, Some(question.tool.clone()), cx);
+        }
         self.asking = Some(Asking { number: self.asked, question, answer });
         events::tell(Event::Waiting, cx);
         self.messages.scroll_to_bottom();
@@ -529,6 +553,9 @@ impl Page {
         if let Some(asking) = self.asking.take_if(|asking| asking.number == number) {
             // Nobody waits any more when the request ended meanwhile.
             let _ = asking.answer.send(yes);
+            if let Some(running) = &self.running {
+                ink::asks(running.number, None, cx);
+            }
             events::tell(Event::Replied, cx);
         }
         cx.notify();
@@ -598,7 +625,14 @@ impl Page {
             return false;
         }
         if !self.settings.is_connected() {
-            self.problem = Some(language(cx).say(word::CONNECT_FIRST).into());
+            let now = current(cx);
+            let picked = now.picks.think.as_deref();
+            let first = match picked {
+                Some(id) if lacks_its_key(&now, id, cx) => word::CONNECT_FIRST_KEY,
+                Some(id) if now.wants_yes(id) => word::CONNECT_FIRST_YES,
+                _ => word::CONNECT_FIRST,
+            };
+            self.problem = Some(language(cx).say(first).into());
             cx.notify();
             return false;
         }
@@ -610,7 +644,7 @@ impl Page {
         self.running = Some(Running { agent: name.clone(), stop: stop.clone(), number, said: said.clone(), kept_before });
         self.stopped.remove(&name);
         events::tell_all(&[Event::Asked, Event::Thinking], cx);
-        self.problem = None;
+        (self.problem, self.shows_why) = (None, false);
         self.last = None;
         self.pictures.clear();
         self.messages.scroll_to_bottom();
@@ -622,8 +656,10 @@ impl Page {
             view.history.push(chat::Shown { role: Role::Person, words: said.clone(), think: None, reply: None });
         }
         let job = move || async move {
-            match chat::inference_of(&files, &choices, &name) {
-                Ok(inference) => chat::send(&files, &tools, inference, &name, &said, &stop).await,
+            // Whoever looks sees at each moment what goes on, until this ends.
+            let works = Arc::new(ink::moments().of_request(number, &name));
+            match chat::inference_as(&files, &choices, &name, works.stand(Rank::Person)) {
+                Ok(inference) => chat::send_seen(&files, &tools, inference, &name, &said, &stop, Some(works)).await,
                 Err(error) => Sent { reply: Err(error), steps: Vec::new() },
             }
         };
@@ -633,6 +669,10 @@ impl Page {
                 cx.background_executor().timer(FOLLOW).await;
                 let goes_on = page.update(cx, |page, cx| {
                     page.follow(cx);
+                    // The clock of what goes on stands here and in the frame.
+                    cx.notify();
+                    cx.set_global(Working);
+                    crate::follow::count_who_needs(cx);
                     page.running.as_ref().is_some_and(|running| running.number == number)
                 });
                 if !goes_on.unwrap_or(false) {
@@ -660,9 +700,12 @@ impl Page {
         }
         // Kept by the agent's name, before anyone reads again: another may be the one shown.
         if let (Some(ran), Err(error)) = (ran, &sent.reply) {
-            let problem = language(cx).fill(word::CHAT_ENGINE_STOPPED, &[("problem", &error.to_string())]);
+            let (problem, why) = match error {
+                Error::Unread(why) => (language(cx).say(word::CHAT_NOT_AN_AGENT).to_string(), Some(why.clone())),
+                error => (language(cx).fill(word::CHAT_ENGINE_STOPPED, &[("problem", &error.to_string())]), None),
+            };
             let was_kept = said_by_the_person(&self.files, &ran.agent) > ran.kept_before;
-            self.stopped.insert(ran.agent, Stopped { problem, unsent: (!was_kept).then_some(ran.said) });
+            self.stopped.insert(ran.agent, Stopped { problem, why, unsent: (!was_kept).then_some(ran.said) });
         }
         // The theme is shown from a turn of its own: it draws this page too.
         if let Some(picked) = self.picked_theme() {

@@ -14,19 +14,22 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{Disableable, Selectable as _, Sizable, h_flex, v_flex};
 use serde_json::Value;
 
-use super::ink::Ink;
+use super::ink::{self, Ink};
 use super::voice::HasBox as _;
 use super::voice_row::{self, DrawsBox as _};
 use super::{CHAT_PAGE, Page, Part, Tab, steps};
 use crate::desk::{Question, turn};
 use crate::elements::measured_px;
 use crate::genui;
+use crate::moments;
 use crate::models::{chip, swap};
 use crate::panes;
 use crate::text::InStyle as _;
 
 /// How much of the talk's width a message takes at most: the rest says whose it is.
 const MESSAGE: f32 = 0.85;
+/// The most letters of what a model writes now, the last of them.
+const WORDS_NOW: usize = 160;
 
 /// As many agents as stand side by side in the strip, each a press away; more go in a list.
 const SIDE_BY_SIDE: usize = 4;
@@ -234,12 +237,15 @@ impl Page {
         if let Some(running) = self.running.as_ref().filter(|_| is_busy && self.asking.is_none()) {
             messages.push(match turn::chat_waits(running.number, ink.say) {
                 Some(waits) => ink.note(waits).into_any_element(),
-                None => ink.hint(word::CHAT_THINKING).italic().into_any_element(),
+                None => self.at_the_moment(running.number, ink),
             });
         }
         // One that ended since the page opened is told by the box, until the page is opened anew.
         if let Some(words) = ended(view, ink).filter(|_| !is_busy && !self.stopped.contains_key(&self.open)) {
             messages.push(ink.note(words).text_color(ink.warn).into_any_element());
+            if let Some(RequestState::Unread(why)) = &view.ended {
+                messages.push(self.why(why, ink, cx));
+            }
         }
         if let Some(sent) = &self.last {
             let prompts = sent.steps.iter().filter(|(what, _)| what == "prompt").count();
@@ -256,13 +262,16 @@ impl Page {
             (true, true) => Some(ink.say.fill(word::CHAT_PROMPT_LENGTH, &[("length", &length_of(view.length.as_ref(), ink.say))])),
         };
         let length = h_flex().children(length.map(|length| Button::new("show-prompt").debug_selector(|| "show-prompt".into()).link().small().max_w_full().label(length).on_click(cx.listener(move |page, _, _, cx| page.show_prompt(shows, cx)))));
+        let why = self.stopped.get(&self.open).and_then(|stopped| stopped.why.clone()).filter(|_| self.problem.is_some());
         let foot = v_flex()
             .flex_none()
             .p(ink.inset[1])
             .gap(ink.gap[1])
             .when_some(self.problem.clone(), |column, problem| column.child(div().in_style(&ink.note).text_color(ink.warn).child(problem)))
+            .children(why.map(|why| self.why(&why, ink, cx)))
             .children(view.refused.as_ref().map(|problem| ink.note(ink.say.fill(word::CHAT_FILE_REFUSED, &[("problem", &problem.to_string())])).text_color(ink.warn)))
-            .children(self.settings.is_connected().then(|| swap::told(ink, cx)).flatten())
+            // (An agent set to a model of its own is asked by no other.)
+            .children((self.settings.is_connected() && chip::pin_of(&self.open).is_none()).then(|| swap::told(ink, cx)).flatten())
             .children(self.offered(ink, cx))
             .children(self.voice_lines(ink, cx))
             .child(self.composer(others.or(waking).unwrap_or(length).into_any_element(), self.send_or_stop(ink, cx), ink, window, cx));
@@ -281,6 +290,29 @@ impl Page {
             .child(v_flex().id("messages").track_scroll(&self.messages).flex_1().min_h_0().overflow_y_scroll().p(ink.inset[2]).gap(ink.gap[1]).children(messages))
             .children(question)
             .child(foot)
+    }
+
+    /// What goes on with this request, with a clock, and what is to be seen of it: the words as the model writes them, or
+    /// what a tool was given. Where nothing is heard for long that is said in the colour of what needs a look, and Stop is
+    /// beside the box.
+    fn at_the_moment(&self, request: usize, ink: &Ink) -> AnyElement {
+        let Some(moment) = ink::moments().request(request) else { return ink.hint(word::QUESTS_GETS_READY).into_any_element() };
+        let (model, at) = (ink::model_of(request), chrono::Local::now());
+        let now = ink.note(moments::now(&moment, at, model.as_deref(), ink.say)).when(moments::is_quiet(&moment, at), |line| line.text_color(ink.warn));
+        // (What was done last stands above it already, as a step.)
+        let words = moment.words.is_some().then(|| moments::words(&moment, WORDS_NOW, ink.say)).flatten();
+        let words = words.map(|words| ink.note(words).w_full().truncate());
+        v_flex().debug_selector(|| "now".into()).flex_shrink_0().w_full().min_w_0().gap(ink.gap[0]).child(now).children(words).into_any_element()
+    }
+
+    /// Why the model's answers could not be used, behind a press: the sentence before it says what to do.
+    fn why(&self, why: &str, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let press = Button::new("why").debug_selector(|| "why".into()).link().small().selected(self.shows_why).label(ink.say.say(word::CHAT_WHY)).on_click(cx.listener(|page, _, _, cx| {
+            page.shows_why = !page.shows_why;
+            cx.notify();
+        }));
+        let words = self.shows_why.then(|| ink.note(why.to_string()));
+        v_flex().flex_shrink_0().w_full().gap(ink.gap[0]).child(h_flex().child(press)).children(words).into_any_element()
     }
 
     /// Send; while the agent shown works, Stop in its place.
@@ -440,6 +472,7 @@ pub(super) fn ended(view: &View, ink: &Ink) -> Option<SharedString> {
     match view.ended.as_ref()? {
         RequestState::Replied => None,
         RequestState::Stopped => Some(ink.say.say(word::CHAT_YOU_STOPPED).into()),
-        RequestState::Unread(why) | RequestState::Failed(why) => Some(ink.say.fill(word::CHAT_ENGINE_STOPPED, &[("problem", why)]).into()),
+        RequestState::Unread(_) => Some(ink.say.say(word::CHAT_NOT_AN_AGENT).into()),
+        RequestState::Failed(why) => Some(ink.say.fill(word::CHAT_ENGINE_STOPPED, &[("problem", why)]).into()),
     }
 }

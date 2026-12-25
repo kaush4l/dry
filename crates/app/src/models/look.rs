@@ -75,9 +75,20 @@ pub fn looked_here(answered: Vec<Answered>) -> Result<Vec<Offer>, Away> {
     Err(if all > 0 && forbidden == all { Away::AllForbidden } else { Away::NoneHere })
 }
 
+/// An address as it is meant where its first part was left out: `127.0.0.1:1234` is this computer, by http; any
+/// other is asked by https.
+pub fn whole(address: &str) -> String {
+    let typed = address.trim();
+    if typed.is_empty() || typed.contains("://") {
+        return typed.to_string();
+    }
+    let plain = format!("http://{typed}");
+    if is_here(&plain) { plain } else { format!("https://{typed}") }
+}
+
 /// Where the server typed may answer: as it was typed, and with `/v1` where that was left out.
 fn bases_of(address: &str) -> Vec<String> {
-    let base = tidy(address);
+    let base = tidy(&whole(address));
     let versioned = (!base.ends_with("/v1")).then(|| format!("{base}/v1"));
     std::iter::once(base).chain(versioned).collect()
 }
@@ -261,9 +272,18 @@ pub mod tests {
         assert_eq!(ask(base.clone(), key()), Ok((Api::Messages, base.clone(), Some(200_000))));
         assert!(matches!(ask(base, Key::default()), Err(Trouble::KeyRefused { .. })), "that a key is wanted is said, not the last thing tried");
         let base = serves(under_v1);
-        assert_eq!(ask(base.trim_end_matches("/v1").to_string(), key()), Ok((Api::Chat, base, None)));
+        assert_eq!(ask(base.trim_end_matches("/v1").to_string(), key()), Ok((Api::Chat, base.clone(), None)));
+        let bare = base.trim_end_matches("/v1").trim_start_matches("http://").to_string();
+        assert_eq!(ask(bare, Key::default()), Ok((Api::Chat, base, None)));
         let nameless = serves(|_| ("404 Not Found", "{}"));
         assert!(has_no_list(&ask(nameless, Key::default()).unwrap_err()));
+    }
+
+    #[test]
+    fn an_address_typed_with_its_first_part_left_out_is_this_computers_by_http_and_any_others_by_https() {
+        for (typed, meant) in [("127.0.0.1:18101", "http://127.0.0.1:18101"), (" localhost:1/v1", "http://localhost:1/v1"), ("models.example.com", "https://models.example.com"), ("http://models.example", "http://models.example"), ("", "")] {
+            assert_eq!(whole(typed), meant);
+        }
     }
 
     #[test]

@@ -258,7 +258,7 @@ impl Page {
     fn thinks(&self, shown: &Shown, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let agent = &shown.agent;
         let the_apps = |value: &str| ink.say.fill(word::AGENTS_THE_APPS, &[("value", value)]);
-        let (apps_model, apps_level) = (the_apps(&current(cx).picked(Role::Think).id), the_apps(&self.settings.reasoning));
+        let (apps_model, apps_level) = (the_apps(&current(cx).picked(Role::Think).id), the_apps(if self.settings.reasoning.is_empty() { ink.say.say(word::AGENTS_NOT_SET) } else { &self.settings.reasoning }));
         let mut models = self.models.clone();
         // Its own is there to be seen when it cannot be asked now.
         models.extend(agent.model.iter().filter(|own| !self.models.contains(own)).cloned());

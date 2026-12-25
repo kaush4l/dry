@@ -170,6 +170,11 @@ built on it stays ticked. It must be tried again too: not made again, tried.
 
 ### The canvas
 
+This is how it was first drawn. Since 2026-12-24 the page is a map ([super-agent.md](../super-agent.md), 8): `map` and
+`place` came for `loops`, `beside` for the open loop in the middle of the page, `super-tile` for the sentence, `loop-line`
+for `loop-item` and `loop-went`. What follows is that first drawing: where the two differ, the map is
+right.
+
 Three questions, in this order: does anything need me, what goes on, is it going well.
 
 | part | made of | what it says, and from where |

@@ -216,7 +216,7 @@ mod tests {
 
     fn running() -> Vec<Record> {
         let (shown, kept) = crate::running::sample(12);
-        crate::running::records(&shown, On::ThisMachine, &kept, Some("helper-1"), &LANGUAGES[0])
+        crate::running::records(&shown, On::ThisMachine, &kept, Vec::new(), Some("helper-1"), &LANGUAGES[0])
     }
 
     fn said(record: &Record, names: &[&str]) -> Vec<String> {

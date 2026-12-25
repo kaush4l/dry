@@ -2,7 +2,7 @@ Every value the app lets the person change: how it looks, a row for each,
 how it hears and speaks, then the themes they make, then every colour and size it is drawn with.
 What is changed here is the person's own, kept in the preferences on top
 of the picked theme, which sits on top of what is built in. The page shown is set by the list of
-pages; the app opens on the dashboard at every start. The right column shows what the app shows
+pages; the one the app opens on is set here. The right column shows what the app shows
 now, the way to the models, the way to the keys in force (the keys page), the way to all the app is
 made of (Every part), and the way to everything it keeps (the state page). Where the agents work and when they ask is
 on the page Permissions, with all else the person allows.
@@ -26,6 +26,10 @@ on the page Permissions, with all else the person allows.
   - setting: {settings.language}
     - about: {settings.about-language}
     - change: preferences.language
+  - separator
+  - setting: {settings.opens}
+    - about: {settings.about-opens}
+    - change: preferences.opens
 - label.heading: {settings.wallpaper}
 - card
   - wallpaper

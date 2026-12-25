@@ -452,8 +452,8 @@ tool! {
 
 tool! {
     /// Pick the page, the pet, the theme, the variation and the font the app shows,
-    /// now and at every start (but the page: the app opens on the dashboard
-    /// at every start), and set values of the person's own on top of
+    /// now and at every start (but the page: `opens` says which one the app
+    /// opens on), and set values of the person's own on top of
     /// whichever theme is picked. Only what is given changes, and nothing
     /// changes if any of it cannot be shown. Give none to see what the app
     /// shows.
@@ -463,6 +463,9 @@ tool! {
         /// A page's name, e.g. "dashboard", "home" or "gallery", or one
         /// given to save.
         page: Option<String>,
+        /// The page the app opens on at every start, by its name; the
+        /// dashboard until one is picked.
+        opens: Option<String>,
         /// A pet's name: "cat", "journey", one given to save, or "none".
         pet: Option<String>,
         /// What the pet reacts to: "all" its file has a hook for, "few" (the
@@ -513,7 +516,7 @@ tool! {
         }
         // None kept yet: everything as built in.
         let mut preferences: Preferences = state::changeable(state::read_or_new(store, state::PREFERENCES))?;
-        let changes = page.is_some() || pet.is_some() || reactions.is_some() || saving.is_some() || theme.is_some() || variation.is_some() || font.is_some() || language.is_some() || instance.is_some() || session.is_some() || engine.is_some() || values.is_some();
+        let changes = page.is_some() || opens.is_some() || pet.is_some() || reactions.is_some() || saving.is_some() || theme.is_some() || variation.is_some() || font.is_some() || language.is_some() || instance.is_some() || session.is_some() || engine.is_some() || values.is_some();
         for TokenValue { variation, token, value } in values.unwrap_or_default() {
             let base = dry_core::VARIATIONS.iter().position(|base| *base == variation).ok_or_else(|| format!("{variation}: your own values are kept in light or dark"))?;
             match value.trim() {
@@ -521,7 +524,7 @@ tool! {
                 value => preferences.own_mut(base).insert(token, value.to_string()),
             };
         }
-        if let Some(name) = given(&page) {
+        for name in [given(&page), given(&opens)].into_iter().flatten() {
             state::ui(store, &mut Vec::new()).page(name)?;
         }
         if let Some(name) = given(&pet) {
@@ -562,6 +565,7 @@ tool! {
             crate::sessions::read(store, id)?;
         }
         let opened = given(&session).cloned();
+        let is_shown_only = page.is_some() && opens.is_none();
         let (view, look) = (&mut preferences.view, &mut preferences.look);
         let picks = [
             (engine, &mut view.engine),
@@ -569,6 +573,7 @@ tool! {
             (reactions, &mut view.reactions),
             (saving, &mut view.saving),
             (page, &mut view.page),
+            (opens, &mut view.opens),
             (instance, &mut view.instance),
             (session, &mut view.session),
             (theme, &mut look.theme),
@@ -604,6 +609,9 @@ tool! {
         }
         let page = preferences.view.page.as_deref().unwrap_or(crate::pages::OPENING);
         let told = panes.map(|(arranged, _)| format!("; {}", arrange::said(&arranged, &shown))).unwrap_or_default();
+        // So that nobody takes the page shown now for the one it starts on.
+        let first = preferences.view.opens.as_deref().unwrap_or(crate::pages::OPENING);
+        let told = if is_shown_only && first != page { format!("{told}. The app opens on {first} at every start; `opens` sets that") } else { told };
         Ok(format!("showing {page} in {}, {}, in {}{told}", shown.current().name, shown.variation_name(), shown.font()))
     }
 }
@@ -713,19 +721,25 @@ tool! {
     /// workspace is the page shown. It is also the one its own page has
     /// open (an instance on the instance page, a session on the sessions
     /// page), by set_preferences with the id, so a session whose program
-    /// has ended is started again, as there.
+    /// has ended is started again, as there. A task of the super agent is
+    /// no tab: it is opened on the page Super agent, beside its map, and
+    /// that is the page shown.
     fn open_running(
         store: &dyn Store,
         instances: &dyn Steered,
-        /// The id of an instance, e.g. "helper-1", or of a session, e.g. "shell-1".
+        /// The id of an instance, e.g. "helper-1", of a session, e.g. "shell-1", or a task's name.
         id: String,
     ) -> Result<String, String> {
         let (page, which) = if instances.open(&id).is_some() {
             (crate::running::INSTANCE_PAGE, "instance")
         } else if crate::sessions::read(store, &id).is_ok() {
             (crate::running::SESSIONS_PAGE, "session")
+        } else if store.agents().is_ok_and(|files| chat::quest::quest(&files, &id).is_ok()) {
+            // A task is opened on the super agent's map.
+            call_on(store, instances, "open_quest", serde_json::json!({ "quest": id }))?;
+            return call_on(store, instances, "set_preferences", serde_json::json!({ "page": crate::running::TASKS_PAGE }));
         } else {
-            return Err(format!("{id}: nothing that runs has that id (an instance's, e.g. helper-1, or a session's, e.g. shell-1)"));
+            return Err(format!("{id}: nothing that runs has that id (an instance's, e.g. helper-1, a session's, e.g. shell-1, or a task's)"));
         };
         // It is a tab of the workspace, which is the page that shows it.
         let page = crate::workspace::act::listed(store, instances, page, &id)?;
@@ -734,7 +748,8 @@ tool! {
 }
 
 tool! {
-    /// Go to the next thing that needs you: an instance that waits for a
+    /// Go to the next thing that needs you: a task that asked, went wrong
+    /// or whose model said nothing for long, an instance that waits for a
     /// yes or no, or a session whose program rang the bell, in the order
     /// the window's list of what runs shows them. It is opened as a press
     /// on its line opens it (open_running). Called again, it goes on to
@@ -745,14 +760,16 @@ tool! {
         instances: &dyn Steered,
     ) -> Result<String, String> {
         let preferences: Preferences = state::read_or_new(store, state::PREFERENCES);
-        let sessions = crate::sessions::shown::Shown::read(store, preferences.view.session.as_deref(), &mut Vec::new());
-        let shown: Vec<dry_core::instances::Shown> = instances.list().into_iter().filter_map(|card| instances.open(&card.id)).collect();
-        let running = crate::running::records(&shown, crate::instances::shown::On::ThisMachine, &sessions, preferences.view.instance.as_deref(), crate::words::spoken(store));
+        // (As the window lists it: the tasks, the instances and the sessions.)
+        let loaded = state::load_from(store, &fonts::installed(), instances, &network::Network::from_store(store), &[]);
+        let running = loaded.data.records(crate::frame::RUNNING).to_vec();
         let page = preferences.view.page.as_deref().unwrap_or(crate::pages::OPENING);
         // On the workspace's page, the one shown is its focused pane's.
         let running = crate::workspace::act::in_front(store, instances, running, page);
         match crate::running::next_waiting(&running, page) {
             Some(id) => call_on(store, instances, "open_running", serde_json::json!({ "id": id })),
+            // (A chat is in no state: only the app it goes on in knows of it.)
+            None if crate::chat::ink::running_in(store, crate::words::spoken(store)).iter().any(|one| one.state == crate::running::State::NeedsYou) => call_on(store, instances, "set_preferences", serde_json::json!({ "page": "chat" })),
             None => Err(crate::words::spoken(store).say(dry_core::ui::word::RUNNING_NOTHING_NEEDS_YOU).to_string()),
         }
     }
@@ -2435,7 +2452,7 @@ mod tests {
         assert_eq!(open(&state::load(&store, &[])), ["shell-1"]);
 
         // An id of nothing that runs is refused, and nothing changes.
-        assert_eq!(call("open_running", json!({ "id": "helper-9" })), Err("helper-9: nothing that runs has that id (an instance's, e.g. helper-1, or a session's, e.g. shell-1)".into()));
+        assert_eq!(call("open_running", json!({ "id": "helper-9" })), Err("helper-9: nothing that runs has that id (an instance's, e.g. helper-1, a session's, e.g. shell-1, or a task's)".into()));
         assert_eq!(shows().0, "server");
     }
 
@@ -2451,7 +2468,7 @@ mod tests {
         assert_eq!(titles(), [shipped.clone(), vec!["Mine".to_string()]].concat());
         assert_eq!(save(json!({ "place": "projects", "id": "projects-1", "values": { "title": "Ours" } })), Ok("projects-1: changed".into()));
         assert_eq!(save(json!({ "place": "projects", "values": { "title": "" } })), Err("projects: the title is missing".into()));
-        assert_eq!(save(json!({ "place": "nowhere", "values": {} })), Err("nowhere: not an object this app has (agents-work, app-tiles, app, artifacts, asked-model, asking-there, asks-first, builds, changed, connect, connection, counts, device-tiles, devices, ended-sessions, engine-runs, engine-tiles, engines, failure-tiles, far-server, far-sessions, fonts, home-engine, instance, instances, kernels, keys, languages, looked, loop-items, loop-opened, loop-told, loop-went, loops-done, loops-going, loops-said, low-powers, machine-tiles, marks, model-tiles, models, new-instance, new-run, notices, on-off, pages, pairing, palette, pane-empty, pane-tabs, panes, part-lines, part-open, part-text, part-values, permissions, pets, places, preferences, projects, quest-questions, question, reactions, remote-code, remote-phone, remote, run-tiles, running, server, session-kinds, session-place, session-tiles, session, sessions, speech-languages, speech-voices, starting, state, status, summary, themes, tokens, tool-marks, turns, variations, voice, waiting)".into()));
+        assert_eq!(save(json!({ "place": "nowhere", "values": {} })), Err("nowhere: not an object this app has (agents-work, app-tiles, app, artifacts, asked-model, asking-there, asks-first, builds, changed, connect, connection, counts, device-tiles, devices, ended-sessions, engine-runs, engine-tiles, engines, failure-tiles, far-server, far-sessions, fonts, home-engine, instance, instances, kernels, keys, languages, looked, loop-asks, loop-lines, loop-opened, loop-sides, loop-tabs, loop-tries, loop-who, loops-done, loops-going, loops-said, low-powers, machine-tiles, marks, model-tiles, models, new-instance, new-run, notices, on-off, pages, pairing, palette, pane-empty, pane-tabs, panes, part-lines, part-open, part-text, part-values, permissions, pets, places, preferences, projects, quest-questions, question, reactions, remote-code, remote-phone, remote, run-tiles, running, server, session-kinds, session-place, session-tiles, session, sessions, speech-languages, speech-voices, starting, state, status, summary, themes, tokens, tool-marks, turns, variations, voice, waiting)".into()));
         assert_eq!(save(json!({ "place": "app", "values": { "theme": "Mine" } })), Err("app: the app fills it while it runs; nothing is saved there".into()));
         assert_eq!(titles().last().unwrap(), "Ours");
         assert_eq!(save(json!({ "place": "projects", "id": "projects-1" })), Ok("projects-1: removed".into()));

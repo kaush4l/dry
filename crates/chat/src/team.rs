@@ -19,6 +19,7 @@ use engine::store::Written;
 use engine::{EngineSpec, Error, Inference, Record, Role, Said, Stop, Store, Toolbox};
 
 use crate::desk::parts;
+use crate::quest::moment::Works;
 use crate::{RequestState, agents, checked, folder, values};
 
 /// What was done for a request, step by step: what, and its text.
@@ -34,6 +35,8 @@ pub(crate) struct Shared {
     pub steps: Steps,
     /// The agents that wait for the one that works now, the first asked first.
     pub waiting: Vec<String>,
+    /// Where what goes on at each moment is written; none where nobody looks.
+    pub works: Option<Arc<Works>>,
 }
 
 /// One agent of a team, as its maker and a page see it.
@@ -406,7 +409,7 @@ mod tests {
         for (key, value) in [("model", "small"), ("reasoning", "high")] {
             agents::set(&files, "lead-tester", key, value).unwrap();
         }
-        let shared = Shared { files: files.clone(), toolbox: tools(&machine), inference: Arc::new(Server), stop: Stop::default(), steps: Default::default(), waiting: Vec::new() };
+        let shared = Shared { files: files.clone(), toolbox: tools(&machine), inference: Arc::new(Server), stop: Stop::default(), steps: Default::default(), waiting: Vec::new(), works: None };
         let maker = Maker { shared, spec: Arc::new(agents::agent(&files, "lead").unwrap()) };
         assert_eq!(pollster::block_on(maker.ask("tester, x")).unwrap(), Said::from("asked as small, high".to_string()));
         drop(maker); // it holds the desk, and the machine ends once nobody does
@@ -420,7 +423,7 @@ mod tests {
         for (name, maker) in [("lead-a", "lead"), ("lead-a-lead", "lead-a")] {
             agents::make_of(&files, name, &values(&[("artifacts", "team"), ("team", maker), ("instructions", "Help.")])).unwrap();
         }
-        let shared = Shared { files: files.clone(), toolbox: tools(&machine), inference: Arc::new(Scripted::new([""; 0])), stop: Stop::default(), steps: Default::default(), waiting: vec!["lead-a-lead".into()] };
+        let shared = Shared { files: files.clone(), toolbox: tools(&machine), inference: Arc::new(Scripted::new([""; 0])), stop: Stop::default(), steps: Default::default(), waiting: vec!["lead-a-lead".into()], works: None };
         let maker = Maker { shared, spec: Arc::new(agents::agent(&files, "lead-a").unwrap()) };
         assert!(pollster::block_on(maker.ask("lead, x")).unwrap_err().contains("waits for you"));
         assert!(maker.end("").unwrap_err().contains("waits for you"));

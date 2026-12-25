@@ -14,10 +14,11 @@ use dry_core::engine::Endpoint;
 use dry_core::models::{Role, kept_as};
 use dry_core::ui::{Word, word};
 use engine::inference::key::Key;
-use engine::inference::local::{Api, tidy};
+use engine::inference::address::is_here;
+use engine::inference::local::Api;
 use engine::inference::trouble::Trouble;
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div};
+use gpui::{AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -44,6 +45,8 @@ enum Way {
     Program,
     /// The key of this one of theirs, again.
     KeyFor(String),
+    /// The yes to the line of this program.
+    YesFor(String),
 }
 
 /// How far a look has come.
@@ -76,6 +79,21 @@ fn typed(file: &str, arguments: &str) -> String {
     format!("A program on this computer.\n\n## endpoint\n- api: command\n- program: {file}\n- arguments: {}\n{picture}", arguments.trim())
 }
 
+/// The person wants to add one, or to give the one named what it lacks, its key or a yes: whichever card is on the
+/// page takes it (`Needs`, or the page Models).
+pub struct Wanted(Option<String>);
+impl Global for Wanted {}
+
+/// Open the adding where the person is.
+pub fn open(id: Option<&str>, cx: &mut App) {
+    cx.set_global(Wanted(id.map(str::to_string)));
+}
+
+/// What is wanted, once: for the card that is drawn now.
+pub fn take_wanted(cx: &mut App) -> Option<Option<String>> {
+    cx.has_global::<Wanted>().then(|| cx.remove_global::<Wanted>().0)
+}
+
 /// The adding is over: a model was put to use, or the person closed it.
 pub struct Closed;
 impl EventEmitter<Closed> for Add {}
@@ -106,16 +124,17 @@ pub struct Add {
     empties_key: bool,
     /// The box to type in first has the focus at the next drawing.
     focuses: bool,
+    /// The browser asks the person whether this page may reach their computer.
+    browser_asks: bool,
     /// It can be closed: it does not stand there for want of a model.
     pub can_close: bool,
 }
 
 impl Add {
-    /// Opened by a press: what is on this computer is looked for at once, except from a browser's page, which
-    /// may ask the person something then.
+    /// Opened by a press: what is on this computer is looked for at once.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Add {
         let mut add = Add::shut(window, cx);
-        if can_look_here() && !cfg!(target_family = "wasm") {
+        if can_look_here() {
             add.look_here(cx);
         }
         add.look_at_theirs(cx);
@@ -130,11 +149,38 @@ impl Add {
         Add { way: Way::Address, there: There::Nameless, ..Add::shut(window, cx) }
     }
 
-    /// The same for the key of one the person has: nothing is looked for.
-    pub fn key_for(id: &str, window: &mut Window, cx: &mut Context<Self>) -> Add {
+    /// The same for what one the person knows lacks, its key or a yes: nothing is looked for.
+    pub fn for_one(id: &str, window: &mut Window, cx: &mut Context<Self>) -> Add {
         let mut add = Add::shut(window, cx);
-        add.go(Way::KeyFor(id.to_string()), cx);
+        match current(cx).endpoint(id).or(dry_core::models::shipped_endpoint(id)).filter(|endpoint| endpoint.program.is_some()) {
+            Some(program) => {
+                add.asks = Some(program.clone());
+                add.go(Way::YesFor(id.to_string()), cx);
+            }
+            None => add.go(Way::KeyFor(id.to_string()), cx),
+        }
         add
+    }
+
+    /// The question is answered with no: the other ways are there, or it closes where it was only for that.
+    fn refuse(&mut self, cx: &mut Context<Self>) {
+        self.asks = None;
+        if let Way::YesFor(_) = self.way {
+            if self.can_close {
+                return cx.emit(Closed);
+            }
+            self.others(cx);
+        }
+        cx.notify();
+    }
+
+    /// Everything there is to use in place of the one it was opened for.
+    fn others(&mut self, cx: &mut Context<Self>) {
+        self.go(Way::Found, cx);
+        if can_look_here() {
+            self.look_here(cx);
+        }
+        self.look_at_theirs(cx);
     }
 
     fn shut(window: &mut Window, cx: &mut Context<Self>) -> Add {
@@ -171,12 +217,13 @@ impl Add {
             searches: 0,
             empties_key: false,
             focuses: false,
+            browser_asks: false,
             can_close: true,
         }
     }
 
     fn go(&mut self, way: Way, cx: &mut Context<Self>) {
-        self.focuses = way != Way::Found;
+        self.focuses = !matches!(way, Way::Found | Way::YesFor(_));
         self.way = way;
         self.problem = None;
         self.there = There::NotYet;
@@ -186,7 +233,7 @@ impl Add {
 
     fn entered(&mut self, cx: &mut Context<Self>) {
         match &self.way {
-            Way::Found => {}
+            Way::Found | Way::YesFor(_) => {}
             Way::Address if self.there == There::Nameless => self.use_typed(None, cx),
             Way::Address => self.ask_there(cx),
             Way::Program => self.use_line(cx),
@@ -196,12 +243,22 @@ impl Add {
 
     // ── Looking ──────────────────────────────────────────────────────────
 
+    /// See whether the browser will ask, so that the person is told what for.
+    #[cfg(target_family = "wasm")]
+    fn see_the_browser(&mut self, cx: &mut Context<Self>) {
+        self.browser_asks = false;
+        work(cx, || engine::inference::page::will_ask(), |add, asks, _| add.browser_asks = asks);
+    }
+    #[cfg(not(target_family = "wasm"))]
+    fn see_the_browser(&mut self, _: &mut Context<Self>) {}
+
     /// Every address of this computer at once, with no key; and the programs.
     fn look_here(&mut self, cx: &mut Context<Self>) {
         if self.here == Look::Asking || cx.has_global::<crate::view::Probe>() {
             return;
         }
         self.here = Look::Asking;
+        self.see_the_browser(cx);
         self.answered.clear();
         if programs::CAN_BE_RUN {
             work(cx, || async { programs::there() }, |add, there, _| add.programs = there);
@@ -227,11 +284,11 @@ impl Add {
             Ok(offers) => Look::Found(offers),
             Err(away) => Look::None(away),
         };
-        // The only one there is, where nobody thinks yet: that is what the person asked for.
+        // The only one there is, where nobody thinks yet: that is what the person asked for. (A program waits for a
+        // yes, so it is none that could have been meant.)
         if let Look::Found(offers) = &self.here
             && let [only] = offers.as_slice()
             && self.way == Way::Found
-            && self.programs.is_empty()
             && current(cx).picks.think.is_none()
         {
             let only = only.clone();
@@ -278,6 +335,9 @@ impl Add {
         self.there = There::Asking;
         self.searches += 1;
         let (search, address) = (self.searches, self.base.read(cx).value().to_string());
+        if is_here(&look::whole(&address)) {
+            self.see_the_browser(cx);
+        }
         work(cx, move || at(address, None, key), move |add, found, _| {
             if add.searches != search {
                 return;
@@ -287,7 +347,8 @@ impl Add {
                 Err(trouble) if has_no_list(&trouble) => There::Nameless,
                 // The address stays, and only the key is to be typed again.
                 Err(trouble) => {
-                    add.empties_key = matches!(trouble, Trouble::KeyRefused { .. });
+                    let is_of_the_key = matches!(trouble, Trouble::KeyRefused { .. });
+                    (add.empties_key, add.focuses) = (is_of_the_key, is_of_the_key);
                     There::Failed(trouble, had_key)
                 }
             };
@@ -363,11 +424,10 @@ impl Add {
         self.is_used(&id, cx);
     }
 
-    /// A program, once the person said yes to its line: at once for one from which nothing goes away.
+    /// A program, once the person said yes to its line: at once for one of the app's from which nothing goes away.
     fn use_program(&mut self, program: &Endpoint, cx: &mut Context<Self>) {
         let is_shipped = dry_core::models::shipped_endpoint(&program.name) == Some(program);
-        let stays_here = program.program.as_ref().is_some_and(|program| program.stays_here);
-        if !(is_shipped && stays_here) && !current(cx).agreed(program) {
+        if !(is_shipped && stays(program)) && !current(cx).agreed(program) {
             self.asks = Some(program.clone());
             return cx.notify();
         }
@@ -376,8 +436,9 @@ impl Add {
 
     fn agree(&mut self, program: &Endpoint, cx: &mut Context<Self>) {
         self.asks = None;
-        let is_shipped = dry_core::models::shipped_endpoint(&program.name) == Some(program);
-        let kept = match is_shipped {
+        // (One there is already, of the app's or of theirs, needs no file.)
+        let is_there = current(cx).endpoint(&program.name).or(dry_core::models::shipped_endpoint(&program.name)) == Some(program);
+        let kept = match is_there {
             true => Ok(()),
             false => ink::try_keep("save", json!({ "kind": "model", "name": program.name, "text": text_of(program) }), cx),
         };
@@ -445,15 +506,6 @@ impl Add {
         let mut lines: Vec<AnyElement> = Vec::new();
         let fresh = |offers: &[Offer]| offers.iter().filter(|offer| offer.yours(&now).is_none()).cloned().collect::<Vec<_>>();
         let programs: Vec<&Endpoint> = self.programs.iter().copied().filter(|program| now.endpoint(&program.name).is_none()).collect();
-        for program in &programs {
-            let kept = (*program).clone();
-            let words = ink.say.say(word::MODELS_USE);
-            let name = called(&dry_core::models::of_endpoint(program), ink.say);
-            let about = ink.say.say(if program.program.as_ref().is_some_and(|one| one.stays_here) { word::MODELS_ABOUT_FM } else { word::MODELS_ABOUT_PROGRAM });
-            let id = SharedString::from(format!("use {}", program.name));
-            let button = Button::new(id.clone()).debug_selector(move || id.to_string()).small().label(words).accessibility_label(format!("{words}: {name}")).on_click(cx.listener(move |add, _, _, cx| add.use_program(&kept, cx)));
-            lines.push(row(name, Some(about.to_string()), button.into_any_element(), ink));
-        }
         match &self.here {
             Look::Found(offers) => {
                 let new = fresh(offers);
@@ -464,9 +516,12 @@ impl Add {
                     lines.push(ink.hint(word::MODELS_ALL_YOURS).into_any_element());
                 }
             }
-            Look::Asking => lines.push(ink.hint(word::MODELS_LOOKING).into_any_element()),
+            Look::Asking => {
+                lines.push(ink.hint(word::MODELS_LOOKING).into_any_element());
+                lines.extend(self.browser_asks.then(|| ink.hint(word::CONNECT_BEFORE_HERE).into_any_element()));
+            }
             // (Beside a program that can be used, no server is no trouble.)
-            Look::None(_) if !programs.is_empty() => {}
+            Look::None(Away::NoneHere) if !programs.is_empty() => {}
             Look::None(away) => lines.extend(why_none(away, ink.say).into_iter().map(|line| ink.note(line).text_color(ink.ink).into_any_element())),
             Look::NotYet => {}
         }
@@ -480,6 +535,21 @@ impl Add {
                 lines.extend(self.offers(&new, false, ink, cx));
             }
         }
+        // Below what costs nothing and stays here.
+        let (here, away): (Vec<&Endpoint>, Vec<&Endpoint>) = programs.into_iter().partition(|program| stays(program));
+        let mut is_told = false;
+        for program in here.into_iter().chain(away) {
+            if !stays(program) && !std::mem::replace(&mut is_told, true) {
+                lines.push(ink.hint(word::MODELS_PROGRAMS_HERE).into_any_element());
+            }
+            let about = stays(program).then(|| ink.say.say(word::MODELS_ABOUT_FM).to_string());
+            let kept = program.clone();
+            let words = ink.say.say(word::MODELS_USE);
+            let name = called(&dry_core::models::of_endpoint(program), ink.say);
+            let id = SharedString::from(format!("use {}", program.name));
+            let button = Button::new(id.clone()).debug_selector(move || id.to_string()).small().label(words).accessibility_label(format!("{words}: {name}")).on_click(cx.listener(move |add, _, _, cx| add.use_program(&kept, cx)));
+            lines.push(row(name, about, button.into_any_element(), ink));
+        }
         let mut ways: Vec<AnyElement> = Vec::new();
         let button = |id: &'static str, says: Word| Button::new(id).debug_selector(move || id.into()).small().label(ink.say.say(says));
         let can_look = can_look_here() && !matches!(self.here, Look::None(Away::Never));
@@ -492,23 +562,24 @@ impl Add {
         if programs::CAN_BE_RUN {
             ways.push(button("type-program", word::MODELS_OTHER_PROGRAM).on_click(cx.listener(|add, _, _, cx| add.go(Way::Program, cx))).into_any_element());
         }
-        if can_look && cfg!(target_family = "wasm") {
-            lines.push(ink.note(ink.say.fill(word::CONNECT_BEFORE_HERE, &[("site", &site())])).into_any_element());
-        }
         lines.push(h_flex().flex_wrap().gap(ink.gap[0]).children(ways).into_any_element());
         lines
     }
 
     fn address(&self, ink: &Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut lines = vec![ink.hint(word::CONNECT_ADDRESS).into_any_element(), Input::new(&self.base).into_any_element()];
-        lines.extend(before_asking(&tidy(&self.base.read(cx).value()), ink));
         lines.extend(self.key_box(Some(word::CONNECT_KEY), ink, cx));
         let is_asking = self.there == There::Asking;
         let find = Button::new("find-models").debug_selector(|| "find-models".into()).label(ink.say.say(word::CONNECT_FIND)).primary().disabled(is_asking).on_click(cx.listener(|add, _, _, cx| add.ask_there(cx)));
         lines.push(h_flex().flex_wrap().gap(ink.gap[0]).child(find).children(self.back(ink, cx)).into_any_element());
         match &self.there {
             There::NotYet => {}
-            There::Asking => lines.push(ink.hint(word::CONNECT_ASKING).into_any_element()),
+            There::Asking => {
+                lines.push(ink.hint(word::CONNECT_ASKING).into_any_element());
+                lines.extend(self.browser_asks.then(|| ink.hint(word::CONNECT_BEFORE_HERE).into_any_element()));
+            }
+            // (Its address stands in the box: only the key is missing.)
+            There::Failed(Trouble::KeyRefused { .. }, false) => lines.push(ink.hint(word::CONNECT_KEY_NEXT).text_color(ink.warn).into_any_element()),
             There::Found(offers) => {
                 lines.extend(self.offers(offers, true, ink, cx));
                 // (A server may keep one out of its list, and answer for it all the same.)
@@ -577,8 +648,7 @@ impl Add {
         let kept = id.to_string();
         let go_on = Button::new("key-go-on").debug_selector(|| "key-go-on".into()).small().primary().label(ink.say.say(word::MODELS_GO_ON)).on_click(cx.listener(move |add, _, _, cx| add.key_again(kept.clone(), cx)));
         let another = Button::new("use-another").small().ghost().label(ink.say.say(word::MODELS_USE_ANOTHER)).on_click(cx.listener(|add, _, _, cx| {
-            add.go(Way::Found, cx);
-            add.look_at_theirs(cx);
+            add.others(cx);
         }));
         let mut lines = vec![ink.note(ink.say.fill(word::MODELS_KEY_AGAIN, &[("model", &called(model, ink.say)), ("server", &host)])).text_color(ink.ink).into_any_element()];
         lines.extend(self.key_box(None, ink, cx));
@@ -597,8 +667,7 @@ impl Add {
         let agreed = program.clone();
         let yes = Button::new("program-yes").small().primary().label(ink.say.fill(word::MODELS_USE_NAMED, &[("name", &name)])).on_click(cx.listener(move |add, _, _, cx| add.agree(&agreed, cx)));
         let no = Button::new("program-no").small().label(ink.say.say(word::MODELS_NO)).on_click(cx.listener(|add, _, _, cx| {
-            add.asks = None;
-            cx.notify();
+            add.refuse(cx);
         }));
         ink.panel()
             .id("program-asks")
@@ -618,10 +687,15 @@ fn row(name: String, about: Option<String>, press: AnyElement, ink: &Ink) -> Any
     h_flex().w_full().gap(ink.gap[1]).justify_between().child(words).child(div().flex_none().child(press)).into_any_element()
 }
 
+/// Nothing that this program is given leaves the computer.
+fn stays(program: &Endpoint) -> bool {
+    program.program.as_ref().is_some_and(|program| program.stays_here)
+}
+
 /// A program of the person's own as its file.
 fn text_of(program: &Endpoint) -> String {
     let one = program.program.clone().unwrap_or_default();
-    format!("{}\n\n## endpoint\n- api: command\n- program: {}\n- arguments: {}\n", program.about, one.file, one.arguments)
+    format!("## endpoint\n- api: command\n- program: {}\n- arguments: {}\n", one.file, one.arguments)
 }
 
 /// The person's yes to a program's whole line. By no tool: it is theirs alone to give.
@@ -643,21 +717,6 @@ fn site() -> String {
     String::new()
 }
 
-/// What the person's browser may ask them, before the page looks on their computer.
-#[cfg(target_family = "wasm")]
-fn before_asking(base: &str, ink: &Ink) -> Option<AnyElement> {
-    let line = match engine::inference::address::is_here(base) {
-        true if !can_look_here() => ink.hint(word::CONNECT_NEVER_FROM_HERE),
-        true => ink.note(ink.say.fill(word::CONNECT_BEFORE_HERE, &[("site", &site())])),
-        false => return None,
-    };
-    Some(line.into_any_element())
-}
-#[cfg(not(target_family = "wasm"))]
-fn before_asking(_: &str, _: &Ink) -> Option<AnyElement> {
-    None
-}
-
 impl Render for Add {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = Ink::of(cx);
@@ -673,6 +732,7 @@ impl Render for Add {
             let first = match self.way {
                 Way::Program => &self.line,
                 Way::KeyFor(_) => &self.key,
+                Way::Address if matches!(self.there, There::Failed(Trouble::KeyRefused { .. }, _)) => &self.key,
                 Way::Address if self.there == There::Nameless => &self.name,
                 _ => &self.base,
             };
@@ -682,7 +742,7 @@ impl Render for Add {
         let lines = match &way {
             // The one question alone.
             _ if self.asks.is_some() => Vec::new(),
-            Way::Found => self.found(&ink, cx),
+            Way::Found | Way::YesFor(_) => self.found(&ink, cx),
             Way::Address => self.address(&ink, cx),
             Way::Program => self.program(&ink, cx),
             Way::KeyFor(id) => self.key_form(id, &ink, cx),
@@ -728,25 +788,47 @@ pub fn draw(id: &str, kept: &mut Typed, cx: &mut App) -> AnyElement {
     div().w_full().child(needs).into_any_element()
 }
 
+/// Only the key the person types is missing of this one.
+pub fn lacks_its_key(now: &super::Current, id: &str, cx: &App) -> bool {
+    now.endpoint(id).is_some_and(|endpoint| endpoint.asks_key && think::why_not(endpoint).is_none() && !keys::held(&endpoint.address, cx).is_set())
+}
+
 /// The card where a model is wanted: what is missing, and the adding once it is pressed.
 pub struct Needs {
     add: Option<Entity<Add>>,
+    /// The person asked for it, while a model thinks already.
+    is_wanted: bool,
 }
 
 impl Needs {
     pub fn new(cx: &mut Context<Self>) -> Needs {
         cx.observe_global::<CurrentModels>(|_, cx| cx.notify()).detach();
-        cx.observe_global::<Changed>(|_, cx| cx.notify()).detach();
-        Needs { add: None }
+        cx.observe_global::<Changed>(Needs::look).detach();
+        cx.observe_global::<super::CurrentModels>(Needs::look).detach();
+        cx.observe_global::<Wanted>(|_, cx| cx.notify()).detach();
+        Needs { add: None, is_wanted: false }
     }
 
-    fn open(&mut self, key_for: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let add = cx.new(|cx| match key_for {
-            Some(id) => Add::key_for(id, window, cx),
+    /// The key may have been typed, or another picked, on another page: what was asked for here is asked no more.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        if think::in_force(cx).is_connected() && !self.is_open(cx) {
+            self.add = None;
+        }
+        cx.notify();
+    }
+
+    /// The adding stands there though a model thinks: somebody wants another.
+    pub fn is_open(&self, cx: &App) -> bool {
+        cx.has_global::<Wanted>() || self.is_wanted && self.add.is_some()
+    }
+
+    fn open(&mut self, one: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let add = cx.new(|cx| match one {
+            Some(id) => Add::for_one(id, window, cx),
             None => Add::new(window, cx),
         });
         cx.subscribe(&add, |needs: &mut Needs, _, _: &Closed, cx| {
-            needs.add = None;
+            (needs.add, needs.is_wanted) = (None, false);
             cx.notify();
         })
         .detach();
@@ -759,12 +841,17 @@ impl Render for Needs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = Ink::of(cx);
         let now = current(cx);
-        if think::in_force(cx).is_connected() {
+        if let Some(one) = take_wanted(cx) {
+            self.open(one.as_deref(), window, cx);
+            self.is_wanted = true;
+        }
+        if think::in_force(cx).is_connected() && !self.is_open(cx) {
+            self.add = None;
             return swap::told(&ink, cx).unwrap_or_else(|| div().into_any_element());
         }
         let picked = now.picks.think.clone();
-        let locked = picked.clone().filter(|id| now.endpoint(id).is_some_and(|endpoint| endpoint.asks_key && think::why_not(endpoint).is_none()));
-        // Its key alone is missing: the box for it is there at once.
+        let locked = picked.clone().filter(|id| now.wants_yes(id) || lacks_its_key(&now, id, cx));
+        // Its key alone is missing, or a yes: what asks for it is there at once.
         if let Some(id) = locked.filter(|_| self.add.is_none()) {
             self.open(Some(&id), window, cx);
             if let Some(add) = &self.add {
@@ -774,21 +861,21 @@ impl Render for Needs {
         if let Some(add) = &self.add {
             return add.clone().into_any_element();
         }
+        // One of theirs that can be asked is one press away.
+        let theirs: Vec<&dry_core::models::Model> = now.models.iter().filter(|model| model.roles.contains(&Role::Think) && Some(&model.id) != picked.as_ref() && think::of(&model.id, &now, cx).is_some_and(|settings| settings.is_connected())).take(3).collect();
         let why = match &picked {
             Some(id) if now.model(id).is_err() => ink.say.fill(word::MODELS_GONE, &[("model", id)]),
             Some(id) => ink.say.fill(word::MODELS_CANNOT_NOW, &[("model", &now.model(id).map_or(id.clone(), |model| called(model, ink.say)))]),
-            None => ink.say.say(word::MODELS_NEEDS_ONE).to_string(),
+            None => ink.say.say(if theirs.is_empty() { word::MODELS_NEEDS_ONE } else { word::MODELS_NOBODY_NOW }).to_string(),
         };
-        let add = Button::new("add-model").debug_selector(|| "add-model".into()).primary().label(ink.say.say(word::MODELS_ADD)).on_click(cx.listener(|needs, _, window, cx| needs.open(None, window, cx)));
-        // One of theirs that can be asked is one press away.
-        let theirs = now.models.iter().filter(|model| model.roles.contains(&Role::Think) && Some(&model.id) != picked.as_ref() && think::of(&model.id, &now, cx).is_some_and(|settings| settings.is_connected())).take(3);
-        let theirs: Vec<Button> = theirs.map(|model| {
+        let add = Button::new("add-model").debug_selector(|| "add-model".into()).when(theirs.is_empty(), |add| add.primary()).label(ink.say.say(word::MODELS_ADD)).on_click(cx.listener(|needs, _, window, cx| needs.open(None, window, cx)));
+        let theirs: Vec<Button> = theirs.into_iter().enumerate().map(|(at, model)| {
             let id = model.id.clone();
-            Button::new(SharedString::from(format!("needs {id}"))).label(ink.say.fill(word::MODELS_USE_NAMED, &[("name", &called(model, ink.say))])).on_click(move |_, _, cx| swap::to(&id, cx))
+            Button::new(SharedString::from(format!("needs {id}"))).when(at == 0, |first| first.primary()).label(ink.say.fill(word::MODELS_USE_NAMED, &[("name", &called(model, ink.say))])).on_click(move |_, _, cx| swap::to(&id, cx))
         }).collect();
         // On a phone that steers a computer full of models, nothing else would tell why.
         let there = steers(cx).map(|server| ink.note(ink.say.fill(word::MODELS_WORK_IS_THERE, &[("server", &server)])));
-        ink.panel().w_full().child(ink.note(why).text_color(ink.ink)).children(there).child(h_flex().flex_wrap().gap(ink.gap[0]).child(add).children(theirs)).into_any_element()
+        ink.panel().w_full().child(ink.note(why).text_color(ink.ink)).children(there).child(h_flex().flex_wrap().gap(ink.gap[0]).children(theirs).child(add)).into_any_element()
     }
 }
 

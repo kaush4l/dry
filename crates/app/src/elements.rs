@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use chrono::Timelike as _;
 
+use dry_core::ui::chart::{self, Chart};
 use dry_core::ui::reply::{Picture, cells};
-use dry_core::ui::{AlertLook, ButtonLook, Call, CardLook, Change, Element, InputLook, LabelLook, Measure, Node, NotificationLook, PageTitleLook, Part, Size, StatusLineLook, TagLook, TerminalLook, ThemeParts, TileLook, Words, measure, pane, word};
+use dry_core::ui::{AlertLook, ButtonLook, Call, CardLook, Change, ChartLook, Element, InputLook, LabelLook, Measure, Node, NotificationLook, PageTitleLook, Part, Size, TagLook, TerminalLook, ThemeParts, TileLook, Words, icon, measure, pane, word};
 use dry_core::{Region, id as token};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, Keystroke, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, div, px, relative};
@@ -26,16 +27,18 @@ use gpui_component::breadcrumb::{Breadcrumb, BreadcrumbItem};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::clipboard::Clipboard;
+use gpui_component::calendar::Date;
 use gpui_component::collapsible::Collapsible;
 use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_component::command::{Command, CommandItem, CommandState};
 use gpui_component::ActiveTheme as _;
+use gpui_component::date_picker::{DatePicker, DatePickerEvent, DatePickerState};
 use gpui_component::description_list::DescriptionList;
 use gpui_component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_component::form::{field, v_form};
 use gpui_component::group_box::{GroupBox, GroupBoxVariants};
 use gpui_component::hover_card::HoverCard;
-use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState, NumberInput};
 use gpui_component::kbd::Kbd;
 use gpui_component::label::Label;
 use gpui_component::link::Link;
@@ -65,7 +68,7 @@ use crate::bridge::{self, CurrentLook, hsla};
 use crate::frame;
 use crate::glass;
 use crate::panes;
-use crate::quests::loops;
+use crate::tasks::{map, signs};
 use crate::text::{self, InStyle as _, TextStyle, style};
 use crate::view::{CurrentSource, CurrentUi, Folded, Probe};
 use crate::components::{Typed, arrive};
@@ -74,7 +77,7 @@ use crate::components::{Typed, arrive};
 // set is not: a browser would fetch each one from another site.) An icon
 // left out of this list is a gap on the screen, which the gallery shows.
 gpui_kit_assets::icon_assets!(pub Icons, [
-    Activity, ArrowLeft, ArrowUp, Bot, Cat, Columns2, Cpu, Database, FileText, Keyboard, LayoutDashboard, MessageSquare, Palette, Server, Settings2, ShieldCheck, Smartphone, Sparkles, Terminal, Type,
+    Activity, ArrowLeft, ArrowUp, Bot, Calendar, Cat, Columns2, Cpu, Database, FileText, Keyboard, LayoutDashboard, MessageSquare, Palette, Server, Settings2, ShieldCheck, Smartphone, Sparkles, Terminal, Type,
     Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, Close, Copy, Ear, EarOff, Ellipsis, File, Folder, Inbox, Info, Loader,
     Mic, MicOff, Minus, PanelBottom, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Square, Star, StarFill, TriangleAlert, Volume2, VolumeX,
 ]);
@@ -94,7 +97,7 @@ pub fn draw(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) ->
     });
     // One that fills is stretched to the height its column gives this box
     // (`view::column`); every other keeps its own, centred.
-    let fills = fills(node);
+    let fills = fills(node, cx);
     arrive(h_flex().relative().when(in_column, |whole| whole.w_full()).when(fills, |whole| whole.items_stretch()).child(library(node, kept, window, cx)).children(probe), &node.id, cx)
 }
 
@@ -104,7 +107,11 @@ pub fn draw(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) ->
 /// The column gives it that height (`view::column`), so this holds only
 /// for an element straight in a column; one held by another (in a card)
 /// has no height to take, and is its own least.
-pub fn fills(node: &Node) -> bool {
+pub fn fills(node: &Node, cx: &App) -> bool {
+    // (In a window with one column the page scrolls as one.)
+    if matches!(node.element, Element::Beside { .. }) {
+        return !map::is_folded(cx);
+    }
     matches!(node.element, Element::Terminal { look: TerminalLook::Fill, .. } | Element::Workspace { .. } | Element::Chat | Element::Agents)
 }
 
@@ -118,8 +125,10 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::Accordion { holds } => accordion(id, &holds, kept, window, cx),
         Element::ActionLine { name, about, keys, state, picked, call } => action_line(id, shown(name), about.map(shown), keys.map(shown), state.as_deref(), picked.is_some(), call, kept, cx),
         Element::Alert { text, title, look } => alert(id, shown(text), title.map(shown), themed(look, AlertLook::THEMES, "alert", AlertLook::named, cx)),
+        Element::Amount { name, about, number, share, within, look } => signs::amount(id, shown(name), about.map(shown), number.map(shown), share.as_deref().and_then(percent), within.is_some(), look, cx),
         Element::Avatar { name, size } => avatar(shown(name), size),
         Element::Badge { count, holds } => badge(count, &holds, kept, window, cx),
+        Element::Beside { holds } => map::beside(&node.id, &holds, kept, window, cx),
         Element::Breadcrumb => breadcrumb(kept, cx),
         Element::Button { label, call, say, look, size } => {
             let presses = Presses { call, say: say.map(shown) };
@@ -138,8 +147,7 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::Dialog { text, title, holds } => dialog(id, shown(text.clone()), shown(title.unwrap_or(text)), holds, kept),
         Element::Empty { title, about, holds } => empty(shown(title), about.map(shown), &holds, kept, window, cx),
         Element::ChangedLines { lines } => changed_lines(&lines, cx),
-        Element::Flow { steps, on, size: Size::Large, holds } => loops::step_with(&id, &steps, on.is_some(), &holds, kept, window, cx),
-        Element::Flow { steps, .. } => loops::steps(&id, &steps, window, cx),
+        Element::Flow { steps, look } => signs::steps(&id, &steps, look, window, cx),
         Element::FolderPicker { hint, value } => folder_picker(id, hint.map(shown), value.map(shown), kept, window, cx),
         Element::Form { object, button, holds } => form(id, object, button.map(shown), &holds, kept, window, cx),
         Element::Grid { holds } => grid(&holds, kept, window, cx),
@@ -147,10 +155,12 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::Image { source, about } => image(id, &source, about.map(shown), kept, window, cx),
         Element::Input { hint, value, look: InputLook::Line } => input(id, hint.map(shown), value.map(shown), kept, window, cx),
         Element::Input { hint, value, look: InputLook::Lines } => lines(id, hint.map(shown), value.map(shown), kept, window, cx),
+        Element::Input { hint, value, look: InputLook::Number } => number_box(&input_state(&id, hint.map(shown), value.map(shown), kept, window, cx).0),
+        Element::Input { hint, value, look: InputLook::Date } => day_box(&day_state(&id, value.map(shown), kept, window, cx).0, hint.map(shown), cx),
         Element::Kbd { keys } => kbd(shown(keys), cx),
         Element::Label { text, about, state, look } => label(&id, shown(text), about.map(shown), state.as_deref(), themed(look, LabelLook::THEMES, "label", LabelLook::named, cx), cx),
         Element::Link { text, address } => link(id, shown(text), shown(address)),
-        Element::Loops { holds } => loops::loops(&id, &holds, kept, window, cx),
+        Element::Map { holds } => map::map(&id, &holds, kept, window, cx),
         Element::Menu { label, holds } => menu(id, shown(label), holds, kept),
         Element::Notification { label, message, title, look } => {
             notification(id, shown(label), shown(message), title.map(shown), themed(look, NotificationLook::THEMES, "notification", NotificationLook::named, cx))
@@ -158,6 +168,12 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::PageTitle { about, look } => page_title(id, about.map(shown), themed(look, PageTitleLook::THEMES, "page-title", PageTitleLook::named, cx), cx),
         Element::Palette { hint } => palette(id, hint.map(shown), kept, cx),
         Element::Pagination { pages } => pagination(id, pages, kept, cx),
+        Element::Pick { text, about, sign, place, open, call, look } => {
+            let said = signs::Said { text: shown(text), about: about.map(shown), sign: sign.as_deref().map(str::to_string), place: place.map(shown), is_open: open.is_some() };
+            signs::pick(id, said, look, call, kept, cx)
+        }
+        // Only a map puts it in its place; anywhere else it is what it holds.
+        Element::Place { holds, .. } => stack(&holds, kept, window, cx).into_any_element(),
         Element::Popover { text, holds } => popover(id, shown(text), holds, kept),
         Element::Progress { percent } => progress(id, percent),
         Element::Qr { link } => qr(id, shown(link)),
@@ -171,11 +187,12 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::Shimmer { text } => shimmer(id, shown(text)),
         Element::Skeleton => skeleton(),
         Element::Slider { label, min, max, step, value } => slider(id, shown(label), Range { min, max, step, value }, kept, cx),
-        Element::StatusLine { name, about, state, open, call, look } => status_line(id, shown(name), about.map(shown), &state, open.is_some(), look == StatusLineLook::Heading, call, kept, cx),
+        Element::StatusLine { name, about, state, open, call } => status_line(id, shown(name), about.map(shown), &state, open.is_some(), call, kept, cx),
         Element::Spinner { size } => spinner(size),
         Element::Stepper { label, value, holds } => stepper(id, label.map(shown), value.as_deref(), &holds, kept, cx),
         Element::Switch { label, on } => switch(id, label.map(shown), on, kept, cx),
         Element::Tab { holds } => tab(id, &holds, kept, window, cx),
+        Element::Chart { columns, look, holds } => chart(id, &columns, themed(look, ChartLook::THEMES, "chart", ChartLook::named, cx), &holds, window, cx),
         Element::Table { columns, holds } => table(id, &columns, &holds, cx),
         Element::Tag { text, look, size } => tag(shown(text), themed(look, TagLook::THEMES, "tag", TagLook::named, cx), size),
         Element::Tile { name, about, icon, state, meter, open, call, look } => {
@@ -220,7 +237,7 @@ fn shown(words: Words) -> SharedString {
 }
 
 /// Elements held by another, drawn.
-fn inside(nodes: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub fn inside(nodes: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     nodes.iter().map(|node| library(node, kept, window, cx)).collect()
 }
 
@@ -439,32 +456,18 @@ fn card(title: Option<SharedString>, look: CardLook, holds: &[Node], kept: &mut 
     if look == CardLook::Glass {
         return glass_card(title, holds, kept, window, cx);
     }
-    let edge = match look {
-        CardLook::Tile => Some(cx.theme().border),
-        CardLook::Picked => Some(hsla(cx.global::<CurrentLook>().0.color(token::COLOR_ACCENT))),
-        CardLook::Asking => Some(hsla(cx.global::<CurrentLook>().0.color(token::COLOR_WARNING))),
-        _ => None,
-    };
-    if edge.is_some() || look == CardLook::Noted {
+    if look == CardLook::Asking {
         let theme = &cx.global::<CurrentLook>().0;
         let (inset, radius) = (px(theme.size(token::SPACE_INSET_MD)), px(theme.size(token::RADIUS_MD)));
+        let edge = hsla(theme.color(token::COLOR_WARNING));
         let title = title.map(|title| div().in_style(&style(text::HEADING, cx)).child(title));
-        let base = v_flex().flex_1().min_w_0().gap(gap(cx)).rounded(radius);
-        let base = match edge {
-            Some(edge) => base.p(inset).border_1().border_color(edge).bg(cx.theme().group_box),
-            None => base.p(inset * 0.5).bg(cx.theme().muted),
-        };
-        // A tile is as high as the ones beside it, and its flow is at its foot.
-        let ends_in_a_flow = holds.last().is_some_and(|last| matches!(last.element, Element::Flow { .. }));
-        let (above, foot) = holds.split_at(holds.len() - usize::from(look == CardLook::Tile && ends_in_a_flow));
-        let above = stack(above, kept, window, cx);
-        let foot = (!foot.is_empty()).then(|| stack(foot, kept, window, cx).mt_auto());
-        return base.children(title).child(above).children(foot).into_any_element();
+        let base = v_flex().flex_1().min_w_0().gap(gap(cx)).rounded(radius).p(inset).border_1().border_color(edge).bg(cx.theme().group_box);
+        return base.children(title).child(stack(holds, kept, window, cx)).into_any_element();
     }
     // Alone, it fills its place; beside others in a row, they share it.
     let card = GroupBox::new().flex_1().when_some(title, |card, title| card.title(title));
     match look {
-        CardLook::Glass | CardLook::Tile | CardLook::Picked | CardLook::Asking | CardLook::Noted => unreachable!("drawn above"),
+        CardLook::Glass | CardLook::Asking => unreachable!("drawn above"),
         CardLook::Filled => card.fill(),
         CardLook::Outlined => card.outline(),
         CardLook::Plain => card.normal(),
@@ -505,8 +508,9 @@ fn glass_card(title: Option<SharedString>, holds: &[Node], kept: &mut Typed, win
         .into_any_element()
 }
 
-/// What the value is picked or typed in. It is kept as it is picked, or
-/// when Enter is pressed or the box is left with other words in it.
+/// What the value is picked or typed in, or turned on with. It is kept as it is
+/// picked or turned, or when Enter is pressed or the box is left with other
+/// words in it.
 fn change(change: &Change, kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let id = shown(change.control.id.clone());
     let (call, keeps) = (change.call.clone(), kept.clone());
@@ -524,7 +528,24 @@ fn change(change: &Change, kept: &mut Typed, window: &mut Window, cx: &mut App) 
             }
             Select::new(&state).into_any_element()
         }
-        Element::Input { hint, value, .. } => {
+        Element::Switch { on, .. } => {
+            let turned = turned(&id, *on, kept, cx);
+            Switch::new(id)
+                .checked(*turned.read(cx))
+                .on_click(move |&now, window, cx| {
+                    set(&turned, now, window, cx);
+                    crate::change(call.clone(), &keeps, window, cx);
+                })
+                .into_any_element()
+        }
+        Element::Input { hint, value, look: InputLook::Date } => {
+            let (state, new) = day_state(&id, value.clone().map(shown), kept, window, cx);
+            if new {
+                window.subscribe(&state, cx, move |_, _: &DatePickerEvent, window, cx| crate::change(call.clone(), &keeps, window, cx)).detach();
+            }
+            day_box(&state, hint.clone().map(shown), cx)
+        }
+        Element::Input { hint, value, look } => {
             let (state, new) = input_state(&id, hint.clone().map(shown), value.clone().map(shown), kept, window, cx);
             if new {
                 let began = state.read(cx).value();
@@ -536,6 +557,9 @@ fn change(change: &Change, kept: &mut Typed, window: &mut Window, cx: &mut App) 
                         }
                     })
                     .detach();
+            }
+            if *look == InputLook::Number {
+                return number_box(&state);
             }
             // A colour is seen whole, and of any other value enough to know it by.
             let colour = value.as_deref().filter(|value| dry_core::Rgba::parse(value).is_some());
@@ -622,7 +646,7 @@ fn clipboard(id: SharedString, text: SharedString) -> AnyElement {
 fn collapsible(id: SharedString, title: SharedString, open: bool, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     let opened = remember(kept, &id, cx, || open);
     let now = *opened.read(cx) || crate::view::opens_all(cx);
-    let press = Button::new(id).label(title).ghost().on_click(move |_, window, cx| set(&opened, !now, window, cx));
+    let press = Button::new(id).icon(text::sign(if now { icon::OPEN } else { icon::CLOSED })).label(title).ghost().on_click(move |_, window, cx| set(&opened, !now, window, cx));
     Collapsible::new().w_full().open(now).child(h_flex().child(press)).content(stack(holds, kept, window, cx)).into_any_element()
 }
 
@@ -859,6 +883,48 @@ fn input(id: SharedString, hint: Option<SharedString>, value: Option<SharedStrin
     crate::keyboard::typed_into(&state, Input::new(&state))
 }
 
+/// A box for a number, with a button on each side that takes one away or adds one.
+fn number_box(state: &Entity<InputState>) -> AnyElement {
+    div().relative().w_full().child(NumberInput::new(state)).child(crate::keyboard::answers(state)).into_any_element()
+}
+
+/// How a day is written, on the screen and where it is kept.
+const DAY: &str = "%Y-%m-%d";
+
+/// A box that opens a calendar. The day picked can be taken away again.
+fn day_box(state: &Entity<DatePickerState>, hint: Option<SharedString>, cx: &App) -> AnyElement {
+    let hint = hint.unwrap_or_else(|| crate::chat::ink::language(cx).say(word::ELEMENTS_PICK_A_DAY).into());
+    DatePicker::new(state).placeholder(hint).cleanable(true).into_any_element()
+}
+
+/// What a box for a day keeps, and whether it was made just now.
+fn day_state(id: &str, value: Option<SharedString>, kept: &mut Typed, window: &mut Window, cx: &mut App) -> (Entity<DatePickerState>, bool) {
+    let value = value.unwrap_or_default();
+    let mut new = false;
+    let state = kept.get_or_make_from(id, &value, || {
+        new = true;
+        let state = cx.new(|cx| DatePickerState::new(window, cx).date_format(DAY));
+        state.update(cx, |state, cx| state.set_date(Date::Single(value.parse().ok()), window, cx));
+        state
+    });
+    (state, new)
+}
+
+/// The day in the box with this id, as it is kept: empty while none is picked. None when it is no such box.
+pub fn day_in(id: &str, kept: &Typed, cx: &App) -> Option<String> {
+    kept.find::<DatePickerState>(id).map(|day| day.read(cx).date().format(DAY).unwrap_or_default().to_string())
+}
+
+/// What a switch with this id keeps: whether it is on.
+fn turned(id: &str, on: bool, kept: &mut Typed, cx: &mut App) -> Entity<bool> {
+    kept.get_or_make_from(id, &yes(on), || cx.new(|_| on))
+}
+
+/// Whether the switch with this id is on, as it is kept. None when it is no switch.
+pub fn turned_in(id: &str, kept: &Typed, cx: &App) -> Option<String> {
+    kept.find::<bool>(id).map(|on| yes(*on.read(cx)))
+}
+
 /// The fewest and the most lines a box of lines shows at once; the rest is scrolled to.
 const LINES: (usize, usize) = (6, 24);
 
@@ -947,6 +1013,9 @@ fn label(id: &SharedString, text: SharedString, about: Option<SharedString>, sta
         LabelLook::Line => return written_line(&text, cx),
         LabelLook::Figure => return figure(id, text, about, state, cx),
         LabelLook::Heading => return heading(text, about, cx),
+        LabelLook::Name => return name(text, about, cx),
+        LabelLook::Moment => return moment(text, state, cx),
+        LabelLook::Under => return under_words(id.clone(), text, about, cx),
         _ => {}
     }
     // Free to narrow below its words' width, so long words wrap in the room
@@ -967,6 +1036,32 @@ fn heading(text: SharedString, about: Option<SharedString>, cx: &App) -> AnyElem
     let about = about.map(|about| div().min_w_0().in_style(&style(text::SMALL, cx)).text_color(cx.theme().muted_foreground).child(about));
     let named = div().min_w_0().in_style(&style(text::HEADING, cx)).child(text);
     h_flex().w_full().min_w_0().flex_wrap().items_baseline().pt(above).gap_x(between).child(named).children(about).into_any_element()
+}
+
+/// What names the things under it: two lines at the most, and its quieter words after it.
+fn name(text: SharedString, about: Option<SharedString>, cx: &App) -> AnyElement {
+    let quiet = cx.theme().muted_foreground;
+    let named = div().min_w_0().line_clamp(2).text_ellipsis().in_style(&style(text::LABEL, cx)).child(text);
+    let about = about.map(|about| div().min_w_0().in_style(&style(text::SMALL, cx)).text_color(quiet).child(about));
+    h_flex().w_full().min_w_0().flex_wrap().items_baseline().gap_x(gap(cx)).child(named).children(about).into_any_element()
+}
+
+/// Words with what they are about over them, near enough to be read as one.
+fn under_words(id: SharedString, text: SharedString, about: Option<SharedString>, cx: &App) -> AnyElement {
+    let about = about.map(|about| div().w_full().in_style(&style(text::SMALL, cx)).text_color(cx.theme().muted_foreground).child(about));
+    v_flex().w_full().min_w_0().gap(gap(cx) * 0.25).children(about).child(Label::new(text).id(id).min_w_0()).into_any_element()
+}
+
+/// What goes on just now, as high whatever it says: two lines where a place on the map has little room.
+fn moment(text: SharedString, state: Option<&str>, cx: &App) -> AnyElement {
+    const LINE: f32 = 1.45;
+    let small = style(text::SMALL, cx);
+    let colour = if state == Some("needs-you") { hsla(cx.global::<CurrentLook>().0.color(token::COLOR_WARNING)) } else { cx.theme().muted_foreground };
+    let stands = cx.try_global::<map::Moment>().copied().unwrap_or(map::Moment::OneLine);
+    let lines = if stands == map::Moment::OneLine { 1 } else { 2 };
+    let high = small.size.unwrap_or(body(cx)) * LINE * lines as f32;
+    let words = div().w_full().min_w_0().whitespace_normal().in_style(&small.times(1., LINE)).line_clamp(lines).text_ellipsis();
+    v_flex().w_full().h(high).when(stands == map::Moment::TwoAtFoot, |all| all.justify_end()).child(words.text_color(colour).child(text)).into_any_element()
 }
 
 /// Words that change from moment to moment, where nothing opens the rest of them: one line, cut where it is too long,
@@ -1150,12 +1245,26 @@ fn rating(id: SharedString, stars: f32, label: Option<SharedString>, kept: &mut 
     under(&id, label, stars.into_any_element(), cx)
 }
 
+/// The least room a name has beside others in a row; with less it has a line of its own.
+const NAMED: f32 = 160.;
+
 fn row(holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     // Cards side by side share the row and line up at the top, as tiles do,
     // whatever each holds; small things (a name beside its picture) centre.
     let tiles = holds.iter().any(|node| matches!(node.element, Element::Card { .. }));
     let row = h_flex().flex_wrap().w_full().gap(gap(cx)).when(tiles, |row| row.items_start());
-    measured(row, holds, cx).children(inside(holds, kept, window, cx)).into_any_element()
+    // What is named beside others takes the room they leave, so they stand at the end of the line.
+    let words = holds.iter().filter(|node| matches!(node.element, Element::Label { .. })).count();
+    let place = |drawn: AnyElement, node: &Node| match &node.element {
+        Element::Label { look, .. } if holds.len() > 1 && matches!(look, LabelLook::Name | LabelLook::Heading | LabelLook::Figure) => {
+            // (A figure beside a name has its own width: the name says more.)
+            let is_own = *look == LabelLook::Figure && words > 1;
+            div().when_else(is_own, |place| place.flex_none().max_w_full(), |place| place.flex_1().min_w(px(NAMED))).child(drawn).into_any_element()
+        }
+        _ => drawn,
+    };
+    let drawn: Vec<AnyElement> = inside(holds, kept, window, cx).into_iter().zip(holds).map(|(drawn, node)| place(drawn, node)).collect();
+    measured(row, holds, cx).children(drawn).into_any_element()
 }
 
 /// What a select keeps: what it offers, and the one picked.
@@ -1253,7 +1362,18 @@ fn nothing_here(title: SharedString, about: Option<SharedString>, holds: &[Node]
     let quiet = hsla(cx.global::<CurrentLook>().0.color(token::COLOR_TEXT_SECONDARY));
     let words = [Some(title), about].into_iter().flatten().map(|words| div().min_w_0().text_color(quiet).child(words));
     let row = h_flex().w_full().min_w_0().flex_wrap().gap(gap(cx)).children(words);
-    measured(row, holds, cx).children(inside(holds, kept, window, cx)).into_any_element()
+    // What is named beside others takes the room they leave, so they stand at the end of the line.
+    let words = holds.iter().filter(|node| matches!(node.element, Element::Label { .. })).count();
+    let place = |drawn: AnyElement, node: &Node| match &node.element {
+        Element::Label { look, .. } if holds.len() > 1 && matches!(look, LabelLook::Name | LabelLook::Heading | LabelLook::Figure) => {
+            // (A figure beside a name has its own width: the name says more.)
+            let is_own = *look == LabelLook::Figure && words > 1;
+            div().when_else(is_own, |place| place.flex_none().max_w_full(), |place| place.flex_1().min_w(px(NAMED))).child(drawn).into_any_element()
+        }
+        _ => drawn,
+    };
+    let drawn: Vec<AnyElement> = inside(holds, kept, window, cx).into_iter().zip(holds).map(|(drawn, node)| place(drawn, node)).collect();
+    measured(row, holds, cx).children(drawn).into_any_element()
 }
 
 /// Columns inside a page's column (`ui/elements/columns.md`): a wrapping
@@ -1464,11 +1584,10 @@ pub fn probe(id: String, cx: &App) -> Option<impl IntoElement + use<>> {
 /// the component gives it.
 // (`allow`: each value of the element is an argument, as for the others.)
 #[allow(clippy::too_many_arguments)]
-fn status_line(id: SharedString, name: SharedString, about: Option<SharedString>, state: &str, open: bool, heads: bool, call: Option<Call>, kept: &Typed, cx: &App) -> AnyElement {
+fn status_line(id: SharedString, name: SharedString, about: Option<SharedString>, state: &str, open: bool, call: Option<Call>, kept: &Typed, cx: &App) -> AnyElement {
     let look = &cx.global::<CurrentLook>().0;
     let quiet = hsla(look.color(token::COLOR_TEXT_SECONDARY));
-    // (At the head of a card its words begin where the card's others do.)
-    let inset = if heads { px(0.) } else { px(look.size(token::SPACE_INSET_SM)) };
+    let inset = px(look.size(token::SPACE_INSET_SM));
     let (between, around) = (px(look.size(token::SPACE_GAP_MD)), px(look.size(token::SPACE_GAP_SM)));
     let across = body(cx) * 0.5;
     let dot = dot(state, cx);
@@ -1483,17 +1602,14 @@ fn status_line(id: SharedString, name: SharedString, about: Option<SharedString>
         Some(about) => format!("{name}, {stands}: {about}"),
         None => format!("{name}, {stands}"),
     };
-    // At the head of what is open already nothing opens the rest of its words: there the name goes on, on the next line.
-    let is_cut = !heads || call.is_some();
     // (`min_w_0`: free to be narrower than its words, which `truncate`
     // then cuts to one line with an ellipsis instead of pushing past.)
-    let named = div().relative().flex_1().min_w_0().map(|named| if is_cut { named.truncate() } else { named.whitespace_normal() }).when(heads, |named| named.in_style(&style(text::HEADING, cx))).child(name).children(probe(format!("{id}, its name"), cx));
+    let named = div().relative().flex_1().min_w_0().truncate().child(name).children(probe(format!("{id}, its name"), cx));
     let first = h_flex().w_full().min_w_0().gap(between).child(dot).child(named);
     // Under the name, not under the mark; a size below a button's own
     // words, which the name has, so the two are told apart by more than
     // their colour.
-    let small = style(if heads { text::SMALL } else { text::NOTE }, cx);
-    let second = about.map(|about| div().relative().w_full().min_w_0().pl(across + between).map(|words| if is_cut { words.truncate().in_style(&small) } else { of_the_moment(words, &small, cx) }).text_color(quiet).child(about).children(probe(format!("{id}, its words"), cx)));
+    let second = about.map(|about| div().relative().w_full().min_w_0().pl(across + between).truncate().in_style(&style(text::NOTE, cx)).text_color(quiet).child(about).children(probe(format!("{id}, its words"), cx)));
     let kept = kept.clone();
     Button::new(id)
         .ghost()
@@ -1517,7 +1633,11 @@ fn status_line(id: SharedString, name: SharedString, about: Option<SharedString>
 /// needs; others, their own width. Where that leaves the words less than
 /// `WORDS`, the control goes on a line of its own under them, all of it wide.
 fn setting(id: &SharedString, title: SharedString, about: Option<SharedString>, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
-    let fills = holds.iter().any(|node| matches!(node.element, Element::Select { .. } | Element::Input { .. } | Element::FolderPicker { .. } | Element::Change { .. }));
+    let fills = holds.iter().any(|node| match &node.element {
+        Element::Select { .. } | Element::Input { .. } | Element::FolderPicker { .. } => true,
+        Element::Change { value } => !matches!(value.control.element, Element::Switch { .. }),
+        _ => false,
+    });
     let quiet = cx.theme().muted_foreground;
     const WORDS: f32 = 130.;
     // (They grow a thousand to one: beside the words the control stays as wide as it wants, and alone it takes the line.)
@@ -1602,11 +1722,12 @@ fn set_in(node: &Node, kept: &Typed, cx: &App) -> Option<String> {
     match &node.element {
         Element::Slider { .. } => kept.find::<SliderState>(id).map(|slider| number(slider.read(cx))),
         Element::Input { look: InputLook::Lines, .. } => kept.find::<EditorState>(id).map(|lines| lines.read(cx).value().to_string()),
+        Element::Input { look: InputLook::Date, .. } => day_in(id, kept, cx),
         Element::Input { .. } => kept.find::<InputState>(id).map(|input| input.read(cx).value().to_string()),
         Element::Select { .. } => kept.find::<Picked>(id)?.read(cx).selected_value().map(|picked| picked.to_string()),
         Element::Radio { holds, .. } => of(holds, kept.find::<Picks>(id)?.read(cx).0),
         Element::Stepper { holds, .. } => of(holds, *kept.find::<usize>(id)?.read(cx)),
-        Element::Switch { .. } | Element::Checkbox { .. } => kept.find::<bool>(id).map(|on| yes(*on.read(cx))),
+        Element::Switch { .. } | Element::Checkbox { .. } => turned_in(id, kept, cx),
         Element::Rating { .. } => kept.find::<usize>(id).map(|stars| stars.read(cx).to_string()),
         Element::ColorPicker { .. } => kept.find::<ColorPickerState>(id)?.read(cx).value().map(colour_text),
         _ => None,
@@ -1647,7 +1768,7 @@ fn stepper(id: SharedString, label: Option<SharedString>, value: Option<&str>, h
 }
 
 fn switch(id: SharedString, label: Option<SharedString>, on: bool, kept: &mut Typed, cx: &mut App) -> AnyElement {
-    let turned = remember(kept, &id, cx, || on);
+    let turned = turned(&id, on, kept, cx);
     Switch::new(id)
         .when_some(label, |switch, label| switch.label(label))
         .checked(*turned.read(cx))
@@ -1693,6 +1814,150 @@ fn table(id: SharedString, columns: &str, holds: &[Part], cx: &App) -> AnyElemen
     under(&id, title, table.into_any_element(), cx)
 }
 
+/// How high a line chart is, how thick its lines are, and how large the dot of a number.
+const CHART_HIGH: f32 = 180.;
+const CHART_LINE: f32 = 2.;
+const CHART_DOT: f32 = 7.;
+/// More rows than this, and a line has no dots: they would hide it.
+const MOST_DOTS: usize = 31;
+/// The most names under a line chart.
+const MOST_NAMES: usize = 6;
+
+/// The colour of each column of a chart: the theme's own, told apart by how light they are, not by their hue
+/// alone.
+fn series(cx: &App) -> [gpui::Hsla; chart::MOST_SERIES] {
+    let look = &cx.global::<CurrentLook>().0;
+    let accent = hsla(look.color(token::COLOR_ACCENT));
+    [accent, hsla(look.color(token::COLOR_TEXT_SECONDARY)), accent.opacity(0.45), hsla(look.color(token::COLOR_TEXT_PRIMARY))]
+}
+
+/// Numbers drawn: the scale, the names and the colours are made here (`chart::Chart` reads the rows).
+fn chart(id: SharedString, columns: &str, look: ChartLook, holds: &[Part], window: &mut Window, cx: &mut App) -> AnyElement {
+    // (A page and a reply are checked before they are drawn.)
+    let read = match Chart::read(columns, holds.iter().map(|part| &*part.words)) {
+        Ok(read) => read,
+        Err(why) => return Label::new(why).id(id).into_any_element(),
+    };
+    let colours = series(cx);
+    let dot = |colour: gpui::Hsla| div().flex_none().size(px(CHART_DOT)).rounded_full().bg(colour);
+    let named = |(name, colour): (&String, gpui::Hsla)| h_flex().gap(px(6.)).child(dot(colour)).child(SharedString::from(name.clone()));
+    // One column needs no dot to be told by: its name heads the chart.
+    let title = read.title.clone().or_else(|| (read.names.len() == 1).then(|| read.names[0].clone())).map(SharedString::from);
+    let legend = (read.names.len() > 1).then(|| h_flex().flex_wrap().gap_x(gap(cx)).in_style(&style(text::SMALL, cx)).children(read.names.iter().zip(colours).map(named)));
+    let said = SharedString::from(read.said().join(". "));
+    let drawn = match look {
+        ChartLook::Bars => drawn_bars(&id, &read, colours, window, cx),
+        ChartLook::Lines => drawn_lines(&id, &read, colours, window, cx),
+    };
+    let chart = v_flex().id(id.clone()).w_full().min_w_0().gap(gap(cx)).role(gpui::Role::Image).aria_label(said).children(legend).child(drawn);
+    under(&id, title, chart.into_any_element(), cx)
+}
+
+/// A line for each number: the row's name, its bar from zero, and the number as it was written. So a long
+/// name and many rows have their place in a narrow window too.
+fn drawn_bars(id: &str, read: &Chart, colours: [gpui::Hsla; chart::MOST_SERIES], window: &mut Window, cx: &mut App) -> AnyElement {
+    const HIGH: f32 = 10.;
+    let small = style(text::SMALL, cx);
+    let size = small.size.unwrap_or_else(|| body(cx));
+    let widest = |words: &mut dyn Iterator<Item = &str>| words.map(|words| width_of(words, size, window, cx)).fold(0., f32::max).ceil() + 1.;
+    let names = widest(&mut read.rows.iter().map(|row| row.label.as_str())).min(140.);
+    let numbers = widest(&mut read.rows.iter().flat_map(|row| &row.cells).map(|cell| cell.words.as_str())).min(110.);
+    let (least, most) = read.from_zero();
+    let across = if most > least { most - least } else { 1. };
+    let quiet = hsla(cx.global::<CurrentLook>().0.color(token::COLOR_TEXT_SECONDARY));
+    let track = hsla(cx.global::<CurrentLook>().0.color(token::COLOR_OVERLAY_HOVER));
+    let bar = |cell: &chart::Cell, colour: gpui::Hsla| {
+        let part = cell.number.map(|number| (((number.min(0.) - least) / across) as f32, (number.abs() / across) as f32));
+        let bar = part.map(|(from, long)| div().absolute().top_0().bottom_0().left(relative(from)).w(relative(long)).rounded(px(2.)).bg(colour));
+        h_flex()
+            .w_full()
+            .gap(px(8.))
+            .child(div().relative().flex_1().min_w_0().h(px(HIGH)).rounded(px(2.)).bg(track).children(bar))
+            .child(div().flex_none().w(px(numbers)).truncate().text_right().child(SharedString::from(cell.words.clone())))
+    };
+    let row = |(at, row): (usize, &chart::Row)| {
+        h_flex()
+            .id(SharedString::from(format!("{id}, row {at}")))
+            .w_full()
+            .gap(px(12.))
+            .child(div().flex_none().w(px(names)).truncate().text_color(quiet).child(SharedString::from(row.label.clone())))
+            .child(v_flex().flex_1().min_w_0().gap(px(2.)).children(row.cells.iter().zip(colours).map(|(cell, colour)| bar(cell, colour))))
+    };
+    v_flex().w_full().gap(px(if read.across() > 1 { 12. } else { 6. })).in_style(&small).children(read.rows.iter().enumerate().map(row)).into_any_element()
+}
+
+/// A line for each column, over steps a person counts in. What a row says is told where the pointer is over it.
+fn drawn_lines(id: &str, read: &Chart, colours: [gpui::Hsla; chart::MOST_SERIES], window: &mut Window, cx: &mut App) -> AnyElement {
+    let small = style(text::SMALL, cx);
+    let size = small.size.unwrap_or_else(|| body(cx));
+    let steps = read.steps();
+    let (least, most, step) = (steps[0], steps[steps.len() - 1], steps[1] - steps[0]);
+    let part = move |number: f64| ((number - least) / (most - least)) as f32;
+    let words: Vec<String> = steps.iter().map(|number| chart::short(*number, step)).collect();
+    let beside = words.iter().map(|words| width_of(words, size, window, cx)).fold(0., f32::max).ceil() + 1.;
+    let look = &cx.global::<CurrentLook>().0;
+    let (quiet, rule) = (hsla(look.color(token::COLOR_TEXT_SECONDARY)), hsla(look.color(token::COLOR_BORDER)));
+    let count = read.rows.len();
+    // A row stands in the middle of its share of the width.
+    let place = move |at: usize| (at as f32 + 0.5) / count as f32;
+
+    let line_high = size * 1.4;
+    let numbers = steps.iter().zip(words).map(|(number, words)| div().absolute().right_0().bottom(relative(part(*number))).mb(-line_high / 2.).h(line_high).flex().items_center().child(SharedString::from(words)));
+    let rules = steps.iter().map(|number| div().absolute().left_0().right_0().bottom(relative(part(*number))).h(px(1.)).bg(rule));
+    let points: Vec<Vec<Option<f32>>> = (0..read.across()).map(|series| read.rows.iter().map(|row| row.cells[series].number.map(part)).collect()).collect();
+    let dots = points.iter().zip(colours).filter(|_| count <= MOST_DOTS).flat_map(|(series, colour)| {
+        let dot = move |(at, high): (usize, &Option<f32>)| high.map(|high| div().absolute().left(relative(place(at))).bottom(relative(high)).ml(px(-CHART_DOT / 2.)).mb(px(-CHART_DOT / 2.)).size(px(CHART_DOT)).rounded_full().bg(colour));
+        series.iter().enumerate().filter_map(dot).collect::<Vec<_>>()
+    });
+    let drawn = points.clone();
+    let paint = move |bounds: gpui::Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+        for (series, colour) in drawn.iter().zip(colours) {
+            // (Where a number is not known the line is broken, and goes on after it.)
+            for piece in series.iter().enumerate().collect::<Vec<_>>().split(|(_, high)| high.is_none()).filter(|piece| piece.len() > 1) {
+                let mut path = gpui::PathBuilder::stroke(px(CHART_LINE));
+                for (index, (at, high)) in piece.iter().enumerate() {
+                    let to = bounds.origin + gpui::point(bounds.size.width * place(*at), bounds.size.height * (1. - high.unwrap_or_default()));
+                    if index == 0 { path.move_to(to) } else { path.line_to(to) }
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, colour);
+                }
+            }
+        }
+    };
+    let told = |at: usize| {
+        let row = &read.rows[at];
+        let words = SharedString::from(chart::said(&row.label, &read.names, row.cells.iter().map(|cell| cell.words.as_str())));
+        div().id(SharedString::from(format!("{id}, row {at}"))).flex_1().h_full().tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+    };
+    let plot = div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .children(rules)
+        .child(gpui::canvas(|_, _, _| (), paint).absolute().inset_0())
+        .children(dots)
+        .child(h_flex().absolute().inset_0().children((0..count).map(told)));
+    // As many names as there is room for, the first among them, each under its row.
+    let each = count.div_ceil(MOST_NAMES);
+    let name = |at: usize| {
+        let wide = each as f32 / count as f32;
+        div().absolute().left(relative(place(at) - wide / 2.)).w(relative(wide)).truncate().text_center().child(SharedString::from(read.rows[at].label.clone()))
+    };
+    let names = div().relative().w_full().h(line_high).children((0..count).step_by(each).map(name));
+    let side = div().relative().flex_none().w(px(beside)).h_full().children(numbers);
+    v_flex()
+        .w_full()
+        .gap(px(6.))
+        .pt(line_high / 2.)
+        .in_style(&small)
+        .text_color(quiet)
+        .child(h_flex().w_full().h(px(CHART_HIGH)).gap(px(8.)).child(side).child(plot))
+        .child(div().w_full().pl(px(beside + 8.)).child(names))
+        .into_any_element()
+}
+
 fn tag(text: SharedString, look: TagLook, size: Size) -> AnyElement {
     let tag = match look {
         TagLook::Primary => Tag::primary(),
@@ -1730,14 +1995,17 @@ mod tests {
 
     /// Only a terminal that fills takes its column's height: the fixed
     /// one, and every other element, is as high as what it shows.
-    #[test]
-    fn only_a_terminal_with_the_look_fill_takes_the_height_its_column_has_left() {
-        let node = |element: Element| Node { id: "sessions/content/2".into(), region: Region::Content, element };
-        assert!(fills(&node(Element::Terminal { id: "shell-1".into(), look: TerminalLook::Fill })));
-        assert!(!fills(&node(Element::Terminal { id: "sample".into(), look: TerminalLook::Fixed })));
-        assert!(!fills(&node(Element::Separator)));
-        // And the workspace, which shares that height among its panes.
-        assert!(fills(&node(Element::Workspace { layout: None })));
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui::test]
+    fn only_a_terminal_with_the_look_fill_takes_the_height_its_column_has_left(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let node = |element: Element| Node { id: "sessions/content/2".into(), region: Region::Content, element };
+            assert!(fills(&node(Element::Terminal { id: "shell-1".into(), look: TerminalLook::Fill }), cx));
+            assert!(!fills(&node(Element::Terminal { id: "sample".into(), look: TerminalLook::Fixed }), cx));
+            assert!(!fills(&node(Element::Separator), cx));
+            // And the workspace, which shares that height among its panes.
+            assert!(fills(&node(Element::Workspace { layout: None }), cx));
+        });
     }
 
     /// Each state has a mark of its own: what is going on or needs

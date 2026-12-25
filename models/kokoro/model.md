@@ -1,4 +1,4 @@
-Reads aloud, in English and Spanish.
+models.about-kokoro
 
 ## model
 - name: Kokoro
@@ -15,20 +15,20 @@ Reads aloud, in English and Spanish.
 
 ## parameter
 - key: voice
-- name: Voice
-- about: Who reads replies aloud; each knows one language
+- name: models.set-voice
+- about: models.about-voice-each
 - kind: voice
 
 ## parameter
 - key: speed
-- name: Speed
-- about: 1 is the voice's own; the pitch stays
+- name: models.set-speed
+- about: models.about-speed-pitch
 - kind: number
 - least: 0.5
 - most: 2
 - step: 0.25
 - default: 1
-- unit: times
+- unit: models.times
 
 ## file
 - part: voice-maker

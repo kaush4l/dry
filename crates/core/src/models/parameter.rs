@@ -77,7 +77,7 @@ impl Parameter {
         if given.is_empty() || given == self.default {
             return Ok(self.default.clone());
         }
-        let refused = |what: String| Err(format!("{given}: {} is {what}", self.name.to_lowercase()));
+        let refused = |what: String| Err(format!("{given}: {} is {what}", self.key));
         match &self.kind {
             Kind::Number { least, most, .. } => match number(given) {
                 Some(number) if (*least..=*most).contains(&number) => Ok(number.to_string()),
@@ -126,7 +126,7 @@ mod tests {
         assert_eq!(number.check("1,5", &[]).unwrap(), "1.5");
         assert_eq!(of(Kind::Number { least: 1024., most: 4194304., step: 1024. }).check("128K", &[]).unwrap(), "131072");
         assert_eq!(number.check(" ", &[]).unwrap(), "1", "nothing given: the default");
-        assert_eq!(number.check("9", &[]).unwrap_err(), "9: speed is a number from 0.5 to 2");
+        assert_eq!(number.check("9", &[]).unwrap_err(), "9: k is a number from 0.5 to 2");
         assert_eq!(of(Kind::OneOf(vec!["low".into(), "high".into()])).check("HIGH", &[]).unwrap(), "high");
         assert_eq!(of(Kind::Switch).check("yes", &[]).unwrap(), "on");
         assert!(of(Kind::Switch).check("maybe", &[]).is_err());

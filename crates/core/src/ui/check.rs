@@ -16,6 +16,10 @@
 //! together, `- project-card: projects`: one card per project. A form fills
 //! in an object the same way, `- form: projects`.
 //!
+//! A page says which of the records it shows, and in what order
+//! (`- order: year`, `- only: seen = no`), and counts them in its words,
+//! `{count films, seen = no}`: code does both, whenever the page is filled.
+//!
 //! Words a person reads are written where they show, or pointed at by
 //! their key: `- label.heading: {home.its-runs}` shows what `ui/words/` says
 //! under `## home`, `- its-runs`, in the language the app is in (`worded`).
@@ -25,6 +29,8 @@
 
 use std::fmt::Write as _;
 
+use super::chart::Chart;
+use super::days::Days;
 use super::outline::{self, Line, Outline, is_name};
 
 /// The regions of a page, as a file names them. (`Region` in page.rs, which
@@ -188,6 +194,8 @@ pub struct Placed {
     pub shows: Option<Shows>,
     /// What it fills in: it is a form of an object.
     pub fills: Option<Fills>,
+    /// What each `{count films}` in its words, and in its parts', counts.
+    pub counts: Vec<(String, Count)>,
     /// The line it is on.
     pub number: usize,
 }
@@ -197,9 +205,35 @@ pub struct Placed {
 pub struct Shows {
     pub object: String,
     pub values: Vec<Value>,
+    pub order: Order,
+    /// Which of them: those of which all of this is so.
+    pub only: Vec<Only>,
     /// The component's layout, read for this object. Its ids start where it
     /// is put (`{at}`), which only the page and the record know.
     pub layout: Vec<Placed>,
+}
+
+/// In which order records stand: as they were added, or by one of their values.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Order {
+    pub by: Option<Value>,
+    /// The one added last, or with the highest value, first.
+    pub turned: bool,
+}
+
+/// What must be so of a record for it to be shown, or counted: `seen = no`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Only {
+    pub value: Value,
+    /// As a record keeps it.
+    pub is: String,
+}
+
+/// What `{count films, seen = no}` counts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Count {
+    pub object: String,
+    pub only: Vec<Only>,
 }
 
 /// What a form fills in: an object's values, each in a field of its own.
@@ -297,9 +331,23 @@ pub enum ValueKind {
     /// Words with a comma between: an element showing it on its own line
     /// comes once for each.
     List,
+    /// `yes` or `no`, no while it is blank: turned on or off.
+    YesNo,
+    Number,
+    OptionalNumber,
+    /// A number, and the one it is where nobody gives another: a form opens with it.
+    NumberOr(String),
+    /// A day, kept as `2026-05-01` and picked from a calendar.
+    Date,
+    OptionalDate,
     /// The first value of one of another object's records: picked, not typed.
     OneOf(String),
+    /// Counted by the app each day from the record's other values: never asked for, never kept.
+    Days(Days),
 }
+
+/// Every kind a value may be, as an object's file writes it.
+const VALUE_KINDS: &str = "`text`, `text, optional`, `lines, optional`, `folder, optional`, `list`, `yes or no`, `number`, `number, optional`, `number, default 21`, `date`, `date, optional`, `one of some-object`, `days until some-date`, `days since some-date` or `days until some-date + some-number`";
 
 impl ValueKind {
     /// How an object's file writes it.
@@ -310,7 +358,17 @@ impl ValueKind {
             "lines, optional" => Some(ValueKind::Lines),
             "folder, optional" => Some(ValueKind::Folder),
             "list" => Some(ValueKind::List),
-            _ => written.strip_prefix("one of ").filter(|object| is_name(object)).map(|object| ValueKind::OneOf(object.to_string())),
+            "yes or no" | "yes or no, optional" => Some(ValueKind::YesNo),
+            "number" => Some(ValueKind::Number),
+            "number, optional" => Some(ValueKind::OptionalNumber),
+            "date" => Some(ValueKind::Date),
+            "date, optional" => Some(ValueKind::OptionalDate),
+            _ => {
+                let one_of = || written.strip_prefix("one of ").filter(|object| is_name(object)).map(|object| ValueKind::OneOf(object.to_string()));
+                let usual = || written.strip_prefix("number, optional, default ").or(written.strip_prefix("number, default "));
+                let number_or = || usual().map(str::trim).filter(|usual| !usual.is_empty() && ValueKind::Number.kept(usual).is_ok()).map(|usual| ValueKind::NumberOr(usual.to_string()));
+                one_of().or_else(number_or).or_else(|| Days::read(written).map(ValueKind::Days))
+            }
         }
     }
 
@@ -322,14 +380,222 @@ impl ValueKind {
             ValueKind::Lines => "lines, optional".to_string(),
             ValueKind::Folder => "folder, optional".to_string(),
             ValueKind::List => "list".to_string(),
+            ValueKind::YesNo => "yes or no".to_string(),
+            ValueKind::Number => "number".to_string(),
+            ValueKind::OptionalNumber => "number, optional".to_string(),
+            ValueKind::NumberOr(usual) => format!("number, default {usual}"),
+            ValueKind::Date => "date".to_string(),
+            ValueKind::OptionalDate => "date, optional".to_string(),
             ValueKind::OneOf(object) => format!("one of {object}"),
+            ValueKind::Days(days) => days.written(),
         }
+    }
+
+    /// Whether the app counts it, so that nobody is asked for it.
+    pub fn is_counted(&self) -> bool {
+        matches!(self, ValueKind::Days(_))
+    }
+
+    /// What it is where nobody gives another.
+    pub fn usual(&self) -> Option<&str> {
+        match self {
+            ValueKind::NumberOr(usual) => Some(usual),
+            _ => None,
+        }
+    }
+
+    /// Whether it is read as a number.
+    fn is_number(&self) -> bool {
+        matches!(self, ValueKind::Number | ValueKind::OptionalNumber | ValueKind::NumberOr(_) | ValueKind::Days(_))
     }
 
     /// Whether a record must have it.
     pub fn needed(&self) -> bool {
-        matches!(self, ValueKind::Text | ValueKind::OneOf(_))
+        matches!(self, ValueKind::Text | ValueKind::Number | ValueKind::Date | ValueKind::OneOf(_))
     }
+
+    /// Whether what shows it is left out with it while it is blank.
+    pub fn may_be_blank(&self) -> bool {
+        matches!(self, ValueKind::OptionalText | ValueKind::Lines | ValueKind::Folder | ValueKind::OptionalNumber | ValueKind::OptionalDate | ValueKind::Days(_))
+    }
+
+    /// `words` as a record keeps a value of this kind, or why they are none. Blank is blank.
+    pub fn kept(&self, words: &str) -> Result<String, String> {
+        let trimmed = words.trim();
+        match self {
+            _ if trimmed.is_empty() => Ok(String::new()),
+            ValueKind::YesNo => match trimmed.to_lowercase().as_str() {
+                "yes" | "true" | "on" => Ok("yes".to_string()),
+                "no" | "false" | "off" => Ok("no".to_string()),
+                _ => Err(format!("`{trimmed}`: write yes or no")),
+            },
+            kind if kind.is_number() => match trimmed.parse::<f64>() {
+                Ok(number) if number.is_finite() => Ok(trimmed.to_string()),
+                _ => Err(format!("`{trimmed}` is not a number: digits, with a dot before the decimals, as `8.5`")),
+            },
+            ValueKind::Date | ValueKind::OptionalDate if is_day(trimmed) => Ok(trimmed.to_string()),
+            ValueKind::Date | ValueKind::OptionalDate => Err(format!("`{trimmed}` is not a day: year, month and day, as `2026-05-01`")),
+            _ => Ok(words.to_string()),
+        }
+    }
+}
+
+/// Whether a yes or no says yes. Blank, or words that are neither, is no.
+pub fn is_yes(words: &str) -> bool {
+    ValueKind::YesNo.kept(words).is_ok_and(|words| words == "yes")
+}
+
+/// Whether `words` are a day there is, `2026-05-01`.
+fn is_day(words: &str) -> bool {
+    day(words).is_some()
+}
+
+/// The year, month and day of `2026-05-01`; none when there is no such day.
+pub(super) fn day(words: &str) -> Option<(u32, u32, u32)> {
+    let parts: Vec<&str> = words.split('-').collect();
+    let [year, month, day] = parts.as_slice() else { return None };
+    let is_written = (year.len(), month.len(), day.len()) == (4, 2, 2) && parts.iter().all(|part| part.bytes().all(|byte| byte.is_ascii_digit()));
+    let number = |part: &str| part.parse::<u32>().unwrap_or_default();
+    let (year, month, day) = (number(year), number(month), number(day));
+    let days = match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    (is_written && (1..=days).contains(&day)).then_some((year, month, day))
+}
+
+/// What an `order` may say beside a value's name, and whether it turns them round.
+const WAYS: [(&str, bool); 12] = [
+    ("highest first", true), ("largest first", true), ("latest first", true), ("newest first", true), ("yes first", true), ("descending", true),
+    ("lowest first", false), ("smallest first", false), ("earliest first", false), ("oldest first", false), ("no first", false), ("ascending", false),
+];
+
+impl Order {
+    /// `newest first`, `oldest first`, `year`, or `year, highest first`.
+    fn read(written: &str, object: &Object) -> Option<Order> {
+        let way = |words: &str| WAYS.iter().find(|(way, _)| *way == words.trim().to_lowercase()).map(|(_, turned)| *turned);
+        let (first, rest) = written.split_once(',').map_or((written, None), |(first, rest)| (first, Some(rest)));
+        match (object.value(&named(first)), rest) {
+            (Some(value), None) => Some(Order { by: Some(value.clone()), turned: false }),
+            (Some(value), Some(rest)) => Some(Order { by: Some(value.clone()), turned: way(rest)? }),
+            (None, None) => ["newest first", "oldest first"].contains(&written.trim().to_lowercase().as_str()).then(|| Order { by: None, turned: way(written) == Some(true) }),
+            (None, Some(_)) => None,
+        }
+    }
+
+    /// How a page writes it; nothing for the order they were added in.
+    pub fn written(&self) -> Option<String> {
+        match (&self.by, self.turned) {
+            (None, false) => None,
+            (None, true) => Some("newest first".to_string()),
+            (Some(value), false) => Some(value.name.clone()),
+            (Some(value), true) => Some(format!("{}, highest first", value.name)),
+        }
+    }
+
+    /// `records` in this order, given how each says a value: numbers by how large they are, days by
+    /// how early, words by their letters. One with nothing there, or nothing that can be read, is last.
+    pub fn sort<R>(&self, records: &mut [R], says: impl Fn(&R, &str) -> String) {
+        let Some(value) = &self.by else {
+            if self.turned {
+                records.reverse();
+            }
+            return;
+        };
+        let words = |record: &R| says(record, &value.name).trim().to_lowercase();
+        let number = |words: &str| words.parse::<f64>().ok().filter(|number| number.is_finite());
+        // (Kept as text, they may be numbers all the same: 9 stands before 10.)
+        let is_numbers = value.kind.is_number() || (value.kind != ValueKind::YesNo && records.iter().map(words).all(|words| words.is_empty() || number(&words).is_some()));
+        let stands = |record: &R| -> Option<(f64, String)> {
+            let words = words(record);
+            match value.kind {
+                ValueKind::YesNo => Some((if is_yes(&words) { 1. } else { 0. }, String::new())),
+                _ if is_numbers => number(&words).map(|number| (number, String::new())),
+                _ if words.is_empty() || value.kind.kept(&words).is_err() => None,
+                _ => Some((0., words)),
+            }
+        };
+        records.sort_by(|a, b| match (stands(a), stands(b)) {
+            (Some(a), Some(b)) => {
+                let as_it_is = a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1));
+                if self.turned { as_it_is.reverse() } else { as_it_is }
+            }
+            (a, b) => a.is_none().cmp(&b.is_none()),
+        });
+    }
+}
+
+impl Only {
+    /// `seen = no`, or why it asks for nothing that can be looked up.
+    fn read(written: &str, object: &Object) -> Result<Only, String> {
+        let example = || {
+            let value = object.values.iter().find(|value| value.kind == ValueKind::YesNo).or(object.values.first());
+            value.map(|value| format!("{} = {}", value.name, if value.kind == ValueKind::YesNo { "yes" } else { "some words" })).unwrap_or_default()
+        };
+        let (name, is) = written.split_once(['=', ':']).unwrap_or((written, ""));
+        let Some(value) = object.value(&named(name)) else {
+            return Err(format!("`{written}`: write one of {}'s values and what it is, `{}` ({}); more or less than something, or a part of the words, cannot be asked for", object.name, example(), object.names()));
+        };
+        let is = value.kind.kept(is).map_err(|why| format!("`{written}`: {why}"))?;
+        // (`only: seen` alone can only mean that it is.)
+        let is = if is.is_empty() && value.kind == ValueKind::YesNo && !written.contains(['=', ':']) { "yes".to_string() } else { is };
+        if is.is_empty() {
+            return Err(format!("`{written}`: say what it is, `{}`", example()));
+        }
+        Ok(Only { value: value.clone(), is: is.trim().to_string() })
+    }
+
+    pub fn written(&self) -> String {
+        format!("{} = {}", self.value.name, self.is)
+    }
+
+    /// Whether it is so of a record that says `words` there.
+    pub fn holds(&self, words: &str) -> bool {
+        let same = |one: &str| one.trim().to_lowercase() == self.is.to_lowercase();
+        match self.value.kind {
+            ValueKind::YesNo => is_yes(words) == is_yes(&self.is),
+            ref kind if kind.is_number() => words.trim().parse::<f64>().ok() == self.is.parse::<f64>().ok(),
+            ValueKind::List => words.split(',').any(same),
+            _ => same(words),
+        }
+    }
+}
+
+/// What a page writes in braces to count records, `count films, seen = no`, or why that counts
+/// nothing. `None`: it is not written as a count.
+fn count(written: &str, scope: &Scope) -> Option<Result<Count, String>> {
+    let rest = written.strip_prefix(COUNT)?;
+    let mut parts = rest.split(',');
+    let name = parts.next().unwrap_or_default().trim();
+    Some(match (scope.given, object_named(Some(name), scope)) {
+        (Record::None, Ok(object)) => parts.map(|part| Only::read(part.trim(), object)).collect::<Result<_, _>>().map(|only| Count { object: object.name.clone(), only }),
+        (Record::None, Err(names)) => Err(format!("`{{{written}}}`: `{name}` is not an object ({names})")),
+        _ => Err(format!("`{{{written}}}`: a page counts records, a component shows one: write it in the page's words")),
+    })
+}
+
+/// What a count in braces starts with.
+const COUNT: &str = "count ";
+
+/// Read each count written in `words` into `placed`, and say what is wrong with one. Whether there was one.
+fn counts(words: &str, placed: &mut Placed, number: usize, scope: &Scope, problems: &mut Problems) -> bool {
+    // (In a reply a brace may be anything the model writes.)
+    if scope.reply {
+        return false;
+    }
+    let mut is_one = false;
+    for written in values_in(words) {
+        match count(written, scope) {
+            None => continue,
+            Some(Ok(count)) => placed.counts.push((written.to_string(), count)),
+            Some(Err(problem)) => problems.add(number, problem),
+        }
+        is_one = true;
+    }
+    is_one
 }
 
 /// An object, from its file in `ui/objects/`: what each of its records
@@ -725,7 +991,7 @@ pub fn object(file: &str, name: &str, text: &str, words: &Words) -> Result<Objec
         match section.name.as_str() {
             "data" => section.lines.iter().for_each(|line| {
                 let Some(kind) = line.value.as_deref().and_then(ValueKind::read) else {
-                    problems.add(line.number, format!("`{0}`: write `- {0}: text`, `text, optional`, `lines, optional`, `folder, optional`, `list` or `one of some-object`", line.key));
+                    problems.add(line.number, format!("`{0}`: write `- {0}: ` and one of {VALUE_KINDS}", line.key));
                     return;
                 };
                 if line.key == "id" {
@@ -751,6 +1017,16 @@ pub fn object(file: &str, name: &str, text: &str, words: &Words) -> Result<Objec
                 _ => problems.add(section.number, "`## source` says only `- app`, or `- app: one` when it has one record: the app fills it. Left out, it is what is saved"),
             },
             other => problems.add(section.number, format!("`## {other}`: an object has data, and maybe a source")),
+        }
+    }
+    for value in &object.values {
+        let ValueKind::Days(days) = &value.kind else { continue };
+        let is_one = |name: &str, fits: fn(&ValueKind) -> bool| object.value(name).is_some_and(|value| fits(&value.kind));
+        if !is_one(&days.date, |kind| matches!(kind, ValueKind::Date | ValueKind::OptionalDate)) {
+            problems.add(1, format!("`{}`: `{}` is not a `date` of this object", value.name, days.date));
+        }
+        if let Some(plus) = days.plus.as_ref().filter(|plus| !is_one(plus, |kind| matches!(kind, ValueKind::Number | ValueKind::OptionalNumber | ValueKind::NumberOr(_)))) {
+            problems.add(1, format!("`{}`: `{plus}` is not a `number` of this object", value.name));
         }
     }
     if object.values.is_empty() && problems.found.is_empty() {
@@ -981,7 +1257,8 @@ pub fn record_problems(at: &str, object: &str, (id, values): &Shipped, objects: 
     let unknown = values.iter().filter(|(name, _)| of.value(name).is_none()).map(|(name, _)| format!("{at}/{id}.md: no `{name}` there"));
     let given = |needed: &Value| values.iter().any(|(name, _)| *name == needed.name);
     let missing = of.values.iter().filter(|value| value.kind.needed() && !given(value)).map(|value| format!("{at}/{id}.md: needs `{}`", value.name));
-    unknown.chain(missing).collect()
+    let unfit = values.iter().filter_map(|(name, words)| of.value(name)?.kind.kept(words).err().map(|why| format!("{at}/{id}.md: `{name}`: {why}")));
+    unknown.chain(missing).chain(unfit).collect()
 }
 
 /// Read the page `name` from its file. It may use every element, component
@@ -1080,6 +1357,9 @@ fn elements(lines: &[Line], within: &str, region: &str, scope: &Scope, problems:
         if form && !filled(line, scope) && !placed.data.is_empty() {
             problems.add(line.number, format!("it keeps nothing, so it has no button: say what it fills in, `- {element}: some-object`"));
         }
+        if element == CHART && !placed.parts.is_empty() {
+            problems.found.extend(chart_problem(&placed).map(|why| format!("{}, line {}: {why}", problems.file, line.number)));
+        }
         // What it held would be there once for each, under the same id.
         let listed = match scope.given {
             Record::Of(object) => line.value.as_deref().and_then(value_in).and_then(|name| object.value(name)).is_some_and(|value| value.kind == ValueKind::List),
@@ -1093,8 +1373,24 @@ fn elements(lines: &[Line], within: &str, region: &str, scope: &Scope, problems:
     found
 }
 
+/// The element whose rows are numbers.
+const CHART: &str = "chart";
+
+/// Why a chart's rows cannot be drawn. A count is a number, whatever it comes to.
+fn chart_problem(placed: &Placed) -> Option<String> {
+    let plain = |words: &str| placed.counts.iter().fold(words.to_string(), |words, (count, _)| words.replace(&format!("{{{count}}}"), "0"));
+    let rows: Vec<String> = placed.parts.iter().map(|row| plain(&row.words)).collect();
+    // (A count that is wrong is said by itself.)
+    if rows.iter().any(|row| values_in(row).iter().any(|name| name.starts_with(COUNT))) {
+        return None;
+    }
+    let columns = placed.data.first().map(|(_, words)| words.as_str()).unwrap_or_default();
+    Chart::read(columns, rows.iter().map(String::as_str)).err()
+}
+
 /// A component on a page: one per record of the object its line names, and
-/// the `empty` inside it when there are none.
+/// the `empty` inside it when there are none. `order` says how they stand,
+/// and `only` which of them do.
 fn records(line: &Line, id: &str, region: &str, component: &Component, scope: &Scope, problems: &mut Problems) -> Option<Placed> {
     let object = match object_named(line.value.as_deref(), scope) {
         Ok(object) => object,
@@ -1104,27 +1400,54 @@ fn records(line: &Line, id: &str, region: &str, component: &Component, scope: &S
             return None;
         }
     };
-    if let Some(inner) = line.inside.iter().find(|inner| inner.key != "empty") {
-        problems.add(inner.number, format!("inside {} goes only `- empty: ...`, for when there are none", component.name));
-        return None;
+    let (mut order, mut only, mut inside) = (None, Vec::new(), Vec::new());
+    for inner in &line.inside {
+        let written = inner.value.as_deref().unwrap_or_default();
+        match inner.key.as_str() {
+            "empty" => {
+                inside.push(inner.clone());
+                continue;
+            }
+            ORDER if order.is_some() => problems.add(inner.number, format!("`{ORDER}` is given twice")),
+            ORDER => {
+                order = Order::read(written, object);
+                if order.is_none() {
+                    let first = &object.values[0].name;
+                    problems.add(inner.number, format!("`- {ORDER}: {written}`: write `newest first`, `oldest first`, or one of {}'s values, `{first}` or `{first}, highest first` ({}); left out, they stand as they were added", object.name, object.names()));
+                    return None;
+                }
+            }
+            ONLY => match Only::read(written, object) {
+                Ok(one) => only.push(one),
+                Err(problem) => problems.add(inner.number, format!("`- {ONLY}`: {problem}")),
+            },
+            other => problems.add(inner.number, format!("`{other}` cannot be said of a list. Inside {} go only `- empty: ...`, for when there are none; `- {ORDER}: ...`, which is `newest first`, `oldest first` or a value's name; and `- {ONLY}: some-value = words`, once for each thing that must be so. Groups, a search and pages of a list are not possible; for a group, write a heading and the list again with `{ONLY}`", component.name)),
+        }
+        if let Some(deeper) = inner.inside.first() {
+            problems.add(deeper.number, format!("nothing sits inside `{}`", inner.key));
+        }
     }
     // Its layout, read for what this page shows in it.
-    let mut inside = Problems { file: &component.file, found: Vec::new() };
+    let mut its = Problems { file: &component.file, found: Vec::new() };
     let shown = Scope { contracts: scope.contracts, components: &[], objects: scope.objects, given: Record::Of(object), reply: false };
-    let layout = elements(&component.lines, "{at}", "", &shown, &mut inside);
-    for problem in inside.found {
+    let layout = elements(&component.lines, "{at}", "", &shown, &mut its);
+    for problem in its.found {
         problems.add(line.number, format!("{} cannot show {}: {problem}", component.name, object.name));
     }
     Some(Placed {
         id: id.to_string(),
         region: region.to_string(),
         element: component.name.clone(),
-        elements: elements(&line.inside, &format!("{id}/empty"), region, scope, problems),
-        shows: Some(Shows { object: object.name.clone(), values: object.values.clone(), layout }),
+        elements: elements(&inside, &format!("{id}/empty"), region, scope, problems),
+        shows: Some(Shows { object: object.name.clone(), values: object.values.clone(), order: order.unwrap_or_default(), only, layout }),
         number: line.number,
         ..Placed::default()
     })
 }
+
+/// What a page says of a list, beside what shows when it is empty.
+const ORDER: &str = "order";
+const ONLY: &str = "only";
 
 /// The object named `name`, or the names there are.
 fn object_named<'a>(name: Option<&str>, scope: &Scope<'a>) -> Result<&'a Object, String> {
@@ -1178,15 +1501,16 @@ fn fills(line: &Line, held: &[&Line], contract: &Contract, scope: &Scope, proble
         // key does, so they may be in any language: `{model-form.name}`.
         let named = inner.word.as_deref().map_or_else(|| named(words), |key| last_of(key).to_string());
         match object.value(&named) {
+            Some(value) if value.kind.is_counted() => problems.add(inner.number, format!("`{words}`: the app counts it, so a form does not ask for it")),
             Some(value) if fields.iter().any(|field| field.value.name == value.name) => problems.add(inner.number, format!("`{words}` is here twice")),
             Some(value) => fields.push(field(words.clone(), value)),
             None => problems.add(inner.number, format!("`{words}`: {} has no `{named}` ({})", object.name, object.names())),
         }
     }
     if held.is_empty() {
-        fields = object.values.iter().map(|value| field(titled(&value.name), value)).collect();
+        fields = object.values.iter().filter(|value| !value.kind.is_counted()).map(|value| field(titled(&value.name), value)).collect();
     }
-    let rest: Vec<&Value> = object.values.iter().filter(|value| !fields.iter().any(|field| field.value.name == value.name)).collect();
+    let rest: Vec<&Value> = object.values.iter().filter(|value| !value.kind.is_counted() && !fields.iter().any(|field| field.value.name == value.name)).collect();
     if let Some(missing) = rest.iter().find(|value| value.kind.needed() && !object.live && !changes) {
         problems.add(line.number, format!("{} needs `{}`: add `- {part}: {}`", object.name, missing.name, titled(&missing.name)));
     }
@@ -1275,7 +1599,7 @@ fn hold(placed: &mut Placed, line: &Line, held: &[&Line], contract: &Contract, s
                     problems.add(inner.number, format!("`{part}` needs its words: `- {part}: ...`"));
                     continue;
                 };
-                if words.starts_with('{') {
+                if !counts(words, placed, inner.number, scope, problems) && words.starts_with('{') {
                     problems.add(inner.number, format!("{words}: a `{part}`'s words are written here"));
                 }
                 let mut made = PlacedPart { words: words.clone(), call: None, elements: Vec::new() };
@@ -1357,7 +1681,9 @@ fn fill(placed: &mut Placed, line: &Line, inside: &[&Line], contract: &Contract,
         if datum.name == SAY && !scope.reply {
             problems.add(number, format!("`{SAY}` is for a button in a chat's reply: a page has nobody to say it to"));
         }
-        if scope.reply && matches!(datum.kind, Kind::Text | Kind::OptionalText) {
+        if matches!(datum.kind, Kind::Text | Kind::OptionalText) && counts(value, placed, number, scope, problems) {
+            // Checked with it: on a page the rest is letters.
+        } else if scope.reply && matches!(datum.kind, Kind::Text | Kind::OptionalText) {
             // Nothing is filled in here: a brace is a letter, and `reply`
             // looks up what a `say` names once every control is read.
         } else if value_in(value).is_some() || (value.starts_with('{') && values_in(value).is_empty()) {
@@ -1413,7 +1739,7 @@ fn in_range(placed: &Placed, contract: &Contract) -> Result<(), String> {
 /// Whether a value may be `words`, a name in braces, or why not.
 fn takes(words: &str, datum: &Datum, scope: &Scope) -> Result<(), String> {
     match scope.given {
-        Record::None => return Err(format!("{words}: a page's words are written here; a component shows a record's: `- some-card: some-object`")),
+        Record::None => return Err(format!("{words}: a page's words are written here; a component shows a record's, `- some-card: some-object`, and a page counts them, `{{count some-object}}`")),
         // (Every record has an id, which no object lists: it is words too.)
         Record::Of(object) if value_in(words).is_none_or(|name| name != "id" && object.value(name).is_none()) => {
             return Err(format!("{words}: {} has only {}", object.name, object.names()));
@@ -1422,7 +1748,9 @@ fn takes(words: &str, datum: &Datum, scope: &Scope) -> Result<(), String> {
         _ => {}
     }
     if !matches!(datum.kind, Kind::Text | Kind::OptionalText) {
-        return Err(format!("{words}: {} is not words", datum.name));
+        let object = if let Record::Of(object) = scope.given { &object.name } else { "some-object" };
+        let instead = value_in(words).filter(|name| *name != "id").map(|name| format!(", so no value goes there; to show it and change it write `- change: {object}.{name}`, and its kind makes the control"));
+        return Err(format!("{words}: {} is not words{}", datum.name, instead.unwrap_or_default()));
     }
     Ok(())
 }
@@ -1824,7 +2152,7 @@ mod tests {
     fn a_page_gives_an_element_what_it_takes() {
         assert_eq!(wrong("- slider: 3"), ["home.md, line 2: `slider`: not an element (button)"]);
         assert_eq!(wrong("- button"), ["home.md, line 2: button needs its label: `- button: ...`"]);
-        assert_eq!(wrong("- button: {title}"), ["home.md, line 2: {title}: a page's words are written here; a component shows a record's: `- some-card: some-object`"]);
+        assert_eq!(wrong("- button: {title}"), ["home.md, line 2: {title}: a page's words are written here; a component shows a record's, `- some-card: some-object`, and a page counts them, `{count some-object}`"]);
         let progress = contract("progress.md", "progress", "How far.\n## data\n- percent: number\n").unwrap();
         let far = |value: &str| page("home.md", "home", &format!("## content\n- progress: {value}\n"), std::slice::from_ref(&progress));
         assert_eq!(far("most").unwrap_err(), ["home.md, line 2: `most`: percent is a number"]);
@@ -1988,7 +2316,11 @@ mod tests {
         assert!(ui.objects[1].live);
 
         let wrong = |text: &str| object("o.md", "o", text, &Words::default()).unwrap_err();
-        assert_eq!(wrong("O.\n## data\n- title: words\n"), ["o.md, line 3: `title`: write `- title: text`, `text, optional`, `lines, optional`, `folder, optional`, `list` or `one of some-object`"]);
+        assert_eq!(wrong("O.\n## data\n- title: words\n"), [format!("o.md, line 3: `title`: write `- title: ` and one of {VALUE_KINDS}")]);
+        // Each kind it names there is one, read back as it is written.
+        for kind in VALUE_KINDS.split('`').filter(|part| part.chars().any(|letter| letter.is_alphabetic()) && ![" or ", " and "].contains(part)) {
+            assert_eq!(ValueKind::read(kind).map(|read| read.written()).as_deref(), Some(kind));
+        }
         assert_eq!(wrong("O.\n"), ["o.md, line 1: it holds nothing: add `## data`"]);
         assert_eq!(wrong("O.\n## data\n- a: text\n  - size: 3\n"), ["o.md, line 4: inside `a` goes only `- hint: ...`, once"]);
         assert_eq!(wrong("O.\n## data\n- a: text\n## source\n- the-web\n"), ["o.md, line 4: `## source` says only `- app`, or `- app: one` when it has one record: the app fills it. Left out, it is what is saved"]);
@@ -2007,7 +2339,22 @@ mod tests {
 
         assert_eq!(refused("- tagged"), ["home.md, line 2: say what it shows, `- tagged: ...` (things, shelves)"]);
         assert_eq!(refused("- tagged: boxes"), ["home.md, line 2: `boxes` is not an object: say what it shows, `- tagged: ...` (things, shelves)"]);
-        assert_eq!(refused("- tagged: things\n  - button: None"), ["home.md, line 3: inside tagged goes only `- empty: ...`, for when there are none"]);
+        let [nothing_else] = &refused("- tagged: things\n  - button: None")[..] else { panic!() };
+        assert!(["home.md, line 3: `button`", "`- empty: ...`", "`- order: ...`", "`- only: some-value = words`", "not possible"].iter().all(|part| nothing_else.contains(part)), "{nothing_else}");
+        // As they were added, turned round, or by a value; the order is no element.
+        assert_eq!((&shows.order, &shows.only), (&Order::default(), &Vec::new()));
+        let asked = |inside: &str| shown(&format!("- tagged: things\n  - {inside}")).remove(0);
+        let order = |written: &str| asked(&format!("order: {written}")).shows.unwrap().order.written();
+        assert_eq!(asked("order: newest first").elements, []);
+        assert_eq!(["newest first", "Oldest first", "title", "Title, Highest first", "title, oldest first"].map(order), [Some("newest first"), None, Some("title"), Some("title, highest first"), Some("title")].map(|order| order.map(str::to_string)));
+        assert_eq!(refused("- tagged: things\n  - order: by title"), ["home.md, line 3: `- order: by title`: write `newest first`, `oldest first`, or one of things's values, `title` or `title, highest first` (title, about, tags, shelf); left out, they stand as they were added"]);
+        assert_eq!(refused("- tagged: things\n  - order: title, sideways").len(), 1);
+        assert_eq!(refused("- tagged: things\n  - order: title\n  - order: about"), ["home.md, line 4: `order` is given twice"]);
+        // Which of them: each thing that must be so.
+        let only = asked("only: Title = The red one\n  - only: tags: home").shows.unwrap().only;
+        assert_eq!(only.iter().map(Only::written).collect::<Vec<_>>(), ["title = The red one", "tags = home"]);
+        assert!(refused("- tagged: things\n  - only: colour = red")[0].contains("write one of things's values and what it is, `title = some words` (title, about, tags, shelf)"));
+        assert_eq!(refused("- tagged: things\n  - only: title"), ["home.md, line 3: `- only`: `title`: say what it is, `title = some words`"]);
         // The same layout, for an object without the values it names.
         assert_eq!(
             refused("- tagged: shelves"),
@@ -2026,7 +2373,7 @@ mod tests {
         assert_eq!(wrong("A.\n"), ["c.md, line 1: it shows nothing: add `## layout`"]);
         assert_eq!(wrong("## layout\n- button: B\n"), ["c.md, line 1: say what it is, in words, first"]);
         assert!(wrong("A.\n## layout\n- button: {title}\n  - color: red\n")[0].starts_with("c.md, line 4: button takes no `color`"));
-        assert_eq!(wrong("A.\n## layout\n- card: A\n  - shut: {title}\n"), ["c.md, line 4: {title}: shut is not words"]);
+        assert_eq!(wrong("A.\n## layout\n- card: A\n  - shut: {title}\n"), ["c.md, line 4: {title}: shut is not words, so no value goes there; to show it and change it write `- change: some-object.title`, and its kind makes the control"]);
         assert_eq!(adding(&[file("components", "button", "A.\n## layout\n- button: B\n")]), ["components/button.md, line 1: `button` is an element already: another name"]);
         // A list comes once for each: that is known when a page shows it.
         let mut ui = ui();

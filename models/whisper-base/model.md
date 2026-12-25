@@ -1,4 +1,4 @@
-Hears about a hundred languages, English and Spanish among them. It can write words nobody said when it hears silence.
+models.about-whisper
 
 ## model
 - name: Whisper base
@@ -15,19 +15,19 @@ Hears about a hundred languages, English and Spanish among them. It can write wo
 
 ## parameter
 - key: quiet
-- name: Pause
-- about: How long you are quiet before what you said is turned into words
+- name: models.set-pause
+- about: models.about-pause
 - kind: number
 - least: 0.3
 - most: 2
 - step: 0.1
 - default: 0.6
-- unit: seconds
+- unit: models.seconds
 
 ## parameter
 - key: loudness
-- name: Counts as speech
-- about: How loud you are at least; what is quieter is never listened to
+- name: models.set-loudness
+- about: models.about-loudness
 - kind: number
 - least: 0.05
 - most: 0.7

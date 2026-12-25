@@ -7,9 +7,8 @@ English
 - clear: Clear
 - say: Say something. Enter sends.
 - send: Send
-- thinking: thinking…
 - turn-chat: Waits for the chat with {who}, which changes the app now
-- turn-quest: Waits for the quest {who}, which changes the app now
+- turn-quest: Waits for the task {who}, which changes the app now
 - turn-elsewhere: Waits for another window, which changes the app now
 - reading: Reading {name}…
 - prompt-length: Prompt length: {length}
@@ -19,6 +18,8 @@ English
 - length-unknown: unknown
 - prompts-sent: Prompts sent for the last request: {count}
 - engine-stopped: It stopped: {problem}
+- not-an-agent: The model does not answer in the way an agent must. Use another model.
+- why: Why
 - file-refused: Your own file is not used until this is put right; the one that comes with the app is. {problem}
 - you-stopped: You stopped it.
 - allow: Allow
@@ -132,9 +133,9 @@ English
 - asking: Asking the server for its models…
 - filter: Find by name
 - privacy: What you send, and what the agent reads to answer, goes to the model you use, and nowhere else.
-- before-here: Your browser may ask whether this page may reach devices on your network: allow it. The server must also accept pages from {site}: that is its CORS setting.
+- before-here: Your browser may ask whether this page may reach devices on your network: allow it.
 - never-from-here: This browser lets no web page reach a model on your computer. Use a hosted server with a key, another browser such as Chrome or Firefox, or dry's Mac app.
-- not-an-address: That is not an address: it begins with https:// or http://, and what follows a colon is a number.
+- not-an-address: That is not an address: it is a name or a number, such as 127.0.0.1:1234 or https://models.example.com/v1.
 - key-needs-https: Nothing was sent. {server} is plain http to another computer, where anyone on the way could read the key. Use its https:// address, or leave the key empty.
 - nothing-here: Nothing answers at {server}. Start the model's server on this computer, and check the number after the colon.
 - nothing-there: Nothing answers at {server}. Check the address and your connection.
@@ -144,12 +145,15 @@ English
 - redirected: {server} sends its visitors on to another address. That is not followed, so your key goes nowhere else. Type the address it leads to.
 - key-wanted: {server} asks for a key. Type its address and the key.
 - key-refused: {server} did not accept the key. Check that it is whole, still valid, and for this server.
+- key-next: It asks for a key. Type it above.
 - not-found: {server} answers, but has no list of models there. Most addresses end in /v1.
 - refused: {server} answered with an error ({status}).
 - not-an-answer: Something answers at {server}, but not as a model's server does. Check the address.
 - no-models: {server} answers, and has no model. Load one there, then try again.
 - said: It says: {words}
 - first: Add a model first: nothing was sent.
+- first-key: Type its key first: nothing was sent.
+- first-yes: Say yes to it first: nothing was sent.
 - examples: Something to begin with. A press puts it in the box below.
 - example-program: Write a small Python program that prints the first 20 prime numbers, run it, and show me what it printed.
 - example-answer: Compare three ways to make coffee in a table: how long each takes, what it needs, and how it tastes.
@@ -187,6 +191,7 @@ English
 - reasoning: Reasoning
 - about-reasoning: How hard it thinks before it answers.
 - the-apps: The app's: {value}
+- not-set: not set
 - memory: Memory
 - about-memory: It keeps what is worth knowing from one chat to the next.
 - note-work: What it noted
@@ -246,25 +251,25 @@ English
 - show-all: Show all {count}
 - show-fewer: Show fewer
 - nothing: Nothing is being worked on
+- begin: How it goes
 - about: What you say above shows here, with how it goes. You are asked only what nobody else can answer.
 - no-model: There is no model to think with, so nothing is worked on yet.
 - elsewhere: Another window works on these. Answer and stop them there.
 - while-open: This works while the page is open. Closed, it goes on where it was at the next visit.
 - begins: the super agent reads it
-- of: {done} of {items}
 - decides: the super agent looks at it
 - waits: waits for you
-- waits-folder: waits for another quest in the same folder
+- waits-folder: waits for another task in the same folder
 - long: {calls} calls on this one item, and nothing is handed in yet. It goes on until you stop it.
 - stopped: stopped by you
 - stopping: stops after this step
 - rests: goes on in a moment
 - wrong: It could not go on: {why}
 - may: May this be done?
-- stuck: “{item}” could not go on. Try again?
-- untried: “{item}” was made, and could not be tried. Try again?
+- stuck: it could not go on. Try again? “{item}”
+- untried: it was made, and could not be tried. Try again? “{item}”
 - yes: Yes
-- yes-quest: Yes, for this quest
+- yes-quest: Yes, for this task
 - no: No
 - again: Try again
 - leave: Leave it
@@ -273,19 +278,15 @@ English
 - needs-it: “{item}” needs it.
 - needs-it-all: The work on it needs this.
 - to-yes: it is done, this once
-- to-yes-quest: it is done, and nobody asks again to {kind} until this quest ends
+- to-yes-quest: it is done, and nobody asks again to {kind} until this task ends
 - to-no: it is not done, and the work goes on without it
 - to-again: the item begins anew
 - to-try-again: somebody tries what was made
 - to-leave: the item stays undone, and is told as undone
 - to-leave-untried: it is told as made and not tried
 - meanwhile: Meanwhile the work goes on with “{item}”.
-- meanwhile-nothing: Meanwhile this quest waits. Others go on.
-- nutshell: Nutshell
-- dive: Dive
-- deep-dive: Deep dive
+- meanwhile-nothing: Meanwhile this task waits. Others go on.
 - close: Close
-- stop: Stop
 - go-on: Go on
 - forget: Forget it
 - answer: The answer
@@ -314,15 +315,21 @@ English
 - as-of: as of {time}
 - not-known: what goes on now is not known
 - where: Another window works on this. Answer it there.
-- makes: the {who} makes it
-- tries-it: the {who} tries it
-- waits-model: waits for the model
+- its-model: its model
+- gets-ready: takes its next step
+- in-line: in line for {what}
+- asked-now: waits for {what} to answer
+- thinks-now: {what} is thinking
+- writes-now: {what} is writing
+- runs-now: runs {what}
+- says-nothing: nothing from {what}
+- stop: Stop
 - minutes: {minutes} min
-- given: given {minutes} min ago
-- is-measured: is measured
+- is-measured: being measured
 - in-round: round {round}
 - before: before
 - rounds: {number}: {best} at best, {before} before
+- rounds-new: {number}: {best} at best
 - rounds-wanted: {rounds}, {wanted} wanted
 - bar-kept: {round}: {number}, kept
 - bar-aside: {round}: {number}, not kept
@@ -335,25 +342,14 @@ English
 - went-measured: “{item}”, {round}: {number}
 - went-no-number: “{item}”, {round}: no number
 - kept: better, and kept
+- kept-mended: no better, and kept, since the one it was to beat was found wrong
 - not-better: not better, and not kept
 - put-aside: not kept: {why}
-- made-step: made
-- is-made: is made
-- made-again: is made again
-- tried: tried
-- is-tried: is tried
-- not-tried: not tried
-- as-said: as you said
-- never: Must not happen: {what}
-- done-when: Done when: {when}
-- since: You said since, and that counts first: “{what}”
-- goes-on-from: It was begun, and goes on from what is there.
+- is-made: being made
+- is-tried: being tried
 - seen: Seen by the {who}: {saw}
 - found: Found wrong: {what}
 - none-yet: no call yet
-- runs: {call} runs
-- all-of-it: All of it
-- seen-of: {done} of {items} seen
 - went: How it went
 - went-given: You gave it
 - went-lead: The super agent looked at it
@@ -361,7 +357,6 @@ English
 - went-tried: “{item}” was tried
 - went-off: “{item}” was off
 - went-answered: You were asked: {what}
-- went-before: {count} things before that are in “All of it”
 - sign-good: seen and good
 - sign-now: at work
 - sign-waits: waits its turn
@@ -371,15 +366,14 @@ English
 - sign-next: to come
 - say-more: What should be different?
 - tell: Say it
+- unsent: Not said yet: nobody has this.
 - send-back: Send back
 - send-back-say: What is not good enough about it?
 - sent-back: You sent it back: “{what}”
-- helper: The {who} is a {role}, made for this quest.
+- helper: The {who} is a {role}, made for this task.
 - helper-told: It was told: {told}
 - helper-without: It has no {calls}.
 - left-out: Left out, as you wanted: {why}
-- side-by-side: {count} side by side
-- own-copy: own copy
 - in-turn: One after another: {why}.
 - in-turn-model: the model answers one at a time
 - in-turn-folder: one works in the folder itself
@@ -428,6 +422,140 @@ English
 - came-taken-back: you took it back meanwhile
 - came-role: the {who} goes on with it
 - came-model: the model {who} goes on with it
+- lead: super agent
+- may-of: {task}: may this be done?
+- changes-one: It changes this app: 1 line.
+- changes: It changes this app: {count} lines.
+- see-it: See it
+- wrong-one: 1 was found wrong, and is made again
+- wrong-many: {count} were found wrong, and are made again
+- back-one: you sent 1 back
+- back-many: you sent {count} back
+- step-said: you say it
+- step-made: somebody makes it
+- step-tried: somebody else tries it
+- step-told: you are told
+- together: All of it together
+- you: you
+- best: best
+- measured: measured
+- is-made-again: being made again
+- waits-tester: waits to be tried
+- in-its-turn: its turn comes
+- after: after: {item}
+- not-begun: not begun yet
+- left: left out
+- good-of: {done} of {items} good
+- sign-made: made, not tried yet
+- sign-you: needs you
+- sign-wrong: found wrong
+- sign-off: stopped
+- sign-did: it worked
+- sign-failed: it did not work
+- in-short: In short
+- details: Details
+- steps: Steps
+- files: Files
+- judged: Judged
+- facts: About
+- thousands: ,
+- seconds: {seconds} s
+- the-map: The map
+- then-again: Then it is made again.
+- all-hear: All {count} hear it.
+- one-hears: Whoever works on it hears it.
+- stop-all: Stop the whole task
+- try-n: Try {number}
+- where-it-stands: Where it stands
+- what-next: What comes next
+- behind: Behind this
+- you-said-since: You said since, and that counts first
+- not-to-happen: Must not happen
+- when-done: Done when
+- see-proof: See the proof
+- last-did: Its last: {what}
+- what-was-off: What was off
+- by-the-app: {time}, seen by the app
+- what-was-done: What was done about it
+- by-the-lead: by the super agent
+- by-the-code: by the app
+- you-had-said: What you had said before that
+- side-by-side-said: The two are only set side by side: the app cannot know whether they agree. If they do not, say so below.
+- next-stuck: You are asked whether to try once more.
+- next-stopped: Nothing, until you let it go on.
+- next-try: The {tester} tries it, and says whether it is what you asked for.
+- next-measure: The {who} hands it in, the app measures it, and what is better is kept. At the end the {tester} tries the best.
+- next-again: The {who} hands it in again. Then all of it is tried anew.
+- next-make: The {who} hands it in. Then the {tester} opens it and sees whether it is what you asked for.
+- instead: {model} was asked instead: {why}
+- calls-one: 1 call
+- calls-many: {count} calls
+- files-one: 1 file
+- files-many: {count} files
+- found-one: 1 found wrong
+- found-many: {count} found wrong
+- not-yet: The {who} has not begun.
+- was-given: It was given this
+- was-told: It was told: {what}
+- handed-in: handed in: {what}
+- did-write: wrote {what}
+- did-change: changed {what}
+- did-run: ran {what}
+- did-open: opened {what}
+- did-open-many: opened {count} files and skills
+- and-more: {what}, and {count} more
+- it-said: It said
+- it-did: It did
+- it-got: It got
+- it-handed-in: It handed in
+- it-changed: It changed
+- see-lines: See the lines
+- all-lines: Show all {count} lines
+- no-files: It has written no file with its own tools. What its commands wrote is not shown.
+- what-it-wrote: What it wrote
+- lines: {count} lines
+- file-changed: {added} lines more, {removed} fewer
+- nobody-yet: Nobody has tried it yet.
+- who-will: Who will
+- will-try: {who}, against “Done when” and what you said since.
+- told-now: What the {who} is told now
+- nothing-off: Nothing.
+- it-helped: Yes: it did not come again.
+- it-did-not: No: it came again.
+- not-known-yet: Not known yet. It was not handed in since.
+- did-it-help: Did it help?
+- found-right: {who} found it right, try {number}
+- found-wrong: {who} found it wrong, try {number}
+- found-untried: {who} could not try it, try {number}
+- proof: The proof
+- in-its-steps: In its steps
+- against: Against
+- maker-said: What the {who} said when it was handed in
+- to-the-letter: The words above of whoever tried it, to the letter.
+- changed-since: Changed since
+- not-held: Nobody held it against your words: {why}
+- for-item: {who}, for part {item}
+- fact-who: Who
+- fact-model: Model
+- fact-place: Place
+- in-a-copy: a copy of its own
+- in-the-folder: the folder itself
+- fact-folder: Folder
+- asked-times: {calls} times
+- letters-sent: {letters} letters sent
+- fact-asked: Its model was asked
+- fact-can: What it can do
+- lead-can: Give work out, say what is done when, tell somebody more, send back, stop, and ask you. It has no files and runs nothing.
+- looks-one: 1 look at your tasks
+- looks-many: {count} looks at your tasks
+- lead-rests: It rests. It is asked when you say something, when something is off, and when a task is done.
+- lead-looks: It looks at “{task}”.
+- now: Now
+- what-it-did: What it did
+- what-it-can: What it can do
+- why-one-model: the app's one model
+- why-pinned: you picked it
+- the-apps: the app's own
 
 ## panes
 - edge: Edge of {name}: arrows move it, Backspace gives the first size back
@@ -639,6 +767,12 @@ English
 - said-by-file: From its file.
 - said-by-nobody: Not told: this is a guess. If you know it, set it.
 - needs-one: It needs a model to think with, and none is here yet.
+- nobody-now: Nobody thinks now.
+- wants-yes: Waits for your yes
+- only-runs: it is a line for a shell, which answers an instance of an engine, not the chat
+- only-on-a-computer: it is a program: it runs on a computer, not in a web page or on a phone
+- only-its-api: the chat asks a server by the chat or the messages API, and this file names another: it is only for an instance's runs
+- say-yes: Say yes to it
 - gone: {model}, which thought until now, is gone. Nothing is asked until you use another.
 - cannot-now: {model} cannot be asked in the chat now. Use another, or add one.
 - use-named: Use {name}
@@ -652,6 +786,7 @@ English
 - work-is-there: Work on {server} uses the models of that computer. Here, this needs one of its own.
 - asked-first: It is asked one short question first, to see that it answers.
 - on-this-computer: Found on this computer
+- programs-here: Programs on this computer. They are signed in as you: what you send goes to their maker, and each answer counts on your account.
 - all-yours: Every model that runs on this computer is yours already.
 - looking: Looking on this computer…
 - more-from: More from {server}
@@ -673,10 +808,10 @@ English
 - left-own: It runs as you, and may do whatever that program may do.
 - thinks-now: {model} thinks now.
 - back-to: Back to {model}
-- one-quest-at-work: One quest is at work.
-- quests-at-work: {count} quests are at work.
-- one-quest-goes-along: The quest at work goes on with it too
-- quests-go-along: {count} quests at work go on with it too
+- one-quest-at-work: One task is at work.
+- quests-at-work: {count} tasks are at work.
+- one-quest-goes-along: The task at work goes on with it too
+- quests-go-along: {count} tasks at work go on with it too
 - swap-elsewhere: With {model}, what they read is sent away from this computer. Shall they go on with it?
 - swap-smaller: {model} reads less than half as much at once, so they may forget more. Shall they go on with it?
 - swap-not-now: {model} cannot be asked before its key is typed. Shall they wait for it?
@@ -702,6 +837,24 @@ English
 - about-at-once: How many requests its server is sent at the same time; the rest wait in line, your words first. Left alone, 1 on this computer and 4 elsewhere
 - set-quests: The super agent may use it
 - about-quests: It may pick this model for a piece of work; what the work needs is sent there then
+- device: This device
+- about-device: What this device brings: its own recogniser and its own voices, or the browser's.
+- about-kokoro: Reads aloud, in English and Spanish.
+- about-whisper: Hears about a hundred languages, English and Spanish among them. It can write words nobody said when it hears silence.
+- set-away: Sound may leave this device
+- about-away: Some browsers send what you say to their maker to turn it into words; the chat asks you before the first time
+- set-voice: Voice
+- about-voice: Who reads replies aloud, of the voices on this device
+- about-voice-each: Who reads replies aloud; each knows one language
+- set-speed: Speed
+- about-speed: 1 is the voice's own
+- about-speed-pitch: 1 is the voice's own; the pitch stays
+- set-pause: Pause
+- about-pause: How long you are quiet before what you said is turned into words
+- set-loudness: Counts as speech
+- about-loudness: How loud you are at least; what is quieter is never listened to
+- times: times
+- seconds: seconds
 
 ## parts
 - about: What this app is made of and what it keeps, by kind. Open a kind to see its things.
@@ -857,6 +1010,8 @@ English
 - about-font: What the app's words are drawn in: the theme's, or one of yours
 - language: Language
 - about-language: What the app and its pages speak
+- opens: First page
+- about-opens: The page the app opens on at every start
 - wallpaper: Wallpaper
 - company: Company
 - pet: Pet
@@ -1043,12 +1198,19 @@ English
 - silence: Seconds, 0.5 to 10
 
 ## running
-- heading: Running
+- heading: At work
+- ready-as: Ready: {model}
+- no-model: No model yet
+- needs-key: {model} needs its key
+- needs-yes: {model} waits for your yes
+- chat: Chat
+- asks: asks you: may it run {what}?
 - one-needs-you: 1 needs you
 - need-you: {count} need you
 - rang: Rang the bell: it may wait for you
 - nothing-needs-you: Nothing needs you now.
 - ended: {count} ended
+- at-rest: {count} at rest
 - on: On {name}
 
 ## sessions
@@ -1259,6 +1421,7 @@ English
 - page: page
 - instance: instance
 - session: session
+- task: task
 - go: go
 - workspace: workspace
 - start-session: start a session
@@ -1386,6 +1549,7 @@ English
 - unreached: Could not reach {name}: {why} Connect again to try once more.
 
 ## elements
+- pick-a-day: Pick a day
 - choose: Choose…
 - save: Save
 - picture-broken: This picture could not be read.

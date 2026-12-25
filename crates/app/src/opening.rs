@@ -31,6 +31,12 @@ const STILL: Duration = Duration::from_millis(500);
 const FULL_SCREEN: &str = "screen";
 const ZOOMED: &str = "window";
 
+/// A window in which a picture this wide can be taken: as it opens for the first time, and wider where that is not enough.
+pub fn as_wide_as(width: f32) -> Spot {
+    let words = |length: f32| Some(length.to_string());
+    Spot { left: words(0.), top: words(0.), width: words(width.max(FIRST.width.into())), height: words(FIRST.height.into()), ..Spot::default() }
+}
+
 /// Where the window opens, and on which screen: as it was left, held to
 /// what that screen shows; in the middle of the first screen, when it was
 /// never left anywhere or its screen is gone.
@@ -232,7 +238,7 @@ mod tests {
             cx.global_mut::<CurrentArranged>().0.window = Spot { left: words("40"), top: words("50"), width: words("600"), height: words("700"), fills: None, screen: Some(screen) };
         });
         assert_eq!(across(cx), 600.);
-        cx.update(|cx| cx.set_global(crate::OnceOpen(Box::new(|_| {}))));
+        cx.update(|cx| cx.set_global(crate::OnceOpen(Box::new(|_| {}), None)));
         assert_eq!(across(cx), first);
     }
 }

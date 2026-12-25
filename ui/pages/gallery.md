@@ -54,6 +54,8 @@ a person at work: the page list leaves it out, and it is opened by its name
   - label.quiet: Said softly
   - label.code: - [x] Kept as it was written
   - label.line: npm test: 12 passed, 0 failed, in 3 files
+  - label.under: Two tries
+    - about: How often it was made
   - link: The component library
     - address: https://github.com/longbridge/gpui-component
 - card: status-line
@@ -73,29 +75,51 @@ a person at work: the page list leaves it out, and it is opened by its name
   - status-line: claude 5
     - about: Ended with exit code 1
     - state: ended
-  - status-line.heading: A tea timer
-    - about: tester tries it · 1 min
-    - state: working
 - card: flow
-  - flow.small: good: made
-  - flow.large: good
-    - on: yes
-    - label: The timer
-  - flow.large: waits
-    - label: Green at the end
-- card: loops
-  - loops
-    - card.picked
-      - status-line.heading: The open one
-        - state: working
-    - card.tile
-      - status-line.heading: Another
-        - state: waiting
-      - card.noted
-        - label: A remark
-    - card.asking
-      - status-line.heading: One that asks
-        - state: needs-you
+  - flow: good: made
+  - flow.down: now: builder
+  - flow.wide: next: somebody makes it
+  - flow.loose: waits: its turn
+- card: map
+  - map
+    - place.top: The one who leads
+      - label.name: The one who leads
+    - place: One, at work
+      - state: working
+      - label.name: One
+      - flow.down: now: builder
+      - label.moment: being made
+    - place: Another
+      - label.name: Another
+      - flow.down: next: builder
+      - label.moment: its turn comes
+- card.asking
+  - label: One that asks.
+- card: pick
+  - row
+    - pick.chip: builder
+      - sign: good
+      - open: yes
+    - pick.tab: Steps
+  - pick.line: wrote notes.txt
+    - sign: did
+    - place: 1
+    - about: 11:35
+- card: amount
+  - amount: History
+    - about: what it said before
+    - number: 7,627
+    - share: 100
+  - amount.whole: 6,364 of 65,536 tokens
+    - share: 10
+- card: beside
+  - beside
+    - pane: page
+      - label: The page.
+    - pane: head
+      - label.name: What is open
+    - pane: body
+      - label: What it says.
 - card: tile, grid
   - grid
     - tile: helper 1
@@ -197,6 +221,16 @@ a person at work: the page list leaves it out, and it is opened by its name
   - table: Element | Holds | Remembers
     - row: slider | nothing | its number
     - row: card | elements | nothing
+- card: chart
+  - chart: Day | Rain | Wind
+    - row: Monday | 4 mm | 12
+    - row: Tuesday | 9 mm | 18
+    - row: Wednesday | 0 mm | 7
+  - chart.lines: Visits by month
+    - row: January | 1,200
+    - row: February | 1,450
+    - row: March | 1,320
+    - row: April | 1,900
 - card: clock
   - clock
 - card: breadcrumb, page-title
@@ -247,6 +281,9 @@ a person at work: the page list leaves it out, and it is opened by its name
 - card: input, select
   - input: Type here
   - input.lines: Many lines, each with its number
+  - input.number: How many
+    - value: 3
+  - input.date: Which day
   - select
     - option: Default
     - option: Cat

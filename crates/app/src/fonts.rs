@@ -63,9 +63,9 @@ pub fn load(cx: &mut App) {
 }
 
 /// Every font family the app can draw with, by name: each one installed
-/// now, and the ones the app carries. Asked of the OS each time (about 10 ms, for
-/// 180 families), so a font installed while the app runs is there at the
-/// next reload.
+/// now, and the ones the app carries. The OS is asked each time, away from
+/// the thread that asks, and the last list it gave is the answer: a font
+/// installed while the app runs is there once the OS says so.
 pub fn installed() -> Vec<String> {
     let mut families = listed();
     families.extend([DEFAULT_FONT, PLAIN_FAMILY, FIXED_FAMILY].map(str::to_string));
@@ -77,10 +77,82 @@ pub fn installed() -> Vec<String> {
 /// The font families installed on the machine, as the OS lists them.
 #[cfg(not(target_family = "wasm"))]
 fn listed() -> Vec<String> {
-    font_kit::source::SystemSource::new().all_families().unwrap_or_else(|e| {
-        eprintln!("the installed fonts could not be listed, so only {DEFAULT_FONT} is known: {e:?}");
-        Vec::new()
+    INSTALLED.families(FIRST_WAIT, || {
+        font_kit::source::SystemSource::new().all_families().unwrap_or_else(|e| {
+            eprintln!("the installed fonts could not be listed, so only {DEFAULT_FONT} is known: {e:?}");
+            Vec::new()
+        })
     })
+}
+
+/// Read the state again when the OS gives another list than the one shown.
+#[cfg(not(target_family = "wasm"))]
+pub fn follow(cx: &mut App) {
+    let (wake, woken) = std::sync::mpsc::channel();
+    INSTALLED.kept().wake = Some(wake);
+    crate::wake::reload_when_woken(cx, woken);
+}
+
+/// The list the app keeps. A program of the OS gives it, usually in about
+/// 10 ms, but it may never answer (seen 2026-12-25: a window that asked
+/// for itself stood still for hours).
+#[cfg(not(target_family = "wasm"))]
+static INSTALLED: Installed = Installed::new();
+
+/// How long the first to ask waits, as there is no list yet to give. After
+/// it the app goes on with the fonts it carries.
+#[cfg(not(target_family = "wasm"))]
+const FIRST_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+#[cfg(not(target_family = "wasm"))]
+struct Installed {
+    kept: std::sync::Mutex<Kept>,
+    came: std::sync::Condvar,
+}
+
+#[cfg(not(target_family = "wasm"))]
+struct Kept {
+    /// `None` until the OS answered, or the first wait was over.
+    families: Option<Vec<String>>,
+    is_asking: bool,
+    wake: Option<std::sync::mpsc::Sender<()>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Installed {
+    const fn new() -> Installed {
+        Installed { kept: std::sync::Mutex::new(Kept { families: None, is_asking: false, wake: None }), came: std::sync::Condvar::new() }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The last list given, with `ask` begun for the next. One asks at a
+    /// time, so an OS that does not answer holds one thread and no more.
+    fn families(&'static self, first_wait: std::time::Duration, ask: impl FnOnce() -> Vec<String> + Send + 'static) -> Vec<String> {
+        let mut kept = self.kept();
+        if !kept.is_asking {
+            let begun = std::thread::Builder::new().name("fonts".to_string()).spawn(move || self.keep(ask()));
+            kept.is_asking = begun.is_ok();
+        }
+        if kept.families.is_none() && kept.is_asking {
+            (kept, _) = self.came.wait_timeout_while(kept, first_wait, |kept| kept.families.is_none()).unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        kept.families.get_or_insert_default().clone()
+    }
+
+    fn keep(&self, families: Vec<String>) {
+        let mut kept = self.kept();
+        kept.is_asking = false;
+        let is_other = kept.families.as_ref().is_some_and(|shown| *shown != families);
+        kept.families = Some(families);
+        self.came.notify_all();
+        if let Some(wake) = kept.wake.as_ref().filter(|_| is_other) {
+            // (An error: the window is gone, and nothing is left to wake.)
+            let _ = wake.send(());
+        }
+    }
 }
 
 /// A browser lets a page list no installed fonts, so there none are known.
@@ -103,5 +175,28 @@ mod tests {
         for carried in [DEFAULT_FONT, PLAIN_FAMILY, FIXED_FAMILY] {
             assert_eq!(installed().iter().filter(|family| *family == carried).count(), 1, "{carried}");
         }
+    }
+
+    #[test]
+    fn a_system_that_does_not_answer_holds_nobody_up_and_its_list_is_shown_when_it_comes() {
+        use std::sync::mpsc::channel;
+        use std::time::{Duration, Instant};
+        static SLOW: Installed = Installed::new();
+        let (answer, answered) = channel::<Vec<String>>();
+        let (wake, woken) = channel();
+        SLOW.kept().wake = Some(wake);
+        assert!(SLOW.families(Duration::from_millis(20), move || answered.recv().unwrap()).is_empty());
+        // The next waits for nothing, and does not ask beside the first.
+        let begun = Instant::now();
+        assert!(SLOW.families(Duration::from_secs(60), || panic!("asked twice")).is_empty());
+        assert!(begun.elapsed() < Duration::from_secs(30));
+        answer.send(vec!["Late".to_string()]).unwrap();
+        woken.recv_timeout(Duration::from_secs(60)).expect("the window is told of the list");
+        // The same list again wakes nobody.
+        assert_eq!(SLOW.families(Duration::ZERO, || vec!["Late".to_string()]), ["Late"]);
+        while SLOW.kept().is_asking {
+            std::thread::yield_now();
+        }
+        assert!(woken.try_recv().is_err());
     }
 }

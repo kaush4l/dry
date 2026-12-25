@@ -1,11 +1,12 @@
-Each quest that is done, the last one first: its short name, what came of it in
-two sentences (`nutshell`), and how much of it was `seen`, as a step of a flow.
+Each task that is done, the last one first: its short name, what came of it in two sentences
+(`nutshell`), and the sign of the element `flow` for how it ended.
 
 ## data
 - quest: text
 - name: text
 - nutshell: text, optional
-- seen: text, optional
+- sign: text, optional
+- open: text, optional
 
 ## source
 - app

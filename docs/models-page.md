@@ -58,7 +58,7 @@ The direction given for this work was kept, with three changes, each because the
   below the fold at 375.
 - What was found and is already yours is not offered again; it is one quiet line ("Already yours: …").
 - The first screen in a browser shows one button and does not look by itself, as looking makes the browser ask the
-  person for the local network. On a Mac asking `fm` disturbs nobody, so it is done before the press.
+  person for the local network. The press on "Add a model" is the look: there is no second button to find. On a Mac asking `fm` disturbs nobody, so it is done before the press.
 
 ## 3. Presses, before and after
 
@@ -279,7 +279,7 @@ prompt.
 - `COPILOT_ALLOW_ALL` in the person's environment would allow everything. It is taken out for the call.
 - `claude --bare` would turn off more, but also the login by account; it is not used.
 
-Using one of the three asks **one question first**, as it costs the person's account and sends their words out:
+Using a program from which words go out asks **one question first**, whoever wrote its file, as it costs the person's account and sends their words out:
 
 ```text
  │ Use claude?                                                          │
@@ -498,7 +498,7 @@ What the readers of the design found, and what came of it.
 | 11 | a paired phone shows the computer's models as its own | the texts say "on this computer" and, on a phone, "on this device". Where work on another computer is steered, the card that asks for a model says "Work on … uses the models of that computer. Here, this needs one of its own.", and Home, which shows that work, has no such card |
 | 12 | a target with one way still showed a list of ways | that way's form is open at once |
 | 13 | the good sentences on what went wrong would be lost | all kept (`explained` in [look.rs](../crates/app/src/models/look.rs)). A refused key empties its own box only |
-| 14 | with `fm` found, servers would be hidden | they are listed together, and "Look again" stays |
+| 14 | with `fm` found, servers would be hidden | servers first, programs below, those that send words out under a line of their own, and "Look again" stays |
 | 15 | two lists, "In use" and "Your models", show each model twice | one list under Thinking, Hearing and Speaking, the one in use first. While you add, nothing else is shown |
 | 16 | "What the model is sent" lost its button | the line with the prompt's length is the button |
 | 17 | an older app was said to go on with the old file | not promised. The carrying over is done as the state is opened, and doing it twice changes nothing |
@@ -528,3 +528,14 @@ chat, the super agent and those it makes.
 - **In a page and on a phone** none is offered, and one that is picked says that it runs on a computer.
 - **`fm` can be picked, and is no use as the chat:** it goes round in circles there. Its row says that it is for one short step.
   What it is good for is in [baseline.md](baseline.md).
+- **None is begun without a yes.** A tool or a script that names one is told to have the person say it on the page Models. There
+  its row has the button for it.
+
+## 15. After somebody tried it who had not seen it
+
+- **The chip adds in place** on Chat and Super agent, also while a model thinks.
+- **An address may be typed without its beginning:** `127.0.0.1:1234` is asked by http, any other by https.
+- **A length the old app filled in by itself** is carried over as the file's own, so that what the server says comes first.
+- **"Back to …" stands where the swap was made**, until the next message, another agent or another page.
+- **Not done:** a reply's Markdown is drawn as it was written. The library's view for it would also fetch any picture a reply
+  names, so what the chat holds could leave by an address. That wants a design of its own.

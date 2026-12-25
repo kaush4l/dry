@@ -106,6 +106,7 @@ mod tests {
             ui,
             look: &look,
             page: "home",
+            opens: "dashboard",
             pet: "cat",
             pets: &["cat".to_string()],
             reactions: dry_core::pet::Reactions::All,
@@ -134,7 +135,8 @@ mod tests {
             voices: &[],
             who: &crate::models::Current::default(),
             speaks_as_the_app: true,
-            quests: &crate::quests::shown::Shown::default(),
+            quests: &crate::tasks::Shown::default(),
+            chats: &[],
             parts: &crate::parts::Shown::default(),
         };
         let data = crate::state::shown_data(&store, now, &mut Vec::new());

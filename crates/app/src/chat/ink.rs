@@ -10,14 +10,14 @@
 #[cfg(not(target_family = "wasm"))]
 use std::collections::BTreeMap;
 use std::future::Future;
-#[cfg(target_family = "wasm")]
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use dry_core::id;
-use dry_core::ui::{Icon, Language, Word, icon};
+use chat::quest::moment::Moments;
+use dry_core::ui::{Icon, Language, Word, icon, word};
 use engine::Store;
 use gpui::{
     AnyElement, App, Context, Div, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement, Pixels, SharedString, Styled, div, px, relative,
@@ -29,6 +29,8 @@ use gpui_component::{Sizable, h_flex, v_flex};
 use serde_json::Value;
 
 use crate::bridge::{CurrentLook, hsla};
+use crate::models::think;
+use crate::running::{Running, State};
 use crate::sessions;
 use crate::text::{self, InStyle as _, TextStyle, sign};
 
@@ -49,6 +51,10 @@ struct AtWork {
     request: usize,
     agent: String,
     files: Arc<dyn Store>,
+    /// The tool it wants a yes for, while the person is asked.
+    asks: Option<String>,
+    /// The model it asks, by its short name: the agent's own, or the app's.
+    model: Option<String>,
 }
 
 /// All of them: each pane may have one, and two may be the same agent's. Beside the app and not in it, since
@@ -64,6 +70,59 @@ pub fn at_work(files: &Arc<dyn Store>) -> Vec<String> {
     all_at_work().iter().filter(|one| Arc::ptr_eq(&one.files, files)).map(|one| one.agent.clone()).collect()
 }
 
+/// What goes on in each request that is answered now, by its number.
+pub fn moments() -> &'static Moments {
+    static MOMENTS: OnceLock<Moments> = OnceLock::new();
+    MOMENTS.get_or_init(Moments::default)
+}
+
+/// This request waits for the person's yes to this tool, or no longer does.
+pub fn asks(request: usize, tool: Option<String>, cx: &mut App) {
+    all_at_work().iter_mut().filter(|one| one.request == request).for_each(|one| one.asks = tool.clone());
+    cx.set_global(Working);
+}
+
+/// The chats that answer now, as the frame's list has them.
+pub fn running(say: &'static Language) -> Vec<Running> {
+    running_of(say, |_| true)
+}
+
+/// Those of them whose agents are kept with this state.
+pub fn running_in(store: &dyn crate::store::Store, say: &'static Language) -> Vec<Running> {
+    store.agents().map_or_else(|_| Vec::new(), |files| running_of(say, |one| Arc::ptr_eq(&one.files, &files)))
+}
+
+fn running_of(say: &'static Language, is_of_them: impl Fn(&AtWork) -> bool) -> Vec<Running> {
+    let at = chrono::Local::now();
+    let of = |one: &AtWork| {
+        let moment = moments().request(one.request);
+        let needs = one.asks.is_some() || moment.as_ref().is_some_and(|moment| crate::moments::is_quiet(moment, at));
+        let doing = match (&one.asks, moment) {
+            (Some(tool), _) => say.fill(word::RUNNING_ASKS, &[("what", tool)]),
+            (None, Some(moment)) => crate::moments::now(&moment, at, one.model.as_deref(), say),
+            (None, None) => say.say(word::QUESTS_GETS_READY).to_string(),
+        };
+        Running {
+            id: format!("chat-{}", one.request),
+            name: if one.agent == chat::agents::FIRST { say.say(word::RUNNING_CHAT).to_string() } else { one.agent.clone() },
+            what: "chat".to_string(),
+            place: String::new(),
+            state: if needs { State::NeedsYou } else { State::Working },
+            doing,
+            page: "chat",
+            changed: None,
+            number: one.request as u32,
+            is_open: false,
+        }
+    };
+    all_at_work().iter().filter(|one| is_of_them(one)).map(of).collect()
+}
+
+/// The model this request is answered by.
+pub fn model_of(request: usize) -> Option<String> {
+    all_at_work().iter().find(|one| one.request == request)?.model.clone()
+}
+
 /// This request is answered still.
 pub fn goes_on(request: usize) -> bool {
     all_at_work().iter().any(|one| one.request == request)
@@ -74,7 +133,9 @@ pub fn goes_on(request: usize) -> bool {
 pub fn begins(files: &Arc<dyn Store>, agent: &str, cx: &mut App) -> usize {
     static LAST: AtomicUsize = AtomicUsize::new(0);
     let request = LAST.fetch_add(1, Ordering::Relaxed) + 1;
-    all_at_work().push(AtWork { request, agent: agent.to_string(), files: files.clone() });
+    // (As `Among::of` picks: the agent's own model, or the app's where that one cannot be asked.)
+    let model = Some(think::choices(cx).choose(crate::models::chip::pin_of(agent).as_deref(), None).name).filter(|name| !name.is_empty());
+    all_at_work().push(AtWork { request, agent: agent.to_string(), files: files.clone(), asks: None, model });
     sessions::work::begins(request, cx);
     cx.set_global(Working);
     request

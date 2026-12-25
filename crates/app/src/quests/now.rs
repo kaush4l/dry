@@ -99,6 +99,15 @@ impl Now {
         Now { at: self.at + 3600, ..self }
     }
 
+    /// Everybody in it does this since so many seconds ago, and something was heard of their models then.
+    #[cfg(all(test, not(target_family = "wasm")))]
+    pub fn all_do(&mut self, does: Does, words: Option<&str>, seconds: i64) {
+        let since = (super::sample::now() - chrono::Duration::seconds(seconds)).to_rfc3339();
+        for doing in self.quests.values_mut().flat_map(|goes| goes.at.values_mut()) {
+            doing.moment = Moment { does: does.clone(), since: since.clone(), heard: words.map(|_| since.clone()), words: words.map(str::to_string), ..doing.moment.clone() };
+        }
+    }
+
     /// Everybody in it waits for another.
     #[cfg(all(test, not(target_family = "wasm")))]
     pub fn waits(&mut self, whom: &str) {
@@ -185,7 +194,7 @@ mod tests {
     use super::*;
 
     fn doing(does: Does) -> BTreeMap<String, Goes> {
-        let moment = Moment { chat: "tea.1".into(), does, since: String::new(), last: None };
+        let moment = Moment { chat: "tea.1".into(), does, since: String::new(), heard: None, words: None, last: None };
         [("tea".to_string(), Goes { at: [("tea-1.1".to_string(), Doing { moment, waits: None })].into(), in_turn: None })].into()
     }
 

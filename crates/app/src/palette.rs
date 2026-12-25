@@ -132,7 +132,11 @@ pub fn lines(from: &Sources) -> Vec<Line> {
         lines.push(line(format!("page-{}", name.replace('/', "-")), title.clone(), word::PALETTE_PAGE, "set_preferences", &[("page", name)]));
     }
     for one in from.running {
-        let kind = if from.instances.contains(&one.id) { word::PALETTE_INSTANCE } else { word::PALETTE_SESSION };
+        let kind = match () {
+            _ if &*one.words("what") == crate::running::TASK => word::PALETTE_TASK,
+            _ if from.instances.contains(&one.id) => word::PALETTE_INSTANCE,
+            _ => word::PALETTE_SESSION,
+        };
         let mut opens = line(format!("open-{}", one.id), one.words("name").to_string(), kind, "open_running", &[("id", &one.id)]);
         opens.state = one.some("state").map(|state| state.to_string());
         lines.push(opens);

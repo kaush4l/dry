@@ -13,10 +13,10 @@
 //! A redirect is never followed (`redirect: manual`), and no cookie and no word on which page asks go
 //! along.
 
-use js_sys::{Function, Object, Promise, Reflect};
+use js_sys::{Function, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{AbortController, Headers, ReferrerPolicy, RequestCredentials, RequestInit, RequestMode, RequestRedirect, Response, ResponseType, Window};
+use web_sys::{AbortController, Headers, ReadableStreamDefaultReader, ReferrerPolicy, RequestCredentials, RequestInit, RequestMode, RequestRedirect, Response, ResponseType, Window};
 
 use super::address::is_here;
 use super::trouble::{Seen, Trouble, not_reached};
@@ -34,7 +34,7 @@ impl Drop for Ends {
     }
 }
 
-pub(super) async fn exchange(asked: Exchange) -> Result<Reply, Trouble> {
+pub(super) async fn exchange(mut asked: Exchange) -> Result<Reply, Trouble> {
     let window = web_sys::window().ok_or_else(|| Trouble::NothingAnswers { address: asked.address.clone(), why: "this page has no window".into() })?;
     let failed = |problem: JsValue| Trouble::NothingAnswers { address: asked.address.clone(), why: asked.key.hidden_in(&words_of(&problem)) };
     let ends = Ends(AbortController::new().map_err(failed)?);
@@ -58,6 +58,20 @@ pub(super) async fn exchange(asked: Exchange) -> Result<Reply, Trouble> {
     let response: Response = answer.unchecked_into();
     if response.type_() == ResponseType::Opaqueredirect {
         return Err(Trouble::Redirected(asked.address.clone()));
+    }
+    if let (Some(comes), Some(body)) = (asked.comes.as_mut(), response.body()) {
+        let from: ReadableStreamDefaultReader = body.get_reader().unchecked_into();
+        let mut whole = Vec::new();
+        loop {
+            let piece = JsFuture::from(from.read()).await.map_err(failed)?;
+            if Reflect::get(&piece, &"done".into()).map_err(failed)?.is_truthy() {
+                break;
+            }
+            let bytes = Uint8Array::new(&Reflect::get(&piece, &"value".into()).map_err(failed)?).to_vec();
+            comes(&bytes);
+            whole.extend(bytes);
+        }
+        return Ok(Reply { status: response.status(), body: String::from_utf8_lossy(&whole).into_owned() });
     }
     let text = JsFuture::from(response.text().map_err(failed)?).await.map_err(failed)?;
     Ok(Reply { status: response.status(), body: text.as_string().unwrap_or_default() })
@@ -86,6 +100,13 @@ async fn is_there(window: &Window, address: &str) -> bool {
     let init = plain();
     init.set_mode(RequestMode::NoCors);
     JsFuture::from(window.fetch_with_str_and_init(&format!("{address}/models"), &init)).await.is_ok()
+}
+
+/// Whether the browser will ask the person, once this page reaches for their computer: it did not yet, and the page
+/// is not from there.
+pub async fn will_ask() -> bool {
+    let Some(window) = web_sys::window().filter(|window| !is_here(&window.origin())) else { return false };
+    permission(&window).await.as_deref() == Some("prompt")
 }
 
 /// granted, denied or prompt; none in a browser that has no such permission.

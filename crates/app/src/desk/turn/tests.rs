@@ -142,7 +142,7 @@ async fn the_chat_waits_for_the_item_that_changes_the_app_and_writes_over_nothin
     // One of them wants the page that the quest goes on with, and then another page.
     let same = trial.writes(&chat, false, "notes", "Mine", Says::Yes, cx);
     let Who::Quest { name, .. } = &quest else { panic!() };
-    assert_eq!(waits(&chat).unwrap(), format!("Waits for the quest {name}, which changes the app now"));
+    assert_eq!(waits(&chat).unwrap(), format!("Waits for the task {name}, which changes the app now"));
     now(trial.writes(&quest, false, "notes", "Two", Says::Yes, cx)).await.unwrap();
     looks_again(cx);
     assert!(!same.is_ready(), "the item is not closed yet");

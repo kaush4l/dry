@@ -223,16 +223,41 @@ pub fn opened(cx: &App) -> Option<String> {
 }
 
 /// The records of the super agent's page as they are now, where they are not as the page has them: what
-/// goes on at this moment is in no document, so no reload brings it.
-pub fn loops(cx: &mut App, shown: &crate::quests::shown::Shown) {
+/// goes on at this moment is in no document, so no reload brings it. Not `is_whole`: only its places were read.
+pub fn loops(cx: &mut App, shown: &crate::tasks::Shown, is_whole: bool) {
     let Some(following) = cx.try_global::<Following>() else { return };
-    let changed: Vec<_> = shown.objects().into_iter().filter(|(object, records)| following.data.records(object) != records.as_slice()).collect();
+    // The frame lists them on every page, among all that runs.
+    let running = crate::running::with_tasks(following.data.records(crate::frame::RUNNING).to_vec(), crate::running::of_tasks(shown));
+    let changed: Vec<_> = shown.objects().into_iter().filter(|(object, _)| is_whole || *object == "loops-going").chain([(crate::frame::RUNNING, running)]).filter(|(object, records)| following.data.records(object) != records.as_slice()).collect();
     if changed.is_empty() {
         return;
     }
     let following = cx.global_mut::<Following>();
     changed.into_iter().for_each(|(object, records)| following.data.replace(object, records));
+    let page = cx.global::<CurrentSource>().0.name.clone();
+    let listed = crate::frame::CurrentRunning::of(&cx.global::<crate::view::CurrentUi>().ui, &cx.global::<Following>().data, &page);
+    cx.set_global(listed);
+    cx.refresh_windows();
+    count_who_needs(cx);
     draw_if_changed(cx);
+}
+
+/// How many tasks and chats needed the person when it was last looked.
+struct WhoNeeds(usize);
+
+impl gpui::Global for WhoNeeds {}
+
+/// That a model has said nothing for long, or speaks again, is in no document: where it changes how many need the
+/// person, the state is read again, so that the dashboard counts as the list on every page does.
+pub fn count_who_needs(cx: &mut App) {
+    let Some(following) = cx.try_global::<Following>().filter(|_| !cx.has_global::<crate::view::Probe>()) else { return };
+    let chats = crate::chat::ink::running(crate::chat::ink::language(cx));
+    let now = crate::tasks::need_you(&following.data) + chats.iter().filter(|one| one.state == crate::running::State::NeedsYou).count();
+    let before = cx.try_global::<WhoNeeds>().map_or(0, |before| before.0);
+    if now != before {
+        cx.set_global(WhoNeeds(now));
+        cx.defer(crate::quests::show);
+    }
 }
 
 /// Fill the page shown from the records as they are now, and draw the

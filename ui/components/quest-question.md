@@ -1,17 +1,11 @@
-What only the person can answer, for one quest: the quest, what is asked,
-the exact command or change, and a button for each answer, the advised one
-filled. Under them, why it is needed and what each leads to. Only one stands
-there whole; each other one is a line, which opens its quest.
+What the task that is open asks the person, beside the map: the same question that may
+stand on top of it, since on a phone the map is not to be seen then. Here it is never cut.
 
 ## layout
 - card.asking
-  - status-line.heading: {title}
-    - state: needs-you
-    - call: open-quest
-      - quest: {quest}
-      - depth: nutshell
-  - label.heading: {asks}
+  - label: {asks}
   - label.code: {thing}
+  - label.quiet: {size}
   - row
     - button.primary.small: {advised-1}
       - call: answer-quest
@@ -60,13 +54,9 @@ there whole; each other one is a line, which opens its quest.
       - call: forget-quest
         - quest: {quest}
   - label.quiet: {where}
-  - label.quiet: {meanwhile}
+  - collapsible: {lines-title}
+    - label.code: {lines}
   - collapsible: {why-title}
     - label: {why}
     - label: {leads}
-- status-line: {line}
-  - about: {line-asks}
-  - state: needs-you
-  - call: open-quest
-    - quest: {quest}
-    - depth: nutshell
+    - label.quiet: {meanwhile}

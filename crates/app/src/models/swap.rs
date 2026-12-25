@@ -67,6 +67,10 @@ pub fn to(id: &str, cx: &mut App) {
     if now.picks.think.as_deref() == Some(id) {
         return;
     }
+    // A program is not begun before the person has seen its line.
+    if now.wants_yes(id) {
+        return super::add::open(Some(id), cx);
+    }
     keys::read_for(&now, &[id.to_string()], cx);
     let quests = crate::quests::at_work();
     let new = think::of(id, &now, cx).unwrap_or_default();

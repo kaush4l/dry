@@ -117,6 +117,7 @@ mod keys;
 mod kinds;
 mod live;
 mod models;
+mod moments;
 mod motion;
 mod network;
 mod pages;
@@ -128,6 +129,7 @@ mod pet;
 mod pictures;
 mod prompt;
 mod quests;
+mod tasks;
 mod running;
 mod sessions;
 mod state;
@@ -328,9 +330,9 @@ fn main() {
     run(StateSource::Folder(state::folder()), page, move |cx| {
         if check {
             // Once the window is open: `run` does it then (`OnceOpen`).
-            cx.set_global(OnceOpen(Box::new(draw_in_every_theme)));
+            cx.set_global(OnceOpen(Box::new(draw_in_every_theme), None));
         } else if let Some((file, width)) = pictured {
-            cx.set_global(OnceOpen(Box::new(move |cx| picture::keep(file, width, cx))));
+            cx.set_global(OnceOpen(Box::new(move |cx| picture::keep(file, width, cx)), width));
         } else {
             // The connection is held, and a host runs what the state says
             // should run: the server, the instances' steps, the sessions'
@@ -475,11 +477,11 @@ fn draw_in_every_theme(cx: &mut App) {
                 samples.extend(network::samples_of_the_remote().map(|network| (network, running::sample(1), 2, local.clone())));
             }
             // The super agent's page, in each way it can stand.
-            let quests: Vec<quests::shown::Shown> = if &*source.name == quests::ask::PAGE {
+            let quests: Vec<tasks::Shown> = if &*source.name == quests::ask::PAGE {
                 samples.extend((samples.len()..quests::sample::EVERY.len()).map(|_| (network::sample_here(), running::sample(1), 2, local.clone())));
                 quests::sample::EVERY.iter().map(|(_, sample)| sample.shown()).collect()
             } else {
-                vec![quests::shown::Shown::default()]
+                vec![tasks::Shown::default()]
             };
             // The page Every part, at each of its depths.
             let parts: Vec<parts::Shown> = if &*source.name == parts::PAGE {
@@ -502,6 +504,7 @@ fn draw_in_every_theme(cx: &mut App) {
                     ui: &ui,
                     look,
                     page: state::HOME,
+                    opens: pages::OPENING,
                     pet: dry_core::pet::DEFAULT_PET,
                     pets: &state::pet_names(store.as_ref()),
                     reactions: dry_core::pet::Reactions::default(),
@@ -537,6 +540,7 @@ fn draw_in_every_theme(cx: &mut App) {
                     who: &models::Current::default(),
                     speaks_as_the_app: true,
                     quests: &quests[at / variations % quests.len()],
+                    chats: &[],
                     parts: &parts[at / variations % parts.len()],
                 };
                 let mut data = state::shown_data(store.as_ref(), now, &mut Vec::new());
@@ -732,9 +736,9 @@ fn leaving(boxes: &[(String, gpui::Bounds<gpui::Pixels>)], margin: f32, width: f
 }
 
 /// What to do once the window is open, when something waits for that (the
-/// check draws in it). `on_ready` sets it; `run` takes it, once.
+/// check draws in it), and how wide the window has to be for it. `on_ready` sets it; `run` takes it, once.
 // (`Global`: GPUI keeps one value of this type for the whole app.)
-struct OnceOpen(Box<dyn FnOnce(&mut App)>);
+struct OnceOpen(Box<dyn FnOnce(&mut App)>, Option<f32>);
 
 impl gpui::Global for OnceOpen {}
 
@@ -758,12 +762,15 @@ pub fn run(source: StateSource, page: Option<Arc<Source>>, on_ready: impl FnOnce
         gpui_component::init(cx);
         // The font the app carries, before anything is drawn in it.
         fonts::load(cx);
+        #[cfg(not(target_family = "wasm"))]
+        fonts::follow(cx);
         // Where state comes from, before anything reads it.
         cx.set_global(source);
         cx.set_global(view::Asked(page));
         // Reduced motion, if the system asks for it, before anything moves.
         motion::follow_system(cx);
         host::follow_power(cx);
+        host::keeps_its_pace();
 
         // Read state and show it, as a refresh does. State that cannot be
         // opened at all stops the start: there would be nothing to show.
@@ -771,6 +778,7 @@ pub fn run(source: StateSource, page: Option<Arc<Source>>, on_ready: impl FnOnce
             eprintln!("state not opened: {problem}");
             std::process::exit(1);
         }
+        events::each_day(cx);
         cx.bind_keys(REFRESH_KEYS.iter().map(|keys| KeyBinding::new(keys, Refresh, None)));
         cx.on_action(|_: &Refresh, cx: &mut App| {
             // Another program may have written what should run (`--call`).
@@ -813,7 +821,10 @@ fn open_window(cx: &mut App) {
     // The check and a picture only look: they leave no trace of a window,
     // and draw the same however the person left theirs.
     let only_looks = cx.has_global::<OnceOpen>();
-    let left = if only_looks { dry_core::Spot::default() } else { cx.global::<panes::CurrentArranged>().0.window.clone() };
+    let left = match cx.try_global::<OnceOpen>() {
+        Some(OnceOpen(_, wide)) => wide.map(opening::as_wide_as).unwrap_or_default(),
+        None => cx.global::<panes::CurrentArranged>().0.window.clone(),
+    };
     let (bounds, display) = opening::place(&left, cx);
     let is_kept = host::HAS_WINDOWS && !only_looks;
     // (`WindowOptions::default`: it can be made larger and smaller, put
@@ -1102,13 +1113,13 @@ fn over_the_network(call: Call, kept: &Typed, arguments: Value, doing: dry_core:
     .detach();
 }
 
-/// What is typed in the box with this id, or picked in the list with it;
-/// nothing, before it is drawn.
+/// What is typed in the box with this id, picked in the list or the calendar
+/// with it, or whether the switch is on; nothing, before it is drawn.
 fn typed(id: &str, kept: &Typed, cx: &App) -> String {
     let typed = kept.find::<InputState>(id).map(|input| input.read(cx).value().to_string());
     let picked = || kept.find::<elements::Picked>(id)?.read(cx).selected_value().map(|value| value.to_string());
     let written = || kept.find::<EditorState>(id).map(|lines| lines.read(cx).value().to_string());
-    typed.or_else(written).or_else(picked).unwrap_or_default()
+    typed.or_else(written).or_else(picked).or_else(|| elements::day_in(id, kept, cx)).or_else(|| elements::turned_in(id, kept, cx)).unwrap_or_default()
 }
 
 /// A press was taken: what it sent is asked for again as it is kept now (a
@@ -1370,6 +1381,10 @@ fn reload(cx: &mut App) -> Result<(), String> {
     // What state places goes on the main page; another page shows as it is.
     cx.set_global(view::CurrentSkeleton(Rc::new(source.fill(&loaded.data))));
     let home = &*source.name == state::HOME;
+    // (What a swap of the model came to is said where it was made, and not on the next page.)
+    if cx.try_global::<view::CurrentSource>().is_some_and(|before| before.0.name != source.name) {
+        models::swap::is_past(cx);
+    }
     cx.set_global(view::CurrentSource(source.clone()));
     cx.set_global(view::CurrentPage(if home { loaded.page } else { dry_core::Page::default() }));
     cx.set_global(pet::CurrentPet(loaded.pet));

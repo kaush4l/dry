@@ -1,0 +1,72 @@
+The super agent's place, on top of the map: how it all stands, counted by the app, and
+what only the person can answer, with a button for each answer, the advised one filled.
+A command stands there whole; a change of the app by its name and how large it is, with its lines behind a press.
+
+## layout
+- place.top: {spoken}
+  - state: {state}
+  - open: {lead-open}
+  - call: open-quest
+    - quest: the super agent
+  - label.name: {lead}
+  - label.moment: {stand}
+  - row
+    - label.figure: {needs}
+      - state: {state}
+    - label.name: {asks}
+  - label.code: {thing}
+  - label.quiet: {size}
+  - row
+    - button.primary.small: {advised-1}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 1
+    - button.quiet.small: {answer-1}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 1
+    - button.primary.small: {advised-2}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 2
+    - button.quiet.small: {answer-2}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 2
+    - button.primary.small: {advised-3}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 3
+    - button.quiet.small: {answer-3}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 3
+    - button.primary.small: {advised-4}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 4
+    - button.quiet.small: {answer-4}
+      - call: answer-quest
+        - quest: {quest}
+        - question: {question}
+        - answer: 4
+    - button.primary.small: {go-on}
+      - call: go-on-with-quest
+        - quest: {quest}
+    - button.quiet.small: {forget}
+      - call: forget-quest
+        - quest: {quest}
+  - label.quiet: {where}
+  - collapsible: {lines-title}
+    - label.code: {lines}
+  - collapsible: {why-title}
+    - label: {why}
+    - label: {leads}
+    - label.quiet: {meanwhile}

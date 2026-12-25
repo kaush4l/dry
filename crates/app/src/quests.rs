@@ -17,19 +17,19 @@
 //!
 //! | file | what |
 //! |---|---|
-//! | `quests/shown.rs` | the records of the page `super-agent` |
+//! | `quests/shown.rs` | what the canvas (`tasks`) is told of each, in its plain form |
 //! | `quests/now.rs` | what goes on at this moment, for every window |
-//! | `quests/loops.rs` | its elements `loops` and `flow` |
 //! | `quests/ask.rs` | its boxes: the one that gives a quest, which is the chat's own, and those of one quest |
 //! | `quests/sample.rs` | quests to look at, for `dry --check` and the pictures |
 
 pub mod ask;
-pub mod loops;
+mod opened;
 pub mod now;
 // (No browser page draws them: `dry --check` and the pictures are a computer's.)
 #[cfg(not(target_family = "wasm"))]
 pub mod sample;
 pub mod shown;
+mod steps;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -57,7 +57,8 @@ use crate::sessions::work::told_whole;
 use crate::store::Store;
 use crate::{canvas, events, genui, place};
 use now::{Now, Writes};
-use shown::{By, Opened, Place, Shown};
+use shown::By;
+use crate::tasks::{Opened, Place, Shown};
 
 /// How often the records of what goes on are looked at.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
@@ -89,6 +90,8 @@ struct Runs {
     is_here: bool,
     /// Another one does.
     is_elsewhere: bool,
+    /// The tasks that are not done, as they were read last.
+    listed: Vec<String>,
     /// Whether the app's model can be asked, as it was seen last.
     has_model: Option<bool>,
     running: BTreeMap<String, Running>,
@@ -96,7 +99,7 @@ struct Runs {
     is_looking: bool,
     moments: Moments,
     writes: Writes,
-    /// The question that stands on the page whole, and whether the person writes in the box: then no
+    /// The task whose question stands on top of the map, and whether the person writes in the box: then no
     /// other takes its place.
     whole: Option<String>,
     is_writing: bool,
@@ -122,6 +125,15 @@ pub fn alive() -> usize {
 
 /// The records of the super agent's page, as the files have them now.
 pub fn read(store: &dyn Store, models: &crate::models::Current, language: &'static Language, notes: &mut Vec<String>) -> Shown {
+    let shown = by_now(store, models, language, |files, by| shown::of(files, by, notes));
+    let mut runs = runs();
+    runs.whole = shown.asked.clone();
+    runs.listed = crate::running::whole_tasks(&shown.going).map(|place| place.id.clone()).collect();
+    shown
+}
+
+/// What `shows` makes of the records, as things are at this moment.
+fn by_now(store: &dyn Store, models: &crate::models::Current, language: &'static Language, shows: impl FnOnce(&Arc<dyn Files>, &By) -> Shown) -> Shown {
     let Ok(files) = store.agents() else { return Shown::default() };
     let place = {
         let runs = runs();
@@ -144,9 +156,7 @@ pub fn read(store: &dyn Store, models: &crate::models::Current, language: &'stat
         let runs = runs();
         runs.is_writing.then(|| runs.whole.clone().unwrap_or_default())
     };
-    let shown = Shown::of(&files, &By { opened: &Opened::read(store), place, now: &now, rests: &rests, held: held.as_deref(), say: language }, notes);
-    runs().whole = shown.whole();
-    shown
+    shows(&files, &By { opened: &Opened::read(store), place, now: &now, rests: &rests, held: held.as_deref(), time: chrono::Local::now(), say: language })
 }
 
 /// What goes on at this moment in this window, which does the work.
@@ -162,23 +172,27 @@ pub fn writes(is_writing: bool, cx: &mut App) {
     }
 }
 
-/// Put what goes on at this moment on the page, with no reload, and write it down for the other windows.
+/// Put what goes on at this moment on the page and in the list that every page has, with no reload, and write it down for the other windows.
 fn show_now(cx: &mut App) {
     if cx.has_global::<crate::view::Probe>() {
         return;
     }
     let language = ink::language(cx);
     let models = cx.try_global::<crate::models::CurrentModels>().map(|models| models.0.borrow().clone()).unwrap_or_default();
-    let is_shown = cx.try_global::<crate::view::CurrentSource>().is_some_and(|source| &*source.0.name == ask::PAGE);
+    let is_whole = cx.try_global::<crate::view::CurrentSource>().is_some_and(|source| &*source.0.name == ask::PAGE);
     let shown = crate::with_store(cx, |store| {
         if runs().is_here {
             let now = here(language);
             runs().writes.keep(&now, &now::Place::of(store));
         }
-        is_shown.then(|| read(store, &models, language, &mut Vec::new()))
+        if is_whole {
+            return read(store, &models, language, &mut Vec::new());
+        }
+        let names = runs().listed.clone();
+        by_now(store, &models, language, |files, by| shown::listed(files, by, &names))
     });
-    if let Ok(Some(shown)) = shown {
-        crate::follow::loops(cx, &shown);
+    if let Ok(shown) = shown {
+        crate::follow::loops(cx, &shown, is_whole);
     }
 }
 

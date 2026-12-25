@@ -458,7 +458,7 @@ pub static EVERY: [Kind; 21] = [
     },
     Kind {
         name: "preference",
-        about: "one choice of the person's: `theme`, `font`, `pet`, `voice.speed`, or a value of their own over any theme, `dark.color-accent`",
+        about: "one choice of the person's: `theme`, `font`, `pet`, `opens`, `voice.speed`, or a value of their own over any theme, `dark.color-accent`",
         kept: "preferences.md",
         calls: &[List, Read, Set],
         see: May::Open,

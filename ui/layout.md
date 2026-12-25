@@ -10,7 +10,8 @@ the workspace open from a tile, a chord or the palette), `themes` and `variation
 pick the look, and `running` is everything that runs (the object `running`),
 a line each as `ui/components/running-line.md` lays one out, the ones that
 need the person first, under a heading that counts them; a press on a line
-opens it in the workspace (`ui/pages/workspace.md`). `palette` is the
+opens it where it is worked on. Its heading is the app's own state in a word or two, and is there on every
+page also while nothing runs: that no model is set, that it is ready, that it is at work, or how many need the person. `palette` is the
 small button that opens the command palette (the element `palette`), which
 lists what the app can do with one press, over the page. In a column folded
 into the content, `pages` is a row of tabs and `running` a row of marks
@@ -36,7 +37,7 @@ inside a page are in `ui/panes.md`.
 
 ## left
 - width: 240
-- shows: pages
+- shows: pages, running
 - min: 160
 - max: 420
 - resizable: yes

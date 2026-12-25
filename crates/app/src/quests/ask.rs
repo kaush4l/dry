@@ -76,13 +76,18 @@ struct More {
 impl More {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> More {
         let said = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, MOST_LINES).submit_on_enter(true));
-        cx.subscribe_in(&said, window, |more: &mut More, _, event: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = event {
-                more.send(window, cx);
-            }
+        cx.subscribe_in(&said, window, |more: &mut More, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => cx.notify(),
+            InputEvent::PressEnter { shift: false, .. } => more.send(window, cx),
+            _ => {}
         })
         .detach();
         More { to: To::default(), said, problem: None }
+    }
+
+    /// Words stand in it that nobody has.
+    fn is_unsent(&self, cx: &App) -> bool {
+        !self.said.read(cx).value().trim().is_empty()
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -103,11 +108,14 @@ impl More {
 impl Render for More {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = Ink::of(cx);
-        let give = self.to.button.clone().map(|label| Button::new("give").label(label).small().on_click(cx.listener(|more, _, window, cx| more.send(window, cx))));
+        // Words that were not sent say so, beside the button, where nothing moves for it.
+        let is_unsent = self.is_unsent(cx);
+        let unsent = is_unsent.then(|| div().flex_1().min_w_0().in_style(&ink.note).child(ink.say.say(word::QUESTS_UNSENT)));
+        let give = self.to.button.clone().map(|label| Button::new("give").label(label).small().when(is_unsent, |button| button.primary()).on_click(cx.listener(|more, _, window, cx| more.send(window, cx))));
         v_flex()
             .w_full()
             .gap(ink.gap[1])
-            // The arrows move in its words, and no loop is gone to by them (`loops.rs`). Enter sent them, and is
+            // The arrows move in its words, and no loop is gone to by them (`tasks/map.rs`). Enter sent them, and is
             // no letter of them.
             .on_key_down(|key: &KeyDownEvent, _, cx| {
                 if matches!(key.keystroke.key.as_str(), "left" | "right" | "up" | "down" | "enter") {
@@ -116,7 +124,7 @@ impl Render for More {
             })
             .when_some(self.problem.clone(), |column, problem| column.child(div().in_style(&ink.note).text_color(ink.warn).child(problem)))
             .child(Textarea::new(&self.said))
-            .child(h_flex().w_full().justify_end().children(give))
+            .child(h_flex().w_full().justify_end().gap(ink.gap[1]).children(unsent).children(give))
     }
 }
 

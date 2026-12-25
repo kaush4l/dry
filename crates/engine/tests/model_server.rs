@@ -240,3 +240,65 @@ fn a_server_that_is_not_there_is_a_sentence() {
     let nowhere = ask(&Local::default()).unwrap_err().to_string();
     assert_eq!(nowhere, r#""" is not the address of a server: one begins with https:// or http://."#);
 }
+
+/// Whoever hears it is told the words while they are made, and the answer is the same as one that came whole. A server
+/// that gives none in pieces, and says so, is asked once more without.
+#[test]
+fn an_answer_in_pieces_is_heard_as_it_comes_and_a_server_that_gives_none_is_asked_without() {
+    let heard: Arc<Mutex<String>> = Arc::default();
+    let hearing = |base: &str| {
+        let kept = heard.clone();
+        let hears: engine::inference::Hears = Arc::new(move |heard| match heard {
+            engine::inference::Heard::Thinks(words) => kept.lock().unwrap().push_str(&format!("({words})")),
+            engine::inference::Heard::Writes(words) => kept.lock().unwrap().push_str(words),
+        });
+        Local { base: base.to_string(), model: "small".into(), stand: engine::inference::line::Stand { hears: Some(hears), ..Default::default() }, ..Local::default() }
+    };
+    let pieces = Server::answering(|_| {
+        let piece = |delta: Value| format!("data: {}\n\n", json!({"choices": [{"delta": delta}]}));
+        let body = [piece(json!({"reasoning_content": "hm"})), piece(json!({"content": "Hel"})), piece(json!({"content": "lo"})), "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into()].concat();
+        (200, "Content-Type: text/event-stream\r\n".into(), body)
+    });
+    assert_eq!(pollster::block_on(hearing(&pieces.base).ask("hi", None)).unwrap(), "Hello");
+    assert_eq!((heard.lock().unwrap().as_str(), &pieces.came()[0].body["stream"]), ("(hm)Hello", &json!(true)));
+    let whole = Server::answering(|came| match came.body["stream"] == json!(true) {
+        true => (400, String::new(), json!({"error": {"message": "stream is not supported"}}).to_string()),
+        false => (200, String::new(), json!({"choices": [{"message": {"content": "Hi"}}]}).to_string()),
+    });
+    let model = hearing(&whole.base);
+    assert_eq!(pollster::block_on(model.ask("hi", None)).unwrap(), "Hi");
+    assert_eq!(pollster::block_on(model.ask("hi", None)).unwrap(), "Hi");
+    assert_eq!(whole.came().iter().map(|came| came.body["stream"] == json!(true)).collect::<Vec<_>>(), [true, false, false], "asked so once, and never again");
+}
+
+/// One that takes neither the limit's old name nor an answer in pieces is asked without either; one that is only busy
+/// is not asked again, whatever is `upstream` of it.
+#[test]
+fn a_server_is_asked_again_for_each_thing_it_refuses_and_never_because_it_is_busy() {
+    let hearing = |base: &str| {
+        let hears: engine::inference::Hears = Arc::new(|_| {});
+        Local { base: base.to_string(), model: "small".into(), stand: engine::inference::line::Stand { hears: Some(hears), ..Default::default() }, ..Local::default() }
+    };
+    let refused = |words: &str| (400, String::new(), json!({"error": {"message": words}}).to_string());
+    let picky = Server::answering(move |came| match (came.body["max_tokens"].is_null(), came.body["stream"].is_null()) {
+        (false, _) => refused("Use 'max_completion_tokens' instead."),
+        (_, false) => refused("You must be verified to stream this model."),
+        _ => hello(),
+    });
+    assert!(pollster::block_on(hearing(&picky.base).ask("hi", None)).is_ok());
+    assert_eq!(picky.came().len(), 3);
+    let busy = Server::answering(|_| (503, String::new(), "upstream connect error, reset by the stream".into()));
+    assert!(pollster::block_on(hearing(&busy.base).ask("hi", None)).is_err());
+    let limited = Server::answering(|_| (400, String::new(), json!({"error": {"message": "the upstream provider is limited"}}).to_string()));
+    assert!(pollster::block_on(hearing(&limited.base).ask("hi", None)).is_err());
+    assert_eq!((busy.came().len(), limited.came().len()), (1, 1));
+}
+
+/// It thought until no room was left for an answer: that is one of no words, as from a server that answers whole.
+#[test]
+fn an_answer_in_pieces_that_was_only_thought_is_one_of_no_words() {
+    let server = Server::answering(|_| (200, "Content-Type: text/event-stream\r\n".into(), "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n".into()));
+    let hears: engine::inference::Hears = Arc::new(|_| {});
+    let model = Local { base: server.base.clone(), model: "small".into(), stand: engine::inference::line::Stand { hears: Some(hears), ..Default::default() }, ..Local::default() };
+    assert_eq!(pollster::block_on(model.ask("hi", None)).unwrap(), "");
+}

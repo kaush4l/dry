@@ -1,21 +1,28 @@
-Each quest that is not done, in the order they were given: its short name, who
-does what in it now and for how long (`doing`), and how it stands (`state`, one
-of the five words of `status-line`). `steps` is its flow, as the element `flow`
-takes it, and `rounds` says of work that goes round by round how far its number
-is. `off` is a sign, and `off-why` the fact, while something was off with
-the item that is worked on; `note` says that a model was asked in place of
-another, or that the work takes long.
+A place on the map for each task that is not done, in the order they were given; for one
+that is made in parts one for each of these after it (`within` is the task's `key`), and
+one where they come together (`joins`). `steps` is who works on it with a sign for each, and
+the rounds of one that is measured, and `signs` the same in one line, as the element `flow`
+takes them. `why` is what sent it back, and `foot` how it stands at this moment; `spoken`
+is all of it in words. `says` is what is to be seen of it: the words as the model writes
+them, what a tool was given, or what was done last; `stop` is there while a
+model says nothing for long. `open` is how near it is looked at, while it is.
 
 ## data
-- quest: text
-- name: text
-- doing: text, optional
-- state: text
+- spoken: text
+- quest: text, optional
+- item: text, optional
+- name: text, optional
+- key: text, optional
+- within: text, optional
+- joins: text, optional
+- state: text, optional
+- open: text, optional
 - steps: text, optional
-- off: text, optional
-- off-why: text, optional
-- note: text, optional
-- rounds: text, optional
+- signs: text, optional
+- why: text, optional
+- foot: text, optional
+- says: text, optional
+- stop: text, optional
 
 ## source
 - app

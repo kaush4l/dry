@@ -7,12 +7,14 @@
 //! A page is drawn at once, and filled again whenever what is kept changes
 //! (`Source::fill`): the same elements, then one component per record.
 
+pub mod chart;
 // The checks the build runs (build.rs), which the app runs too: a file
 // is read the same way whether it ships or is saved while the app runs.
 // The build alone writes Rust, so that part goes unused here.
 #[allow(dead_code)]
 mod check;
 pub mod amend;
+mod days;
 mod fill;
 pub mod keys;
 pub mod prompt;
@@ -34,7 +36,7 @@ use serde_json::{Map, Value, json};
 use crate::{Record, Region};
 use fill::Made;
 
-pub use check::{File, PINNED};
+pub use check::{File, PINNED, ValueKind, titled};
 pub use saves::Save;
 
 /// Words on the screen: written on a page, or a record's.
@@ -81,8 +83,9 @@ pub struct Route {
 pub struct Change {
     /// What keeps it.
     pub call: Call,
-    /// What it is picked or typed in: an `Element::Select` or an
-    /// `Element::Input`, with what is kept now in it.
+    /// What it is picked or typed in, or turned on with, as its kind says:
+    /// an `Element::Select`, `Input`, `Switch` or `FolderPicker`, with what
+    /// is kept now in it.
     pub control: Arc<Node>,
 }
 
@@ -287,6 +290,8 @@ pub struct Place {
     pub name: String,
     /// What a record here holds: each value's name, and whether it must.
     pub values: Vec<(String, bool)>,
+    /// What each of those is, in the same order.
+    kinds: Vec<check::ValueKind>,
     /// The records that ship.
     shipped: Vec<Record>,
     /// Whether the app fills it while it runs (`## source`, `- app` in the
@@ -469,6 +474,7 @@ impl Language {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Word(usize);
 
+
 /// The parts of the prompt the app ships, as `ui/prompt.md` lists them.
 pub fn shipped_prompt() -> Vec<prompt::Part> {
     prompt::read("ui/prompt.md", PROMPT).expect("the build checks ui/prompt.md")
@@ -496,7 +502,7 @@ impl keys::Does {
 }
 
 /// Every record the pages show, by the object it is of.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Data(Vec<(Words, Vec<Record>)>);
 
 /// Every page, component and object `ui/` ships.
@@ -530,6 +536,7 @@ impl Ui {
             Arc::new(Place {
                 name: object.name.clone(),
                 values: object.values.iter().map(|value| (value.name.clone(), value.kind.needed())).collect(),
+                kinds: object.values.iter().map(|value| value.kind.clone()).collect(),
                 shipped: shipped.iter().map(|(id, values)| Record { id: id.clone(), values: values.clone() }).collect(),
                 live: object.live,
                 one: object.one,
@@ -703,6 +710,36 @@ impl Place {
         self.shipped.iter().any(|record| record.id == id)
     }
 
+    /// `values` as a new record here keeps them, each fit for its kind, or why they cannot be kept.
+    /// (One that was kept before its value had this kind still opens: that asks only for `check`.)
+    pub fn kept(&self, values: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+        self.check(values)?;
+        let kind = |name: &str| self.values.iter().zip(&self.kinds).find(|((known, _), _)| known == name).map(|(_, kind)| kind);
+        if let Some((name, _)) = values.iter().find(|(name, words)| !words.trim().is_empty() && kind(name).is_some_and(ValueKind::is_counted)) {
+            return Err(format!("{}: {name}: the app counts it, so it is not given", self.name));
+        }
+        let kept = |(name, words): &(String, String)| match kind(name).map(|kind| kind.kept(words)) {
+            Some(Err(why)) => Err(format!("{}: {name}: {why}", self.name)),
+            Some(Ok(words)) => Ok((name.clone(), words)),
+            None => Ok((name.clone(), words.clone())),
+        };
+        let mut kept: Vec<(String, String)> = values.iter().map(kept).collect::<Result<_, _>>()?;
+        self.put_usual(&mut kept);
+        Ok(kept)
+    }
+
+    /// Put in what a value usually is wherever `values` give none.
+    fn put_usual(&self, values: &mut Vec<(String, String)>) {
+        for ((name, _), kind) in self.values.iter().zip(&self.kinds) {
+            let Some(usual) = kind.usual() else { continue };
+            match values.iter_mut().find(|(known, _)| known == name) {
+                Some((_, words)) if words.trim().is_empty() => *words = usual.to_string(),
+                Some(_) => {}
+                None => values.push((name.clone(), usual.to_string())),
+            }
+        }
+    }
+
     /// Whether a record here may hold `values`, or why not.
     pub fn check(&self, values: &[(String, String)]) -> Result<(), String> {
         if let Some((name, _)) = values.iter().find(|(name, _)| !self.values.iter().any(|(known, _)| known == name)) {
@@ -729,9 +766,26 @@ impl Data {
             }
             // A shipped one that was removed is kept as one that says nothing.
             all.records.retain(|record| !record.values.is_empty());
+            all.records.iter_mut().for_each(|record| place.put_usual(&mut record.values));
             (Words::from(place.name.as_str()), all.records)
         };
         Data(ui.places.iter().map(records).collect())
+    }
+
+    /// Count, for the day `today` (`2026-12-24`), what the app counts itself: the days until and since.
+    pub fn count_days(&mut self, ui: &Ui, today: &str) {
+        for place in &ui.places {
+            for ((name, _), kind) in place.values.iter().zip(&place.kinds) {
+                let ValueKind::Days(days) = kind else { continue };
+                let Some((_, held)) = self.0.iter_mut().find(|(of, _)| **of == *place.name) else { continue };
+                for record in held {
+                    let count = days.count(|name| record.words(name).to_string(), today);
+                    // (One kept before the value was counted gives way.)
+                    record.values.retain(|(known, _)| known != name);
+                    record.values.extend(count.map(|count| (name.clone(), count.to_string())));
+                }
+            }
+        }
     }
 
     /// Put in what each live object of `ui` holds now, as `live` says from
@@ -806,7 +860,7 @@ mod tests {
     use super::*;
 
     fn place() -> Place {
-        Place { name: "projects".to_string(), values: vec![("title".to_string(), true), ("tags".to_string(), false)], shipped: Vec::new(), live: false, one: false }
+        Place { name: "projects".to_string(), values: vec![("title".to_string(), true), ("tags".to_string(), false)], kinds: vec![check::ValueKind::Text, check::ValueKind::List], shipped: Vec::new(), live: false, one: false }
     }
 
     fn values(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -1004,6 +1058,160 @@ mod tests {
         assert!(wrong("pages", "y", "## content\n- project-card: themes\n")[0].contains("project-card cannot show themes"));
     }
 
+    const FILMS: &str = "Films.\n## data\n- title: text\n- seen: yes or no\n- rating: number, optional\n- on: date, optional\n- tags: list\n";
+
+    /// Four films, added in this order.
+    fn films(ui: &Ui) -> Data {
+        let film = |id: &str, seen: &str, rating: &str, on: &str, tags: &str| Record { id: id.to_string(), values: values(&[("title", id), ("seen", seen), ("rating", rating), ("on", on), ("tags", tags)]) };
+        let all = [film("dune", "yes", "10", "2026-02-01", "desert, space"), film("Alien", "", "9", "", "Space"), film("heat", "no", "about 7", "2025-12-30", ""), film("brazil", "yes", "", "2026-01-15", "")];
+        Data::new(ui, |place| if place.name == "films" { all.to_vec() } else { Vec::new() })
+    }
+
+    fn said(nodes: &[Node]) -> Vec<String> {
+        nodes
+            .iter()
+            .map(|node| match &node.element {
+                Element::Label { text, .. } => text.to_string(),
+                Element::Empty { title, .. } => title.to_string(),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    /// The page asks, and code sorts, picks out and counts: numbers as numbers, days as days, what
+    /// is blank or cannot be read last, and a blank yes or no as no.
+    #[test]
+    fn a_page_shows_records_in_the_order_it_asks_for_and_only_those_it_asks_for() {
+        let shown = |inside: &str| {
+            let page = format!("## content\n- film-line: films\n  - empty: None\n{inside}");
+            said(&drawn(&[file("objects", "films", FILMS), file("components", "film-line", "One.\n## layout\n- label: {title}\n"), file("pages", "films", &page)], "films", films))
+        };
+        for (inside, titles) in [
+            ("", vec!["dune", "Alien", "heat", "brazil"]),
+            ("  - order: oldest first\n", vec!["dune", "Alien", "heat", "brazil"]),
+            ("  - order: newest first\n", vec!["brazil", "heat", "Alien", "dune"]),
+            ("  - order: title\n", vec!["Alien", "brazil", "dune", "heat"]),
+            ("  - order: title, highest first\n", vec!["heat", "dune", "brazil", "Alien"]),
+            ("  - order: rating\n", vec!["Alien", "dune", "heat", "brazil"]),
+            ("  - order: rating, highest first\n", vec!["dune", "Alien", "heat", "brazil"]),
+            ("  - order: on, newest first\n", vec!["dune", "brazil", "heat", "Alien"]),
+            ("  - order: seen\n", vec!["Alien", "heat", "dune", "brazil"]),
+            ("  - only: seen = no\n", vec!["Alien", "heat"]),
+            ("  - only: seen\n  - order: title\n", vec!["brazil", "dune"]),
+            ("  - only: tags = space\n  - only: seen = yes\n", vec!["dune"]),
+            ("  - only: rating = 9.0\n", vec!["Alien"]),
+            ("  - only: title = HEAT\n", vec!["heat"]),
+            ("  - only: rating = 3\n", vec!["None"]),
+        ] {
+            assert_eq!(shown(inside), titles, "{inside}");
+        }
+    }
+
+    /// A number that says what it usually is: a form opens with it, a record that gives none has it, one
+    /// that gives another keeps that, and it can be counted with.
+    #[test]
+    fn a_number_is_what_it_usually_is_where_nobody_gives_another() {
+        const BOOKS: &str = "Books.\n## data\n- title: text\n- lent: date\n- days: number, default 21\n- due-in: days until lent + days\n";
+        let files = [file("objects", "books", BOOKS), file("components", "book-line", "One.\n## layout\n- label: {title} {due-in}\n"), file("pages", "books", "## content\n- book-line: books\n  - empty: None\n  - order: due-in\n")];
+        let record = |title: &str, more: &[(&str, &str)]| Record { id: title.into(), values: values(&[&[("title", title), ("lent", "2026-12-01")], more].concat()) };
+        let counted = |ui: &Ui| {
+            let mut data = Data::new(ui, |place| if place.name == "books" { vec![record("Usual", &[]), record("Short", &[("days", "7")])] } else { Vec::new() });
+            data.count_days(ui, "2026-12-25");
+            data
+        };
+        assert_eq!(said(&drawn(&files, "books", counted)), ["Short -17", "Usual -3"]);
+        let (ui, problems) = Ui::with(&files, &LANGUAGES[0]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let place = ui.places.iter().find(|place| place.name == "books").unwrap();
+        let days = |more: &[(&str, &str)]| place.kept(&record("A", more).values).unwrap().into_iter().find(|(name, _)| name == "days").unwrap().1;
+        assert_eq!((days(&[]), days(&[("days", " ")]), days(&[("days", "7")])), ("21".to_string(), "21".to_string(), "7".to_string()));
+        let form = [file("objects", "books", BOOKS), file("pages", "books", "## content\n- form: books\n")];
+        assert!(format!("{:?}", drawn(&form, "books", |ui| Data::new(ui, |_| Vec::new()))).contains("value: Some(\"21\"), look: Number"));
+        assert!(Ui::with(&[file("objects", "books", "Books.\n## data\n- days: number, default soon\n")], &LANGUAGES[0]).1[0].contains("number, default 21"));
+    }
+
+    /// The app counts the days each day: shown, sorted by and picked out like any number, never asked
+    /// for and never kept; one kept before the app counted it gives way.
+    #[test]
+    fn the_days_until_something_are_counted_shown_and_sorted_by_and_never_kept() {
+        const PLANTS: &str = "Plants.\n## data\n- name: text\n- watered: date, optional\n- every: number, optional\n- water-in: days until watered + every\n";
+        let files = |card: &str, page: &str| [file("objects", "plants", PLANTS), file("components", "plant-line", &format!("One.\n## layout\n{card}")), file("pages", "plants", &format!("## content\n{page}"))];
+        let record = |name: &str, values_of: &[(&str, &str)]| Record { id: name.into(), values: values(&[&[("name", name)], values_of].concat()) };
+        let shown = |page: &str| {
+            let counted = |ui: &Ui| {
+                let all = [record("Fern", &[("watered", "2026-12-20"), ("every", "7")]), record("Cactus", &[("watered", "2026-12-01"), ("every", "10"), ("water-in", "99")]), record("Ivy", &[])];
+                let mut data = Data::new(ui, |place| if place.name == "plants" { all.to_vec() } else { Vec::new() });
+                data.count_days(ui, "2026-12-25");
+                data
+            };
+            said(&drawn(&files("- label: {name}\n- label: In {water-in}\n", page), "plants", counted))
+        };
+        assert_eq!(shown("- plant-line: plants\n  - empty: None\n  - order: water-in\n"), ["Cactus", "In -14", "Fern", "In 2", "Ivy"]);
+        assert_eq!(shown("- plant-line: plants\n  - empty: None\n  - only: water-in = 2\n"), ["Fern", "In 2"]);
+        let (ui, problems) = Ui::with(&files("- label: {name}\n- form\n", "- form: plants\n- plant-line: plants\n  - empty: None\n"), &LANGUAGES[0]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let place = ui.places.iter().find(|place| place.name == "plants").unwrap();
+        assert!(place.kept(&values(&[("name", "Fern"), ("water-in", "3")])).unwrap_err().contains("the app counts it"));
+        assert!(place.kept(&values(&[("name", "Fern"), ("every", "3")])).is_ok());
+        let refused = |card: &str, page: &str| Ui::with(&files(card, page), &LANGUAGES[0]).1.join(" ");
+        assert!(refused("- label: {name}\n", "- form: plants\n  - field: Name\n  - field: Water in\n").contains("the app counts it"));
+        let (_, wrong) = Ui::with(&[file("objects", "plants", "Plants.\n## data\n- name: text\n- water-in: days until name\n")], &LANGUAGES[0]);
+        assert!(wrong[0].contains("`name` is not a `date`"), "{wrong:?}");
+    }
+
+    #[test]
+    fn a_page_counts_records_in_its_words_and_a_component_does_not() {
+        let object = file("objects", "films", FILMS);
+        let page = "## content\n- label.heading: To see ({count films, seen = no} of {count films})\n  - about: {count films, tags = space, seen = yes}\n- tab\n  - tab: Seen {count films, seen = yes}\n    - label: {count films} {braces}\n";
+        let nodes = drawn(&[object.clone(), file("pages", "films", page)], "films", films);
+        assert!(matches!(&nodes[0].element, Element::Label { text, about: Some(about), .. } if &**text == "To see (2 of 4)" && &**about == "1"), "{nodes:?}");
+        let Element::Tab { holds } = &nodes[1].element else { panic!("{nodes:?}") };
+        assert_eq!((&*holds[0].words, said(&holds[0].holds)), ("Seen 2", vec!["4 {braces}".to_string()]));
+
+        let wrong = |folder: &str, text: &str| Ui::with(&[object.clone(), file(folder, "film-page", text)], &LANGUAGES[0]).1;
+        assert!(wrong("pages", "## content\n- label: {count book}\n")[0].contains("`{count book}`: `book` is not an object ("));
+        assert!(wrong("pages", "## content\n- label: Of {count films, seen = maybe}\n")[0].ends_with("`seen = maybe`: `maybe`: write yes or no"));
+        assert!(wrong("components", "One.\n## layout\n- label: {count films}\n")[0].contains("a page counts records, a component shows one"));
+    }
+
+    /// The kind of a value makes its control, in a form and where it is changed at once. A value kept
+    /// before it had that kind stands in a box as it is, so nothing is lost by opening it.
+    #[test]
+    fn the_kind_of_a_value_makes_its_control() {
+        let card = "One.\n## layout\n- change: films.seen\n- form\n  - field: Rating\n  - field: On\n  - field: Seen\n";
+        let nodes = drawn(&[file("objects", "films", FILMS), file("components", "film-card", card), file("pages", "films", "## content\n- film-card: films\n  - empty: None\n")], "films", films);
+        let controls = |record: usize| -> Vec<Element> {
+            let [Node { element: Element::Change { value }, .. }, Node { element: Element::Form { holds, .. }, .. }] = &nodes[record * 2..record * 2 + 2] else { panic!("{nodes:?}") };
+            [value.control.element.clone()].into_iter().chain(holds.iter().map(|part| part.holds[0].element.clone())).collect()
+        };
+        let input = |value: Option<&str>, look: InputLook| Element::Input { hint: None, value: value.map(Words::from), look };
+        let switch = |on: bool| Element::Switch { label: None, on };
+        assert_eq!(controls(0), [switch(true), input(Some("10"), InputLook::Number), input(Some("2026-02-01"), InputLook::Date), switch(true)]);
+        assert_eq!(controls(1), [switch(false), input(Some("9"), InputLook::Number), input(None, InputLook::Date), switch(false)]);
+        assert_eq!(controls(2)[1], input(Some("about 7"), InputLook::Line));
+        // Where a yes or no cannot go, what can is said.
+        let wrong = Ui::with(&[file("objects", "films", FILMS), file("components", "film-card", "One.\n## layout\n- switch: Seen\n  - on: {seen}\n"), file("pages", "films", "## content\n- film-card: films\n")], &LANGUAGES[0]).1;
+        assert!(wrong.iter().any(|problem| problem.contains("write `- change: some-object.seen`")), "{wrong:?}");
+    }
+
+    #[test]
+    fn a_new_record_is_kept_as_the_kind_of_each_value_says_or_refused_and_an_old_one_still_opens() {
+        let (ui, _) = Ui::with(&[file("objects", "films", FILMS)], &LANGUAGES[0]);
+        let place = ui.place("films").unwrap();
+        let kept = |name: &str, words: &str| place.kept(&values(&[("title", "A"), (name, words)])).map(|values| values[1].1.clone());
+        assert_eq!(["true", "Yes", "off", ""].map(|words| kept("seen", words).unwrap()), ["yes", "yes", "no", ""]);
+        assert_eq!([" 8.5 ", "-2", ""].map(|words| kept("rating", words).unwrap()), ["8.5", "-2", ""]);
+        assert_eq!(kept("on", "2028-02-29").as_deref(), Ok("2028-02-29"));
+        assert_eq!(kept("seen", "maybe"), Err("films: seen: `maybe`: write yes or no".to_string()));
+        for number in ["8,5", "nine", "inf", "NaN"] {
+            assert_eq!(kept("rating", number), Err(format!("films: rating: `{number}` is not a number: digits, with a dot before the decimals, as `8.5`")));
+        }
+        for day in ["2027-02-29", "2026-13-01", "2026-1-5", "tomorrow", "2026-05-00", "01-05-2026"] {
+            assert_eq!(kept("on", day), Err(format!("films: on: `{day}` is not a day: year, month and day, as `2026-05-01`")));
+        }
+        assert_eq!(place.check(&values(&[("title", "A"), ("rating", "about 7")])), Ok(()));
+    }
+
     /// The pinned pages are pages the app ships. A file saved under one's
     /// name is the person's own content for it: read well, it is shown in
     /// the shipped one's place, and the pages are as many, in the same
@@ -1047,6 +1255,11 @@ mod tests {
         assert!(matches!(&nodes[0].element, Element::Label { about: Some(about), .. } if &**about == "one"), "{nodes:?}");
         assert!(matches!(&nodes[1].element, Element::Terminal { id, .. } if &**id == "one"), "{nodes:?}");
         assert!(matches!(&nodes[3].element, Element::Terminal { id, .. } if &**id == "two"), "{nodes:?}");
+        // Newest first, as its page asks: only the order is another.
+        let mut turned = files;
+        turned[2].text = turned[2].text.replace("  - empty", "  - order: newest first\n  - empty");
+        let nodes = drawn(&turned, "notes", |ui| Data::new(ui, |place| if place.name == "notes" { vec![note("one"), note("two")] } else { Vec::new() }));
+        assert!(matches!((&nodes[1].element, &nodes[3].element), (Element::Terminal { id: first, .. }, Element::Terminal { id: last, .. }) if &**first == "two" && &**last == "one"), "{nodes:?}");
     }
 
     /// The open session's terminal takes the height its column has left;

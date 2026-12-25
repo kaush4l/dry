@@ -51,6 +51,8 @@ const SIGN_OF_LIFE: Duration = Duration::from_secs(10);
 
 /// How much of what it wrote as errors is told when it ends without a reply.
 const MOST_OF_ITS_ERRORS: usize = 600;
+/// How long the reason of one that ended is waited for.
+const LAST_WORDS: Duration = Duration::from_secs(2);
 
 /// The most a request to the server here may be, and one line of its head.
 const MOST_ASKED: usize = 16 * 1024 * 1024;
@@ -102,6 +104,8 @@ struct Open {
     child: Child,
     lines: Receiver<String>,
     errors: Arc<Mutex<String>>,
+    /// Says nothing, and ends once all it wrote of its errors is in `errors`.
+    errors_read: Receiver<()>,
     following: Following,
     desk: Arc<Desk>,
     /// The calls of its last answer, each its name and what it is given.
@@ -161,7 +165,9 @@ impl Open {
         });
         let errors = Arc::new(Mutex::new(String::new()));
         let told = Arc::clone(&errors);
+        let (reads, errors_read) = channel::<()>();
         std::thread::spawn(move || {
+            let _reads = reads;
             for line in BufReader::new(errors_out?).lines() {
                 let mut told = held(&told);
                 if told.len() < MOST_OF_ITS_ERRORS {
@@ -172,7 +178,7 @@ impl Open {
             Some(())
         });
         let given = (body["instructions"].clone(), body["tools"].clone());
-        Ok(Open { name, child, lines, errors, following: Following::default(), desk, calls: Vec::new(), given, folder })
+        Ok(Open { name, child, lines, errors, errors_read, following: Following::default(), desk, calls: Vec::new(), given, folder })
     }
 
     /// Whether the run has done just the calls this session waits for, and
@@ -213,6 +219,8 @@ impl Open {
     /// It ended, and never said it had replied.
     fn ended(&mut self) -> String {
         let how = self.child.wait().ok().and_then(|status| status.code()).map_or("a signal".to_string(), |code| format!("exit {code}"));
+        // (Its last words may still be on their way; one it started may hold them open for ever.)
+        let _ = self.errors_read.recv_timeout(LAST_WORDS);
         let errors = held(&self.errors);
         let said: String = errors.trim().chars().take(MOST_OF_ITS_ERRORS).collect();
         format!("{} ended its session with {how}: {}", self.name, if said.is_empty() { "it wrote no reason." } else { &said })

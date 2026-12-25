@@ -48,10 +48,14 @@ const GRAMMAR: &str = "\
 | indented `- label: Hi` under one that holds | what it holds: elements, or its parts |
 | `- project-card: projects` | on a page: a component, once for each record of an object |
 | indented `- empty: ...` under it | what shows when there are none |
+| indented `- order: newest first` under it | the one added last stands first; also `oldest first`, or a value: `year`, `year, highest first`. Left out, they stand as they were added |
+| indented `- only: seen = no` under it | only those of which that is so; written again, all must be |
+| `{count films}`, `{count films, seen = no}` | on a page, inside any words: how many there are |
 | `{title}` | in a component: the record's value; left out when blank |
 | `{id}` | in a component: the record's id, as words |
 | `- form: projects` | on a page: fills in an object, a field for each value, and adds it |
 | `- change: preferences.theme` | on a page: changes that one value at once, with no button |
+| `- change: films.seen` | in a component: the same, for the record shown; the value's kind makes the control |
 | `- form` | in a component: the same, for the record shown |
 | indented `- field: Title` | only these fields, in this order; the name is the value's |
 | indented `- button: Add` | the words on the form's button (`Save` when left out) |
@@ -198,7 +202,7 @@ fn elements(out: &mut String, parts: &Parts) {
 }
 
 fn objects(out: &mut String, parts: &Parts) {
-    out.push_str("\n## Objects\n\nWhat is kept, one file each in `ui/objects/`, named as a page names it:\n`## data`, each value with its kind: `text`, `text, optional`, `lines, optional`\n(typed in a box of numbered lines), `folder, optional`\n(typed, or picked from the system's folders), `list` (commas between) or\n`one of themes` (picked from another object's records, not typed). Inside a value, `- hint: ...` is what its box says while empty.\nEvery record also has an `id`.\n\n`## source`, then `- app`, says the app fills it while it runs (`live.rs`);\n`- app: one`, that it has one record, always there.\nLeft out, records ship from `ui/data/<object>/` and are kept as they are\nadded (`save-data`).\n");
+    out.push_str("\n## Objects\n\nWhat is kept, one file each in `ui/objects/`, named as a page names it:\n`## data`, each value with its kind: `text`, `text, optional`, `lines, optional`\n(typed in a box of numbered lines), `folder, optional`\n(typed, or picked from the system's folders), `list` (commas between),\n`yes or no` (a switch), `number` (optional too, or `number, default 21`: what it is\nwhere nobody gives another), `date` (`2026-12-24`, optional too),\n`one of themes` (picked from another object's records, not typed), or one the\napp counts each day and nobody types: `days until due`, `days since watered`,\n`days until watered + every` (`every` a number of the record). Inside a value, `- hint: ...` is what its box says while empty.\nEvery record also has an `id`.\n\n`## source`, then `- app`, says the app fills it while it runs (`live.rs`);\n`- app: one`, that it has one record, always there.\nLeft out, records ship from `ui/data/<object>/` and are kept as they are\nadded (`save-data`).\n");
     for object in &parts.ui.objects {
         let live = if object.live { ", from the app" } else { "" };
         writeln!(out, "\n### {}{live}\n\n{}\n\n| Value | Kind | Hint |\n|---|---|---|", object.name, object.about).unwrap();

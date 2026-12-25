@@ -11,6 +11,7 @@
 //! length.rs     how much a model holds, and who says so
 //! program.rs    a program on this computer that thinks
 //! line.rs       who is answered next, when more ask than the server answers at once
+//! pieces.rs     an answer that comes in pieces, heard while it is made
 //! scripted.rs   stands in for a model, in the tests
 //! ```
 
@@ -23,6 +24,7 @@ pub mod line;
 pub mod local;
 #[cfg(target_family = "wasm")]
 pub mod page;
+mod pieces;
 pub mod program;
 pub mod scripted;
 pub mod trouble;
@@ -32,6 +34,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use key::Key;
+pub use pieces::{Heard, Hears};
 use serde_json::Value;
 
 use crate::Error;
@@ -50,7 +53,11 @@ struct Exchange {
     key: Key,
     /// Its place at the server, given back when this goes. None for what is answered without the model.
     _turn: Option<line::Turn>,
+    /// Told the bytes of the answer as they come.
+    comes: Option<Comes>,
 }
+
+type Comes = Box<dyn FnMut(&[u8]) + Send>;
 
 /// What came back, whatever its status.
 struct Reply {

@@ -5,17 +5,25 @@ use dry_core::Preferences;
 use dry_core::models::{Model, Role, Runs, SYSTEM, kept_as};
 use dry_core::ui::LANGUAGES;
 
-use super::{Current, Stand, called, kept, megabytes, said, shown};
+use super::{Current, Stand, called, kept, megabytes, said, shown, think};
 use crate::{host, state};
 
 /// Point a role to a model, when it can do that here now.
 pub fn point(preferences: &mut Preferences, current: &Current, role: Role, id: &str) -> Result<(), String> {
-    let model = current.model(id)?;
+    let yes = || format!("{id}: it is a program that runs as you, and what is given to it may go to its maker. Open the page Models and say yes to its line there");
+    let model = current.model(id).map_err(|unknown| match dry_core::models::shipped_endpoint(id).filter(|_| role == Role::Think) {
+        Some(preset) => match think::why_not(preset) {
+            Some(why) => format!("{id}: {}", LANGUAGES[0].say(why)),
+            None => yes(),
+        },
+        None => unknown,
+    })?;
     if !model.roles.contains(&role) {
         return Err(format!("{id}: it cannot {}", role.name()));
     }
     match current.stands(model) {
-        stand @ Stand::Not(_) => return Err(format!("{id}: {}", said(&stand, &LANGUAGES[0]))),
+        stand @ (Stand::Not(_) | Stand::ThinksNot(_)) => return Err(format!("{id}: {}", said(&stand, &LANGUAGES[0]))),
+        Stand::WantsYes => return Err(yes()),
         stand @ (Stand::NotFetched { .. } | Stand::Fetching { .. }) => return Err(format!("{id}: {}. Fetch its files first: set_voice with model {id:?} and files \"fetch\"", said(&stand, &LANGUAGES[0]))),
         _ => {}
     }
@@ -90,7 +98,7 @@ pub fn take_away(id: &str, cx: &mut gpui::App) -> Result<(), String> {
 pub fn files(current: &Current, id: &str, what: &str) -> Result<String, String> {
     let model = current.model(id)?;
     let folder = current.folder.as_ref().filter(|_| !model.files.is_empty()).ok_or_else(|| match current.stands(model) {
-        stand @ Stand::Not(_) => format!("{id}: {}", said(&stand, &LANGUAGES[0])),
+        stand @ (Stand::Not(_) | Stand::ThinksNot(_)) => format!("{id}: {}", said(&stand, &LANGUAGES[0])),
         _ => format!("{id}: it has no files of its own"),
     })?;
     match what {

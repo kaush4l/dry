@@ -1,0 +1,56 @@
+One line of what is open beside the map: words under what they are about, one of its
+steps, a file's changed lines, a fact about who does it, or the ways to more. Most lines have only one of these.
+
+## layout
+- label.quiet: {over}
+- pick.line: {text}
+  - place: {place}
+  - sign: {sign}
+  - about: {at}
+  - open: {open}
+  - call: open-quest
+    - quest: {quest}
+    - item: {item}
+    - side: {side}
+    - page: {page}
+    - turn: {turn}
+    - step: {step}
+- pick.line: {event}
+  - sign: {sign}
+  - about: {at}
+- label.under: {words}
+  - about: {heading}
+- label.moment: {last}
+- label.code: {code}
+- changed-lines: {changed}
+- label.under: {is}
+  - about: {fact}
+- label.quiet: {is-more}
+- label.quiet: {quiet}
+- row
+  - pick.chip: {door-steps}
+    - call: open-quest
+      - quest: {quest}
+      - item: {item}
+      - side: details
+      - page: steps
+  - pick.chip: {door-files}
+    - call: open-quest
+      - quest: {quest}
+      - item: {item}
+      - side: details
+      - page: files
+  - pick.chip: {door-judged}
+    - call: open-quest
+      - quest: {quest}
+      - item: {item}
+      - side: details
+      - page: judged
+  - pick.chip: {see}
+    - call: open-quest
+      - quest: {quest}
+      - item: {item}
+      - page: {see-page}
+      - turn: {see-turn}
+      - step: {see-step}
+      - whole: {see-whole}

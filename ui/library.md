@@ -34,7 +34,6 @@ with the reason it is not. The build refuses one that is in neither.
 
 ## draws what it is handed
 - live-region: text a screen reader says aloud when it changes; not built yet
-- chart: not built yet
 - diff: a viewer of its own, with scrolling and colours per language; `changed-lines` shows a few lines
 - highlighter: not built yet
 - text: not built yet

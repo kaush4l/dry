@@ -761,7 +761,7 @@ mod tests {
         let ui = Ui::shipped();
         let (shown, kept) = crate::running::sample(12);
         let read = shown::sample(panes, &shown, &LANGUAGES[0]);
-        let running = crate::running::records(&shown, crate::instances::shown::On::ThisMachine, &kept, Some("helper-1"), &LANGUAGES[0]);
+        let running = crate::running::records(&shown, crate::instances::shown::On::ThisMachine, &kept, Vec::new(), Some("helper-1"), &LANGUAGES[0]);
         let mut data = Data::new(ui, |_| Vec::new());
         data.replace("pane-tabs", shown::tabs(&read.layout, &running, ui));
         data.replace("panes", shown::panes(&read.layout, &running, ui));

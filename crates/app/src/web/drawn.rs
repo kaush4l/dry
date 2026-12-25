@@ -421,8 +421,7 @@ fn the_frame_lists_the_session(cx: &gpui::App, session: &str, page: &str) {
     use dry_core::ui::Element;
 
     let running = cx.global::<crate::frame::CurrentRunning>();
-    assert_eq!((running.lines.len(), running.need_you), (1, 0), "{page}");
-    assert_eq!(crate::running::heading(running.need_you, &dry_core::ui::LANGUAGES[0]), "Running");
+    assert_eq!(running.lines.len(), 1, "{page}");
     let Element::StatusLine { name, about, state, open, call, .. } = &running.lines[0].element else { panic!("{page}: {:?}", running.lines[0]) };
     assert_eq!((&**name, about.as_deref(), &**state), (session.replace("shell-", "instance ").as_str(), Some("Starting its Linux machine"), "working"), "{page}");
     assert_eq!(open.is_some(), page == "server" || page == "workspace", "{page}");

@@ -87,6 +87,9 @@ pub struct View {
     /// The page: one of the app's pages' names, e.g. "gallery".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    /// The page the app opens on at every start; left out, the dashboard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
     /// The pet: one the app ships, one saved, or "none".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pet: Option<String>,
@@ -107,6 +110,9 @@ pub struct View {
     /// when none is named.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
+    /// The side a part of a task was open on last: "short" or "details".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -135,7 +141,7 @@ impl Document for Preferences {
 
     /// The built-in picks: a file shows each one it leaves unset.
     fn defaults(&self) -> Value {
-        json!({ "view": { "page": crate::ui::PINNED[0], "pet": DEFAULT_PET, "reactions": Reactions::default().name(), "saving": LowPower::default().name() }, "look": { "theme": DEFAULT_NAME, "variation": VARIATIONS[0], "font": DEFAULT_FONT, "language": crate::ui::LANGUAGES[0].name } })
+        json!({ "view": { "page": crate::ui::PINNED[0], "opens": crate::ui::PINNED[0], "pet": DEFAULT_PET, "reactions": Reactions::default().name(), "saving": LowPower::default().name() }, "look": { "theme": DEFAULT_NAME, "variation": VARIATIONS[0], "font": DEFAULT_FONT, "language": crate::ui::LANGUAGES[0].name } })
     }
 
     fn notes(&mut self) -> &mut Vec<String> {
@@ -223,6 +229,15 @@ mod tests {
         assert_eq!(Preferences::from_file("preferences.md", &text).unwrap(), preferences);
         let none = Preferences::default().to_file("preferences.toml").unwrap();
         assert!(!none.contains("engine"), "{none}");
+    }
+
+    #[test]
+    fn the_view_keeps_the_side_that_was_open_last() {
+        let preferences = Preferences::from_file("preferences.md", "## view\n- side: details\n").unwrap();
+        assert_eq!((preferences.view.side.as_deref(), preferences.notes.is_empty()), (Some("details"), true));
+        let text = preferences.to_file("preferences.md").unwrap();
+        assert_eq!(Preferences::from_file("preferences.md", &text).unwrap(), preferences);
+        assert!(!Preferences::default().to_file("preferences.toml").unwrap().contains("side"));
     }
 
     #[test]

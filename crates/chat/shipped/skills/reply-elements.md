@@ -21,7 +21,7 @@ Leave out a key you do not need.
 - progress: percent   # How far something has come, out of 100
 - separator   # A line between what is above and what is below
 - clipboard: text   # Copies its words when pressed
-- card: title   # A box with a title, around things that belong together (or card.filled, card.outlined, card.plain, card.tile, card.picked, card.asking, card.noted)
+- card: title   # A box with a title, around things that belong together (or card.filled, card.outlined, card.plain, card.asking)
   - (elements)
 - row   # Puts elements side by side
   - (elements)

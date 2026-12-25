@@ -22,38 +22,92 @@ use dry_core::ui::LANGUAGES;
 use engine::{Called, Markdown, Memory, Message, Role as Said, Store as Files};
 
 use super::now::{Doing, Goes, Now};
-use super::shown::{By, Depth, Opened, Place, Shown};
+use super::shown::{self, By, title};
+use crate::tasks::{LEAD, Opened, Place, Shown, Side};
+use scenes::{CHESS, FILMS, Fahrenheit, PRIMES, THINGS, TODO};
+
+pub mod scenes;
 
 /// The time the samples count back from, read once: `--check` draws one sample many times and says
-/// what moved, and a second that passed in between would be a digit of another width.
+/// what moved, and a second that passed in between would be a digit of another width. (On a slow machine a minute may
+/// pass: every clock on a sample goes by this one.)
 static NOW: std::sync::LazyLock<chrono::DateTime<chrono::Local>> = std::sync::LazyLock::new(chrono::Local::now);
 
+pub fn now() -> chrono::DateTime<chrono::Local> {
+    *NOW
+}
+
 /// Each way the page can stand, with what it is called.
-pub const EVERY: [(&str, Sample); 21] = [
+pub const EVERY: [(&str, Sample); 32] = [
     ("empty", PLAIN),
-    ("one", Sample { loops: 1, done: true, ..PLAIN }),
-    ("three", Sample { loops: 3, ..PLAIN }),
-    ("five", Sample { loops: 5, done: true, ..PLAIN }),
-    ("thirty", Sample { loops: 30, needs: true, ..PLAIN }),
-    ("needs-you", Sample { loops: 2, needs: true, done: true, ..PLAIN }),
+    ("one", scene(Scene::One)),
+    ("sent-back", scene(Scene::SentBack)),
+    ("three", scene(Scene::Three)),
+    ("short", opens(Scene::Three, THINGS, Some("1.2"), None, None)),
+    ("steps", opens(Scene::Three, THINGS, Some("1.2"), Some("steps"), None)),
+    ("files", opens(Scene::Three, THINGS, Some("1.2"), Some("files"), None)),
+    ("proof", opens(Scene::Three, THINGS, Some("1.1"), Some("judged"), None)),
+    ("about", opens(Scene::Three, THINGS, Some("1.2"), Some("about"), None)),
+    ("whole", opens(Scene::Three, THINGS, None, None, None)),
+    ("rounds", opens(Scene::Three, PRIMES, None, None, None)),
+    ("wrong", scene(Scene::Wrong)),
+    ("found-wrong", opens(Scene::Wrong, TODO, None, Some("judged"), None)),
+    ("nudge", opens(Scene::Off, CHESS, None, Some("judged"), None)),
+    ("super", opens(Scene::Three, LEAD, None, None, None)),
+    ("super-steps", opens(Scene::Three, LEAD, None, Some("steps"), Some(3))),
+    ("needs-you", scene(Scene::Needs)),
+    ("needs-you-opened", opens(Scene::Needs, FILMS, None, None, None)),
+    ("five-parts", scene(Scene::FiveParts)),
+    ("twelve", scene(Scene::Many(12))),
+    ("thirty", scene(Scene::Many(30))),
     ("elsewhere", Sample { loops: 2, needs: true, is_elsewhere: true, ..PLAIN }),
-    ("opened", Sample { loops: 3, needs: true, opens: Some((WARM_NAME, Depth::Nutshell)), ..PLAIN }),
-    ("team-opened", Sample { loops: 3, opens: Some((TRACKER_NAME, Depth::Nutshell)), ..PLAIN }),
-    ("guided", Sample { loops: 3, is_guided: true, opens: Some((TRACKER_NAME, Depth::Nutshell)), ..PLAIN }),
-    ("sent-back", Sample { done: true, is_guided: true, opens: Some((TEA_NAME, Depth::Nutshell)), ..PLAIN }),
-    ("rounds", Sample { loops: 2, rounds: Some(Rounds::Goes), ..PLAIN }),
-    ("rounds-opened", Sample { loops: 2, rounds: Some(Rounds::Goes), opens: Some((SHOP_NAME, Depth::Nutshell)), ..PLAIN }),
-    ("rounds-seen", Sample { loops: 1, rounds: Some(Rounds::Seen), opens: Some((SHOP_NAME, Depth::Nutshell)), ..PLAIN }),
+    ("team", Sample { loops: 3, needs: true, ..PLAIN }),
+    ("team-opened", Sample { loops: 3, opens: Some(whole(TRACKER_CALLED)), ..PLAIN }),
+    ("guided", Sample { loops: 3, is_guided: true, opens: Some(Opens { item: Some("1.3"), ..whole(TRACKER_CALLED) }), ..PLAIN }),
+    ("rounds-seen", Sample { loops: 1, is_measured: true, opens: Some(whole("A faster shop page")), ..PLAIN }),
     ("parts", Sample { loops: 2, parts: Some(Parts::AtOnce), ..PLAIN }),
-    ("parts-opened", Sample { loops: 2, parts: Some(Parts::AtOnce), opens: Some((SITE_NAME, Depth::Nutshell)), ..PLAIN }),
-    ("parts-in-turn", Sample { loops: 1, parts: Some(Parts::InTurn), opens: Some((SITE_NAME, Depth::Nutshell)), ..PLAIN }),
+    ("parts-in-turn", Sample { loops: 1, parts: Some(Parts::InTurn), opens: Some(Opens { item: Some("1.3"), ..whole(SITE_CALLED) }), ..PLAIN }),
     ("done", Sample { done: true, ..PLAIN }),
-    ("nutshell", Sample { done: true, opens: Some((TEA_NAME, Depth::Nutshell)), ..PLAIN }),
-    ("dive", Sample { done: true, opens: Some((TEA_NAME, Depth::Dive)), ..PLAIN }),
-    ("deep-dive", Sample { done: true, opens: Some((TEA_NAME, Depth::DeepDive)), ..PLAIN }),
+    ("done-opened", Sample { done: true, opens: Some(whole(TEA_CALLED)), ..PLAIN }),
+    ("done-details", Sample { done: true, opens: Some(Opens { page: Some("about"), ..whole(TEA_CALLED) }), ..PLAIN }),
+    ("done-sent-back", Sample { done: true, is_guided: true, opens: Some(whole(TEA_CALLED)), ..PLAIN }),
 ];
 
-const PLAIN: Sample = Sample { loops: 0, needs: false, done: false, is_elsewhere: false, is_guided: false, rounds: None, parts: None, opens: None };
+const PLAIN: Sample = Sample { loops: 0, needs: false, done: false, is_elsewhere: false, is_guided: false, is_measured: false, parts: None, opens: None, scene: None };
+
+/// A day of real work, with what stands on the map (`sample/scenes.rs`).
+#[derive(Clone, Copy, PartialEq)]
+enum Scene {
+    One,
+    SentBack,
+    Three,
+    Wrong,
+    Off,
+    Needs,
+    FiveParts,
+    Many(usize),
+}
+
+/// What is open: a task by its short name, one item of it, a page of its details, and whose turn.
+#[derive(Clone, Copy)]
+struct Opens {
+    called: &'static str,
+    item: Option<&'static str>,
+    page: Option<&'static str>,
+    turn: Option<usize>,
+}
+
+const fn whole(called: &'static str) -> Opens {
+    Opens { called, item: None, page: None, turn: None }
+}
+
+const fn scene(scene: Scene) -> Sample {
+    Sample { scene: Some(scene), ..PLAIN }
+}
+
+const fn opens(of: Scene, called: &'static str, item: Option<&'static str>, page: Option<&'static str>, turn: Option<usize>) -> Sample {
+    Sample { opens: Some(Opens { called, item, page, turn }), ..scene(of) }
+}
 
 /// How the parts of one that is made side by side go on.
 #[derive(Clone, Copy, PartialEq)]
@@ -61,14 +115,6 @@ enum Parts {
     AtOnce,
     /// The model answers one at a time.
     InTurn,
-}
-
-/// How far the one is whose number is to get better.
-#[derive(Clone, Copy, PartialEq)]
-enum Rounds {
-    Goes,
-    /// The best was tried and is taken in.
-    Seen,
 }
 
 #[derive(Clone, Copy)]
@@ -81,16 +127,18 @@ pub struct Sample {
     is_elsewhere: bool,
     /// The person said more to one that goes on, and sent a part of one that was done back.
     is_guided: bool,
-    /// One goes round by round.
-    rounds: Option<Rounds>,
+    /// One went round by round, and its best was tried and is taken in.
+    is_measured: bool,
     /// One is made by several at once.
     parts: Option<Parts>,
-    opens: Option<(&'static str, Depth)>,
+    opens: Option<Opens>,
+    scene: Option<Scene>,
 }
 
+const TRACKER_CALLED: &str = "Habit tracker";
+const SITE_CALLED: &str = "Site for Anna's bakery";
+const TEA_CALLED: &str = "make a web page";
 const TRACKER_NAME: &str = "make-me-a-habit-tracker";
-const WARM_NAME: &str = "make-the-dark-look";
-const SHOP_NAME: &str = "make-the-shop-s-page";
 const SITE_NAME: &str = "make-a-small-site-for";
 const TEA_NAME: &str = "make-a-web-page-that-is";
 const WARM: &str = "Make the dark look warmer. Its greys should lean to brown.";
@@ -123,28 +171,53 @@ impl Sample {
         let files: Arc<dyn Files> = Arc::new(Markdown::new(Arc::new(Memory::default())));
         self.fill(&files).expect("the sample is one the chat's own functions take");
         let place = if self.is_elsewhere { Place::Elsewhere } else { Place::Here };
-        let by = By { opened: &self.opened(), place, now: &self.now(&files, step), rests: &|_| None, held: None, say: &LANGUAGES[0] };
-        Shown::of(&files, &by, &mut Vec::new())
+        let by = By { opened: &self.opened(&files), place, now: &self.now(&files, step), rests: &|_| None, held: None, time: now(), say: &LANGUAGES[0] };
+        shown::of(&files, &by, &mut Vec::new())
     }
 
-    pub fn opened(self) -> Opened {
-        Opened { quest: self.opens.map(|(name, _)| name.to_string()), depth: self.opens.map(|(_, depth)| depth).unwrap_or_default(), all: false }
+    pub fn opened(self, files: &Arc<dyn Files>) -> Opened {
+        let Some(opens) = self.opens else { return Opened::default() };
+        let is_it = |name: &String| quest::quest(files, name).is_ok_and(|quest| title(&quest).starts_with(opens.called) || quest.name.replace('-', " ").starts_with(&opens.called.to_lowercase()));
+        let quest = if opens.called == LEAD { Some(LEAD.to_string()) } else { quest::quests(files).unwrap_or_default().into_iter().find(is_it) };
+        let side = if opens.page.is_some() { Side::Details } else { Side::Short };
+        Opened { quest, item: opens.item.map(str::to_string), side, page: opens.page.map(str::to_string), turn: opens.turn, ..Opened::default() }
     }
 
     /// What goes on at this moment: one is answered, and the others wait for the model.
     pub fn now(self, files: &Arc<dyn Files>, step: usize) -> Now {
         let mut going: Vec<Quest> = quest::quests(files).unwrap_or_default().iter().filter_map(|name| quest::quest(files, name).ok()).collect();
         going.sort_by(|one, other| one.began.cmp(&other.began));
+        // (Of a scene the one that was begun last but for the rounds: a model answers one at a time.)
+        let first = match self.scene {
+            Some(Scene::Three | Scene::Needs | Scene::Many(_)) => Some((THINGS, "")),
+            Some(Scene::Wrong) => Some((TODO, "")),
+            Some(Scene::FiveParts) => Some((SITE_CALLED, "3")),
+            _ => None,
+        };
         let turns = going.iter().flat_map(|quest| quest.turns.iter().filter(|turn| turn.ended.is_none()).map(move |turn| (quest, turn)));
         let mut quests: BTreeMap<String, Goes> = BTreeMap::new();
         for (at, (quest, turn)) in turns.enumerate() {
-            let does = match (at + step) % 3 {
-                0 => Does::IsAnswered,
+            let is_first = first.is_none_or(|(called, item)| title(quest) == called && (item != "3" || turn.item == 3));
+            let turn_of = if self.scene.is_some() { usize::from(!is_first) } else { at };
+            let does = match (turn_of + step) % 3 {
+                0 => Does::Writes,
                 2 if step > 0 => Does::Runs("terminal.run".into()),
                 _ => Does::WaitsForModel,
             };
-            let last = Some(format!("preview.look(/) → the page shows seven marks beside each habit{}", " and more".repeat(step)));
-            let moment = Moment { chat: turn.chat.clone(), does, since: turn.began.clone(), last };
+            // What is known of the work on the clock is only the clock's.
+            let last = match self.scene {
+                Some(_) if title(quest) == THINGS => "files.write(big_clock.html, 24 lines) → wrote big_clock.html",
+                Some(_) => "files.read(README.md) → 14 lines",
+                None => "preview.look(/) → the page shows seven marks beside each habit",
+            };
+            let last = Some(format!("{last}{}", " and more".repeat(step)));
+            let words = match &does {
+                Does::Writes => Some("The digits are too small for a phone, so I make them as wide as the page".to_string()),
+                Does::Runs(_) => Some("python3 -m http.server 8000".to_string()),
+                _ => None,
+            };
+            let since = (now() - chrono::Duration::seconds(42)).to_rfc3339();
+            let moment = Moment { chat: turn.chat.clone(), does, heard: words.as_ref().map(|_| since.clone()), since, words, last };
             let goes = quests.entry(quest.name.clone()).or_default();
             goes.in_turn = (self.parts == Some(Parts::InTurn) && quest.name == SITE_NAME).then_some(InTurn::Model);
             goes.at.insert(key(&turn.job, turn.item), Doing { moment, waits: None });
@@ -153,12 +226,15 @@ impl Sample {
     }
 
     pub fn fill(self, files: &Arc<dyn Files>) -> Result<(), engine::Error> {
+        if let Some(scene) = self.scene {
+            return scene.fill(files);
+        }
         if self.done {
             dark(files)?;
             tea(files)?;
         }
-        if let Some(rounds) = self.rounds {
-            shop(files, rounds)?;
+        if self.is_measured {
+            shop(files)?;
         }
         if let Some(parts) = self.parts {
             site(files, parts)?;
@@ -193,6 +269,35 @@ impl Sample {
             })?;
         }
         Ok(())
+    }
+}
+
+impl Scene {
+    fn fill(self, files: &Arc<dyn Files>) -> Result<(), engine::Error> {
+        match self {
+            Scene::One => scenes::fahrenheit(files, Fahrenheit::Made),
+            Scene::SentBack => scenes::fahrenheit(files, Fahrenheit::SentBack),
+            Scene::Three | Scene::Needs => {
+                scenes::films(files, self == Scene::Needs)?;
+                scenes::primes(files)?;
+                scenes::things(files)?;
+                scenes::fahrenheit(files, Fahrenheit::Done)
+            }
+            Scene::Wrong => {
+                scenes::todo(files)?;
+                scenes::primes(files)?;
+                scenes::things(files)
+            }
+            Scene::Off => {
+                scenes::chess(files)?;
+                scenes::films(files, false)
+            }
+            Scene::FiveParts => {
+                scenes::films(files, false)?;
+                scenes::anna(files)
+            }
+            Scene::Many(count) => scenes::many(files, count),
+        }
     }
 }
 
@@ -298,8 +403,8 @@ fn recipes(files: &Arc<dyn Files>) -> Result<(), engine::Error> {
     quest::change(files, &name, |quest| Ok(quest.nudges.push(nudge)))
 }
 
-/// Measured, four rounds, and the fifth is made; or all seen and good.
-fn shop(files: &Arc<dyn Files>, how_far: Rounds) -> Result<(), engine::Error> {
+/// Measured, four rounds, and its best was tried and is taken in.
+fn shop(files: &Arc<dyn Files>) -> Result<(), engine::Error> {
     let name = quest::give(files, SHOP, &[])?.name;
     called(files, &name, "A faster shop page")?;
     let mut item = Item::new("The page answers in half a second", &[1, 2], "builder", &[], "the page with 1000 orders is there in 500 ms, and shows the same as before");
@@ -308,8 +413,7 @@ fn shop(files: &Arc<dyn Files>, how_far: Rounds) -> Result<(), engine::Error> {
     let ran = Called::new("terminal.run", "sh measure/run.sh", Ok("1480\n[exit 0]".into()));
     right(files, &job, 1, "It asks for the page with 1000 orders and prints how long that took.", "It gave 1480, and 1475 the second time.", &ran)?;
     turn(files, &name, &job, 1, "tester", true, Some(&How::Right.with("")), &[ran])?;
-    let last = if how_far == Rounds::Seen { 470. } else { 1010. };
-    let each = [(1480., ""), (980., "The orders are read once, not once for each line."), (1010., "The pictures are asked for later."), (690., "The sums are kept beside the orders."), (last, "Only the orders that are seen are drawn.")];
+    let each = [(1480., ""), (980., "The orders are read once, not once for each line."), (1010., "The pictures are asked for later."), (690., "The sums are kept beside the orders."), (470., "Only the orders that are seen are drawn.")];
     job::change(files, &job, |job| job.measure_is(2, [("measure/run.sh".to_string(), "python3 measure/ask.py".to_string())].into()))?;
     for (round, (number, did)) in each.into_iter().enumerate() {
         if round > 0 {
@@ -322,20 +426,13 @@ fn shop(files: &Arc<dyn Files>, how_far: Rounds) -> Result<(), engine::Error> {
         }
         job::change(files, &job, |job| job.measured(2, Ok(vec![number - 6., number, number, number, number + 9.]), &ago(6 - round as i64), 2))?;
     }
-    if how_far == Rounds::Seen {
-        let showed = Called::new("terminal.run", "npm test", Ok("31 passed\n[exit 0]".into()));
-        job::change(files, &job, |job| {
-            job.right(2, "tester", "The page shows what it showed before, and all tests pass.", &[showed])?;
-            job.takes_in(2, chat::job::rounds::Taking { round: job.items[1].to_take_in().expect("its best is right"), ..Default::default() })?;
-            job.is_taken_in(2, None)
-        })?;
-        return turn(files, &name, &job, 2, "tester", true, Some(&How::Right.with("")), &[]);
-    }
+    let showed = Called::new("terminal.run", "npm test", Ok("31 passed\n[exit 0]".into()));
     job::change(files, &job, |job| {
-        job.round_is_there(2, 2, 3)?;
-        job.begin(2)
+        job.right(2, "tester", "The page shows what it showed before, and all tests pass.", &[showed])?;
+        job.takes_in(2, chat::job::rounds::Taking { round: job.items[1].to_take_in().expect("its best is right"), ..Default::default() })?;
+        job.is_taken_in(2, None)
     })?;
-    turn(files, &name, &job, 2, "builder", false, None, &[])
+    turn(files, &name, &job, 2, "tester", true, Some(&How::Right.with("")), &[])
 }
 
 /// Three pages, of which none needs another: one is in the folder, and two are in copies of their own; or one of these
