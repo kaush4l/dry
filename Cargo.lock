@@ -1636,6 +1636,7 @@ dependencies = [
  "dry-agent",
  "dry-client",
  "dry-core",
+ "dry-plug",
  "dry-server",
  "dry-speech",
  "engine",
@@ -1715,6 +1716,13 @@ name = "dry-instance"
 version = "0.1.0"
 dependencies = [
  "dry-core",
+ "serde_json",
+]
+
+[[package]]
+name = "dry-plug"
+version = "0.1.0"
+dependencies = [
  "serde_json",
 ]
 

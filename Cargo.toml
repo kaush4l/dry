@@ -2,7 +2,7 @@
 # The app draws; the core knows things and has no GPUI in it.
 [workspace]
 resolver = "3"
-members = ["crates/agent", "crates/app", "crates/chat", "crates/client", "crates/core", "crates/engine", "crates/engine-macros", "crates/instance", "crates/server", "crates/speech"]
+members = ["crates/agent", "crates/app", "crates/chat", "crates/client", "crates/core", "crates/engine", "crates/engine-macros", "crates/instance", "crates/plug", "crates/server", "crates/speech"]
 
 # What every crate shares, set once here. Unlike a child POM, a crate takes
 # nothing by default: each field it shares says so, `<field>.workspace = true`.
@@ -104,6 +104,7 @@ dry-server = { path = "crates/server" }
 dry-client = { path = "crates/client" }
 # Our own speech crate: hears and speaks with models that run in the app.
 dry-speech = { path = "crates/speech" }
+dry-plug = { path = "crates/plug" }
 # Runs an ONNX file on the processor: the calculation and the numbers of a
 # model that hears or speaks. Written in Rust, no C. MIT or Apache-2.0.
 # random: Kokoro's graph makes a little noise of its own, and does not load

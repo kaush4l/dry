@@ -2,7 +2,7 @@
 //! (`set_voice`, `change_model` in `tools.rs`). The preferences are written there, once all of it is right.
 
 use dry_core::Preferences;
-use dry_core::models::{Model, Role, SYSTEM, kept_as};
+use dry_core::models::{Model, Role, Runs, SYSTEM, kept_as};
 use dry_core::ui::LANGUAGES;
 
 use super::{Current, Stand, called, kept, megabytes, said, shown};
@@ -18,6 +18,10 @@ pub fn point(preferences: &mut Preferences, current: &Current, role: Role, id: &
         stand @ Stand::Not(_) => return Err(format!("{id}: {}", said(&stand, &LANGUAGES[0]))),
         stand @ (Stand::NotFetched { .. } | Stand::Fetching { .. }) => return Err(format!("{id}: {}. Fetch its files first: set_voice with model {id:?} and files \"fetch\"", said(&stand, &LANGUAGES[0]))),
         _ => {}
+    }
+    if model.runs == Runs::Plug {
+        // To pick it is the person's yes to run this very line.
+        preferences.parameters.insert(kept_as(id, super::AGREED), model.program.clone());
     }
     preferences.models.point(role, id);
     Ok(())

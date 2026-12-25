@@ -16,6 +16,7 @@ builds on [places-and-senses.md](places-and-senses.md).
 | **Whisper, Kokoro** | [crates/speech](../crates/speech/src/lib.rs) on RTen, each on a thread of its own, let go after 2 minutes |
 | **Speed** | the voice's own is 1; above 1.6 it is made at 2; the sound is then stretched, at the same pitch. Whisper hears every English word back up to 1.5 times. In Spanish at 1.75 and 2 it misses two or three of twelve |
 | **Servers** | `api: transcriptions` and `api: speech`, on a Mac. On another machine `https://` only. A yes to sound going there is kept as the address. Tried with a small server of the tests, with no real one |
+| **Plugs** | a program of the person's own that listens or speaks, while it is said or made, with settings the app does not know: [plugs.md](plugs.md) |
 | **Thinking** | an endpoint file can be picked for the chat. A program too, on a computer ([models-page.md](models-page.md)). One that is a line for a shell, or speaks the `responses` API, is shown with why the chat cannot use it |
 | **The wake word** | stays with this device, whoever is picked, and so do its questions: whether it can, and whether sound leaves |
 

@@ -21,6 +21,7 @@
 mod by_model;
 mod draft;
 mod hearing;
+mod live;
 mod mend;
 mod phrases;
 mod senses;
@@ -34,9 +35,10 @@ mod wake;
 mod word_list;
 mod worker;
 
-pub use by_model::{Hears, HearsBy, Loudspeaker, Microphone, Says, SaysBy};
+pub use by_model::{Hears, HearsBy, Loudspeaker, Made, Microphone, Says, SaysBy};
 pub use draft::{Draft, Move, ToMend};
 pub use hearing::{Do, Hearing, State};
+pub use live::{HearsLive, Live, LiveBy};
 pub use mend::{mended, request};
 pub use senses::{LEVELS, Senses};
 pub use settings::{BY_LANGUAGE, LANGUAGES, SILENCE, SPEED, Settings, VoicePicks};
@@ -45,7 +47,7 @@ pub use sound::Sound;
 pub use spoken::sentences;
 pub use talker::Talker;
 pub use turns::{GIVES_AGAIN, Turns, WAITS_FOR_THE_LAST};
-pub use worker::{Hear, Part, Speak, Worker};
+pub use worker::{Hear, HearLive, Part, Speak, Worker};
 
 use crate::ui::{Language, Word, word};
 
@@ -217,6 +219,8 @@ pub struct Say {
     pub voice: Option<String>,
     /// 1 is the voice's own speed.
     pub speed: f32,
+    /// All that is set of the model that says it, by the model's own keys: only the model knows what they mean.
+    pub options: Vec<(String, String)>,
 }
 
 /// What comes of speaking.

@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use dry_core::models::{Model, Runs};
-use dry_core::voice::{Say, Sound, Why, Worker};
+use dry_core::voice::{Live, Made, Say, Sound, Why, Worker};
 
 use super::kept;
 use crate::host;
@@ -42,8 +42,16 @@ pub type Makes = Arc<dyn Fn() -> Result<Worker, Why> + Send + Sync>;
 enum Order {
     Prepare,
     Hear { number: usize, phrase: Sound, language: String },
+    Live { number: usize, ask: LiveAsk },
     Say { number: usize, what: Say },
     LetGo,
+}
+
+/// What one that hears while something is said is asked.
+enum LiveAsk {
+    Begin { language: String, options: Vec<(String, String)> },
+    More(Sound),
+    End,
 }
 
 /// Which orders are still wanted, and where their answers go.
@@ -54,7 +62,8 @@ struct Asker {
 
 enum Answer {
     Words(Result<String, Why>),
-    Sound(Result<Sound, Why>),
+    Live(Result<Live, Why>),
+    Sound(Result<Made, Why>),
 }
 
 impl Asker {
@@ -150,13 +159,38 @@ fn does(asker: Option<&Asker>, order: Order, worker: &mut Option<Worker>, makes:
         }
     }
     let (Some(asker), Some(worker)) = (asker, worker) else { return };
-    let given = match (order, worker) {
-        (Order::Hear { number, phrase, language }, Worker::Hears(hears)) if is_wanted(number) => (number, Answer::Words(hears.hear(&phrase, &language))),
-        (Order::Say { number, what }, Worker::Speaks(speaks)) if is_wanted(number) => (number, Answer::Sound(speaks.say(&what))),
-        _ => return,
-    };
     // (Nobody waits any more when the page is gone.)
-    let _ = asker.answers.send(given);
+    let tell = |number: usize, answer: Answer| asker.answers.send((number, answer)).is_ok();
+    match (order, worker) {
+        (Order::Hear { number, phrase, language }, Worker::Hears(hears)) if is_wanted(number) => {
+            tell(number, Answer::Words(hears.hear(&phrase, &language)));
+        }
+        (Order::Live { number, ask }, Worker::HearsLive(hears)) if is_wanted(number) => {
+            let came = match ask {
+                LiveAsk::Begin { language, options } => hears.begin(&language, &options).map(|()| Vec::new()),
+                LiveAsk::More(sound) => hears.more(&sound),
+                LiveAsk::End => hears.end().map(|mut came| {
+                    came.push(Live::Over);
+                    came
+                }),
+            };
+            match came {
+                Ok(came) => {
+                    for one in came {
+                        tell(number, Answer::Live(Ok(one)));
+                    }
+                }
+                Err(why) => {
+                    tell(number, Answer::Live(Err(why)));
+                }
+            }
+        }
+        (Order::Say { number, what }, Worker::Speaks(speaks)) if is_wanted(number) => {
+            let said = speaks.say(&what, &mut |sound| tell(number, Answer::Sound(Ok(Made::Sound(sound)))) && is_wanted(number));
+            tell(number, Answer::Sound(said.map(|()| Made::All)));
+        }
+        _ => {}
+    }
 }
 
 /// What was asked for cannot be done.
@@ -164,6 +198,7 @@ fn answer(asker: Option<&Asker>, order: &Order, why: Result<(), Why>) {
     let (Some(asker), Err(why)) = (asker, why) else { return };
     let given = match order {
         Order::Hear { number, .. } => (*number, Answer::Words(Err(why))),
+        Order::Live { number, .. } => (*number, Answer::Live(Err(why))),
         Order::Say { number, .. } => (*number, Answer::Sound(Err(why))),
         Order::Prepare | Order::LetGo => return,
     };
@@ -191,6 +226,7 @@ pub fn thread(state: &Path, model: &Model, values: &[(String, String)]) -> Threa
     let (state, model) = (state.to_path_buf(), model.clone());
     let makes: Makes = Arc::new(move || match model.runs {
         Runs::Server => host::ask_server(&model, &given),
+        Runs::Plug => host::start_plug(&model),
         _ if model.files.iter().all(|file| kept::is_kept(&state, file)) => host::load_model(&model.shape, &kept::parts(&state, &model)),
         _ => Err(Why::NotFetched(model.name.clone())),
     });
@@ -274,12 +310,47 @@ impl ThreadHears {
     }
 }
 
+/// Has what is said heard by a thread as it comes. All that belongs to one listening shares a number.
+pub struct ThreadHearsLive(Asks);
+
+impl ThreadHearsLive {
+    pub fn new() -> ThreadHearsLive {
+        ThreadHearsLive(ThreadHears::new().0)
+    }
+
+    fn order(&self, thread: &Thread, ask: LiveAsk) {
+        thread.order(Some(&self.0.asker), Order::Live { number: self.0.last, ask });
+    }
+
+    pub fn begin(&mut self, thread: &Thread, language: &str, options: Vec<(String, String)>) {
+        self.order(thread, LiveAsk::Begin { language: language.to_string(), options });
+    }
+
+    pub fn more(&mut self, thread: &Thread, sound: Sound) {
+        self.order(thread, LiveAsk::More(sound));
+    }
+
+    pub fn end(&mut self, thread: &Thread) {
+        self.order(thread, LiveAsk::End);
+    }
+
+    pub fn came(&mut self) -> Vec<Result<Live, Why>> {
+        let number = self.0.last;
+        self.0.came.try_iter().filter_map(|(of, answer)| if let Answer::Live(live) = answer { (of == number).then_some(live) } else { None }).collect()
+    }
+
+    pub fn forget(&mut self) {
+        self.0.next(0);
+    }
+}
+
 /// Has sentences said by a thread, the next one while this one is heard.
 pub struct ThreadSays {
     asks: Asks,
     now: usize,
     ahead: Option<(usize, Say)>,
-    made: Vec<(usize, Result<Sound, Why>)>,
+    /// In the order they were made.
+    made: Vec<(usize, Result<Made, Why>)>,
 }
 
 impl ThreadSays {
@@ -298,6 +369,7 @@ impl ThreadSays {
         self.made.retain(|(number, _)| *number == self.now);
     }
 
+    /// (What was expected before and never said stays among the made until the next `say`.)
     pub fn expect(&mut self, thread: &Thread, what: &Say) {
         let number = self.order(thread, 1, what);
         self.ahead = Some((number, what.clone()));
@@ -309,10 +381,10 @@ impl ThreadSays {
         number
     }
 
-    pub fn made(&mut self) -> Option<Result<Sound, Why>> {
+    pub fn made(&mut self) -> Option<Result<Made, Why>> {
         self.made.extend(self.asks.came.try_iter().filter_map(|(number, answer)| if let Answer::Sound(sound) = answer { Some((number, sound)) } else { None }));
         let at = self.made.iter().position(|(number, _)| *number == self.now)?;
-        Some(self.made.swap_remove(at).1)
+        Some(self.made.remove(at).1)
     }
 
     pub fn forget(&mut self) {
@@ -337,9 +409,10 @@ mod tests {
         }
     }
     impl Speak for Slow {
-        fn say(&mut self, what: &Say) -> Result<Sound, Why> {
+        fn say(&mut self, what: &Say, give: &mut dyn FnMut(Sound) -> bool) -> Result<(), Why> {
             std::thread::sleep(self.0);
-            Ok(Sound { samples: vec![0.; what.words.len()], rate: 1 })
+            give(Sound { samples: vec![0.; what.words.len()], rate: 1 });
+            Ok(())
         }
     }
 
@@ -353,12 +426,17 @@ mod tests {
         panic!("it never came");
     }
 
+    /// How many samples there are in the next piece of what is said.
+    fn long(made: Option<Result<Made, Why>>) -> Option<usize> {
+        made.map(|made| if let Ok(Made::Sound(sound)) = made { sound.samples.len() } else { panic!("{made:?}") })
+    }
+
     fn phrase(long: usize) -> Sound {
         Sound { samples: vec![0.; long], rate: 1 }
     }
 
     fn say(words: &str) -> Say {
-        Say { words: words.into(), language: "en-US".into(), voice: None, speed: 1. }
+        Say { words: words.into(), language: "en-US".into(), voice: None, speed: 1., options: Vec::new() }
     }
 
     #[test]
@@ -398,10 +476,11 @@ mod tests {
         let mut says = ThreadSays::new();
         says.say(&thread, &say("one"));
         says.expect(&thread, &say("three"));
-        assert_eq!(waited(|| says.made()).unwrap().samples.len(), 3);
+        assert_eq!(waited(|| long(says.made())), 3);
+        assert_eq!(waited(|| says.made()), Ok(Made::All));
         std::thread::sleep(Duration::from_millis(60));
         says.say(&thread, &say("three"));
-        assert_eq!(says.made().unwrap().unwrap().samples.len(), 5, "it was there already");
+        assert_eq!(long(says.made()), Some(5), "it was there already");
         says.say(&thread, &say("four"));
         says.forget();
         std::thread::sleep(Duration::from_millis(60));

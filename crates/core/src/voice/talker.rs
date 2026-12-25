@@ -77,7 +77,7 @@ impl Talker {
             return Ok(());
         }
         let Some(words) = self.waiting.pop_front() else { return Ok(()) };
-        let say = |words: &String| Say { words: words.clone(), language: settings.language.clone(), voice: settings.voice.clone(), speed: settings.speed };
+        let say = |words: &String| Say { words: words.clone(), language: settings.language.clone(), voice: settings.voice.clone(), speed: settings.speed, options: Vec::new() };
         speaker.say(&say(&words)).inspect_err(|_| self.waiting.clear())?;
         if let Some(next) = self.waiting.front() {
             speaker.expect(&say(next));

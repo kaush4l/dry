@@ -240,12 +240,14 @@ impl Models {
             Runs::System => word::MODELS_OF_SYSTEM,
             Runs::Here => word::MODELS_OF_HERE,
             Runs::Server => word::MODELS_OF_SERVER,
-            Runs::Command => word::MODELS_OF_COMMAND,
+            Runs::Command | Runs::Plug => word::MODELS_OF_COMMAND,
         });
         // (What stands behind a press is laid out for the check too.)
         let is_open = cx.has_global::<Probe>() || self.open.as_ref().is_some_and(|(of, id)| *of == role.name() && *id == model.id);
         let languages = (is_open && !model.languages.is_empty()).then(|| ink.say.fill(word::MODELS_LANGUAGES, &[("languages", &model.languages.join(", "))]));
         let goes_to = current.sends_away(model).then(|| ink.say.fill(word::MODELS_GOES_TO, &[("server", host_of(&model.address).unwrap_or_default())]));
+        // The person sees what will run before they pick it.
+        let program = Some(&model.program).filter(|line| !line.is_empty()).cloned();
         let state = match current.endpoint(&model.id) {
             Some(_) => format!("{}. {}", kind_first(&super::chip::where_it_is(current, model, ink, cx)), self.length(model, current, ink)),
             None => format!("{}. {}", kind_first(kind), said(&stand, ink.say)),
@@ -257,7 +259,7 @@ impl Models {
             .child(div().child(SharedString::from(called(model, ink.say))))
             .child(ink.note(about(model, ink.say)))
             .child(ink.note(state))
-            .children([languages, goes_to].into_iter().flatten().map(|line| ink.note(line)));
+            .children([languages, goes_to, program].into_iter().flatten().map(|line| ink.note(line)));
         let row = h_flex().w_full().flex_wrap().items_start().gap(ink.gap[1]).child(words).child(self.presses(role, model, is_picked, is_open, &stand, has_some, ink, cx));
         let asks = (self.asks.as_ref() == Some(&model.id)).then(|| self.question(role, model, ink, cx));
         let removes = (self.asks_remove.as_ref() == Some(&model.id)).then(|| self.removing(model, is_picked, ink, cx));

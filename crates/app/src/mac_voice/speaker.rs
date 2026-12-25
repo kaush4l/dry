@@ -160,7 +160,7 @@ mod tests {
     use super::*;
 
     fn say(words: &str, speed: f32) -> Say {
-        Say { words: words.into(), language: "en-US".into(), voice: None, speed }
+        Say { words: words.into(), language: "en-US".into(), voice: None, speed, options: Vec::new() }
     }
 
     #[test]

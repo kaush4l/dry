@@ -2,7 +2,7 @@
 //! (`crates/app/src/models`): no recogniser and no voice of the system's.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -110,7 +110,10 @@ pub struct PlainLoudspeaker {
 struct Playing {
     engine: Retained<AVAudioEngine>,
     player: Retained<AVAudioPlayerNode>,
-    is_over: Arc<AtomicBool>,
+    /// The samples a second of all it plays.
+    rate: usize,
+    /// Pieces that are not played to their end.
+    waits: Arc<AtomicUsize>,
 }
 
 impl Drop for Playing {
@@ -143,11 +146,22 @@ impl Loudspeaker for PlainLoudspeaker {
         Ok(())
     }
 
+    fn add(&mut self, sound: &Sound) -> Result<(), Why> {
+        if sound.samples.is_empty() {
+            return Ok(());
+        }
+        let plays = self.is_playing();
+        match self.plays.get_mut() {
+            Some(playing) if plays && playing.rate == sound.rate => schedule(playing, sound),
+            _ => self.play(sound),
+        }
+    }
+
     fn is_playing(&self) -> bool {
         let mut plays = self.plays.borrow_mut();
         // (The engine stops by itself when the loudspeaker it played on is gone.)
         // SAFETY: only asks whether it runs.
-        let goes_on = plays.as_ref().is_some_and(|playing| !playing.is_over.load(Ordering::Acquire) && unsafe { playing.engine.isRunning() });
+        let goes_on = plays.as_ref().is_some_and(|playing| playing.waits.load(Ordering::Acquire) > 0 && unsafe { playing.engine.isRunning() });
         if !goes_on {
             *plays = None;
         }
@@ -159,16 +173,22 @@ impl Loudspeaker for PlainLoudspeaker {
     }
 }
 
-fn playing(sound: &Sound, volume: f32) -> Result<Playing, Why> {
-    let cannot = || Why::Failed("the loudspeaker does not take this sound".into());
-    let failed = |error: Retained<NSError>| Why::Failed(error.localizedDescription().to_string());
+fn cannot() -> Why {
+    Why::Failed("the loudspeaker does not take this sound".into())
+}
+
+fn form(rate: usize) -> Result<Retained<AVAudioFormat>, Why> {
+    // SAFETY: one channel of floats, a form that Apple's code knows.
+    unsafe { AVAudioFormat::initStandardFormatWithSampleRate_channels(AVAudioFormat::alloc(), rate as f64, 1) }.ok_or_else(cannot)
+}
+
+/// Have the player play this after all it has.
+fn schedule(playing: &Playing, sound: &Sound) -> Result<(), Why> {
     let long = u32::try_from(sound.samples.len()).map_err(|_| cannot())?;
-    let is_over = Arc::new(AtomicBool::new(false));
-    // SAFETY: the buffer is of the form it is made with, one channel of floats as long as the sound; the
-    // player is attached and connected before it is started, and only where there is a loudspeaker and the
-    // engine runs: Apple's code ends the program otherwise.
+    let form = form(sound.rate)?;
+    // SAFETY: the buffer is of the form it is made with, one channel of floats as long as the sound, and the
+    // player was connected with that form.
     unsafe {
-        let form = AVAudioFormat::initStandardFormatWithSampleRate_channels(AVAudioFormat::alloc(), sound.rate as f64, 1).ok_or_else(cannot)?;
         let buffer = AVAudioPCMBuffer::initWithPCMFormat_frameCapacity(AVAudioPCMBuffer::alloc(), &form, long).ok_or_else(cannot)?;
         let channels = buffer.floatChannelData();
         if channels.is_null() {
@@ -176,7 +196,22 @@ fn playing(sound: &Sound, volume: f32) -> Result<Playing, Why> {
         }
         std::ptr::copy_nonoverlapping(sound.samples.as_ptr(), (*channels).as_ptr(), sound.samples.len());
         buffer.setFrameLength(long);
+        let waits = playing.waits.clone();
+        waits.fetch_add(1, Ordering::AcqRel);
+        let done = RcBlock::new(move |_: AVAudioPlayerNodeCompletionCallbackType| {
+            waits.fetch_sub(1, Ordering::AcqRel);
+        });
+        playing.player.scheduleBuffer_completionCallbackType_completionHandler(&buffer, AVAudioPlayerNodeCompletionCallbackType::DataPlayedBack, RcBlock::as_ptr(&done));
+    }
+    Ok(())
+}
 
+fn playing(sound: &Sound, volume: f32) -> Result<Playing, Why> {
+    let failed = |error: Retained<NSError>| Why::Failed(error.localizedDescription().to_string());
+    let form = form(sound.rate)?;
+    // SAFETY: the player is attached and connected before it is started, and only where there is a loudspeaker and
+    // the engine runs: Apple's code ends the program otherwise.
+    unsafe {
         let (engine, player) = (AVAudioEngine::new(), AVAudioPlayerNode::new());
         if engine.outputNode().outputFormatForBus(0).sampleRate() <= 0. {
             return Err(Why::Failed("there is no loudspeaker".into()));
@@ -187,11 +222,10 @@ fn playing(sound: &Sound, volume: f32) -> Result<Playing, Why> {
         mixer.setOutputVolume(volume);
         engine.prepare();
         engine.startAndReturnError().map_err(failed)?;
-        let ends = is_over.clone();
-        let done = RcBlock::new(move |_: AVAudioPlayerNodeCompletionCallbackType| ends.store(true, Ordering::Release));
-        player.scheduleBuffer_completionCallbackType_completionHandler(&buffer, AVAudioPlayerNodeCompletionCallbackType::DataPlayedBack, RcBlock::as_ptr(&done));
-        player.play();
-        Ok(Playing { engine, player, is_over })
+        let playing = Playing { engine, player, rate: sound.rate, waits: Arc::default() };
+        schedule(&playing, sound)?;
+        playing.player.play();
+        Ok(playing)
     }
 }
 
@@ -224,6 +258,15 @@ mod tests {
         let lasted = began.elapsed().as_secs_f32();
         assert!((0.4..2.).contains(&lasted), "half a second of sound took {lasted} s");
         assert!(speaker.plays.borrow().is_none(), "the engine went with it");
+        // In two pieces it lasts as long as both.
+        speaker.add(&sound).unwrap();
+        speaker.add(&sound).unwrap();
+        let began = Instant::now();
+        while speaker.is_playing() && began.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let lasted = began.elapsed().as_secs_f32();
+        assert!((0.9..3.).contains(&lasted), "a second of sound in two pieces took {lasted} s");
         speaker.play(&sound).unwrap();
         speaker.stop();
         assert!(!speaker.is_playing());

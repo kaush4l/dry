@@ -375,7 +375,11 @@ pub fn load_model(_shape: &str, _parts: &[dry_core::voice::Part]) -> Result<dry_
 
 /// A server that hears or speaks, ready to be asked; and a model's files, fetched.
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-pub use crate::models::{fetch::fetch as fetch_model, server::ask as ask_server};
+pub use crate::models::{fetch::fetch as fetch_model, plug::start as start_plug, server::ask as ask_server};
+#[cfg(any(target_family = "wasm", target_os = "ios"))]
+pub fn start_plug(_model: &dry_core::models::Model) -> Result<dry_core::voice::Worker, dry_core::voice::Why> {
+    Err(dry_core::voice::Why::NotBuilt)
+}
 #[cfg(any(target_family = "wasm", target_os = "ios"))]
 pub fn ask_server(_model: &dry_core::models::Model, _values: &[(String, String)]) -> Result<dry_core::voice::Worker, dry_core::voice::Why> {
     Err(dry_core::voice::Why::NotBuilt)

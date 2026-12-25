@@ -25,6 +25,13 @@ fn words(text: &str) -> Vec<String> {
     text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(String::from).collect()
 }
 
+/// All the sound of it.
+fn said(speaks: &mut Box<dyn Speak>, what: &Say) -> Sound {
+    let mut all = Sound::default();
+    speaks.say(what, &mut |sound| { all.rate = sound.rate; all.samples.extend(sound.samples); true }).unwrap();
+    all
+}
+
 #[test]
 #[ignore = "needs the models' files in ~/Library/Caches/dry-models"]
 fn what_one_says_the_other_hears_at_every_speed() {
@@ -33,7 +40,7 @@ fn what_one_says_the_other_hears_at_every_speed() {
     for (language, text) in texts {
         let mut lasted = f32::MAX;
         for speed in [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.] {
-            let said: Sound = kokoro.say(&Say { words: text.into(), language: language.into(), voice: None, speed }).unwrap();
+            let said: Sound = said(&mut kokoro, &Say { words: text.into(), language: language.into(), voice: None, speed, options: Vec::new() });
             let heard = whisper.hear(&said, language).unwrap();
             println!("{speed}: {:.2} s: {heard}", said.lasts());
             assert!(said.lasts() < lasted, "faster is shorter");
@@ -43,7 +50,7 @@ fn what_one_says_the_other_hears_at_every_speed() {
             assert!(lost <= if speed > 1.5 { 3 } else { 0 }, "at {speed}: {heard}");
         }
     }
-    let time = kokoro.say(&Say { words: "The train leaves at 5:30.".into(), language: "en-US".into(), voice: Some("Heart".into()), speed: 1. }).unwrap();
+    let time = said(&mut kokoro, &Say { words: "The train leaves at 5:30.".into(), language: "en-US".into(), voice: Some("Heart".into()), speed: 1., options: Vec::new() });
     let heard = whisper.hear(&time, "en-US").unwrap();
     assert!((heard.contains("5:30") || heard.contains("5.30")) || heard.contains("530") || heard.to_lowercase().contains("five thirty"), "{heard}");
 }

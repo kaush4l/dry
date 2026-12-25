@@ -72,8 +72,9 @@ impl Reader {
 }
 
 impl Speak for Reader {
-    fn say(&mut self, what: &Say) -> Result<Sound, Why> {
-        self.sound(what).map_err(failed)
+    fn say(&mut self, what: &Say, give: &mut dyn FnMut(Sound) -> bool) -> Result<(), Why> {
+        give(self.sound(what).map_err(failed)?);
+        Ok(())
     }
 }
 

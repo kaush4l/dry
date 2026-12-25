@@ -65,26 +65,74 @@ pub fn resample(samples: &[f32], from: usize, to: usize) -> Vec<f32> {
     if from == to || samples.is_empty() {
         return samples.to_vec();
     }
-    const REACH: f64 = 16.0;
-    let cut = (to as f64 / from as f64).min(1.0);
-    let reach = REACH / cut;
-    (0..samples.len() * to / from)
-        .map(|n| {
-            let middle = n as f64 * from as f64 / to as f64;
-            let first = (middle - reach).ceil().max(0.0) as usize;
-            let last = ((middle + reach).floor() as usize).min(samples.len() - 1);
-            let sum: f64 = (first..=last)
-                .map(|at| {
-                    let away = at as f64 - middle;
-                    let x = away * cut * std::f64::consts::PI;
-                    let wave = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
-                    let window = 0.5 + 0.5 * (away / reach * std::f64::consts::PI).cos();
-                    samples[at] as f64 * wave * window * cut
-                })
-                .sum();
-            sum as f32
+    (0..samples.len() * to / from).map(|n| between(samples, n as f64 * from as f64 / to as f64, from, to)).collect()
+}
+
+/// How many samples on each side one of the new rate is made of.
+fn reach(from: usize, to: usize) -> f64 {
+    16.0 / (to as f64 / from as f64).min(1.0)
+}
+
+/// The sound at `middle`, which may lie between two samples.
+fn between(samples: &[f32], middle: f64, from: usize, to: usize) -> f32 {
+    let (cut, reach) = ((to as f64 / from as f64).min(1.0), reach(from, to));
+    let first = (middle - reach).ceil().max(0.0) as usize;
+    let last = ((middle + reach).floor() as usize).min(samples.len() - 1);
+    let sum: f64 = (first..=last)
+        .map(|at| {
+            let away = at as f64 - middle;
+            let x = away * cut * std::f64::consts::PI;
+            let wave = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
+            let window = 0.5 + 0.5 * (away / reach * std::f64::consts::PI).cos();
+            samples[at] as f64 * wave * window * cut
         })
-        .collect()
+        .sum();
+    sum as f32
+}
+
+/// `resample` for sound that comes in pieces: the same samples as if it had come whole.
+pub struct Resampler {
+    from: usize,
+    to: usize,
+    /// What the next samples are still made of, and how many were let go before it.
+    kept: Vec<f32>,
+    gone: usize,
+    /// Samples given.
+    given: usize,
+}
+
+impl Resampler {
+    pub fn new(from: usize, to: usize) -> Resampler {
+        Resampler { from: from.max(1), to: to.max(1), kept: Vec::new(), gone: 0, given: 0 }
+    }
+
+    pub fn more(&mut self, samples: &[f32]) -> Vec<f32> {
+        if self.from == self.to {
+            return samples.to_vec();
+        }
+        self.kept.extend_from_slice(samples);
+        let whole = (self.gone + self.kept.len()) as f64 - reach(self.from, self.to) - 1.0;
+        self.give(|_, middle| middle <= whole)
+    }
+
+    /// The last of it.
+    pub fn end(mut self) -> Vec<f32> {
+        let all = (self.gone + self.kept.len()) * self.to / self.from;
+        if self.from == self.to { Vec::new() } else { self.give(|n, _| n < all) }
+    }
+
+    fn give(&mut self, can: impl Fn(usize, f64) -> bool) -> Vec<f32> {
+        let mut made = Vec::new();
+        let middle = |n: usize| n as f64 * self.from as f64 / self.to as f64;
+        while can(self.given, middle(self.given)) {
+            made.push(between(&self.kept, middle(self.given) - self.gone as f64, self.from, self.to));
+            self.given += 1;
+        }
+        let past = ((middle(self.given) - reach(self.from, self.to)).floor().max(0.0) as usize).saturating_sub(self.gone).min(self.kept.len());
+        self.kept.drain(..past);
+        self.gone += past;
+        made
+    }
 }
 
 /// The same words in less time (`speed` over 1) or in more, at the same pitch: short pieces are laid over
@@ -141,6 +189,19 @@ mod tests {
 
     fn tone(hz: f32, rate: usize) -> Vec<f32> {
         (0..rate).map(|n| 0.5 * (n as f32 * hz * std::f32::consts::TAU / rate as f32).sin()).collect()
+    }
+
+    #[test]
+    fn sound_that_comes_in_pieces_is_resampled_as_if_it_came_whole() {
+        let sound: Vec<f32> = (0..9_000).map(|n| (n as f32 * 0.05).sin()).collect();
+        for (from, to) in [(48_000, 16_000), (44_100, 16_000), (16_000, 24_000), (16_000, 16_000)] {
+            let mut resampler = Resampler::new(from, to);
+            let mut made: Vec<f32> = sound.chunks(700).flat_map(|piece| resampler.more(piece)).collect();
+            made.extend(resampler.end());
+            let whole = resample(&sound, from, to);
+            assert_eq!(made.len(), whole.len(), "{from} to {to}");
+            assert!(made.iter().zip(&whole).all(|(a, b)| (a - b).abs() < 1e-4), "{from} to {to}");
+        }
     }
 
     #[test]

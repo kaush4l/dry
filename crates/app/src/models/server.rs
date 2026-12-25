@@ -81,13 +81,14 @@ impl Hear for Server {
 }
 
 impl Speak for Server {
-    fn say(&mut self, what: &Say) -> Result<Sound, Why> {
+    fn say(&mut self, what: &Say, give: &mut dyn FnMut(Sound) -> bool) -> Result<(), Why> {
         let mut asked = json!({ "model": self.model, "input": what.words, "response_format": "wav" });
         for (name, value) in &self.values {
             // A number goes as a number.
             asked[name] = value.parse::<f64>().ok().filter(|number| number.is_finite()).map_or_else(|| json!(value), |number| json!(number));
         }
         let given = self.post("audio/speech", "application/json", asked.to_string().as_bytes())?;
-        read(&given).map_err(|why| Why::Failed(format!("{}: {why}", self.address)))
+        give(read(&given).map_err(|why| Why::Failed(format!("{}: {why}", self.address)))?);
+        Ok(())
     }
 }

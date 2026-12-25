@@ -16,7 +16,7 @@ pub fn from_terminal(store: &dyn Store) -> String {
     let (settings, problems) = Settings::read(&preferences.voice, language.code);
     let mut said = checked(host::listener().as_ref(), host::speaker().as_ref(), &settings, language);
     for speed in [0.75, 1., 2.] {
-        let what = Say { words: "One, two, three, four, five, six, seven, eight.".into(), language: settings.language.clone(), voice: settings.voice.clone(), speed };
+        let what = Say { words: "One, two, three, four, five, six, seven, eight.".into(), language: settings.language.clone(), voice: settings.voice.clone(), speed, options: Vec::new() };
         match host::lasts_when_said(&what) {
             Some(Ok(lasts)) => said += &format!("\n  at {speed}: {:.2} s of sound", lasts.as_secs_f32()),
             Some(Err(why)) => said += &format!("\n  at {speed}: {}", why.said(language)),
