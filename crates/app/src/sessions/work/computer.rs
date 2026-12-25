@@ -130,5 +130,5 @@ fn open_in(store: &dyn Store, folder: &str) -> Option<String> {
     documents::all(store, &mut Vec::new()).into_iter().rfind(is_it).map(|session| session.id)
 }
 
-#[cfg(all(test, not(any(target_family = "wasm", target_os = "ios"))))]
+#[cfg(all(test, unix, not(target_os = "ios")))]
 mod tests;

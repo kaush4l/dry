@@ -5,6 +5,8 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
 use engine::inference::Asked;
 use engine::{Inference, Picture};
@@ -19,16 +21,23 @@ use crate::machine::{Known, Machines};
 /// What who makes an item runs, by what the item is and all it was told.
 type Makes = fn(&str, &str) -> String;
 
-struct Player(Makes);
+struct Player {
+    makes: Makes,
+    /// Whether Two has begun, where One is not done before that.
+    two_began: Option<AtomicBool>,
+}
 
-/// A model takes its time: others are at work meanwhile.
-async fn thinks(ms: u64) {
-    let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+/// So long One waits for Two, at the most: a copy may take its time on a busy computer.
+const MOST_WAIT: Duration = Duration::from_secs(60);
+
+/// A model takes its time: others are at work meanwhile. It is over sooner where `is_over` says so.
+async fn thinks(time: Duration, is_over: impl Fn() -> bool) {
+    let until = Instant::now() + time;
     poll_fn(|cx| {
-        if std::time::Instant::now() >= until {
+        if Instant::now() >= until || is_over() {
             return Poll::Ready(());
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(1));
         cx.waker().wake_by_ref();
         Poll::Pending
     })
@@ -39,7 +48,9 @@ impl Inference for Player {
     fn ask<'a>(&'a self, prompt: &'a str, _: Option<&'a Picture>) -> Asked<'a, Result<String, Error>> {
         let does = |act: String| format!("think [x]\nact [{act}]");
         let letter = prompt.rsplit("Do this one thing: ").next().unwrap_or_default();
-        let answer = if prompt.contains("Try this, which another made") {
+        let what = letter.lines().next().unwrap_or_default();
+        let is_trying = prompt.contains("Try this, which another made");
+        let answer = if is_trying {
             // (Whoever tries leaves something behind.)
             if prompt.contains("TRIED") { does("reply(right: it ran)".into()) } else { does("terminal.run(echo x > dirt.txt; echo TRI''ED)".into()) }
         } else if !prompt.contains("Do this one thing: ") {
@@ -47,11 +58,18 @@ impl Inference for Player {
         } else if letter.contains("ok\n[exit 0]") {
             does("reply(made it)".into())
         } else {
-            does(format!("terminal.run({}; echo ok)", (self.0)(letter.lines().next().unwrap_or_default(), letter)))
+            does(format!("terminal.run({}; echo ok)", (self.makes)(what, letter)))
         };
         let ms = if prompt.contains("this one thing: Two, slowly") { 20_000 } else { 40 };
+        let two_began = self.two_began.as_ref().filter(|_| !is_trying);
+        if let Some(began) = two_began.filter(|_| what == "Two") {
+            began.store(true, Relaxed);
+        }
         Box::pin(async move {
-            thinks(ms).await;
+            thinks(Duration::from_millis(ms), || false).await;
+            if let Some(began) = two_began.filter(|_| what == "One") {
+                thinks(MOST_WAIT, || began.load(Relaxed)).await;
+            }
             Ok(answer)
         })
     }
@@ -75,8 +93,12 @@ fn two() -> Vec<Item> {
 }
 
 fn run(test: &str, items: Vec<Item>, server: &str, makes: Makes) -> Run {
+    run_with(test, items, server, Player { makes, two_began: None })
+}
+
+fn run_with(test: &str, items: Vec<Item>, server: &str, player: Player) -> Run {
     let mut run = Run::new(test, items, &[("app", &[])]);
-    let model: Arc<dyn Inference> = Arc::new(Player(makes));
+    let model: Arc<dyn Inference> = Arc::new(player);
     let hands = run.hands.take().unwrap();
     hands.choices.lock().unwrap().app.base = server.to_string();
     // (Looks again at once, and lets others go on in between.)
@@ -172,7 +194,8 @@ fn site_is_there(run: &Run, when: &str) {
 
 #[test]
 fn two_are_made_at_once_each_in_its_copy_and_what_needs_both_finds_both() {
-    let run = run("side", site(), FAR, pages);
+    // (Else One may be made before the copy for Two is there, on a busy computer.)
+    let run = run_with("side", site(), FAR, Player { makes: pages, two_began: Some(AtomicBool::new(false)) });
     let (most, why, rest) = most_at_once(&run);
     assert_eq!((most, rest), (2, Some(Rest::Ended)), "{why:?} {:?} {:?}", run.job().in_turn, run.machine.asked.lock().unwrap());
     site_is_there(&run, "at once");

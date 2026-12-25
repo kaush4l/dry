@@ -458,7 +458,7 @@ fn tiles_and_empties(cx: &gpui::App) -> (Vec<(String, String)>, Vec<String>) {
 /// What the dashboard just drawn says, in a browser page with one shell
 /// session being started, whose Linux machine uses 41 MB of 2048: the
 /// three figures, the instance, the app's own tiles; and, with nothing that
-/// needs the person, words that say so. (Its bell rang, but
+/// needs the person and no engine started, words that say so. (Its bell rang, but
 /// a session still being started waits for nobody: `running.rs`.)
 fn the_dashboard_shows_how_everything_stands(cx: &gpui::App, session: &str) {
     let name = session.replace("shell-", "instance ");
@@ -473,7 +473,7 @@ fn the_dashboard_shows_how_everything_stands(cx: &gpui::App, session: &str) {
     ] {
         assert!(tiles.contains(&expected), "{expected:?}: {tiles:?}");
     }
-    assert_eq!(empty, ["Nothing that runs needs you"]);
+    assert_eq!(empty, ["Nothing that runs needs you", "No run yet"]);
     // A press on the session's tile opens it, and one of the app's its page.
     let StateSource::Kept(store) = cx.global::<StateSource>();
     let loaded = state::load(store.as_ref(), &[]);

@@ -531,7 +531,8 @@ pub async fn send(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn 
 
 #[cfg(test)]
 mod building;
-#[cfg(all(any(test, feature = "stand-in"), not(target_family = "wasm")))]
+// (It runs a shell.)
+#[cfg(all(any(test, feature = "stand-in"), unix))]
 pub mod stand_in;
 #[cfg(test)]
 mod tests;

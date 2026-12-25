@@ -18,7 +18,7 @@
 pub mod turn;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod talk;
-#[cfg(all(test, not(target_family = "wasm")))]
+#[cfg(all(test, unix))]
 mod trial;
 
 use chat::env::Env;

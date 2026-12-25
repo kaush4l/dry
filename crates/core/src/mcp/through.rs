@@ -27,7 +27,7 @@
 //! one still comes, is passed by as an answer nobody waits for.
 
 use super::{Client, Done, Heard, Outcome, Tool, Want};
-use crate::machine::{Answer, Ask, Ended, Machine, why_not};
+use crate::machine::{Answer, Ask, Ended, Machine, piped::has_ended, why_not};
 use serde_json::Value;
 
 /// The name a machine keeps a server's program by: `mcp-calc`.
@@ -91,6 +91,15 @@ fn carry(machine: &mut dyn Machine, server: &str, client: &mut Client) -> Result
                     client.hear(Heard::Wrote);
                     continue;
                 }
+                // It ended before it was told: how, and what it wrote last, says more than that.
+                refused if refused == has_ended(&program) => match over(machine, &program) {
+                    Some((ended, errors)) => {
+                        client.hear(Heard::Ended);
+                        client.take();
+                        return Err(ended_before_it_answered(server, ended, &errors));
+                    }
+                    None => why_not(refused),
+                },
                 other => why_not(other),
             },
             Want::Read => match machine.answer(Ask::Listen { program: program.clone() }) {
@@ -111,6 +120,17 @@ fn carry(machine: &mut dyn Machine, server: &str, client: &mut Client) -> Result
         };
         client.give_up();
         return Err(format!("The MCP server {server} could not be asked: {problem}"));
+    }
+}
+
+/// How a program that ended did so, and what it wrote to its errors: said after the last of its lines.
+fn over(machine: &mut dyn Machine, program: &str) -> Option<(Ended, String)> {
+    loop {
+        match machine.answer(Ask::Listen { program: program.to_string() }) {
+            Answer::Line { .. } => {}
+            Answer::Over { ended, errors } => return Some((ended, errors)),
+            _ => return None,
+        }
     }
 }
 
@@ -214,6 +234,23 @@ mod tests {
         let mut silent = MemoryMachine::default().with_programs(|_, _| (Vec::new(), None));
         let why = start(&mut silent, "mute", "mute", &[]).unwrap_err();
         assert!(why.starts_with("The MCP server mute could not be asked: mcp-mute: it wrote no more lines"), "{why}");
+    }
+
+    #[test]
+    fn a_server_that_ended_before_it_was_told_anything_says_how_it_ended() {
+        /// Its programs are over by the time they are told something.
+        struct Quick(MemoryMachine);
+        impl Machine for Quick {
+            fn answer(&mut self, ask: Ask) -> Answer {
+                match ask {
+                    Ask::Tell { program, .. } => has_ended(&program),
+                    Ask::Listen { .. } => Answer::Over { ended: Ended::Code(127), errors: "sh: nope: not found\n".into() },
+                    other => self.0.answer(other),
+                }
+            }
+        }
+        let why = start(&mut Quick(machine()), "nope", "nope --serve", &[]).unwrap_err();
+        assert_eq!(why, "The MCP server nope ended before it answered (with exit code 127). The last it wrote: sh: nope: not found");
     }
 
     #[test]
