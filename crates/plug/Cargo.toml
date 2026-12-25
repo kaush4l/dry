@@ -1,0 +1,11 @@
+# What a model that listens or speaks implements to be used by the app, and what the app runs it with
+# (docs/plugs.md). It names nothing of the app, so a model of your own needs this crate alone:
+# `dry-plug = { git = "https://github.com/kaush4l/dry" }`.
+[package]
+name = "dry-plug"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true

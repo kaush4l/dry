@@ -262,7 +262,7 @@ mod tests {
     }
 
     fn say(words: &str) -> Say {
-        Say { words: words.into(), language: "en-US".into(), voice: None, speed: 1. }
+        Say { words: words.into(), language: "en-US".into(), voice: None, speed: 1., options: Vec::new() }
     }
 
     #[test]

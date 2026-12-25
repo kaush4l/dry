@@ -109,6 +109,7 @@ pub fn of_endpoint(endpoint: &Endpoint) -> Model {
         memory: 0,
         parameters: of_a_server().iter().filter(is_of_its_use).map(|one| as_the_file_says(one, endpoint)).collect(),
         files: Vec::new(),
+        program: String::new(),
         api: endpoint.api.clone(),
         address: endpoint.address.clone(),
         model: endpoint.model.clone(),

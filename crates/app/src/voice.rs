@@ -152,6 +152,9 @@ mod not_built {
         fn play(&mut self, _: &Sound) -> Result<(), Why> {
             Err(Why::NotBuilt)
         }
+        fn add(&mut self, _: &Sound) -> Result<(), Why> {
+            Err(Why::NotBuilt)
+        }
         fn is_playing(&self) -> bool {
             false
         }

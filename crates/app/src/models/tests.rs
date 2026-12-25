@@ -129,11 +129,13 @@ fn a_server_hears_and_speaks_by_its_file_alone() {
     let form = String::from_utf8_lossy(&body);
     assert!(head.starts_with("POST /v1/audio/transcriptions ") && form.contains("name=\"model\"\r\n\r\nbig\r\n") && form.contains("name=\"language\"\r\n\r\nen\r\n") && form.contains("RIFF"), "{head}\n{form}");
     let dry_core::voice::Worker::Speaks(mut speaks) = make(Role::Speak) else { panic!("it speaks") };
-    let what = Say { words: "Hello.".into(), language: "en-US".into(), voice: None, speed: 1. };
-    assert_eq!(speaks.say(&what).unwrap().samples.len(), 2_400);
+    let what = Say { words: "Hello.".into(), language: "en-US".into(), voice: None, speed: 1., options: Vec::new() };
+    let mut long = 0;
+    speaks.say(&what, &mut |sound| { long += sound.samples.len(); true }).unwrap();
+    assert_eq!(long, 2_400);
     let body: Value = serde_json::from_slice(&asked.recv().unwrap().1).unwrap();
     assert_eq!(body, json!({ "model": "big", "input": "Hello.", "response_format": "wav", "warmth": 1.7 }));
-    assert!(matches!(speaks.say(&what), Err(Why::Failed(why)) if why.ends_with("answered 500 no such voice")));
+    assert!(matches!(speaks.say(&what, &mut |_| true), Err(Why::Failed(why)) if why.ends_with("answered 500 no such voice")));
 }
 
 #[test]
@@ -247,10 +249,10 @@ fn real_models_answer_each_other_on_their_threads() {
     let of = |id: &str| core::shipped().iter().find(|model| model.id == id).unwrap();
     let (mut says, mut hears) = (run::ThreadSays::new(), run::ThreadHears::new());
     let (mouth, ears) = (run::thread(&folder, of("kokoro"), &[]), run::thread(&folder, of("whisper-base"), &[]));
-    let what = Say { words: "The meeting moved to Thursday.".into(), language: "en-US".into(), voice: Some("Heart".into()), speed: 1. };
+    let what = Say { words: "The meeting moved to Thursday.".into(), language: "en-US".into(), voice: Some("Heart".into()), speed: 1., options: Vec::new() };
     let long = |mut look: Box<dyn FnMut() -> Option<Sound> + '_>| (0..60).find_map(|_| look().or_else(|| { std::thread::sleep(Duration::from_millis(500)); None }));
     says.say(&mouth, &what);
-    let sound = long(Box::new(|| says.made().map(Result::unwrap))).expect("it was said");
+    let sound = long(Box::new(|| says.made().map(Result::unwrap).and_then(|made| if let dry_core::voice::Made::Sound(sound) = made { Some(sound) } else { None }))).expect("it was said");
     hears.hear(&ears, sound, "en-US");
     let words = (0..60).find_map(|_| hears.heard().pop().or_else(|| { std::thread::sleep(Duration::from_millis(500)); None })).expect("it was heard").unwrap();
     assert_eq!(words.trim(), "The meeting moved to Thursday.");
@@ -318,4 +320,52 @@ fn nothing_names_a_place_that_models_had_before() {
         }
     }
     assert!(read > 300, "{read} files");
+}
+
+/// A plug of a few lines of shell, which hears what it was set to, and its file in the state.
+#[cfg(target_os = "macos")]
+fn plugged(store: &dyn Store, folder: &std::path::Path, name: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = folder.join(name);
+    let script = "#!/bin/sh\necho '{\"is\":\"ready\",\"rate\":16000}'\nwhile read -r line; do case \"$line\" in\n*'\"beam\":3.0'*'\"loud\":true'*) echo '{\"is\":\"words\",\"words\":\"Hel\",\"final\":false}';;\n*end*) echo '{\"is\":\"words\",\"words\":\"Hello.\",\"final\":true}'; echo '{\"is\":\"done\"}';;\nesac; done\n";
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let text = format!("Hears.\n\n## model\n- name: My ears\n- role: listen\n- runs: plug\n- program: {}\n\n## parameter\n- key: beam\n- name: Care\n- about: More is slower\n- kind: number\n- least: 1\n- most: 8\n- step: 1\n- default: 4\n\n## parameter\n- key: loud\n- name: Loud\n- about: It is loud here\n- kind: switch\n- default: on\n", program.display());
+    tools::call(store, "save_model", json!({ "name": "ears", "text": text })).unwrap();
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_plug_runs_once_it_is_picked_with_what_is_set_of_it_and_no_other_program_in_its_place() {
+    let folder = std::env::temp_dir().join(format!("dry-plugs-{}", std::process::id()));
+    let store = Files::new(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    plugged(&store, &folder, "one");
+    let before = now(&store);
+    assert!(!before.may_run(before.model("ears").unwrap()), "a file alone is no yes");
+    set(&store, json!({ "listen": "ears", "model": "ears", "option": "beam", "value": "3" })).unwrap();
+    let picked = now(&store);
+    assert_eq!(picked.picked(Role::Listen).id, "ears");
+
+    let mut hears = sources::hears_live(Rc::new(RefCell::new(picked)), "ears");
+    assert_eq!(hears.can("en-US"), Can::Ready);
+    hears.begin("en-US");
+    hears.end();
+    let mut came = Vec::new();
+    waited(|| {
+        came.extend(hears.came().into_iter().map(Result::unwrap));
+        came.contains(&dry_core::voice::Live::Over).then_some(())
+    });
+    let words = |words: &str, is_final: bool| dry_core::voice::Live::Words { words: words.into(), is_final };
+    assert_eq!(came, [words("Hel", false), words("Hello.", true), dry_core::voice::Live::Over]);
+
+    // Its file names another program: that one was never picked.
+    plugged(&store, &folder, "two");
+    let after = now(&store);
+    assert_eq!(after.picked(Role::Listen).id, SYSTEM);
+    let mut hears = sources::hears_live(Rc::new(RefCell::new(after)), "ears");
+    assert!(matches!(hears.can("en-US"), Can::NotHere(Why::Failed(_))));
+    hears.begin("en-US");
+    assert!(matches!(hears.came()[..], [Err(Why::Failed(_))]));
+    std::fs::remove_dir_all(folder).unwrap();
 }

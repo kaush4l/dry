@@ -54,6 +54,8 @@ ureq.workspace = true
 rustls.workspace = true
 # SHA-256 of a model's files as they come (src/models/fetch.rs).
 ring.workspace = true
+# Programs of the person's own that listen or speak (src/models/plug.rs).
+dry-plug.workspace = true
 
 # How much room the disk has, before a model is fetched.
 [target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]

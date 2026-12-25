@@ -13,7 +13,7 @@
 //!   carry.rs   the chat's one model of before, once, into a file
 //!   choose.rs  what the tools change: the pointer, a parameter, a model's files
 //!   fetch.rs   a model's files, after a yes, into kept.rs        run.rs   the thread one works on
-//!   server.rs  a server asked to hear or to speak
+//!   server.rs  a server asked to hear or to speak     plug.rs   a program of the person's that does (docs/plugs.md)
 //! ```
 
 pub mod add;
@@ -34,6 +34,8 @@ pub mod think;
 // What reaches the network from here: only a computer does (`host.rs` picks).
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 pub mod fetch;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub mod plug;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 pub mod server;
 
@@ -142,6 +144,11 @@ impl Current {
         endpoint.program.as_ref().is_some_and(|program| yes.is_some_and(|yes| *yes == program.line()))
     }
 
+    /// The same of a plug: picking it was the yes, to the line its file had then. Every other model may.
+    pub fn may_run(&self, model: &Model) -> bool {
+        model.runs != Runs::Plug || self.parameters.get(&core::kept_as(&model.id, AGREED)) == Some(&model.program)
+    }
+
     /// How much one that thinks holds, and who says so.
     pub fn length(&self, id: &str) -> Option<Length> {
         let endpoint = self.endpoint(id)?;
@@ -158,7 +165,7 @@ impl Current {
     /// Who the pointer of a role is at. To hear and to speak, one that is gone gives way to this device; to think
     /// it does not: then nobody does, as another would cost, or send what is said elsewhere, unasked.
     pub fn picked(&self, role: Role) -> &Model {
-        let named = |id: &str| self.models.iter().find(|model| model.id == id && model.roles.contains(&role));
+        let named = |id: &str| self.models.iter().find(|model| model.id == id && model.roles.contains(&role) && self.may_run(model));
         if role == Role::Think {
             return named(self.picks.of(role)).unwrap_or(core::nobody());
         }
@@ -186,6 +193,13 @@ impl Current {
             Runs::Here => {}
             Runs::System => return Stand::Ready,
             Runs::Server | Runs::Command => return Stand::SetUp,
+            Runs::Plug => {
+                return match run::stage(&self.folder.clone().unwrap_or_default(), &model.id) {
+                    run::Stage::Loading => Stand::Loading,
+                    run::Stage::Loaded => Stand::Loaded,
+                    run::Stage::Idle | run::Stage::Failed(_) => Stand::Ready,
+                };
+            }
         }
         let Some(folder) = &self.folder else { return Stand::Not(Why::NotBuilt) };
         let bytes = model.bytes();
@@ -207,6 +221,8 @@ impl Current {
         match model.runs {
             Runs::System => None,
             Runs::Here => host::cannot_run(model),
+            Runs::Plug if host::IS_A_PAGE => Some(Why::NotInAPage("It is a program, and a page starts none.".into())),
+            Runs::Plug => host::cannot_run(model),
             Runs::Server if hears_or_speaks => host::CANNOT_ASK_TO_SPEAK.clone().or_else(|| no_key(model)),
             Runs::Server | Runs::Command => self.endpoint(&model.id).and_then(think::why_not).or_else(|| no_key(model)),
         }
@@ -314,7 +330,7 @@ pub fn stand_of(current: &Current, role: Role, model: &Model, cx: &App) -> Stand
         (Role::Listen, Runs::System) => host::listener().can(&current.language),
         (Role::Speak, Runs::System) => host::speaker().can(),
         // Another that hears does it by this device's microphone, once it is here itself.
-        (Role::Listen, Runs::Here | Runs::Server) if matches!(stand, Stand::Ready | Stand::SetUp | Stand::Loading | Stand::Loaded) => host::microphone().can(),
+        (Role::Listen, Runs::Here | Runs::Server | Runs::Plug) if matches!(stand, Stand::Ready | Stand::SetUp | Stand::Loading | Stand::Loaded) => host::microphone().can(),
         _ => Can::Ready,
     };
     match device {
@@ -359,7 +375,7 @@ pub fn follow(before: &Current, now: &Current, cx: &mut App) {
     }
     for role in [Role::Listen, Role::Speak] {
         let (old, new) = (before.picked(role), now.picked(role));
-        let Some(folder) = now.folder.clone().filter(|_| old.id != new.id && new.runs == Runs::Here) else { continue };
+        let Some(folder) = now.folder.clone().filter(|_| old.id != new.id && matches!(new.runs, Runs::Here | Runs::Plug)) else { continue };
         let (id, old, name) = (new.id.clone(), old.id.clone(), new.name.clone());
         run::prepare(&folder, new);
         cx.spawn(async move |cx| {

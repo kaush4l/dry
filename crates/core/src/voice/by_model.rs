@@ -4,8 +4,10 @@
 //!
 //! ```text
 //!   HearsBy (a Listener):  Microphone ─ sound ─► Phrases ─ a phrase ─► Hears ─► words
-//!   SaysBy  (a Speaker):   words ─► Says ─ sound ─► Loudspeaker
+//!   SaysBy  (a Speaker):   words ─► Says ─ sound, whole or in pieces ─► Loudspeaker
 //! ```
+//!
+//! (live.rs has the listener of a model that hears while something is said.)
 //!
 //! `Hears` and `Says` do their work beside whoever asks: each is asked again and again what came.
 
@@ -26,7 +28,10 @@ pub trait Microphone {
 /// A device's loudspeaker, one sound at a time.
 pub trait Loudspeaker {
     fn can(&self) -> Can;
+    /// Play this now, in place of what is played.
     fn play(&mut self, sound: &Sound) -> Result<(), Why>;
+    /// Play this right after what is played; at once, when nothing is.
+    fn add(&mut self, sound: &Sound) -> Result<(), Why>;
     fn is_playing(&self) -> bool;
     /// Silent at once.
     fn stop(&mut self);
@@ -47,6 +52,15 @@ pub trait Hears {
     fn forget(&mut self);
 }
 
+/// What comes of making the sound of words.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Made {
+    /// The sound, or the next piece of it.
+    Sound(Sound),
+    /// That was all of it.
+    All,
+}
+
 /// Turns words into sound: a model in this app, or a server.
 pub trait Says {
     fn can(&self) -> Can;
@@ -55,8 +69,8 @@ pub trait Says {
     fn say(&mut self, what: &Say);
     /// This will be asked for next: it may be made now.
     fn expect(&mut self, _what: &Say) {}
-    /// The sound, once it is made.
-    fn made(&mut self) -> Option<Result<Sound, Why>>;
+    /// The next piece of the sound, once it is made.
+    fn made(&mut self) -> Option<Result<Made, Why>>;
     fn forget(&mut self);
 }
 
@@ -189,9 +203,10 @@ pub struct SaysBy {
 #[derive(PartialEq)]
 enum At {
     Silent,
-    /// The sound is being made.
+    /// The sound is being made, and none of it came.
     Making,
-    Playing,
+    /// It is heard, while the rest of it may still be made.
+    Playing { is_all: bool },
 }
 
 impl SaysBy {
@@ -228,27 +243,29 @@ impl Speaker for SaysBy {
     }
 
     fn said(&mut self) -> Vec<Said> {
-        match self.at {
-            At::Silent => Vec::new(),
-            At::Making => match self.says.made() {
-                None => Vec::new(),
-                Some(made) => match made.and_then(|sound| self.loudspeaker.play(&sound)) {
-                    Ok(()) => {
-                        self.at = At::Playing;
-                        vec![Said::Began]
-                    }
-                    Err(why) => {
-                        self.stop();
-                        vec![Said::Failed(why)]
-                    }
-                },
-            },
-            At::Playing if self.loudspeaker.is_playing() => Vec::new(),
-            At::Playing => {
-                self.at = At::Silent;
-                vec![Said::Ended]
+        let mut said = Vec::new();
+        while matches!(self.at, At::Making | At::Playing { is_all: false }) {
+            let Some(made) = self.says.made() else { break };
+            if self.at == At::Making {
+                said.push(Said::Began);
+            }
+            let played = made.and_then(|made| match made {
+                Made::Sound(sound) => self.loudspeaker.add(&sound).map(|()| false),
+                Made::All => Ok(true),
+            });
+            match played {
+                Ok(is_all) => self.at = At::Playing { is_all },
+                Err(why) => {
+                    self.stop();
+                    return vec![Said::Failed(why)];
+                }
             }
         }
+        if self.at == (At::Playing { is_all: true }) && !self.loudspeaker.is_playing() {
+            self.at = At::Silent;
+            said.push(Said::Ended);
+        }
+        said
     }
 
     fn stop(&mut self) {
@@ -274,7 +291,8 @@ mod tests {
         /// Phrases whose words are still wanted.
         wanted: usize,
         comes: Vec<Result<String, Why>>,
-        made: Option<Result<Sound, Why>>,
+        made: Vec<Result<Made, Why>>,
+        played: usize,
         plays: bool,
         said: Vec<String>,
     }
@@ -333,11 +351,12 @@ mod tests {
         fn say(&mut self, what: &Say) {
             self.0.borrow_mut().said.push(what.words.clone());
         }
-        fn made(&mut self) -> Option<Result<Sound, Why>> {
-            self.0.borrow_mut().made.take()
+        fn made(&mut self) -> Option<Result<Made, Why>> {
+            let made = &mut self.0.borrow_mut().made;
+            (!made.is_empty()).then(|| made.remove(0))
         }
         fn forget(&mut self) {
-            self.0.borrow_mut().made = None;
+            self.0.borrow_mut().made.clear();
         }
     }
 
@@ -345,8 +364,13 @@ mod tests {
         fn can(&self) -> Can {
             Can::Ready
         }
-        fn play(&mut self, _: &Sound) -> Result<(), Why> {
-            self.0.borrow_mut().plays = true;
+        fn play(&mut self, sound: &Sound) -> Result<(), Why> {
+            self.add(sound)
+        }
+        fn add(&mut self, _: &Sound) -> Result<(), Why> {
+            let mut script = self.0.borrow_mut();
+            script.plays = true;
+            script.played += 1;
             Ok(())
         }
         fn is_playing(&self) -> bool {
@@ -411,21 +435,36 @@ mod tests {
     fn a_sentence_is_made_then_played_and_stop_silences_both() {
         let fake = Fake::default();
         let mut speaker = SaysBy::new(Box::new(fake.clone()), Box::new(fake.clone()));
-        let say = Say { words: "One.".into(), language: "en-US".into(), voice: None, speed: 1. };
+        let say = Say { words: "One.".into(), language: "en-US".into(), voice: None, speed: 1., options: Vec::new() };
         speaker.say(&say).unwrap();
         assert_eq!(speaker.said(), []);
-        fake.0.borrow_mut().made = Some(Ok(Sound::default()));
+        fake.0.borrow_mut().made = vec![Ok(Made::Sound(Sound::default())), Ok(Made::All)];
         assert_eq!(speaker.said(), [Said::Began]);
         assert_eq!(speaker.said(), []);
         fake.0.borrow_mut().plays = false;
         assert_eq!(speaker.said(), [Said::Ended]);
         speaker.say(&say).unwrap();
-        fake.0.borrow_mut().made = Some(Ok(Sound::default()));
+        fake.0.borrow_mut().made = vec![Ok(Made::Sound(Sound::default())), Ok(Made::All)];
         speaker.stop();
         assert_eq!((speaker.said(), fake.0.borrow().plays), (vec![], false), "what was made is not played after a stop");
         speaker.say(&say).unwrap();
-        fake.0.borrow_mut().made = Some(Err(Why::NoVoice));
+        fake.0.borrow_mut().made = vec![Err(Why::NoVoice)];
         assert_eq!(speaker.said(), [Said::Failed(Why::NoVoice)]);
+    }
+
+    #[test]
+    fn a_sentence_is_heard_from_its_first_piece_and_ends_with_its_last() {
+        let fake = Fake::default();
+        let mut speaker = SaysBy::new(Box::new(fake.clone()), Box::new(fake.clone()));
+        speaker.say(&Say { words: "One.".into(), language: "en-US".into(), voice: None, speed: 1., options: Vec::new() }).unwrap();
+        fake.0.borrow_mut().made = vec![Ok(Made::Sound(Sound::default()))];
+        assert_eq!(speaker.said(), [Said::Began]);
+        fake.0.borrow_mut().plays = false;
+        assert_eq!(speaker.said(), [], "it is slower than its sound: more comes");
+        fake.0.borrow_mut().made = vec![Ok(Made::Sound(Sound::default())), Ok(Made::All)];
+        assert_eq!((speaker.said(), fake.0.borrow().played), (vec![], 2));
+        fake.0.borrow_mut().plays = false;
+        assert_eq!(speaker.said(), [Said::Ended]);
     }
 
     /// A dictation over a model that is slow: its words come only when a test gives them.

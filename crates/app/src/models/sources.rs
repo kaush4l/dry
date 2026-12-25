@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use dry_core::models::{Model, Role, Runs};
-use dry_core::voice::{Away, Can, Hears, HearsBy, Listener, ListenerSlot, Say, Says, SaysBy, Sound, Sources, Speaker, SpeakerSlot, Voice, Why};
+use dry_core::voice::{Away, Can, Hears, HearsBy, HearsLive, Listener, ListenerSlot, Live, LiveBy, Made, Say, Says, SaysBy, Sound, Sources, Speaker, SpeakerSlot, Voice, Why};
 
-use super::run::{self, Stage, Thread, ThreadHears, ThreadSays};
+use super::run::{self, Stage, Thread, ThreadHears, ThreadHearsLive, ThreadSays};
 use super::{Current, LOUDNESS, PAUSE, Stand};
 use crate::host;
 
@@ -43,7 +43,7 @@ impl Of {
 
     fn is_ready(&self, id: &str) -> bool {
         let current = self.current.borrow();
-        let is_here = current.model(id).is_ok_and(|model| model.runs == Runs::Here);
+        let is_here = current.model(id).is_ok_and(|model| matches!(model.runs, Runs::Here | Runs::Plug));
         let stage = current.folder.as_ref().filter(|_| is_here).map(|folder| run::stage(folder, id));
         !matches!(stage, Some(Stage::Loading | Stage::Failed(_)))
     }
@@ -69,6 +69,9 @@ impl Sources<dyn Listener> for Of {
     fn make(&self, id: &str) -> Box<dyn Listener> {
         if self.is_of_device(id) {
             return host::listener();
+        }
+        if self.current.borrow().model(id).is_ok_and(|model| model.runs == Runs::Plug) {
+            return Box::new(LiveBy::new(host::microphone(), hears_live(self.current.clone(), id)));
         }
         Box::new(HearsBy::new(host::microphone(), hears(self.current.clone(), id)))
     }
@@ -107,20 +110,90 @@ impl Asked {
         let can = self.with(|current, model| match current.stands(model) {
             Stand::Not(why) => Can::NotHere(why),
             Stand::NotFetched { .. } | Stand::Fetching { .. } => Can::NotHere(Why::NotFetched(model.name.clone())),
+            _ if !current.may_run(model) => Can::NotHere(Why::Failed(ANOTHER_PROGRAM.into())),
             _ if language.is_some_and(|language| !model.knows(language)) => Can::NotHere(Why::NotThisLanguage(named(language.unwrap_or_default()))),
             _ => Can::Ready,
         });
         can.unwrap_or(Can::NotHere(Why::NotFetched(self.id.clone())))
     }
 
-    /// The thread it works on, which a server is given its parameters by.
+    /// All that is set of it, by its own keys.
+    fn options(&self) -> Vec<(String, String)> {
+        self.with(options).unwrap_or_default()
+    }
+
+    /// The thread it works on, which a server is given its parameters by; none: it may not run.
     fn thread(&self) -> Option<Thread> {
         self.with(|current, model| {
-            let values: Vec<(String, String)> = model.parameters.iter().map(|one| (one.key.clone(), current.values().of(model, one))).collect();
+            if !current.may_run(model) {
+                return None;
+            }
+            let values = options(current, model);
             // (A server needs no folder: it is only what tells one state's threads from another's.)
             let folder = current.folder.clone().unwrap_or(PathBuf::new());
-            run::thread(&folder, model, &values)
+            Some(run::thread(&folder, model, &values))
         })
+        .flatten()
+    }
+}
+
+/// The person said yes to one program, and the file names another now.
+const ANOTHER_PROGRAM: &str = "its file names another program than the one you picked: pick it again";
+
+fn options(current: &Current, model: &Model) -> Vec<(String, String)> {
+    model.parameters.iter().map(|one| (one.key.clone(), current.values().of(model, one))).collect()
+}
+
+/// The same of one that hears while something is said.
+pub fn hears_live(current: Shared, id: &str) -> Box<dyn HearsLive> {
+    Box::new(ModelHearsLive { of: Asked { current, id: id.to_string() }, asks: ThreadHearsLive::new(), refused: None })
+}
+
+struct ModelHearsLive {
+    of: Asked,
+    asks: ThreadHearsLive,
+    refused: Option<Why>,
+}
+
+impl ModelHearsLive {
+    fn ask(&mut self, what: impl FnOnce(&mut ThreadHearsLive, &Thread)) {
+        match self.of.thread() {
+            Some(thread) => what(&mut self.asks, &thread),
+            None => self.refused = Some(Why::Failed(ANOTHER_PROGRAM.into())),
+        }
+    }
+}
+
+impl HearsLive for ModelHearsLive {
+    fn can(&self, language: &str) -> Can {
+        self.of.can(Some(language))
+    }
+
+    fn goes_to(&self) -> Option<Away> {
+        self.of.with(Current::goes_to).flatten()
+    }
+
+    fn begin(&mut self, language: &str) {
+        let options = self.of.options();
+        self.ask(|asks, thread| asks.begin(thread, language, options));
+    }
+
+    fn more(&mut self, sound: Sound) {
+        self.ask(|asks, thread| asks.more(thread, sound));
+    }
+
+    fn end(&mut self) {
+        self.ask(|asks, thread| asks.end(thread));
+    }
+
+    fn came(&mut self) -> Vec<Result<Live, Why>> {
+        let came = self.asks.came();
+        came.into_iter().chain(self.refused.take().map(Err)).collect()
+    }
+
+    fn forget(&mut self) {
+        self.refused = None;
+        self.asks.forget();
     }
 }
 
@@ -190,17 +263,17 @@ impl Says for ModelSays {
 
     fn say(&mut self, what: &Say) {
         if let Some(thread) = self.of.thread() {
-            self.asks.say(&thread, what);
+            self.asks.say(&thread, &Say { options: self.of.options(), ..what.clone() });
         }
     }
 
     fn expect(&mut self, what: &Say) {
         if let Some(thread) = self.of.thread() {
-            self.asks.expect(&thread, what);
+            self.asks.expect(&thread, &Say { options: self.of.options(), ..what.clone() });
         }
     }
 
-    fn made(&mut self) -> Option<Result<Sound, Why>> {
+    fn made(&mut self) -> Option<Result<Made, Why>> {
         self.asks.made()
     }
 

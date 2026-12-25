@@ -24,6 +24,7 @@
 //! | `system`  | this device's own, or the browser's   | nothing else |
 //! | `here`    | this app, with files it fetched       | `shape`, `licence`, `from`, files |
 //! | `server`  | a program at an address               | `api`, `address`, `model`, and `key` when it needs one |
+//! | `plug`    | a program of the person's own, which the app starts (docs/plugs.md) | `program`: its line |
 //!
 //! What thinks, a server or a program on this computer, has a file of another form (`engine/endpoint.rs`),
 //! whoever wrote it; what can be set of any server that does is in `models/server.md` (`read_parameters`).
@@ -64,9 +65,10 @@ pub enum Runs {
     Here,
     Server,
     Command,
+    Plug,
 }
 
-const RUNS: [(&str, Runs); 4] = [("system", Runs::System), ("here", Runs::Here), ("server", Runs::Server), ("command", Runs::Command)];
+const RUNS: [(&str, Runs); 5] = [("system", Runs::System), ("here", Runs::Here), ("server", Runs::Server), ("command", Runs::Command), ("plug", Runs::Plug)];
 
 /// One file of a model that runs here.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +104,8 @@ pub struct Model {
     pub memory: u32,
     pub parameters: Vec<Parameter>,
     pub files: Vec<File>,
+    /// The line that runs a plug: the program, then its arguments.
+    pub program: String,
     /// A server's way to be asked, its address, the model's name there, and the name of the environment
     /// variable that holds its key.
     pub api: String,
@@ -143,7 +147,7 @@ impl Model {
     pub fn read(id: &str, text: &str) -> Result<Model, Vec<String>> {
         let outline = outline::read_repeating(text);
         let mut reader = Reader { id, problems: outline.problems.iter().map(|(line, problem)| format!("{id}, line {line}: {problem}")).collect() };
-        let mut model = Model { id: id.into(), name: String::new(), about: outline.about.clone(), roles: Vec::new(), runs: Runs::System, shape: String::new(), languages: Vec::new(), licence: String::new(), memory: 0, parameters: Vec::new(), files: Vec::new(), api: String::new(), address: String::new(), model: String::new(), key_from: String::new(), not_in_a_page: String::new() };
+        let mut model = Model { id: id.into(), name: String::new(), about: outline.about.clone(), roles: Vec::new(), runs: Runs::System, shape: String::new(), languages: Vec::new(), licence: String::new(), memory: 0, parameters: Vec::new(), files: Vec::new(), program: String::new(), api: String::new(), address: String::new(), model: String::new(), key_from: String::new(), not_in_a_page: String::new() };
         let mut from = String::new();
         let sections = |name: &'static str| outline.sections.iter().filter(move |section| section.name == name);
         match sections("model").collect::<Vec<_>>()[..] {
@@ -200,7 +204,7 @@ impl Model {
             Runs::System => Some(&OF_THE_SYSTEM),
             Runs::Here => Some(SHAPES.iter().find(|shape| shape.name == self.shape).map_or(&[], |shape| shape.parameters)),
             // A server is given each by its key, whatever it is.
-            Runs::Server | Runs::Command => None,
+            Runs::Server | Runs::Command | Runs::Plug => None,
         };
         for key in keys.iter().filter(|key| known.is_some_and(|known| !known.contains(key))) {
             say(format!("nothing here knows a parameter `{key}` ({})", known.unwrap_or_default().join(", ")));
@@ -209,6 +213,8 @@ impl Model {
             Runs::Here => problems.extend(self.problems_here()),
             _ if !self.files.is_empty() => say("only a model that runs here has files".into()),
             Runs::Server => problems.extend(self.problems_of_a_server()),
+            Runs::Plug if self.program.is_empty() => say("`program` is the line that runs it".into()),
+            Runs::Plug if self.roles.contains(&Role::Think) || self.roles.len() != 1 => say("a plug has one role, listen or speak".into()),
             Runs::Command => say("a program only thinks, and what thinks has an `## endpoint`".into()),
             _ => {}
         }
@@ -313,7 +319,7 @@ impl Reader<'_> {
                 }
                 "runs" => match RUNS.iter().find(|(name, _)| *name == value) {
                     Some((_, runs)) => model.runs = *runs,
-                    None => self.at(line.number, "`runs` is system, here or server".into()),
+                    None => self.at(line.number, "`runs` is system, here, server or plug".into()),
                 },
                 "format" if value == "onnx" => {}
                 "format" => self.at(line.number, "`format` is onnx: the one this app reads".into()),
@@ -327,6 +333,7 @@ impl Reader<'_> {
                 "gpu" if ["no", "helps", "needed"].contains(&value.as_str()) => {}
                 "gpu" => self.at(line.number, "`gpu` is no, helps or needed".into()),
                 "from" => from = self.address(line, value),
+                "program" => model.program = value,
                 "api" => model.api = value,
                 "address" => model.address = value.trim_end_matches('/').into(),
                 "model" => model.model = value,
@@ -475,6 +482,16 @@ mod tests {
 
     fn why(text: &str) -> String {
         Model::read("mine", text).unwrap_err().join("\n")
+    }
+
+    #[test]
+    fn a_plug_names_its_program_has_one_role_and_any_parameter() {
+        let plug = |lines: &str| format!("Speaks.\n\n## model\n- name: Tones\n- runs: plug\n{lines}\n## parameter\n- key: tone\n- name: Tone\n- about: How it sounds\n- kind: words\n");
+        let model = Model::read("tones", &plug("- role: speak\n- program: /bin/tones voice\n")).unwrap();
+        assert_eq!((model.runs, model.program.as_str(), model.parameters[0].key.as_str()), (Runs::Plug, "/bin/tones voice", "tone"));
+        assert!(why(&plug("- role: speak\n")).contains("`program`"));
+        assert!(why(&plug("- role: think\n- program: x\n")).contains("one role"));
+        assert!(why(&plug("- role: listen, speak\n- program: x\n")).contains("one role"));
     }
 
     #[test]

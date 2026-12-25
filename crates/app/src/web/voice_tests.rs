@@ -108,7 +108,7 @@ async fn a_browser_hears_says_and_stops_as_the_app_needs() {
     let mut voice = PageVoice::new();
     assert_eq!(voice.can(), Can::Ready);
     assert_eq!(voice.voices().into_iter().map(|voice| voice.name).collect::<Vec<_>>(), ["Near"], "one that sends the words away is not offered");
-    let say = |words: &str, language: &str| Say { words: words.into(), language: language.into(), voice: Some("Far".into()), speed: 1.5 };
+    let say = |words: &str, language: &str| Say { words: words.into(), language: language.into(), voice: Some("Far".into()), speed: 1.5, options: Vec::new() };
     voice.say(&say("Sí, one.", "en-US")).unwrap();
     js("words.onstart({}); words.onboundary({ charIndex: 4 }); words.onend({})");
     assert_eq!(voice.said(), [Said::Began, Said::At(5), Said::Ended]);
