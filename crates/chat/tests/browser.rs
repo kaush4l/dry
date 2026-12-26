@@ -39,7 +39,7 @@ async fn the_data_is_said_to_be_in_the_database_only_once_the_browser_has_it() {
     assert_eq!(chat::place(), Ok(chat::Place::Markdown));
 
     fill(true);
-    assert!(chat::prepare().await.is_err());
+    assert!(chat::prepare(None).await.is_err());
     assert_eq!(storage.get_item("dry-chat/store.md").unwrap(), None);
     assert_eq!(words(), ["from before"], "it is used where it still is");
     say("meanwhile");
@@ -48,7 +48,7 @@ async fn the_data_is_said_to_be_in_the_database_only_once_the_browser_has_it() {
     fill(false);
     wait(6000.0).await;
 
-    chat::prepare().await.unwrap();
+    chat::prepare(None).await.unwrap();
     assert_eq!(chat::place(), Ok(chat::Place::Sqlite));
     assert_eq!(words(), ["from before", "meanwhile"]);
 }

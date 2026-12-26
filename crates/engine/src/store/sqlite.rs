@@ -11,8 +11,13 @@
 //! a key no one knew before adds its column. A record without a key has NULL there. Rows may be
 //! edited by hand in any SQLite program.
 //!
-//! In a browser all tabs share one such file, each working on a copy of it (`shared.rs`).
+//! In a browser all tabs share one such file, each working on a copy of it (`shared.rs`). The agents and chats of
+//! a page that a computer serves are that computer's, and the page has a copy of them (`board.rs`).
 
+#[cfg(target_family = "wasm")]
+pub mod board;
+#[cfg(any(test, target_family = "wasm"))]
+mod copy;
 #[cfg(target_family = "wasm")]
 pub mod shared;
 
@@ -34,7 +39,19 @@ pub struct Sqlite {
     called: String,
     /// Where a change is kept besides, in a browser; none for a database that is gone with it.
     #[cfg(target_family = "wasm")]
-    shared: Option<Arc<shared::Shared>>,
+    keeps: Option<Arc<dyn Keeps>>,
+}
+
+/// Where a browser keeps a change that was made to the copy in memory.
+#[cfg(target_family = "wasm")]
+pub trait Keeps: Send + Sync {
+    /// Why it cannot be kept now, if so.
+    fn refusal(&self, change: &Change) -> Option<Error>;
+    /// What the change takes the place of, before it is made (`told::seen`).
+    fn seen(&self, _change: &Change) -> String {
+        String::new()
+    }
+    fn keep(self: Arc<Self>, change: Change, seen: String);
 }
 
 const OWN_TABLES: &str = "
@@ -56,7 +73,7 @@ impl Sqlite {
     #[cfg(target_family = "wasm")]
     pub fn open(name: &str) -> Result<Sqlite, Error> {
         let shared = shared::open(name)?;
-        Ok(Sqlite { database: shared.copy.clone(), called: name.to_string(), shared: Some(shared) })
+        Ok(Sqlite { database: shared.copy.clone(), called: name.to_string(), keeps: Some(shared) })
     }
 
     /// A database gone when it is let go: for tests.
@@ -71,20 +88,22 @@ impl Sqlite {
             database: Arc::new(Mutex::new(database)),
             called,
             #[cfg(target_family = "wasm")]
-            shared: None,
+            keeps: None,
         })
     }
 
     /// Makes a change, and keeps it. `table` and `row` are what an error is about.
     fn change(&self, table: &str, row: &str, change: Change) -> Result<(), Error> {
         #[cfg(target_family = "wasm")]
-        if let Some(refusal) = self.shared.as_ref().filter(|_| change.needs_room()).and_then(|shared| shared.refusal()) {
+        if let Some(refusal) = self.keeps.as_ref().and_then(|keeps| keeps.refusal(&change)) {
             return Err(refusal);
         }
+        #[cfg(target_family = "wasm")]
+        let seen = self.keeps.as_ref().map(|keeps| keeps.seen(&change)).unwrap_or_default();
         change.make(&mut self.database()).map_err(self.at(table, row))?;
         #[cfg(target_family = "wasm")]
-        if let Some(shared) = &self.shared {
-            shared.keep(change);
+        if let Some(keeps) = &self.keeps {
+            keeps.clone().keep(change, seen);
         }
         Ok(())
     }
@@ -111,7 +130,7 @@ impl Sqlite {
 
 /// One change to the data, its values checked and cleaned already. In a browser it is written down
 /// so, until the file has it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Change {
     Write { table: String, name: String, values: Values },
     /// With `all`, what an agent noted and was told goes too.
@@ -134,9 +153,23 @@ impl Change {
     /// Makes it, whole or not at all.
     fn make(&self, database: &mut Connection) -> rusqlite::Result<()> {
         let whole = database.transaction()?;
+        self.make_in(&whole)?;
+        whole.commit()
+    }
+
+    /// Whose it is.
+    #[cfg(any(test, target_family = "wasm"))]
+    fn agent(&self) -> &str {
+        match self {
+            Change::Write { name, .. } | Change::Remove { name, .. } => name,
+            Change::Note { agent, .. } | Change::Append { agent, .. } | Change::Clear { agent } => agent,
+        }
+    }
+
+    fn make_in(&self, whole: &Connection) -> rusqlite::Result<()> {
         match self {
             Change::Write { table, name, values } => {
-                make_room(&whole, table, values)?;
+                make_room(whole, table, values)?;
                 let columns: String = values.iter().map(|(key, _)| format!(", {}", quoted(key))).collect();
                 let marks = ", ?".repeat(values.len());
                 // REPLACE: the row before goes whole, so a key not given is NULL.
@@ -144,7 +177,7 @@ impl Change {
                 whole.execute(&format!("INSERT OR REPLACE INTO {} (name{columns}) VALUES (?{marks})", quoted(table)), params_from_iter(row))?;
             }
             Change::Remove { table, name, all } => {
-                if !columns(&whole, table)?.is_empty() {
+                if !columns(whole, table)?.is_empty() {
                     whole.execute(&format!("DELETE FROM {} WHERE name = ?1", quoted(table)), [name])?;
                 }
                 if *all {
@@ -168,7 +201,7 @@ impl Change {
                 whole.execute("DELETE FROM messages WHERE agent = ?1", [agent])?;
             }
         }
-        whole.commit()
+        Ok(())
     }
 }
 
@@ -187,17 +220,10 @@ fn columns(database: &Connection, table: &str) -> rusqlite::Result<Vec<String>> 
 fn make_room(database: &Connection, table: &str, values: &[(String, String)]) -> rusqlite::Result<()> {
     database.execute_batch(&format!("CREATE TABLE IF NOT EXISTS {} (name TEXT PRIMARY KEY NOT NULL)", quoted(table)))?;
     let there = columns(database, table)?;
-    for (key, _) in values.iter().filter(|(key, _)| !there.contains(key)) {
+    for (key, _) in values.iter().filter(|(key, _)| !there.iter().any(|column| column.eq_ignore_ascii_case(key))) {
         database.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {} TEXT", quoted(table), quoted(key)))?;
     }
     Ok(())
-}
-
-fn note_name(note: Note) -> &'static str {
-    match note {
-        Note::Work => "work",
-        Note::Person => "person",
-    }
 }
 
 impl Store for Sqlite {
@@ -264,13 +290,13 @@ impl Store for Sqlite {
     fn note(&self, agent: &str, note: Note) -> Result<String, Error> {
         checked_name(agent)?;
         let asked = "SELECT text FROM notes WHERE agent = ?1 AND note = ?2";
-        let text: Option<String> = self.database().query_row(asked, [agent, note_name(note)], |row| row.get(0)).optional().map_err(self.at("notes", agent))?;
+        let text: Option<String> = self.database().query_row(asked, [agent, note.word()], |row| row.get(0)).optional().map_err(self.at("notes", agent))?;
         Ok(cleaned_text(&text.unwrap_or_default()))
     }
 
     fn set_note(&self, agent: &str, note: Note, text: &str) -> Result<(), Error> {
         checked_name(agent)?;
-        self.change("notes", agent, Change::Note { agent: agent.to_string(), note: note_name(note).to_string(), text: cleaned_text(text) })
+        self.change("notes", agent, Change::Note { agent: agent.to_string(), note: note.word().to_string(), text: cleaned_text(text) })
     }
 
     fn messages(&self, agent: &str) -> Result<Vec<Message>, Error> {

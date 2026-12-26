@@ -308,6 +308,10 @@ fn whole(mission: &Mission) -> String {
     if !mission.cannot_hold.is_empty() && !mission.is_stopped() {
         parts.push(format!("\nThis computer cannot hold commands to the mission's folder, so each one waits for your yes. Why: {} How to mend it: docs/super-agent.md, section 10.", mission.cannot_hold));
     }
+    if !mission.failed.is_empty() {
+        let each: Vec<String> = mission.failed.iter().map(|failed| format!("- {}, {}: {}", failed.whose(), mission::short_time(&failed.at), failed.why)).collect();
+        parts.push(format!("\nModels that gave no answer:\n{}", each.join("\n")));
+    }
     if !asked.is_empty() {
         parts.push(format!("\nIt asks:\n{}", asked.join("\n")));
     }

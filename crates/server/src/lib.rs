@@ -61,6 +61,7 @@ mod remote_control;
 mod routes;
 mod sessions;
 mod shared;
+mod chats;
 mod thinks;
 mod voice;
 mod signals;
@@ -74,6 +75,7 @@ pub use names::local_name;
 pub use local::Local;
 pub use sessions::{Followed, NoSessions, Sessions, Waiting};
 pub use shared::{Fixed, Owner};
+pub use chats::{Chats, NoChats};
 pub use thinks::{NoThinks, Thinks};
 pub use voice::{NoVoices, Piece, Voices};
 pub use signals::{Hangup, on_stop_signal};
@@ -144,22 +146,22 @@ pub struct Listening {
 /// pairing code changes by itself. The app has no terminals: every route
 /// of a session is refused (`start_with_sessions` is for an app that has).
 pub fn start(setup: Setup, instances: Arc<dyn Instances + Send + Sync>, devices: Arc<dyn Devices>, owner: Arc<dyn Owner>) -> Result<Listening, String> {
-    start_with_sessions(setup, instances, devices, owner, Arc::new(NoSessions), Arc::new(NoThinks), Arc::new(NoVoices))
+    start_with_sessions(setup, instances, devices, owner, Arc::new(NoSessions), Arc::new(NoThinks), Arc::new(NoVoices), Arc::new(NoChats))
 }
 
 /// As `start`, for an app that runs sessions: `sessions` are its
 /// terminals, as the server's clients see them, type into them and open
 /// them, each while the person's switch for it is on. `thinks` is what
 /// thinks on this machine for its paired devices, and `voices` what listens
-/// and speaks.
-pub fn start_with_sessions(setup: Setup, instances: Arc<dyn Instances + Send + Sync>, devices: Arc<dyn Devices>, owner: Arc<dyn Owner>, sessions: Arc<dyn Sessions>, thinks: Arc<dyn Thinks>, voices: Arc<dyn Voices>) -> Result<Listening, String> {
+/// and speaks; `chats` are the agents and chats its pages keep here.
+pub fn start_with_sessions(setup: Setup, instances: Arc<dyn Instances + Send + Sync>, devices: Arc<dyn Devices>, owner: Arc<dyn Owner>, sessions: Arc<dyn Sessions>, thinks: Arc<dyn Thinks>, voices: Arc<dyn Voices>, chats: Arc<dyn Chats>) -> Result<Listening, String> {
     let pin = setup.identity.pin()?;
     let tls = setup.identity.tls()?;
     let address = reached_at(setup.listen);
     // Only a server the home network reaches has a name there: one that
     // listens for this Mac alone is not reached by it.
     let name = if setup.listen.is_unspecified() { local_name() } else { None };
-    let shared = Arc::new(Shared::new(&setup.name, instances, devices, owner).reached_locally(setup.local).with_sessions(sessions).with_thinks(thinks).with_voices(voices).shown_at(&address, pin).known_as(name.clone()).behind(names::in_front()).serving(setup.web));
+    let shared = Arc::new(Shared::new(&setup.name, instances, devices, owner).reached_locally(setup.local).with_sessions(sessions).with_thinks(thinks).with_voices(voices).with_chats(chats).shown_at(&address, pin).known_as(name.clone()).behind(names::in_front()).serving(setup.web));
     let place = SocketAddr::new(setup.listen, setup.port);
     // The server's thread tells this one how listening went, through a channel.
     let (told, heard) = channel();

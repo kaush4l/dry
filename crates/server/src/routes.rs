@@ -82,6 +82,7 @@ use crate::push;
 use crate::sessions;
 use crate::shared::{Shared, now, random};
 use crate::static_files;
+use crate::chats;
 use crate::thinks;
 use crate::voice;
 use actix_web::body::BoxBody;
@@ -138,6 +139,7 @@ pub fn table(config: &mut web::ServiceConfig) {
         .configure(calls::table)
         .configure(missions::table)
         .configure(thinks::table)
+        .configure(chats::table)
         .configure(voice::table)
         .configure(push::table)
         // Whatever no route took: a file of the app's page, when the
@@ -434,16 +436,16 @@ fn sent_by(device: &Device) -> Who {
 // (`T: DeserializeOwned`: any message type that reads from JSON, as a Java
 // generic method `<T> T readJson(...)`.)
 pub(crate) async fn read_json<T: DeserializeOwned>(request: &HttpRequest, body: Payload) -> Result<T, Problem> {
-    read_json_within(request, body, MOST_BODY).await
+    read_json_within(request, body, MOST_BODY, MOST_BODY_WAIT).await
 }
 
 /// As `read_json`, for the one route whose body may be larger: at most
 /// `most` bytes (`sessions::MOST_KEYS_BODY`, for what is typed).
-pub(crate) async fn read_json_within<T: DeserializeOwned>(request: &HttpRequest, body: Payload, most: usize) -> Result<T, Problem> {
+pub(crate) async fn read_json_within<T: DeserializeOwned>(request: &HttpRequest, body: Payload, most: usize, wait: Duration) -> Result<T, Problem> {
     if request.content_type() != "application/json" {
         return Err(Problem::new(Code::BadRequest, "Send the body as JSON, with content-type: application/json."));
     }
-    let bytes = read_within(body, MOST_BODY_WAIT, most).await?;
+    let bytes = read_within(body, wait, most).await?;
     serde_json::from_slice(&bytes).map_err(|why| Problem::new(Code::BadRequest, format!("The body does not read: {why}")))
 }
 

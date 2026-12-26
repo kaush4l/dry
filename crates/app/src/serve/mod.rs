@@ -42,6 +42,7 @@
 //! | `mod.rs`      | `Serving` (the server held), `moves` (decides), `keep_up` (does), `card` (shows) |
 //! | `clients.rs`  | `ForClients`: the kept instances as clients reach them |
 //! | `sessions.rs` | `ForSessions`: the sessions' terminals as clients reach them, behind the person's switches |
+//! | `chats.rs`    | the agents and chats here, which are those of the pages it serves too |
 //! | `devices.rs`  | `KeptDevices`: the devices allowed in, kept in the store |
 //! | `identity.rs` | the server's certificate and key, made once and kept |
 //! | `push.rs`     | notices sent to a paired device whose page is closed |
@@ -58,6 +59,7 @@
 //! server leaves no thread behind (`Listening::stop` waits for it), and
 //! the host stops its server as it stops.
 
+pub mod chats;
 pub mod clients;
 pub mod devices;
 pub mod identity;
@@ -311,7 +313,7 @@ impl Serving {
         // (`instances.clone()`: one more handle to the same `ForClients`, which
         // is also the server's owner: it reads the start switch, wakes the
         // host when the code changes, and passes on a local program's quit.)
-        dry_server::start_with_sessions(setup, instances.clone(), devices, instances, sessions, Arc::new(thinks::ForPages { shelf: self.shelf.clone() }), Arc::new(voice::ForPages::new(self.shelf.clone())))
+        dry_server::start_with_sessions(setup, instances.clone(), devices, instances, sessions, Arc::new(thinks::ForPages { shelf: self.shelf.clone() }), Arc::new(voice::ForPages::new(self.shelf.clone())), Arc::new(chats::ForPages::new(self.shelf.clone(), self.state.clone())))
     }
 
     /// Stop the server, if one listens, and wait for its thread to end.

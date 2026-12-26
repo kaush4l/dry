@@ -339,7 +339,7 @@ pub mod here {
         std::fs::read_to_string(path).ok()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))] // (Links are made another way on Windows, where nothing uses this.)
     mod tests {
         use super::*;
 

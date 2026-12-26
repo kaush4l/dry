@@ -6,7 +6,7 @@ Three things to know first:
 
 - **A record** is a text file. The lines between two `---` at its top are its settings, one `name: value` on a line; the text under them is for the model. A name the app does not know is refused.
 - **Shipped and kept.** The app brings its own files, compiled into the program: after you edit one, build the app again. When you change such a thing inside the app, a copy of yours is kept and is read instead. From then on, editing the shipped file changes nothing for you until your copy is gone.
-- **Where yours are kept.** On a computer, in `state/`, in the folder the app starts from (the agents in `state/chat/`). In a browser, in databases that the browser keeps: there you have no file to open, so use the app's pages, or edit the shipped file and build.
+- **Where yours are kept.** On a computer, in `state/`, in the folder the app starts from (the agents in `state/chat/`). In a browser, in databases that the browser keeps: there you have no file to open, so use the app's pages, or edit the shipped file and build. A page served by your own computer, and paired as its remote control, is the exception: its agents and chats are that computer's, in its `state/chat/`, the same on every device, and the browser keeps no copy of them ([told.rs](../crates/engine/src/store/told.rs)).
 
 ## What you see of it
 
@@ -666,6 +666,8 @@ Yours goes over it as with `cycles/request.md` (section 2), and is refused in th
 | `same` | 3 | 2 to 20 | how often a call gives the same before `health.look` tells of a circle |
 | `silent` | 5 | 1 to 600 | the minutes in which nothing came from one, before it is asked anew |
 | `keep-free` | 8 | 0 to 500 | the room on the disk, in GB, under which nobody new is made |
+| `stand-ins` | none | names of models, with commas between them | who goes on where a model gives no answer: the first after it in this order that can be asked |
+| `again-after` | 30 | 10 to 1440 | the minutes for which a model that gave no answer is left alone, where it does not say how long |
 | `back` | 2 | 0 to 20 | how often work whose proof fails goes back, before its maker is told |
 
 | key | what it does | must have |
@@ -680,6 +682,8 @@ Yours goes over it as with `cycles/request.md` (section 2), and is refused in th
 | `both` | said to a worker whose lines another changed too | `{files}` |
 | `in-vain` | said to one whose helpers came back with nothing new, and where it would make another | `{count}` |
 | `quiet` | said to one that was silent | |
+| `instead` | said to a model that goes on in place of another | `{was}` `{why}` `{now}` |
+| `another` | said to a maker whose sub agent got no answer of its model, with the models it may give it | `{was}` `{name}` `{models}` |
 | `apart` | where a worker is, and that it is alone there | |
 | `text` | under the second `---`: what each who works is told of its work | `{goal}` `{when}` |
 

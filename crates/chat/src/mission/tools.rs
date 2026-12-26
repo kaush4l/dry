@@ -141,7 +141,7 @@ fn agent(me: &Me) -> Part {
     let parts = vec![
         me.tool_that_waits("make", MAKE, &["name", "goal", "role", "item?: number", "model?", "every?: number"], Does::Changes, |me, given| Box::pin(async move { me.make(&given).await })),
         me.tool("look", "Those you made, a line each; with a name, that one: what it does, its last status, its last calls, its use and the files it changed.", &["name?"], Does::Looks, |me, given| me.look(&given[0])),
-        me.tool("say", "Tells one you made something, now: a suggestion, or another direction. It hears it at its next step. `now` as yes: the call it is in is ended first. One that has called back goes on with it.", &["name", "words", "now?: yes | no"], Does::Changes, |me, given| me.say(&given)),
+        me.tool("say", "Tells one you made something, now: a suggestion, or another direction. It hears it at its next step. `now` as yes: the call it is in is ended first. One that has called back goes on with it. `model`: another one that it asks from its next turn on, in the same chat: for one whose model gives no answer.", &["name", "words", "now?: yes | no", "model?"], Does::Changes, |me, given| me.say(&given)),
         me.tool("stop", "Ends one you made, with all it made and all they run. Its copy of the folder stays.", &["name", "why"], Does::Changes, |me, given| me.stop(&given)),
     ];
     artifact("agent", "Sub agents of your own: make them, look at them, direct them, end them.", parts)
@@ -177,6 +177,8 @@ impl Me {
         let item: Option<usize> = number(item, "item")?;
         let every: Option<u32> = number(every, "every")?.map(|every: usize| (every as u32).max(5));
         let is_apart = self.is_apart(behind, role)?;
+        let choices = (behind.choices)();
+        let asks = if model.is_empty() { choices.choose(worker(&behind.files, name, role, &[]).map_err(told)?.model.as_deref(), None).name } else { model.clone() };
         self.change(|mission| {
             if mission.is_stopped() {
                 return Err("the person has stopped the mission".into());
@@ -192,10 +194,17 @@ impl Me {
                 let found = list.iter_mut().find(|known| known.n == n).expect("it was found just now");
                 (found.mark, found.who) = (Mark::AtWork, who.clone());
             }
+            // (Its chat goes on under its name: what was done in it on this computer stays there.)
+            if let Ok(known) = mission.agent_mut(&who) {
+                known.knows_who_worked(&behind.files, &choices)?;
+            }
+            if mission.agent(&who).is_ok_and(|known| known.was_here) && !choices.is_here(&asks) {
+                return Err(format!("what {who} did was done on this computer, and {asks} is not on it: take another name for this one"));
+            }
             let before = mission.crew.iter().position(|agent| agent.name == who).map(|at| mission.crew.remove(at));
             let kept = before.unwrap_or_default();
             // (Its chat, its calls and what it took go on; the goal, the status and the steps are of now.)
-            mission.crew.push(Agent { name: who, role: role.into(), model: model.clone(), parent: self.name.clone(), goal: goal.trim().into(), item, every, began: now(), calls: kept.calls, used: kept.used, is_apart, ..Agent::default() });
+            mission.crew.push(Agent { name: who, role: role.into(), model: model.clone(), parent: self.name.clone(), goal: goal.trim().into(), item, every, began: now(), calls: kept.calls, used: kept.used, asks: kept.asks, was_here: kept.was_here, had: kept.had, is_apart, ..Agent::default() });
             mission.told = None;
             Ok(())
         })?;
@@ -217,12 +226,22 @@ impl Me {
         if let Some(why) = &found.missing {
             return Err(format!("{role} cannot work here: {why}"));
         }
-        let mine = worker(&behind.files, &self.name, &record.agent(&self.name)?.role, &[]).map_err(told)?;
+        let mine = self.role(behind, record)?;
         let may: BTreeSet<&String> = record.calls.iter().filter(|call| !mine.without.iter().any(|gone| engine::tool::means(gone, call))).collect();
         let more: Vec<&str> = found.calls.iter().filter(|call| !may.contains(call)).map(String::as_str).collect();
         if !more.is_empty() {
             return Err(format!("{role} would have more than you may give: {}", more.join(", ")));
         }
+        self.may_give(behind, &mine, model)
+    }
+
+    /// What its own file says of whoever calls.
+    fn role(&self, behind: &Behind, record: &Mission) -> Result<EngineSpec, String> {
+        worker(&behind.files, &self.name, &record.agent(&self.name)?.role, &[]).map_err(told)
+    }
+
+    /// A model that the file of whoever calls lets it use, of those the person lets it; none named is its role's.
+    fn may_give(&self, behind: &Behind, mine: &EngineSpec, model: &str) -> Result<(), String> {
         let choices = (behind.choices)().within(&mine.may_use);
         if model.is_empty() || choices.to_pick().contains(&model) {
             return Ok(());
@@ -274,7 +293,7 @@ impl Me {
     }
 
     fn say(&self, given: &[String]) -> Came {
-        let [name, words, at_once] = given else { return Err("say(name, words)".into()) };
+        let [name, words, at_once, model] = given else { return Err("say(name, words)".into()) };
         if words.is_empty() {
             return Err("say what it is to hear".into());
         }
@@ -282,18 +301,29 @@ impl Me {
             return Err(format!("{path}: this is a place on the disk outside its folder"));
         }
         let is_now = at_once == "yes" || at_once == "true";
+        let mine = self.role(self.behind()?, &self.record()?)?;
+        self.may_give(self.behind()?, &mine, model)?;
+        let (choices, files) = ((self.behind()?.choices)(), &self.behind()?.files);
         self.change(|mission| {
             if self.mine(mission, name)?.stands.is_over() {
                 self.is_in_vain(mission)?;
             }
             mission.writes(name, &self.name, About::Says, words);
             goes_on_with(mission, name);
+            if !model.is_empty() {
+                mission.agent_mut(name)?.knows_who_worked(files, &choices)?;
+                if mission.agent(name)?.was_here && !choices.is_here(model) {
+                    return Err(format!("{model} is not on this computer, and what {name} did was done here: it goes to no other computer. Make another for it, by another name, and tell it only what it has to know"));
+                }
+                mission.agent_mut(name)?.model = model.clone();
+            }
             if is_now {
                 mission.agent_mut(name)?.first = AT_ONCE.into();
             }
             Ok(())
         })?;
-        Ok(format!("{name} hears it {}", if is_now { "now: what it was doing is ended" } else { "at its next step" }))
+        let asks = if model.is_empty() { String::new() } else { format!(", and asks {model} from its next turn on") };
+        Ok(format!("{name} hears it {}{asks}", if is_now { "now: what it was doing is ended" } else { "at its next step" }))
     }
 
     fn stop(&self, given: &[String]) -> Came {
@@ -345,7 +375,8 @@ fn line_of(agent: &Agent) -> String {
     let item = agent.item.map_or(String::new(), |n| format!(", item {n}"));
     let pad = list::progress(&agent.pad).map_or(String::new(), |percent| format!(", {percent}% of its steps"));
     let came = if agent.came.is_empty() { String::new() } else { format!(": {}", short(&agent.came, 200)) };
-    format!("- {} ({}{item}): {}, {} calls{pad}{came}", agent.name, agent.role, agent.stands.word(), agent.calls)
+    let asks = if agent.asks.is_empty() { String::new() } else { format!(", asks {}", agent.asks) };
+    format!("- {} ({}{item}): {}{asks}, {} calls{pad}{came}", agent.name, agent.role, agent.stands.word(), agent.calls)
 }
 
 /// The first path of the disk in these words that is not in this folder. (An address on this machine is none, nor is `/` or `/menu`: what a server
@@ -593,6 +624,7 @@ impl Me {
         }
         lines.extend(self.runs(&record).await);
         lines.extend(record.open_questions().map(|(_, question)| format!("- waits for the person: {}", short(&question.what, 160))));
+        lines.extend(record.failed.iter().map(|failed| format!("- model {}: gave no answer at {}: {}", failed.whose(), super::short_time(&failed.at), short(&failed.why, 160))));
         lines.extend(plan_of(files, &record));
         Ok(lines.join("\n"))
     }

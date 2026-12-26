@@ -18,6 +18,8 @@ pub enum Error {
     Machine(String),
     /// The model gave no answer: the whole sentence that says why (`inference/trouble.rs`).
     Model(String),
+    /// It is there, and refused this one prompt: too long, or not as it wants it. Another prompt it may well answer.
+    Refused(String),
 }
 
 impl Error {
@@ -31,7 +33,7 @@ impl fmt::Display for Error {
         match self {
             Error::File { place, message } => write!(f, "{place}: {message}"),
             Error::ByPerson => write!(f, "you stopped it"),
-            Error::Parse(message) | Error::Unread(message) | Error::Stopped(message) | Error::Machine(message) | Error::Model(message) => write!(f, "{message}"),
+            Error::Parse(message) | Error::Unread(message) | Error::Stopped(message) | Error::Machine(message) | Error::Model(message) | Error::Refused(message) => write!(f, "{message}"),
         }
     }
 }

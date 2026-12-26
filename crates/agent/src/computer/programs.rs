@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! run(command)        ─► a group ─► its end, a stop, or its time ─► the group is killed ─► what it wrote
-//! start(web, command) ─► a group ─► a thread waits for its end   ─► suspended, resumed, stopped by name
+//! start(web, command) ─► a thread begins its group, and waits for its end ─► suspended, resumed, stopped by name
 //! end_all()           ─► every group is killed, and no other begins
 //! ```
 
@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal};
@@ -143,22 +143,33 @@ impl Programs {
             return Err(format!("{name} is {} already: stop it first, or take another name", run.now().name()));
         }
         let port = self.free_port_of(folder)?;
-        let (child, tail) = self.begin(shell.in_folder(command, Path::new(folder))?.env("PORT", port.to_string()), stop)?;
-        let run = Arc::new(Run { name: name.into(), command: command.into(), folder: folder.into(), group: group(&child), began: Instant::now(), tail, now: Mutex::new(Now::Running) });
-        self.held.lock().unwrap().going_on.insert((folder.to_string(), name.to_string()), run.clone());
-        self.waits_for(run.clone(), child);
+        let mut whole = shell.in_folder(command, Path::new(folder))?;
+        whole.env("PORT", port.to_string());
+        let run = self.goes_on(whole, (folder, name, command), stop)?;
         first_look(&run)
     }
 
-    fn waits_for(self: &Arc<Self>, run: Arc<Run>, mut child: Child) {
-        let programs = self.clone();
+    /// Begins it in the thread that then waits for its end. (On Linux what holds a command ends it with the
+    /// thread that began it, not with the app: the one that asked for a server is gone long before it.)
+    fn goes_on(self: &Arc<Self>, mut whole: Command, (folder, name, command): (&str, &str, &str), stop: &Stop) -> Result<Arc<Run>, String> {
+        let (programs, stop) = (self.clone(), stop.clone());
+        let (folder, name, command) = (folder.to_string(), name.to_string(), command.to_string());
+        let (tells, told) = mpsc::channel();
         std::thread::spawn(move || {
+            let (mut child, tail) = match programs.begin(&mut whole, &stop) {
+                Ok(began) => began,
+                Err(why) => return drop(tells.send(Err(why))),
+            };
+            let run = Arc::new(Run { name, command, folder, group: group(&child), began: Instant::now(), tail, now: Mutex::new(Now::Running) });
+            programs.held.lock().unwrap().going_on.insert((run.folder.clone(), run.name.clone()), run.clone());
+            let _ = tells.send(Ok(run.clone()));
             while !has_ended(&child) {
                 std::thread::sleep(LOOK);
             }
             let mut now = run.now.lock().unwrap();
             *now = Now::Ended(programs.end(&mut child), run.began.elapsed());
         });
+        told.recv().map_err(|_| "the command could not be started".to_string())?
     }
 
     /// The port that is this folder's own.
@@ -498,6 +509,25 @@ mod tests {
         assert_eq!(programs.stop(folder, "web").unwrap(), "web had ended already");
         assert!(programs.stop(folder, "cat").unwrap_err().contains("There are: gone, web"));
         assert_eq!(programs.listed(folder).1, Vec::<u16>::new());
+    }
+
+    /// Whoever asks for a server is a thread that ends with its answer; the server goes on.
+    #[test]
+    fn a_held_one_goes_on_when_the_thread_that_asked_for_it_has_ended() {
+        if crate::computer::hold::why_it_cannot_hold().is_some() {
+            return; // nothing holds a command on this computer
+        }
+        let scratch = Scratch::new("programs-held");
+        let programs = Arc::new(Programs::default());
+        let folder = scratch.path.join("in");
+        std::fs::create_dir(&folder).unwrap();
+        let folder = folder.to_str().unwrap();
+        let held = crate::computer::hold::Held { writes: vec![folder.into()], ..Default::default() };
+        let shell = Shell { held: Some(held), ..shell() };
+        std::thread::scope(|threads| threads.spawn(|| programs.start(&shell, folder, "web", "echo up; sleep 300", &Stop::new())).join().unwrap()).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(programs.output(folder, "web").unwrap(), "up\n[running]");
+        assert_eq!(programs.stop(folder, "web").unwrap(), "web is stopped");
     }
 
     #[test]

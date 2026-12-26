@@ -12,7 +12,7 @@
 
 use crate::grants::Wants;
 use crate::guard::{self, Caller};
-use crate::routes::{answer, problem_response, read_json, read_json_within};
+use crate::routes::{MOST_BODY_WAIT, answer, problem_response, read_json, read_json_within};
 use crate::shared::Shared;
 use actix_web::http::header::CACHE_CONTROL;
 use actix_web::rt::time::sleep;
@@ -114,7 +114,7 @@ async fn post_ask(request: HttpRequest, shared: Data<Shared>, body: Payload) -> 
     if let Err(problem) = may_use(&request, &shared) {
         return problem_response(problem);
     }
-    let asked = match read_json_within::<Value>(&request, body, MOST_ASKED).await {
+    let asked = match read_json_within::<Value>(&request, body, MOST_ASKED, MOST_BODY_WAIT).await {
         Ok(asked) => asked,
         Err(problem) => return problem_response(problem),
     };

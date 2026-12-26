@@ -286,7 +286,10 @@ fn gives_no_pieces(status: u16, words: &str) -> bool {
 }
 
 fn told(trouble: Trouble) -> Error {
-    Error::Model(trouble.to_string())
+    match trouble {
+        Trouble::TooLong { .. } | Trouble::Refused { status: 400 | 413 | 422, .. } => Error::Refused(trouble.to_string()),
+        _ => Error::Model(trouble.to_string()),
+    }
 }
 
 impl Local {

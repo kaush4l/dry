@@ -7,6 +7,7 @@
 //! Layered    one place over another, read first   (layered.rs)
 //! Owned      some kinds in a folder of the person's, the rest in another place   (owned.rs)
 //! Trial      over another, and never writes to it  (trial.rs)
+//! AtBoard    a page's agents and chats, on the computer that serves it   (sqlite/board.rs, told.rs)
 //! ```
 //!
 //! Reading a record as its type (defaults, lists, pointers, checks) is above all of them, the same
@@ -23,6 +24,7 @@ pub mod layered;
 pub mod markdown;
 pub mod owned;
 pub mod sqlite;
+pub mod told;
 pub mod trial;
 
 use std::collections::BTreeSet;
@@ -133,6 +135,14 @@ pub enum Note {
 
 impl Note {
     pub const EVERY: [Note; 2] = [Note::Work, Note::Person];
+
+    /// What it is called where it is kept.
+    pub fn word(self) -> &'static str {
+        match self {
+            Note::Work => "work",
+            Note::Person => "person",
+        }
+    }
 }
 
 pub trait Store: Send + Sync {
@@ -218,7 +228,7 @@ pub fn cleaned(kind: Kind, name: &str, values: &[(String, String)]) -> Result<Va
     let mut kept: Values = Vec::new();
     for (key, value) in values {
         let key = key.trim();
-        if key.is_empty() || key == "name" || key.contains([':', '\n']) || key.starts_with("---") {
+        if key.is_empty() || key.eq_ignore_ascii_case("name") || key.contains([':', '\n']) || key.starts_with("---") {
             return refused(key, "not a key a record can have");
         }
         // Its own case is all that differs: a table cannot have both `Tools` and `tools`.

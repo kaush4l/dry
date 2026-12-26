@@ -91,7 +91,7 @@ impl Choices {
         Choices { may_use: may_use.to_vec(), ..self }
     }
 
-    fn is_let(&self, name: &str) -> bool {
+    pub(crate) fn is_let(&self, name: &str) -> bool {
         self.may_use.is_empty() || self.may_use.iter().any(|one| one == name)
     }
 
@@ -121,6 +121,19 @@ impl Choices {
             Some(settings) => Chosen { name: picked.model.clone(), settings, why: picked.why.clone(), instead: None },
             None => self.instead(&picked.model, &self.refuses(&picked.model)),
         }
+    }
+
+    /// This one in place of another that gives no answer, where it is there and can be asked. That it may is for who asks to see to.
+    pub(crate) fn stands_in(&self, name: &str, of: &str) -> Option<Chosen> {
+        let chosen = self.choose(Some(name), None);
+        let can_be_asked = chosen.instead.is_none() && chosen.settings.is_connected();
+        can_be_asked.then(|| Chosen { why: format!("in place of {of}, which gave no answer"), ..chosen })
+    }
+
+    /// Whether the model of this name is there, and on this computer.
+    pub(crate) fn is_here(&self, name: &str) -> bool {
+        let chosen = self.choose(Some(name), None);
+        chosen.instead.is_none() && chosen.settings.stays_here()
     }
 
     /// A pin is the name of a model's file. One that is gone is not asked of another server: that one would not

@@ -52,7 +52,7 @@
 use crate::grants::Wants;
 use crate::guard::{self, Caller};
 use crate::output;
-use crate::routes::{MOST_BODY, Nothing, answer, problem_response, read_json, read_json_within};
+use crate::routes::{MOST_BODY, MOST_BODY_WAIT, Nothing, answer, problem_response, read_json, read_json_within};
 use crate::shared::Shared;
 use crate::wake::Wake;
 use actix_web::http::header::CACHE_CONTROL;
@@ -283,7 +283,7 @@ async fn post_keys(request: HttpRequest, shared: Data<Shared>, id: Path<String>,
     if let Err(refused) = may_type(&request, &shared) {
         return problem_response(refused);
     }
-    match read_json_within::<Keys>(&request, body, MOST_KEYS_BODY).await {
+    match read_json_within::<Keys>(&request, body, MOST_KEYS_BODY, MOST_BODY_WAIT).await {
         Ok(typed) => answer(keys(&shared, &id, &typed)),
         Err(problem) => problem_response(problem),
     }

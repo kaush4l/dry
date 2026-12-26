@@ -28,11 +28,12 @@ use engine::cycle::fill;
 use engine::inference::Asked;
 use engine::inference::line::{Rank, Stand};
 use engine::inference::took::Took;
-use engine::message::seconds_since;
+use engine::message::{seconds_now, seconds_since};
 use engine::tool::means;
 use engine::{Error, Inference, Message, ReactEngine, Role, Stop, Store, Toolbox};
 
 use super::cycle::{Managing, managing};
+use super::instead::{Failed, named};
 use super::join::{Main, Not, Step, own};
 use super::letters::{About, is_nobodys};
 use super::list::{Mark, one_line};
@@ -377,9 +378,26 @@ impl One {
         let by = self.managing();
         for turn in turns.iter().filter(|turn| !turn.stop.is_set()) {
             let Some(moment) = self.hands.moments.at(&self.name, &turn.name) else { continue };
+            if let Does::WaitsForPlan(until) = moment.does {
+                // (With nobody to go on in its place it waits: that costs nothing. So does one whose own are at work: its
+                // end would be theirs.)
+                let is_used_up = until.is_none_or(|until| seconds_now() < until);
+                if is_used_up && self.has_another(&turn.name)? {
+                    self.gave_no_answer(&turn.name, "its plan is used up", Failed { until, ..Failed::default() })?;
+                    turn.stop.now();
+                }
+                continue;
+            }
             let since = moment.heard.as_ref().unwrap_or(&moment.since);
             let is_silent = matches!(moment.does, Does::IsAnswered | Does::Thinks | Does::Writes) && seconds_since(since).unwrap_or(0) >= by.silent * 60;
             if !is_silent {
+                continue;
+            }
+            // (Its server lets itself be reached and then says nothing: the second time that is no answer either.)
+            let was_silent = self.record()?.agent(&turn.name).is_ok_and(|agent| agent.silent > 0);
+            if was_silent && self.has_another(&turn.name)? {
+                self.gave_no_answer(&turn.name, &format!("it said nothing for {} minutes, twice", by.silent), Failed::default())?;
+                turn.stop.now();
                 continue;
             }
             self.change(|mission| {
@@ -487,7 +505,7 @@ impl One {
         }
         self.found.borrow_mut().insert(agent.name.clone());
         spec.folder = Some(if agent.is_apart { copy_of(&record.folder, &own(&agent.name)) } else { record.folder.clone() });
-        let chosen = self.chosen(record, agent, spec.model.as_deref())?;
+        let chosen = self.asks(&agent.name, &chat, spec.model.as_deref())?;
         let reasoning = spec.reasoning.clone().unwrap_or(chosen.settings.reasoning.clone());
         let chosen = Chosen { settings: crate::Settings { reasoning, ..chosen.settings }, ..chosen };
         let keeps = Keeps::going_on(files, &chat, self.hands.choices.lock().unwrap_or_else(PoisonError::into_inner).keys());
@@ -513,15 +531,151 @@ impl One {
         Ok((engine, inference, keeps))
     }
 
-    /// Its maker's pick, where the maker's file lets it use that one; else its role's own; else the app's.
-    fn chosen(&self, record: &Mission, agent: &Agent, pin: Option<&str>) -> Result<Chosen, Error> {
-        let choices = self.hands.choices.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    fn choices(&self) -> Choices {
+        self.hands.choices.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The model it has where none stands in for that, and those it may have.
+    fn own(&self, record: &Mission, agent: &Agent, pin: Option<&str>) -> Result<(Choices, Chosen), Error> {
+        let choices = self.choices();
         if agent.model.is_empty() {
-            return Ok(choices.choose(pin, None));
+            let own = choices.choose(pin, None);
+            return Ok((choices, own));
         }
         let maker = record.agent(&agent.parent).map_err(|why| Error::file(&self.name, why))?;
         let may_use = worker(self.files(), &maker.name, &maker.role, &[])?.may_use;
-        Ok(choices.within(&may_use).choose(None, Some(&Pick { model: agent.model.clone(), why: format!("picked by {}", maker.name) })))
+        let choices = choices.within(&may_use);
+        let own = choices.choose(None, Some(&Pick { model: agent.model.clone(), why: format!("picked by {}", maker.name) }));
+        Ok((choices, own))
+    }
+
+    /// The model it asks from now on: its maker's pick, where the maker's file lets it use that one; else its role's own;
+    /// else the app's. Where that one gave no answer just now, it is the one that stands in for it. By the record as it
+    /// is now: it may have been given another since this turn began.
+    fn asks(&self, name: &str, chat: &str, pin: Option<&str>) -> Result<Chosen, Error> {
+        let (by, files) = (self.managing(), self.files());
+        self.change(|mission| {
+            mission.failed.retain(|failed| failed.is_left_alone(by.again_after));
+            mission.agent_mut(name)?.knows_who_worked(files, &self.choices())?;
+            let agent = mission.agent(name)?;
+            let (choices, own) = self.own(mission, agent, pin).map_err(|problem| problem.to_string())?;
+            let chosen = match mission.asks_now(agent, &choices, own.clone(), &by.stand_ins, by.again_after) {
+                Some(chosen) => chosen,
+                None if agent.may_go_to(&own, &own, &choices, &by.stand_ins) => own,
+                None => return Err(format!("what {name} did was done on this computer, and its model, {}, is not on it", own.name)),
+            };
+            // One that keeps what it was told in a session knows nothing of what another did since: it begins a new
+            // one, with the whole prompt. (First this: were the app ended between the two, it would only stand there twice.)
+            if !agent.asks.is_empty() && agent.asks != chosen.name {
+                files.append(chat, &[Message::now(Role::Session, "")]).map_err(|problem| problem.to_string())?;
+            }
+            let is_with_failed = mission.is_left_alone(name, &chosen.name, by.again_after);
+            let agent = mission.agent_mut(name)?;
+            (agent.asks, agent.is_with_failed) = (chosen.name.clone(), is_with_failed);
+            agent.was_here |= chosen.settings.stays_here();
+            if !agent.had.contains(&chosen.name) {
+                agent.had.push(chosen.name.clone());
+            }
+            Ok(chosen)
+        })
+    }
+
+    /// The models that its maker may give it now, but for the one it has and those that failed. What one on
+    /// this computer did goes to no other.
+    fn others(&self, mission: &Mission, name: &str) -> Result<Vec<String>, String> {
+        let (agent, again_after) = (mission.agent(name)?, self.managing().again_after);
+        let maker = mission.agent(&agent.parent)?;
+        let may_use = worker(self.files(), &maker.name, &maker.role, &[]).map_err(|problem| problem.to_string())?.may_use;
+        let choices = self.choices().within(&may_use);
+        let may_go_on = |model: &&str| *model != agent.asks && !mission.is_left_alone(name, model, again_after) && (!agent.was_here || choices.is_here(model));
+        Ok(choices.to_pick().into_iter().filter(may_go_on).map(str::to_string).collect())
+    }
+
+    /// The same as the record alone has it: with what its role's file names.
+    fn own_now(&self, mission: &Mission, agent: &Agent) -> Result<(Choices, Chosen), String> {
+        let pin = worker(self.files(), &agent.name, &agent.role, &[]).map_err(|problem| problem.to_string())?.model;
+        self.own(mission, agent, pin.as_deref()).map_err(|problem| problem.to_string())
+    }
+
+    /// The model that stands in for this one's as the record has it now; none where each of them failed.
+    fn stand_in(&self, mission: &Mission, name: &str) -> Result<Option<Chosen>, String> {
+        let (agent, by) = (mission.agent(name)?, self.managing());
+        let (choices, own) = self.own_now(mission, agent)?;
+        Ok(mission.asks_now(agent, &choices, own, &by.stand_ins, by.again_after))
+    }
+
+    /// Its maker gave it another meanwhile, which it asks from its next turn on.
+    fn has_been_given(&self, mission: &Mission, name: &str) -> Result<bool, String> {
+        let agent = mission.agent(name)?;
+        let (by, (choices, own)) = (self.managing(), self.own_now(mission, agent)?);
+        Ok(!agent.model.is_empty() && own.name != agent.asks && !mission.is_left_alone(name, &own.name, by.again_after) && agent.may_go_to(&own, &own, &choices, &by.stand_ins))
+    }
+
+    /// Whether another model could go on for this one, were its own to give no answer.
+    fn has_another(&self, name: &str) -> Result<bool, Error> {
+        let mut mission = self.record()?;
+        let failed = Failed { model: mission.agent(name).map_err(|why| Error::file(&self.name, why))?.asks.clone(), at: super::now(), ..Failed::default() };
+        mission.has_failed(failed);
+        let has = || Ok(self.has_been_given(&mission, name)? || self.stand_in(&mission, name)?.is_some() || name != LEADS && !mission.awaits(name) && !self.others(&mission, name)?.is_empty());
+        has().map_err(|why: String| Error::file(&self.name, why))
+    }
+
+    /// Its model was asked again and again, and gives no answer: another goes on, or its maker is told.
+    fn gave_no_answer(&self, name: &str, why: &str, failed: Failed) -> Result<(), Error> {
+        let by = self.managing();
+        self.change(|mission| {
+            let agent = mission.agent(name)?;
+            // (Stopped, ended or told something else meanwhile: that counts.)
+            if mission.is_stopped() || agent.stands.is_over() || agent.first == AT_ONCE {
+                return Ok(());
+            }
+            let was = agent.asks.clone();
+            mission.has_failed(Failed { model: was.clone(), why: why.into(), at: super::now(), ..failed });
+            mission.agent_mut(name)?.silent = 0;
+            if self.has_been_given(mission, name)? {
+                return Ok(());
+            }
+            let next = self.stand_in(mission, name)?;
+            if name != LEADS && next.is_none() {
+                return self.needs_another(mission, name, &was, why);
+            }
+            let Some(next) = next else {
+                // (What failed for others alone, or was never one of its own, says nothing of why it stops.)
+                let own = self.own_now(mission, mission.agent(name)?)?.1.name;
+                let is_its = |failed: &&Failed| failed.counts_for(name) && (failed.model == was || named(&by.stand_ins).contains(&failed.model.as_str()) || failed.model == own);
+                let each: Vec<String> = mission.failed.iter().filter(is_its).map(|failed| format!("{}: {}", failed.model, failed.why)).collect();
+                mission.stops(&if each.len() > 1 { format!("no model gives an answer. {}", each.join("; ")) } else { why.to_string() });
+                return Ok(());
+            };
+            mission.paper.has_seen(&one_line(&format!("{was} gave no answer to {name} ({why}): {} goes on in its place", next.name)));
+            mission.agent_mut(name)?.first = fill(&by.instead, &[("{was}", &was), ("{why}", why), ("{now}", &next.name)]);
+            Ok(())
+        })
+    }
+
+    /// Its maker is told, and which models it could go on with. It is not counted as one that came back in vain, but
+    /// where that model had given no answer before its turn began: who makes others for it over and over is stopped.
+    fn needs_another(&self, mission: &mut Mission, name: &str, was: &str, why: &str) -> Result<(), String> {
+        let parent = mission.agent(name)?.parent.clone();
+        let (others, in_vain) = (self.others(mission, name)?, mission.agent(&parent)?.in_vain);
+        if others.is_empty() {
+            return self.cannot(mission, name, why);
+        }
+        let another = fill(&self.managing().another, &[("{was}", was), ("{name}", name), ("{models}", &others.join(", "))]);
+        let ended: Vec<String> = mission.made_by(name).filter(|child| !child.stands.is_over()).map(|child| child.name.clone()).collect();
+        // (A prompt that was refused is known of nobody else, so each new one would begin as if nothing had failed.)
+        let is_counted = mission.agent(name)?.is_with_failed || mission.failed.iter().any(|failed| failed.model == was && failed.only_for == name);
+        if !is_counted {
+            mission.agent_mut(&parent)?.in_vain = 0;
+        }
+        self.over(mission, name, About::Stuck, &format!("It could not go on: {why}\n{another}"), None)?;
+        if !ended.is_empty() {
+            tells(mission, name, &format!("Those you had made ended with your last turn: {}. Say to each that is still of use to go on.", ended.join(", ")));
+        }
+        if !is_counted {
+            mission.agent_mut(&parent)?.in_vain = in_vain;
+        }
+        Ok(())
     }
 
     /// Before each model call: it is counted, its letters come into its chat, and it is asked how it stands when it is
@@ -592,13 +746,15 @@ impl One {
                     then => then,
                 },
                 Err(Error::ByPerson) => return Ok(()),
-                Err(Error::Model(why)) if failures < AGAIN => {
+                Err(Error::Model(why) | Error::Refused(why)) if failures < AGAIN => {
                     failures += 1;
                     if stop.or_stopped((self.hands.clock)(PAUSE * failures)).await.is_none() {
                         return Ok(());
                     }
                     Then::Again(format!("Your last call got no answer ({why}), and is made again."))
                 }
+                Err(Error::Model(why)) => return self.gave_no_answer(name, &why, Failed::default()),
+                Err(Error::Refused(why)) => return self.gave_no_answer(name, &why, Failed { only_for: name.into(), ..Failed::default() }),
                 Err(problem) => return self.change(|mission| self.cannot(mission, name, &problem.to_string())),
             };
             match then {

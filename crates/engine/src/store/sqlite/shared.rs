@@ -27,7 +27,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::Storage;
 
-use super::{Change, OWN_TABLES};
+use super::{Change, Keeps, OWN_TABLES};
 use crate::Error;
 
 /// What the browser's own names for all this start with.
@@ -117,6 +117,11 @@ pub fn when_changed(call: impl Fn() + 'static) {
     CHANGED.with_borrow_mut(|changed| *changed = Some(Box::new(call)));
 }
 
+/// The page's data is other than it was: whoever shows it reads it again.
+pub(super) fn tell_changed() {
+    CHANGED.with_borrow(|changed| changed.iter().for_each(|call| call()));
+}
+
 /// Waits until every change of this tab is in the file, or says why they are not.
 pub async fn settled() -> Result<(), String> {
     let Some(shared) = OPEN.with_borrow(Clone::clone) else { return Ok(()) };
@@ -199,12 +204,12 @@ fn copy_of(file: &[u8], new: &VecDeque<(u64, Change)>) -> rusqlite::Result<Conne
     Ok(copy)
 }
 
-fn storage() -> Option<Storage> {
+pub(super) fn storage() -> Option<Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
 /// The keys of localStorage that start so.
-fn keys(start: &str) -> Vec<String> {
+pub(super) fn keys(start: &str) -> Vec<String> {
     let Some(storage) = storage() else { return Vec::new() };
     let every = (0..storage.length().unwrap_or(0)).filter_map(|n| storage.key(n).ok().flatten());
     every.filter(|key| key.starts_with(start)).collect()
@@ -246,28 +251,6 @@ impl Shared {
     /// Where a change waits in localStorage.
     fn waiting(&self, tab: &str, n: u64) -> String {
         format!("{}/new/{tab}/{n}", store_name(&self.name))
-    }
-
-    /// Why nothing more can be kept, if so. What is there can still be removed, which makes room.
-    pub fn refusal(&self) -> Option<Error> {
-        let problem = self.kept().problem.clone()?;
-        let said = format!("this browser did not keep the last changes ({problem}). Delete chats or agents you do not need, or free room on this computer; it is tried again every few seconds, and this page must stay open until then");
-        Some(Error::file(&self.name, said))
-    }
-
-    /// Keeps a change this tab made to its copy.
-    pub fn keep(self: &Arc<Shared>, change: Change) {
-        {
-            let mut kept = self.kept();
-            kept.numbered += 1;
-            let n = kept.numbered;
-            // (No room there: then the exchange that follows is all that keeps it.)
-            if let (Some(storage), Ok(text)) = (storage(), serde_json::to_string(&change)) {
-                let _ = storage.set_item(&self.waiting(&kept.tab, n), &text);
-            }
-            kept.new.push_back((n, change));
-        }
-        self.wake();
     }
 
     /// Exchanges with the browser until nothing is left to write.
@@ -346,7 +329,7 @@ impl Shared {
             }
             kept.version = found.version;
             *self.copy() = copy_of(&kept.file, &kept.new)?;
-            CHANGED.with_borrow(|changed| changed.iter().for_each(|call| call()));
+            tell_changed();
         }
         let is_first = always && found.version == 0.0;
         if kept.new.is_empty() && !is_first {
@@ -387,12 +370,36 @@ impl Shared {
                     && let Ok(change) = serde_json::from_str::<Change>(&text)
                     && change.make(&mut self.copy()).is_ok()
                 {
-                    self.keep(change);
+                    self.clone().keep(change, String::new());
                 }
                 let _ = storage.remove_item(&key);
             }
         }
         Ok(())
+    }
+}
+
+impl Keeps for Shared {
+    /// What is there can still be removed, which makes room.
+    fn refusal(&self, change: &Change) -> Option<Error> {
+        let problem = self.kept().problem.clone().filter(|_| change.needs_room())?;
+        let said = format!("this browser did not keep the last changes ({problem}). Delete chats or agents you do not need, or free room on this computer; it is tried again every few seconds, and this page must stay open until then");
+        Some(Error::file(&self.name, said))
+    }
+
+    /// Keeps a change this tab made to its copy.
+    fn keep(self: Arc<Shared>, change: Change, _seen: String) {
+        {
+            let mut kept = self.kept();
+            kept.numbered += 1;
+            let n = kept.numbered;
+            // (No room there: then the exchange that follows is all that keeps it.)
+            if let (Some(storage), Ok(text)) = (storage(), serde_json::to_string(&change)) {
+                let _ = storage.set_item(&self.waiting(&kept.tab, n), &text);
+            }
+            kept.new.push_back((n, change));
+        }
+        self.wake();
     }
 }
 

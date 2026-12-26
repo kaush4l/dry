@@ -76,6 +76,24 @@ file that has more by now gives nothing more to it. One sees and directs only th
 - **Silent for 5 minutes:** its call is ended and it is asked anew; the second time its maker is told.
 - You may say something to anyone of them yourself, by name.
 
+**Where a model gives no answer.** Its server is gone, its plan is used up, or nobody is signed in. A server that cannot be reached
+is known after 5 seconds, over https after 15; how long a model thinks has nothing to do with that. The call is made again three times, then:
+
+| whose model it is | what happens |
+|---|---|
+| a lead's or a worker's, and none of `stand-ins` is left | its maker is told, with the models it may give it: `agent.say(name, words, , model)`. It goes on in the same chat. With no other model it is stuck, as before |
+| anyone's, also one that its maker picked | the next of `stand-ins` in `cycles/mission.md` goes on by itself, in the same chat, and those it made go on too. When none is left for the super agent the mission stops, and says of each model why |
+
+- **Nobody stands in until you name them,** in your own `cycles/mission.md`: `stand-ins: big, near, small`. Each goes on only for those before it, so for `small` nobody does. That
+  order is what you allow: if `big` is a company's and `near` is yours, work goes from `big` to `near`, and back only where `big` is the agent's own model and answers again.
+- **What a model on this computer did goes to no other computer,** whichever agent asks for it, but where your order says so: with
+  `stand-ins: small, big`, and `small` on this computer, all that stands in its chat goes to `big` once `small` gives no answer. A
+  stand-in's work also goes back to the agent's own model, but only where that one had the chat before it.
+- **A prompt that is refused,** too long or not as the model wants it, is that agent's own trouble: the others go on with the model.
+- **It comes back:** a model that failed is left alone for 30 minutes, or until its plan can be used again. Then the next turn asks it first.
+- **With no other model to go on, a used up plan is waited for,** as before; so it is by a lead whose workers are still at work.
+- **A server that takes the call and then says nothing** counts as no answer the second time, after twice 5 minutes. When you let a stopped mission go on, every model is asked again.
+
 ## 5. When it speaks to you
 
 - **A question** has its answers with it, one press each, and a line for an answer in your own words. What does not need the answer goes on.

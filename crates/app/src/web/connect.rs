@@ -91,6 +91,12 @@ pub fn computer(cx: &App) -> Option<(String, String)> {
     Some((far.kept.name.clone(), far.kept.token.clone()))
 }
 
+/// What the computer that served this page knows it by, as it is kept, before anything runs.
+pub fn token(store: &dyn Store) -> Option<String> {
+    let kept: Kept = serde_json::from_slice(&store.read_bytes(PAIRED).ok()??).ok()?;
+    Some(kept.token)
+}
+
 /// Ask who served this page, and pair when its address carries a code; also
 /// when the person opens such a link in this tab later.
 pub fn begin(cx: &mut App) {
@@ -137,14 +143,18 @@ fn code_in_the_address() -> Option<String> {
 async fn pair_by_the_address(app: AsyncApp) {
     let Some(code) = code_in_the_address() else { return };
     let paired = pair(code).await;
-    app.update(|cx| {
-        match paired.and_then(|kept| write(cx, &kept)) {
-            Ok(()) => cx.global_mut::<Showing>().failed = None,
-            Err(why) => cx.global_mut::<Showing>().failed = Some(why),
-        }
+    let is_paired = app.update(|cx| {
+        let written = paired.and_then(|kept| write(cx, &kept));
+        let is_paired = written.is_ok();
+        cx.global_mut::<Showing>().failed = written.err();
         show(cx);
         save_in_line(cx);
+        is_paired
     });
+    // Its agents and chats are the computer's from now on: which they are is settled as the page starts.
+    if is_paired && super::is_saved(&app).await {
+        let _ = web_sys::window().map(|window| window.location().reload());
+    }
 }
 
 async fn pair(code: String) -> Result<Kept, String> {
@@ -180,8 +190,12 @@ pub fn keep_up(cx: &mut App, store: &dyn Store) {
     if cx.global::<Showing>().far.as_ref().map(|far| &far.kept) == kept.as_ref() {
         return;
     }
-    if let Some(before) = cx.global_mut::<Showing>().far.take() {
+    let before = cx.global_mut::<Showing>().far.take();
+    if let Some(before) = &before {
         before.stop.abort();
+    }
+    if before.is_some() && kept.is_none() {
+        begin_anew_apart(app.clone());
     }
     // (The models it thinks with there can be asked, or not any more.)
     cx.set_global(Changed);
@@ -189,6 +203,17 @@ pub fn keep_up(cx: &mut App, store: &dyn Store) {
     let mirror = Rc::new(RefCell::new(Mirror::new(&place())));
     cx.global_mut::<Showing>().far = Some(Far { kept: kept.clone(), mirror: Rc::clone(&mirror), stop: stop.clone(), app: app.clone() });
     spawn_local(follow(kept.token, mirror, stop.signal(), app));
+}
+
+/// The pairing was ended: from the next start of the page on, its agents and chats are this browser's own again.
+fn begin_anew_apart(app: AsyncApp) {
+    engine::store::sqlite::board::part();
+    spawn_local(async move {
+        app.update(save_in_line);
+        if super::is_saved(&app).await {
+            let _ = web_sys::window().map(|window| window.location().reload());
+        }
+    });
 }
 
 /// The words of `phone.js`, by the names it has for them.

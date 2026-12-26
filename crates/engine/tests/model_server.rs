@@ -400,3 +400,22 @@ fn an_answer_in_pieces_that_was_only_thought_is_one_of_no_words() {
     let model = Local { base: server.base.clone(), model: "small".into(), stand: engine::inference::line::Stand { hears: Some(hears), ..Default::default() }, ..Local::default() };
     assert_eq!(pollster::block_on(model.ask("hi", None)).unwrap(), "");
 }
+
+/// A computer that is off says nothing at all, and the system would wait for minutes for it. One that is there may think
+/// for as long as it takes.
+#[test]
+fn a_computer_that_is_off_is_known_in_seconds_and_one_that_thinks_longer_than_that_is_waited_for() {
+    // (An address that no computer has: RFC 5737.)
+    let off = std::thread::spawn(|| {
+        let began = std::time::Instant::now();
+        let model = Local { base: "http://192.0.2.1:9/v1".into(), model: "small".into(), ..Local::default() };
+        (pollster::block_on(model.ask("hi", None)).is_err(), began.elapsed().as_secs())
+    });
+    let server = Server::answering(|_| {
+        std::thread::sleep(std::time::Duration::from_secs(7));
+        ok(json!({ "choices": [{ "message": { "content": "there" } }] }))
+    });
+    assert_eq!(pollster::block_on(server.model().ask("hi", None)).unwrap(), "there");
+    let (has_failed, seconds) = off.join().unwrap();
+    assert!(has_failed && seconds < 10, "{seconds} s");
+}

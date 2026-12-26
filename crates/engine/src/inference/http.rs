@@ -19,6 +19,11 @@ const MOST_FOR_AN_ANSWER: Duration = Duration::from_secs(600);
 const MOST_FOR_A_LIST: Duration = Duration::from_secs(15);
 /// And how long it may take to count a prompt: every request waits for that, and without it the length is estimated.
 const MOST_FOR_A_COUNT: Duration = Duration::from_secs(5);
+/// How long it may take until a server is reached at all. The system itself waits for minutes for a computer that is
+/// off (136 s from Linux, 2026-12-25). A model that thinks has been reached: this is no limit for it. Over https the two
+/// also agree on their keys in that time, for which a server that is busy may take longer.
+const MOST_TO_CONNECT: Duration = Duration::from_secs(5);
+const MOST_TO_CONNECT_SAFELY: Duration = Duration::from_secs(15);
 
 fn most_for(asked: &Exchange) -> Duration {
     match &asked.body {
@@ -113,7 +118,8 @@ fn sent(asked: &mut Exchange, is_let_go: &AtomicBool) -> Result<Reply, Trouble> 
 fn agent(asked: &Exchange) -> ureq::Agent {
     let ring = Arc::new(rustls::crypto::ring::default_provider());
     let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(ring).build();
-    let config = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_global(Some(most_for(asked))).tls_config(tls);
+    let to_connect = if asked.address.starts_with("https://") { MOST_TO_CONNECT_SAFELY } else { MOST_TO_CONNECT };
+    let config = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_global(Some(most_for(asked))).timeout_connect(Some(to_connect)).tls_config(tls);
     let config = if is_here(&asked.address) { config.proxy(None) } else { config };
     config.build().into()
 }

@@ -11,6 +11,9 @@
 //! folder while there is one, `personal/roles/lead.md`, whichever of the two the rest is in, and stays there
 //! when the place changes. Without that folder it is with the rest.
 //!
+//! A page that is the remote control of the computer that serves it keeps its agents and chats on that computer
+//! alone, in the store the app there uses (`engine::store::told`); the browser keeps the rest.
+//!
 //! The folder is the app's `state/chat/`, or the lane's `app/`. Which of the two is one line of
 //! `store.md` there, `store: markdown` or `store: sqlite`. With none, a computer keeps Markdown, and
 //! a browser SQLite: two tabs cannot share files without losing what one of them wrote. When the
@@ -136,9 +139,22 @@ pub fn kept_beside(folder: impl Into<std::path::PathBuf>, personal: impl Into<st
 }
 
 /// Reads the database all tabs share, and carries there, once, what this browser keeps in files: in
-/// a browser, before `kept`. When it fails, the data stays in files.
+/// a browser, before `kept`. When it fails, the data stays in files. `token` is what the computer that serves the
+/// page knows it by, if they are paired.
 #[cfg(target_family = "wasm")]
-pub async fn prepare() -> Result<(), String> {
+pub async fn prepare(token: Option<&str>) -> Result<(), String> {
+    let local = prepare_own().await;
+    // A page paired with the computer that serves it keeps its agents and chats there alone. (Only the remote
+    // control may: another is told so where its chats would be.)
+    if let Some(token) = token {
+        let own = Home::of_page().own_store();
+        engine::store::sqlite::board::prepare(token, own, over_shipped).await;
+    }
+    local
+}
+
+#[cfg(target_family = "wasm")]
+async fn prepare_own() -> Result<(), String> {
     // One tab at a time: two would both carry it.
     shared::in_turn("start", async {
         let version = shared::prepare(DATABASE).await?;
@@ -231,6 +247,13 @@ impl Home {
         store
     }
 
+    /// What this browser itself keeps, whatever a computer keeps for it.
+    #[cfg(target_family = "wasm")]
+    fn own_store(&self) -> Arc<dyn Store> {
+        let opened = self.choice().and_then(|choice| self.bare(choice.data_is_in));
+        over_shipped(opened.unwrap_or_else(|problem| Arc::new(Closed(problem))))
+    }
+
     fn choice(&self) -> Result<Choice, Error> {
         let files = Markdown::new(self.files.clone());
         match files.record(Choice::KIND, Choice::KIND.name)? {
@@ -267,6 +290,8 @@ impl Home {
             Some(personal) => Arc::new(Owned { own: Box::new(move || personal.is_dir().then(|| Arc::new(Markdown::new(Arc::new(Disk(personal.clone())))) as Arc<dyn Store>)), kinds: &crate::records::KINDS, rest: kept }),
             None => kept,
         };
+        #[cfg(target_family = "wasm")]
+        let kept = engine::store::sqlite::board::over(kept.clone()).unwrap_or(kept);
         Ok(over_shipped(kept))
     }
 

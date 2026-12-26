@@ -95,7 +95,7 @@ pub async fn start(page: Option<String>) -> Result<Dry, JsValue> {
     let opened = open_state(STATE_FILE).await;
     // The chats' database, shared by every tab: read before anything asks
     // for an agent. What cannot be kept says so on the chat page.
-    if let Err(problem) = chat::prepare().await {
+    if let Err(problem) = chat::prepare(connect::token(&opened.store).as_deref()).await {
         console::warn_1(&JsValue::from_str(&problem));
     }
     if let Err(problem) = crate::models::carry::over(&opened.store) {
@@ -309,6 +309,15 @@ pub fn save_in_line(cx: &mut App) {
     }
     let saving = future_to_promise(save_after(calls.last.clone(), store));
     cx.global_mut::<Calls>().last = saving;
+}
+
+/// Waits until what was saved last is written: `false` when nothing is kept this visit.
+pub async fn is_saved(app: &AsyncApp) -> bool {
+    let last = app.update(|cx| cx.try_global::<Calls>().filter(|calls| calls.keep).map(|calls| calls.last.clone()));
+    match last {
+        Some(last) => JsFuture::from(last).await.is_ok(),
+        None => false,
+    }
 }
 
 /// Waits for the call or save before, whatever it gave, then saves.

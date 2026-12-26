@@ -25,6 +25,7 @@ use crate::grants::{self, Allowed, Global, Wants};
 use crate::local::{Asked, Local, is_local};
 use crate::pairing::Door;
 use crate::sessions::{NoSessions, Sessions};
+use crate::chats::{Chats, NoChats};
 use crate::thinks::{NoThinks, Thinks};
 use crate::voice::{NoVoices, Voices};
 use crate::wake::Wake;
@@ -48,6 +49,8 @@ pub struct Shared {
     pub sessions: Arc<dyn Sessions>,
     /// What thinks on this machine, for its paired devices: nothing until `with_thinks`.
     pub thinks: Arc<dyn Thinks>,
+    /// The app's agents and chats, for its pages: none until `with_chats`.
+    pub chats: Arc<dyn Chats>,
     /// What listens and speaks here for them: nothing until `with_voices`.
     pub voices: Arc<dyn Voices>,
     /// Told each time a session's program wrote, its screen changed size
@@ -135,7 +138,7 @@ impl Owner for Fixed {
 impl Shared {
     pub fn new(name: &str, instances: Arc<dyn Instances + Send + Sync>, devices: Arc<dyn Devices>, owner: Arc<dyn Owner>) -> Shared {
         let sessions: Arc<dyn Sessions> = Arc::new(NoSessions);
-        Shared { name: name.to_string(), instances, devices, owner, sessions, thinks: Arc::new(NoThinks), voices: Arc::new(NoVoices), fed: Wake::new(), looked: Wake::new(), door: Mutex::new(Door::default()), local: None, port: AtomicU16::new(0), shown_at: None, named: None, front: None, web: RwLock::new(None) }
+        Shared { name: name.to_string(), instances, devices, owner, sessions, thinks: Arc::new(NoThinks), chats: Arc::new(NoChats), voices: Arc::new(NoVoices), fed: Wake::new(), looked: Wake::new(), door: Mutex::new(Door::default()), local: None, port: AtomicU16::new(0), shown_at: None, named: None, front: None, web: RwLock::new(None) }
     }
 
     /// The same, with the app's sessions; from now on the app tells `fed`
@@ -150,6 +153,12 @@ impl Shared {
     /// The same, with what listens and speaks on this machine.
     pub fn with_voices(mut self, voices: Arc<dyn Voices>) -> Shared {
         self.voices = voices;
+        self
+    }
+
+    /// The same, with the agents and chats its pages keep here.
+    pub fn with_chats(mut self, chats: Arc<dyn Chats>) -> Shared {
+        self.chats = chats;
         self
     }
 

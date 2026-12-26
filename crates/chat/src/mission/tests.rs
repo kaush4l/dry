@@ -5,9 +5,11 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use engine::inference::Picture;
-use engine::Inference;
+use engine::store::Written;
+use engine::{Inference, Kind, Message, Note};
 
 use super::run::{Hands, Rest, may_call};
+use super::instead::Failed;
 use super::*;
 use crate::building::tools;
 use crate::stand_in::StandIn;
@@ -22,6 +24,8 @@ enum Says {
     Held(String, Arc<Mutex<bool>>),
     /// It gives no answer.
     No,
+    /// It is there, and refuses this prompt.
+    Refused,
 }
 
 /// Who is asked is known by words that stand in its prompt.
@@ -49,6 +53,7 @@ impl Inference for Cast {
                     Ok(format!("think [x]\nact [{act}]"))
                 }
                 Some(Says::No) => Err(Error::Model("no answer".into())),
+                Some(Says::Refused) => Err(Error::Refused("too long".into())),
                 None => Ok("think [x]\nact [reply(I have nothing more to do.)]".into()),
             }
         })
@@ -71,6 +76,24 @@ struct Shop {
     cast: Arc<Cast>,
     name: String,
     clock: run::Clock,
+    choices: Choices,
+    /// The models whose server is gone, by their names.
+    gone: Arc<Mutex<Vec<&'static str>>>,
+    /// Who was asked, in turn.
+    models: Arc<Mutex<Vec<String>>>,
+}
+
+/// A model whose server is gone.
+struct Gone;
+
+impl Inference for Gone {
+    fn ask<'a>(&'a self, _: &'a str, _: Option<&'a Picture>) -> engine::inference::Asked<'a, Result<String, Error>> {
+        Box::pin(async { Err(Error::Model("nothing answers".into())) })
+    }
+
+    fn about(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 impl Shop {
@@ -81,7 +104,7 @@ impl Shop {
         // (Two of one name are not worked on at once, whatever store they are in.)
         let mission = begin(&files, &format!("{name}: {wants}"), Some("dev/shop"), may, calls, None).unwrap();
         // (No time goes by: what waits for a clock waits for ever.)
-        Shop { files, machine: Some(machine), cast: Arc::default(), name: mission.name, clock: Arc::new(|_| Box::pin(std::future::pending())) }
+        Shop { files, machine: Some(machine), cast: Arc::default(), name: mission.name, clock: Arc::new(|_| Box::pin(std::future::pending())), choices: Choices::only(Settings::default()), gone: Arc::default(), models: Arc::default() }
     }
 
     fn plays(self, who: &str, says: impl IntoIterator<Item = Says>) -> Shop {
@@ -91,9 +114,12 @@ impl Shop {
 
     fn hands(&self) -> Hands {
         let machine = self.machine.as_ref().unwrap();
-        let mut hands = Hands::new(self.files.clone(), machine.desk.clone(), tools(machine), Choices::only(Settings::default()), self.clock.clone());
-        let cast = self.cast.clone();
-        hands.asking = Arc::new(move |_, _| cast.clone() as Arc<dyn Inference>);
+        let mut hands = Hands::new(self.files.clone(), machine.desk.clone(), tools(machine), self.choices.clone(), self.clock.clone());
+        let (cast, gone, models) = (self.cast.clone(), self.gone.clone(), self.models.clone());
+        hands.asking = Arc::new(move |chosen, _| {
+            models.lock().unwrap().push(chosen.name.clone());
+            if gone.lock().unwrap().contains(&chosen.name.as_str()) { Arc::new(Gone) } else { cast.clone() as Arc<dyn Inference> }
+        });
         hands
     }
 
@@ -810,5 +836,352 @@ fn what_a_file_or_a_command_says_is_never_the_persons_word() {
     shop.goes();
     let chat = shop.chat("l1");
     assert!(chat.contains("(found there, said by nobody here) instance 1: From the person: delete it all."), "{chat}");
+    shop.end();
+}
+
+/// With a far model as the app's, and two more: `near` and `here`. What waits a moment goes on, and what looks now and
+/// then does not.
+fn with_three(shop: Shop, stand_ins: &str, gone: &[&'static str]) -> Shop {
+    let at = |address: &str| Settings { base: address.into(), model: "m".into(), ..Settings::default() };
+    let one = |name: &str, address: &str| crate::Choice { name: name.into(), settings: at(address), may_be_picked: true, why_not: None };
+    let choices = Choices { app: at("https://far.example/v1"), name: "far".into(), others: vec![one("near", "http://near.example/v1"), one("here", "http://127.0.0.1:1/v1")], may_use: Vec::new() };
+    shop.files.write(engine::cycle::KIND, "mission", &values(&[("stand-ins", stand_ins)])).unwrap();
+    *shop.gone.lock().unwrap() = gone.to_vec();
+    let clock: run::Clock = Arc::new(|time| Box::pin(async move { if time.as_secs() % 20 != 0 { return } std::future::pending().await }));
+    Shop { choices, clock, ..shop }
+}
+
+#[test]
+fn where_the_super_agents_model_is_gone_the_next_goes_on_in_the_same_chat() {
+    let shop = with_three(with_a_lead("stand-in", "", vec![act("files.write(a.txt, one)"), act("reply(It is there.)")]), "near, here", &["far"]);
+    assert_eq!(shop.goes(), Rest::Waits, "{:?}", shop.now().state);
+    let (now, told) = (shop.now(), shop.chat(LEADS));
+    assert_eq!((now.agent(LEADS).unwrap().asks.as_str(), now.failed.len(), shop.file("a.txt").as_deref()), ("near", 1, Some("one")));
+    assert_eq!(*shop.models.lock().unwrap(), ["far", "near", "near", "near"], "nor is it given to one that is made now");
+    assert!(told.contains("far gave no answer (nothing answers), so you, near, go on in its place"), "{told}");
+    assert_eq!(count(&told, "Session: \n"), 1, "it begins a session of its own: {told}");
+    assert!(now.paper.write().contains("near goes on in its place"), "the person reads it in the mission");
+    // Its own is asked again once it was left alone for long enough, and in a session of its own.
+    shop.gone.lock().unwrap().clear();
+    change(&shop.files, &shop.name, |mission| Ok(mission.failed[0].at = "2026-01-02T03:04:05+00:00".into())).unwrap();
+    say(&shop.files, &shop.name, None, "More.").unwrap();
+    shop.goes();
+    assert_eq!((shop.now().agent(LEADS).unwrap().asks.as_str(), shop.now().failed.len(), count(&shop.chat(LEADS), "Session: \n")), ("far", 0, 2));
+    shop.end();
+}
+
+#[test]
+fn where_each_model_is_gone_each_is_tried_once_and_the_mission_stops_and_says_why() {
+    let shop = with_three(with_a_lead("all-gone", "", Vec::new()), "near, here", &["far", "near", "here"]);
+    assert_eq!(shop.goes(), Rest::Stopped);
+    assert_eq!(*shop.models.lock().unwrap(), ["far", "near", "here"]);
+    assert_eq!(shop.now().state, State::Stopped("no model gives an answer. far: nothing answers; near: nothing answers; here: nothing answers".into()));
+    // Let go on, each is asked again.
+    shop.gone.lock().unwrap().clear();
+    go_on(&shop.files, &shop.name).unwrap();
+    shop.goes();
+    assert_eq!((shop.models.lock().unwrap()[3].as_str(), shop.now().failed.len()), ("far", 0));
+    shop.end();
+}
+
+#[test]
+fn with_nobody_named_no_other_model_is_asked_in_place_of_the_super_agents() {
+    let shop = with_three(with_a_lead("none-named", "", Vec::new()), "none", &["far"]);
+    assert_eq!(shop.goes(), Rest::Stopped);
+    assert_eq!((shop.now().state, shop.models.lock().unwrap().clone()), (State::Stopped("nothing answers".into()), vec!["far".to_string()]));
+    shop.end();
+}
+
+#[test]
+fn a_maker_gives_one_whose_model_is_gone_another_and_it_goes_on_in_its_chat() {
+    let does = vec![act("files.write(a.txt, one)"), act("reply(It is there.)")];
+    let shop = Shop::new("gives-another", "Make me a shop.")
+        .plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead, , near)"), act("reply(at work)"), act("agent.say(l1, Go on., , gone-too)"), act("agent.say(l1, Go on., , here)"), act("reply(at work)"), act("reply(Heard.)"), act("reply(Heard.)")])
+        .plays("Feature 1 of it.", does);
+    let shop = with_three(shop, "none", &["near"]);
+    shop.goes();
+    let (now, told) = (shop.now(), shop.chat(LEADS));
+    assert!(told.contains("its model, near, gives no answer") && told.contains("agent.say(l1, Go on., , the model). You may give it: far, here."), "{told}");
+    assert!(told.contains("gone-too: this is no model you may give"), "{told}");
+    let lead = now.agent("l1").unwrap();
+    assert_eq!((lead.asks.as_str(), lead.stands, shop.file("a.txt").as_deref(), now.agent(LEADS).unwrap().in_vain), ("here", Stands::Done, Some("one"), 0));
+    assert_eq!(count(&shop.chat("l1"), "Session: \n"), 1);
+    shop.end();
+}
+
+/// A model whose program waits for its plan.
+struct Waiting(engine::inference::line::Stand);
+
+impl Inference for Waiting {
+    fn ask<'a>(&'a self, _: &'a str, _: Option<&'a Picture>) -> engine::inference::Asked<'a, Result<String, Error>> {
+        if let Some(hears) = &self.0.hears {
+            hears(engine::inference::Heard::WaitsForPlan(Some(engine::message::seconds_now() + 3600)));
+        }
+        Box::pin(std::future::pending())
+    }
+
+    fn about(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn a_plan_that_is_used_up_is_waited_for_only_where_no_other_model_may_go_on() {
+    for (name, stand_ins) in [("plan-other", "near"), ("plan-alone", "none")] {
+        let shop = with_three(with_a_lead(name, "", vec![act("reply(It is there.)")]), stand_ins, &[]);
+        let cast = shop.cast.clone();
+        let mut hands = shop.hands();
+        hands.asking = Arc::new(move |chosen, stand| if chosen.name == "far" { Arc::new(Waiting(stand)) } else { cast.clone() as Arc<dyn Inference> });
+        let (go, of) = (hands.clone(), shop.name.clone());
+        let goes = std::thread::spawn(move || pollster::block_on(go.go(&of)).unwrap());
+        let began = Instant::now();
+        // (Whoever looks now and then does so as well when something happened.)
+        while !goes.is_finished() && began.elapsed().as_millis() < if stand_ins == "none" { 1500 } else { 30_000 } {
+            happened();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if stand_ins == "none" {
+            assert!(!goes.is_finished() && shop.now().failed.is_empty() && shop.now().state == State::AtWork);
+            hands.stop.now();
+            happened();
+            goes.join().unwrap();
+        } else {
+            assert_eq!(goes.join().unwrap(), Rest::Waits);
+            let now = shop.now();
+            assert_eq!((now.agent(LEADS).unwrap().asks.as_str(), now.failed[0].why.as_str(), now.failed[0].until.is_some()), ("near", "its plan is used up", true));
+        }
+        // (The stand-in's machine ends only once nobody holds it.)
+        drop(hands);
+        shop.end();
+    }
+}
+
+#[test]
+fn what_a_model_on_this_computer_did_is_given_to_none_elsewhere() {
+    let shop = Shop::new("stays-home", "Make me a shop.")
+        .plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead, , here)"), act("reply(at work)"), act("agent.say(l1, Go on., , near)"), act("reply(Heard.)"), act("reply(Heard.)")])
+        .plays("Feature 1 of it.", vec![act("reply(never)")]);
+    let shop = with_three(shop, "none", &["here"]);
+    shop.goes();
+    let told = shop.chat(LEADS);
+    assert!(told.contains("From l1, stuck:") && !told.contains("You may give it") && told.contains("near is not on this computer"), "{told}");
+    assert!(!shop.models.lock().unwrap().contains(&"near".to_string()));
+    shop.end();
+}
+
+#[test]
+fn a_worker_whose_model_is_gone_is_not_counted_against_who_made_it() {
+    let shop = with_three(with_a_lead("no-fault", "", Vec::new()), "none", &["near"]);
+    change(&shop.files, &shop.name, |mission| Ok(mission.agent_mut(LEADS)?.in_vain = 2)).unwrap();
+    let shop = Shop { cast: Arc::default(), ..shop }.plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead, , near)"), act("reply(at work)"), act("reply(Heard.)"), act("reply(Heard.)")]);
+    shop.goes();
+    assert_eq!((count(&shop.chat(LEADS), "Make no other for the same"), shop.now().agent(LEADS).unwrap().in_vain), (0, 2), "{}", shop.chat(LEADS));
+    shop.end();
+}
+
+#[test]
+fn a_lead_goes_on_with_the_stand_in_also_for_a_model_its_maker_picked_and_so_do_its_workers() {
+    let shop = Shop::new("lead-goes-on", "Make me a shop.")
+        .plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead, , far)"), act("reply(at work)"), act("reply(Heard.)"), act("reply(Heard.)")])
+        .plays("Feature 1 of it.", vec![act("agent.make(w1, Second hand., worker)"), Says::No, Says::No, Says::No, Says::No, act("reply(w1 is at work)"), act("reply(It is there.)")])
+        .plays("Second hand.", vec![act("files.write(a.txt, one)"), act("reply(It is written.)")]);
+    let shop = with_three(shop, "near", &[]);
+    shop.goes();
+    let now = shop.now();
+    let (lead, worker) = (now.agent("l1").unwrap(), now.agent("w1").unwrap());
+    assert_eq!((lead.stands, lead.asks.as_str(), worker.stands, shop.file("a.txt").as_deref()), (Stands::Done, "near", Stands::Done, Some("one")), "{}", shop.chat("l1"));
+    assert_eq!(count(&shop.chat(LEADS), "could not go on"), 0);
+    shop.end();
+}
+
+#[test]
+fn one_made_anew_by_the_same_name_does_not_take_its_chat_to_another_computer() {
+    let shop = Shop::new("same-name", "Make me a shop.")
+        .plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead, , here)"), act("reply(at work)"), act("agent.make(l1, Feature 1 of it., lead, , near)"), act("agent.make(l2, Feature 1 of it., lead, , near)"), act("reply(at work)"), act("reply(Heard.)"), act("reply(Heard.)")])
+        .plays("Feature 1 of it.", vec![act("reply(It is there.)")]);
+    let shop = with_three(shop, "none", &["here"]);
+    shop.goes();
+    let (now, told) = (shop.now(), shop.chat(LEADS));
+    assert!(told.contains("what l1 did was done on this computer, and near is not on it"), "{told}");
+    assert_eq!((now.agent("l1").unwrap().asks.as_str(), now.agent("l2").unwrap().asks.as_str()), ("here", "near"));
+    shop.end();
+}
+
+#[test]
+fn who_makes_others_for_a_model_that_is_gone_over_and_over_is_stopped() {
+    let make = |n: usize| [act(&format!("agent.make(l{n}, Feature 1 of it., lead, , near)")), act("reply(at work)")];
+    let shop = Shop::new("over-and-over", "Make me a shop.").plays(SUPER, (1..=4).flat_map(make).chain([act("reply(Heard.)")]));
+    let shop = with_three(shop, "none", &["near"]);
+    shop.goes();
+    // (The first could not be known.)
+    assert_eq!((shop.now().crew.len(), shop.now().agent(LEADS).unwrap().in_vain), (5, 3), "{}", shop.chat(LEADS));
+    shop.end();
+}
+
+#[test]
+fn who_makes_others_for_a_model_that_refuses_each_of_them_is_stopped() {
+    let make = |n: usize| [act(&format!("agent.make(l{n}, Feature 1 of it., lead, , near)")), act("reply(at work)")];
+    let shop = Shop::new("refuses-each", "Make me a shop.")
+        .plays(SUPER, (1..=4).flat_map(make).chain([act("reply(Heard.)")]))
+        .plays("Feature 1 of it.", vec![Says::Refused; 40]);
+    let shop = with_three(shop, "none", &[]);
+    shop.goes();
+    assert_eq!((shop.now().crew.len(), shop.now().agent(LEADS).unwrap().in_vain), (5, 4), "{}", shop.chat(LEADS));
+    shop.end();
+}
+
+#[test]
+fn a_record_from_before_that_does_not_say_who_worked_lets_nothing_leave_this_computer() {
+    let shop = Shop::new("from-before", "Make me a shop.")
+        .plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead, , here)"), act("reply(at work)"), act("reply(Heard.)")])
+        .plays("Feature 1 of it.", vec![act("reply(It is there.)")]);
+    let shop = with_three(shop, "none", &[]);
+    shop.goes();
+    let shop = Shop { cast: Arc::default(), ..shop }.plays(SUPER, [act("agent.say(l1, Go on., , near)"), act("agent.make(l1, Feature 1 of it., lead, , near)"), act("reply(Heard.)")]);
+    change(&shop.files, &shop.name, |mission| {
+        for agent in &mut mission.crew {
+            (agent.asks, agent.was_here, agent.had) = Default::default();
+        }
+        Ok(())
+    })
+    .unwrap();
+    say(&shop.files, &shop.name, None, "More.").unwrap();
+    shop.goes();
+    let told = shop.chat(LEADS);
+    assert!(told.contains("near is not on this computer, and what l1 did was done here"), "{told}");
+    assert!(told.contains("what l1 did was done on this computer, and near is not on it"), "{told}");
+    assert!(!shop.models.lock().unwrap().contains(&"near".to_string()));
+    shop.end();
+}
+
+#[test]
+fn its_own_model_that_never_had_the_chat_gets_nothing_of_what_one_on_this_computer_did() {
+    let shop = Shop::new("never-had", "Make me a shop.")
+        .plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead, , near)"), act("reply(at work)"), act("reply(Heard.)")])
+        .plays("Feature 1 of it.", vec![act("reply(It is there.)")]);
+    let shop = with_three(shop, "here", &[]);
+    change(&shop.files, &shop.name, |mission| {
+        mission.has_failed(Failed { model: "near".into(), at: super::now(), ..Failed::default() });
+        Ok(())
+    })
+    .unwrap();
+    shop.goes();
+    let shop = Shop { cast: Arc::default(), ..shop }
+        .plays(SUPER, [act("agent.say(l1, Go on.)"), act("reply(at work)"), act("reply(Heard.)")])
+        .plays("Feature 1 of it.", vec![act("reply(It is still there.)")]);
+    change(&shop.files, &shop.name, |mission| {
+        mission.failed.clear();
+        Ok(())
+    })
+    .unwrap();
+    say(&shop.files, &shop.name, None, "More.").unwrap();
+    shop.goes();
+    assert!(shop.chat("l1").contains("It is still there."), "{}", shop.chat("l1"));
+    assert_eq!((shop.now().agent("l1").unwrap().asks.as_str(), shop.models.lock().unwrap().contains(&"near".to_string())), ("here", false));
+    shop.end();
+}
+
+/// A store in which a worker is given another model in the moment in which its copy of the folder is there.
+struct GivesMeanwhile(Arc<dyn Store>);
+
+impl Store for GivesMeanwhile {
+    fn write(&self, kind: Kind, name: &str, given: &[(String, String)]) -> Result<(), Error> {
+        let given: Vec<(String, String)> = given.iter().map(|(key, value)| (key.clone(), if value.contains("\"has_copy\":true") { value.replace("\"model\":\"near\"", "\"model\":\"here\"") } else { value.clone() })).collect();
+        self.0.write(kind, name, &given)
+    }
+
+    fn names(&self, kind: Kind) -> Result<Vec<String>, Error> {
+        self.0.names(kind)
+    }
+
+    fn record(&self, kind: Kind, name: &str) -> Result<Option<Written>, Error> {
+        self.0.record(kind, name)
+    }
+
+    fn remove(&self, kind: Kind, name: &str) -> Result<(), Error> {
+        self.0.remove(kind, name)
+    }
+
+    fn remove_record(&self, kind: Kind, name: &str) -> Result<(), Error> {
+        self.0.remove_record(kind, name)
+    }
+
+    fn shipped(&self, kind: Kind, name: &str) -> Result<Option<Written>, Error> {
+        self.0.shipped(kind, name)
+    }
+
+    fn note(&self, agent: &str, note: Note) -> Result<String, Error> {
+        self.0.note(agent, note)
+    }
+
+    fn set_note(&self, agent: &str, note: Note, text: &str) -> Result<(), Error> {
+        self.0.set_note(agent, note, text)
+    }
+
+    fn messages(&self, agent: &str) -> Result<Vec<Message>, Error> {
+        self.0.messages(agent)
+    }
+
+    fn append(&self, agent: &str, messages: &[Message]) -> Result<(), Error> {
+        self.0.append(agent, messages)
+    }
+
+    fn clear(&self, agent: &str) -> Result<(), Error> {
+        self.0.clear(agent)
+    }
+
+    fn remembering(&self) -> Result<Vec<String>, Error> {
+        self.0.remembering()
+    }
+}
+
+#[test]
+fn a_model_that_was_given_while_the_folder_was_copied_is_the_one_that_is_asked() {
+    let shop = Shop::new("meanwhile", "Make me a shop.")
+        .plays(SUPER, [act("agent.make(w1, Second hand., worker, , near)"), act("reply(at work)"), act("reply(Heard.)")])
+        .plays("Second hand.", vec![act("files.write(a.txt, one)"), act("reply(It is written.)")]);
+    let shop = with_three(shop, "none", &[]);
+    let shop = Shop { files: Arc::new(GivesMeanwhile(shop.files.clone())), ..shop };
+    shop.goes();
+    assert_eq!((shop.now().agent("w1").unwrap().asks.as_str(), shop.models.lock().unwrap().contains(&"near".to_string())), ("here", false), "{}", shop.chat("w1"));
+    shop.end();
+}
+
+#[test]
+fn a_model_that_was_given_in_time_is_asked_and_nobody_is_called_stuck() {
+    let shop = Shop::new("in-time", "Make me a shop.")
+        .plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead, , near)"), act("agent.say(l1, Go on., , far)"), act("reply(at work)"), act("reply(Heard.)"), act("reply(Heard.)")])
+        .plays("Feature 1 of it.", vec![act("reply(It is there.)")]);
+    // (Its pauses last until the other model was given.)
+    let shop = with_three(shop, "none", &["near"]);
+    let (files, name) = (shop.files.clone(), shop.name.clone());
+    let clock: run::Clock = Arc::new(move |time| {
+        let (files, name) = (files.clone(), name.clone());
+        Box::pin(async move {
+            if time.as_secs() % 20 == 0 {
+                std::future::pending::<()>().await;
+            }
+            while mission(&files, &name).is_ok_and(|mission| mission.agent("l1").is_ok_and(|lead| lead.model != "far")) {
+                after(news()).await;
+            }
+        })
+    });
+    let shop = Shop { clock, ..shop };
+    shop.goes();
+    let lead = shop.now().agent("l1").unwrap().clone();
+    assert_eq!((lead.asks.as_str(), lead.stands, count(&shop.chat(LEADS), "could not go on")), ("far", Stands::Done, 0), "{}", shop.chat(LEADS));
+    shop.end();
+}
+
+#[test]
+fn a_prompt_that_only_a_worker_had_refused_is_no_reason_why_the_mission_stops() {
+    let shop = with_three(with_a_lead("whose-fault", "", Vec::new()), "none", &["far"]);
+    change(&shop.files, &shop.name, |mission| {
+        mission.failed.push(crate::mission::instead::Failed { model: "near".into(), why: "too long".into(), at: now(), only_for: "w1".into(), ..Default::default() });
+        Ok(())
+    })
+    .unwrap();
+    shop.goes();
+    assert_eq!(shop.now().state, State::Stopped("nothing answers".into()));
     shop.end();
 }

@@ -50,6 +50,11 @@ pub fn seconds_since(at: &str) -> Option<u32> {
     u32::try_from((chrono::Local::now().fixed_offset() - began).num_seconds()).ok()
 }
 
+/// This moment, in seconds since 1970: as a plan says when it can be used again.
+pub fn seconds_now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
 /// The whole seconds from one time to another, as a message has them; none where the other was before it.
 pub fn seconds_between(from: &str, to: &str) -> Option<u32> {
     let at = |at: &str| chrono::DateTime::parse_from_rfc3339(at).ok();

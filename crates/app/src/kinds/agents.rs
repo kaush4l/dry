@@ -255,7 +255,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn what_is_refused_in_a_page_leaves_what_its_agents_are_as_it_was() {
-        chat::prepare().await.unwrap();
+        chat::prepare(None).await.unwrap();
         let store = Saved::new(Database::in_memory());
         let agents = store.agents().unwrap();
         agents.append("chat", &[Message::now(Role::Person, "hello")]).unwrap();

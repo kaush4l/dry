@@ -171,7 +171,9 @@ impl Store for Markdown {
         for (n, line) in whole.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
             messages.push(serde_json::from_str(line).map_err(|e| Error::file(format!("{path}:{}", n + 1), e.to_string()))?);
         }
-        messages.extend(cut.map(|_| was_cut(&path)));
+        // (Said at the time of the one before it: whoever reads it twice reads the same.)
+        let at = messages.last().map(|before: &Message| before.at.clone());
+        messages.extend(cut.map(|_| was_cut(&path)).map(|said| Message { at: at.unwrap_or_else(|| said.at.clone()), ..said }));
         Ok(messages)
     }
 

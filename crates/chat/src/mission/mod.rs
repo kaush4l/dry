@@ -19,6 +19,7 @@
 //! | `letters.rs` | what one says to another: written first, given once |
 //! | `tools.rs` | what a super agent, a lead and a worker can call |
 //! | `run.rs` | who works now, and what comes of it; it waits for events and has no clock |
+//! | `instead.rs` | who is asked where a model gives no answer |
 //! | `join.rs` | copies, and taking them in |
 //! | `cycle.rs` | `cycles/mission.md`: the numbers, and what the code says |
 //!
@@ -36,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::{checked, values};
 
 pub mod cycle;
+pub mod instead;
 mod join;
 pub mod letters;
 pub mod list;
@@ -47,6 +49,7 @@ pub mod tools;
 #[cfg(all(test, unix))]
 mod tests;
 
+use instead::Failed;
 use letters::Letter;
 use list::Item;
 use paper::Paper;
@@ -98,6 +101,8 @@ pub struct Mission {
     pub opens: String,
     pub is_open: bool,
     pub port: Option<u16>,
+    /// The models that gave no answer, each with the last time: they are left alone for a while.
+    pub failed: Vec<Failed>,
     /// The proposals it ended with.
     pub proposes: Vec<String>,
 }
@@ -121,6 +126,14 @@ pub struct Agent {
     pub role: String,
     /// The model that was picked for it; empty: its role's.
     pub model: String,
+    /// The model it asked last. Another cannot go on in that one's session.
+    pub asks: String,
+    /// A model on this computer worked in its chat: that goes to no other computer, whichever it asks by now.
+    pub was_here: bool,
+    /// Every model that worked in its chat, by name.
+    pub had: Vec<String>,
+    /// Its turn began with a model that had given no answer just before: what comes of that was to be expected.
+    pub is_with_failed: bool,
     /// Who made it; empty: the person.
     pub parent: String,
     pub goal: String,
@@ -468,6 +481,8 @@ pub fn go_on(store: &Arc<dyn Store>, name: &str) -> Result<(), Error> {
             question.answer = is_over.then(|| NO_LONGER.to_string());
         }
         (mission.state, mission.told, mission.is_ending) = (State::AtWork, None, false);
+        // (They may have mended it: each model is asked again.)
+        mission.failed.clear();
         mission.crew.iter_mut().for_each(|agent| agent.in_vain = 0);
         let leads = mission.agent_mut(LEADS)?;
         if leads.stands != Stands::AtWork {
