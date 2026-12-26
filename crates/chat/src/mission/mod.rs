@@ -101,6 +101,8 @@ pub struct Mission {
     pub opens: String,
     pub is_open: bool,
     pub port: Option<u16>,
+    /// They want to see it no longer, and whoever runs it has not looked since: it may run, with or without a port.
+    pub is_closing: bool,
     /// The models that gave no answer, each with the last time: they are left alone for a while.
     pub failed: Vec<Failed>,
     /// The proposals it ended with.
@@ -498,6 +500,8 @@ pub fn show(store: &Arc<dyn Store>, name: &str, is_open: bool) -> Result<(), Err
         if is_open && mission.opens.is_empty() {
             return Err("it has not been said yet how what is made is started".into());
         }
+        // (One that was never open has nothing to end.)
+        mission.is_closing = !is_open && (mission.is_open || mission.port.is_some() || mission.is_closing);
         (mission.is_open, mission.port) = (is_open, None);
         Ok(())
     })

@@ -132,12 +132,14 @@ pub struct Line(ServerLink);
 
 impl Line {
     /// What the server has at `path`. It waits for the network.
-    pub fn read<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, String> {
-        let reply = calls::get(&self.0.agent, &self.0.to, path, Some(&self.0.token))?;
+    /// A server that did not answer refused nothing: that problem has no code.
+    pub fn read<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, Problem> {
+        let lost = |why: String| Problem::new(Code::Unknown, why);
+        let reply = calls::get(&self.0.agent, &self.0.to, path, Some(&self.0.token)).map_err(|why| lost(why.to_string()))?;
         if reply.status != 200 {
-            return Err(problem_in(&reply).error);
+            return Err(problem_in(&reply));
         }
-        serde_json::from_str(&reply.body).map_err(|problem| format!("{} sent something else than was asked: {problem}", self.0.to))
+        serde_json::from_str(&reply.body).map_err(|problem| lost(format!("{} sent something else than was asked: {problem}", self.0.to)))
     }
 
     /// Has the server do what `path` is for, or says why it did not. It waits for the network.

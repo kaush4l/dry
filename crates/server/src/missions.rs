@@ -78,27 +78,35 @@ fn known(shared: &Shared, name: &str) -> Result<Value, Problem> {
     shared.sessions.missions().into_iter().find(|mission| name_of(mission) == name).ok_or_else(|| Problem::new(Code::NotFound, "No mission has that name."))
 }
 
+/// Whoever may see the sessions sees the missions. One that may not is told what it asked for, and where it is allowed.
+fn sees(request: &HttpRequest, shared: &Shared) -> Result<(), Problem> {
+    may_see(request, shared).map(|_| ()).map_err(|problem| match problem.code {
+        Code::SeeingOff => Problem::new(Code::SeeingOff, "This device is not let see what is worked on there. Seeing sessions from another device is switched off on that computer: its owner switches it on there, on the page Server."),
+        _ => problem,
+    })
+}
+
 async fn get_missions(request: HttpRequest, shared: Data<Shared>) -> HttpResponse {
-    answer(may_see(&request, &shared).map(|_| json!({ "missions": shared.sessions.missions() })))
+    answer(sees(&request, &shared).map(|_| json!({ "missions": shared.sessions.missions() })))
 }
 
 async fn get_mission(request: HttpRequest, shared: Data<Shared>, name: Path<String>) -> HttpResponse {
-    answer(may_see(&request, &shared).and_then(|_| known(&shared, &name)))
+    answer(sees(&request, &shared).and_then(|_| known(&shared, &name)))
 }
 
 async fn get_page(request: HttpRequest, shared: Data<Shared>, asked: Query<BTreeMap<String, String>>) -> HttpResponse {
-    let may = may_see(&request, &shared).and_then(|_| asked.get("quest").filter(|name| !name.is_empty()).map_or(Ok(()), |name| known(&shared, name).map(|_| ())));
+    let may = sees(&request, &shared).and_then(|_| asked.get("quest").filter(|name| !name.is_empty()).map_or(Ok(()), |name| known(&shared, name).map(|_| ())));
     answer(may.and_then(|()| shared.sessions.mission_page(&asked)))
 }
 
 async fn get_own_tools(request: HttpRequest, shared: Data<Shared>, asked: Query<BTreeMap<String, String>>) -> HttpResponse {
     let language = asked.get("language").map(String::as_str).unwrap_or_default();
-    answer(may_see(&request, &shared).map(|_| shared.sessions.own_tools(language)))
+    answer(sees(&request, &shared).map(|_| shared.sessions.own_tools(language)))
 }
 
 async fn get_log(request: HttpRequest, shared: Data<Shared>, path: Path<(String, String)>, from: Query<From>) -> HttpResponse {
     let (name, agent) = path.into_inner();
-    let said = may_see(&request, &shared).and_then(|_| known(&shared, &name)).and_then(|_| shared.sessions.mission_log(&name, &agent));
+    let said = sees(&request, &shared).and_then(|_| known(&shared, &name)).and_then(|_| shared.sessions.mission_log(&name, &agent));
     answer(said.map(|said| json!({ "from": from.from, "said": said.into_iter().skip(from.from).collect::<Vec<_>>() })))
 }
 

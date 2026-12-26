@@ -190,7 +190,7 @@ fn a_remote_mirrors_the_server_and_its_actions_reach_it() {
     assert_eq!((drawn.len(), drawn[0].name.as_str(), drawn[0].bytes.is_empty()), (1, "look-1.png", true));
     let whole: Drawn = remote.line().read("/v1/instances/i1/pictures/k1").unwrap();
     assert_eq!(whole.bytes, [0x89, b'P', b'N', b'G', 0xFF]);
-    assert_eq!(remote.line().read::<Drawn>("/v1/instances/i1/pictures/k9"), Err("That picture is not there.".to_string()));
+    assert_eq!(remote.line().read::<Drawn>("/v1/instances/i1/pictures/k9").map_err(|problem| problem.error), Err("That picture is not there.".to_string()));
 
     let seen: Seen = remote.line().read("/v1/instances/i1/artifacts").unwrap();
     assert_eq!(seen.artifacts[0].name, "plan");

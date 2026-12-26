@@ -128,7 +128,7 @@ tool! {
         let names = if mission == "every" { mission::missions(&files).map_err(told)? } else { vec![mission.clone()] };
         for name in &names {
             // (One that rests has nothing to stop but the server of what it made.)
-            mission::change(&files, name, |mission| Ok(mission.is_open = false)).map_err(told)?;
+            mission::show(&files, name, false).map_err(told)?;
             if mission != "every" || mission::mission(&files, name).map_err(told)?.state == State::AtWork {
                 mission::stop(&files, name, "").map_err(told)?;
             }

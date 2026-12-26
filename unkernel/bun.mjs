@@ -118,6 +118,7 @@ async function fetched() {
     try {
       const answer = await fetch(DISK);
       if (answer.status >= 400 && answer.status < 500) tried = TRIES;
+      if (answer.status === 404) throw new Error("the computer that serves this page does not have Bun's disk, which `dry web fetch` leaves out for its size. Trying again does not help: use Python here");
       if (!answer.ok) throw new Error(`the server answered ${answer.status}`);
       return await whole(answer.body.getReader());
     } catch (problem) {

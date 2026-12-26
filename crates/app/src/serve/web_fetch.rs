@@ -8,7 +8,7 @@
 //! ```text
 //!   source(DRY_WEB_FROM, else PUBLISHED) ── https://, or http:// to this machine alone ──► else refused, nothing asked
 //!        │
-//!   GET <source>web.json ──► Build::read ── its protocol, every path, the 40 MiB cap ──► else refused, no file asked
+//!   GET <source>web.json ──► Build::read ── its protocol, every path, how much it is ──► else refused, no file asked
 //!        │
 //!   state/web/.fetching-<id>/        a new folder nothing serves
 //!        │  for each file listed:  GET <source><path> ──► checked (size, SHA-256) ──► packed ──► <path>.gz
@@ -23,7 +23,7 @@
 //! | a source that is not `https://`, or plain `http://` to anything but this machine's own address | "…plain http:// is taken only from this machine itself…" |
 //! | no `web.json` at the source | "…carries no web.json: it is a build from before the app could fetch it…" |
 //! | a redirect | "…a redirect, which is not followed…" |
-//! | a `web.json` for another protocol, with a path that is not clean, over 40 MiB | `Build::read`'s sentence (`dry_server::web_build`) |
+//! | a `web.json` for another protocol, with a path that is not clean, too large | `Build::read`'s sentence (`dry_server::web_build`) |
 //! | a file whose size or SHA-256 differs | "…a file whose hash differs is not kept." |
 //! | a file that stops coming half way | "…its bytes stopped coming…" |
 //!
@@ -42,7 +42,7 @@
 //! build served here while it is worked on, and for the tests.
 //!
 //! The fetch blocks whoever calls it until it is done: seconds on a home
-//! line, for 24 MiB that travel as about 8. `said` is told each step as
+//! line, for 51 MiB that travel as about 26, most of it the Linux machine. `said` is told each step as
 //! it happens, which is what `dry web fetch` prints.
 
 use std::fs;
@@ -213,7 +213,7 @@ fn fetch_from(state: &Path, source: &Source, said: &mut dyn FnMut(&str)) -> Resu
         Ok(kept)
     });
     match done {
-        Ok(kept) => Ok(format!("{} in {} file{}, checked: version {} of dry's page for phones is kept in {} ({} unpacked).", mebibytes(kept), build.files.len(), if build.files.len() == 1 { "" } else { "s" }, build.version, kept_in.join(CURRENT).display(), mebibytes(build.bytes()))),
+        Ok(kept) => Ok(format!("{} in {} file{}, checked: version {} of dry's page for phones is kept in {} ({} unpacked).", mebibytes(kept), build.every().count(), if build.every().count() == 1 { "" } else { "s" }, build.version, kept_in.join(CURRENT).display(), mebibytes(build.bytes()))),
         Err(why) => {
             // What came of it is removed: no half build is kept anywhere.
             let _ = fs::remove_dir_all(&coming);
@@ -226,7 +226,7 @@ fn fetch_from(state: &Path, source: &Source, said: &mut dyn FnMut(&str)) -> Resu
 /// packed, and the list last. Gives the bytes kept, packed.
 fn fill(agent: &ureq::Agent, source: &Source, build: &Build, list: &str, coming: &Path, said: &mut dyn FnMut(&str)) -> Result<u64, String> {
     let mut kept = 0;
-    for file in &build.files {
+    for file in build.every() {
         let bytes = get(agent, &format!("{}{}", source.address, file.path), file.size)?;
         web_build::checked(file, &bytes)?;
         let packed = web_build::packed(&bytes).map_err(|why| format!("{}: {why}.", file.path))?;
@@ -440,6 +440,22 @@ mod tests {
         let Given::File(script) = read(&folder, "snippets/a/inline0.js", true, None) else { panic!("the snippet is not served") };
         assert!(script.packed && script.varies, "sent as it is kept to a browser that takes gzip");
         assert_eq!(dry_server::static_files::unpacked(&script.body).unwrap(), SNIPPET);
+    }
+
+    /// Without them an agent of the page could run no command.
+    #[test]
+    fn the_files_of_the_linux_machine_are_fetched_with_the_page_and_served() {
+        let (scratch, site) = (Scratch::new("machine"), Site::new());
+        let listed = |path: &str, bytes: &[u8]| json!({ "path": path, "size": bytes.len(), "sha256": web_build::sha256(bytes) });
+        site.answers("index.html", Answer::Bytes(PAGE.to_vec()));
+        site.answers("unkernel/tools.js", Answer::Bytes(SCRIPT.to_vec()));
+        site.lists(json!({ "version": "0.1.0", "protocol": PROTOCOL, "files": [listed("index.html", PAGE)], "machine": [listed("unkernel/tools.js", SCRIPT)] }));
+        assert!(fetched(&scratch, &site).1.unwrap().contains(" in 2 files, checked"));
+        let folder = from(&scratch.state(), None).folder().unwrap();
+        assert!(matches!(read(&folder, "unkernel/tools.js", false, None), Given::File(file) if file.body == SCRIPT));
+        // One of them lost: the build is no longer whole.
+        fs::remove_file(folder.join("unkernel/tools.js.gz")).unwrap();
+        assert!(web_build::complete(&folder).unwrap_err().contains("lists unkernel/tools.js, which is not kept there"));
     }
 
     #[test]

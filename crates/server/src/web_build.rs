@@ -8,7 +8,7 @@
 //!   the published site                      this machine
 //!   web.json ───────► Build::read ──► the list; refused unless it speaks this server's protocol,
 //!                                     every path is clean (`static_files::clean`, the one path rule),
-//!                                     and all of it is at most 40 MiB
+//!                                     and the page is at most 40 MiB, its Linux machine as much again
 //!   each file ──────► checked(listed, bytes) ──► its size and SHA-256 are the listed ones, or it is not kept
 //!                     packed(bytes) ──► <folder>/<path>.gz
 //!   all of them in ─► <folder>/web.json, written last ──► complete(folder): the list, and every file it names is there
@@ -19,14 +19,16 @@
 //!
 //! ```json
 //! { "version": "0.1.0", "protocol": 1,
-//!   "files": [ { "path": "index.html", "size": 11133, "sha256": "…64 hex characters…" } ] }
+//!   "files": [ { "path": "index.html", "size": 11133, "sha256": "…64 hex characters…" } ],
+//!   "machine": [ { "path": "unkernel/tools.js", "size": 53139, "sha256": "…" } ] }
 //! ```
 //!
 //! | field      | is |
 //! |------------|----|
 //! | `version`  | the app's version the page was built from |
 //! | `protocol` | the protocol the page speaks to a server (`dry_core::remote::PROTOCOL`): a page that speaks another could not talk to this one |
-//! | `files`    | every file of the build but the kernel's (`unkernel/`, which a remote control does not need): its path from the page's folder, its size in bytes, the SHA-256 of its bytes |
+//! | `files`    | every file of the page: its path from the page's folder, its size in bytes, the SHA-256 of its bytes |
+//! | `machine`  | the same, for the files of the Linux machine an agent of the page runs its commands in (`unkernel/`), but for Bun's disk, which is larger than all else together. A list of its own, so that an app from before it still takes the page; none in a list from before it |
 //!
 //! A field this version does not know is passed over, so the list may grow.
 //!
@@ -52,8 +54,9 @@ use std::path::Path;
 /// The name of the list, on the site and in a kept build.
 pub const LIST: &str = "web.json";
 
-/// The most bytes a build may list, all its files together: 40 MiB. The
-/// app's page is 24 MiB; a list that says more is not this app's.
+/// The most bytes a build may list, all the page's files together: 40 MiB,
+/// and all its Linux machine's as much again. The app's page is 24 MiB and
+/// its machine 27; a list that says more is not this app's.
 pub const MOST_BYTES: u64 = 40 * 1024 * 1024;
 
 /// The most files a build may list.
@@ -68,6 +71,9 @@ pub struct Build {
     pub version: String,
     pub protocol: u32,
     pub files: Vec<Listed>,
+    /// The files of the Linux machine: none in a list from before it had them.
+    #[serde(default)]
+    pub machine: Vec<Listed>,
 }
 
 /// One file of a build.
@@ -96,11 +102,11 @@ impl Build {
         if build.version.is_empty() || build.version.len() > 40 || !build.version.chars().all(plain) {
             return Err(format!("{LIST}: its version is not written as one (digits, letters, and . - + _)."));
         }
-        if build.files.len() > MOST_FILES {
-            return Err(format!("{LIST} lists {} files, and at most {MOST_FILES} are fetched.", build.files.len()));
+        if build.every().count() > MOST_FILES {
+            return Err(format!("{LIST} lists {} files, and at most {MOST_FILES} are fetched.", build.every().count()));
         }
         let mut seen: Vec<String> = Vec::new();
-        for file in &build.files {
+        for file in build.every() {
             // (`{:?}`: the path in quotes, with anything odd in it escaped,
             // so a list cannot write to the terminal that prints this.)
             if clean(&file.path).is_none() {
@@ -124,23 +130,36 @@ impl Build {
         if !build.files.iter().any(|file| file.path == crate::static_files::INDEX) {
             return Err(format!("{LIST} lists no {}, so it lists no page: nothing is fetched.", crate::static_files::INDEX));
         }
-        if build.bytes() > MOST_BYTES {
-            return Err(format!("{LIST} lists {}, and at most {} is fetched.", mebibytes(build.bytes()), mebibytes(MOST_BYTES)));
+        for (files, whose) in [(&build.files, ""), (&build.machine, " for its Linux machine")] {
+            if bytes(files) > MOST_BYTES {
+                return Err(format!("{LIST} lists {}{whose}, and at most {} is fetched.", mebibytes(bytes(files)), mebibytes(MOST_BYTES)));
+            }
         }
         Ok(build)
     }
 
+    /// Every file listed: the page's, then its Linux machine's.
+    pub fn every(&self) -> impl Iterator<Item = &Listed> {
+        self.files.iter().chain(&self.machine)
+    }
+
     /// Every file's bytes together, unpacked.
     pub fn bytes(&self) -> u64 {
-        // (`saturating_add`: stops at the largest number instead of
-        // wrapping round, so sizes made to overflow still read as too many.)
-        self.files.iter().fold(0u64, |sum, file| sum.saturating_add(file.size))
+        bytes(&self.files).saturating_add(bytes(&self.machine))
     }
 
     /// How much it is, as a person reads it: `24.1 MiB in 3 files`.
     pub fn said(&self) -> String {
-        format!("{} in {} file{}", mebibytes(self.bytes()), self.files.len(), if self.files.len() == 1 { "" } else { "s" })
+        let count = self.every().count();
+        format!("{} in {count} file{}", mebibytes(self.bytes()), if count == 1 { "" } else { "s" })
     }
+}
+
+/// The bytes of these files together.
+fn bytes(files: &[Listed]) -> u64 {
+    // (`saturating_add`: stops at the largest number instead of
+    // wrapping round, so sizes made to overflow still read as too many.)
+    files.iter().fold(0u64, |sum, file| sum.saturating_add(file.size))
 }
 
 /// A count of bytes in MiB, to one place: `8.4 MiB`.
@@ -191,7 +210,7 @@ pub fn complete(folder: &Path) -> Result<Build, String> {
     }
     let text = fs::read_to_string(&list).map_err(|problem| format!("{}: {problem}", list.display()))?;
     let build = Build::read(&text)?;
-    for file in &build.files {
+    for file in build.every() {
         // (`symlink_metadata`: of the name itself, never of what a link
         // behind it leads to: a link is not a kept file.)
         let kept = fs::symlink_metadata(folder.join(kept_as(&file.path)));
@@ -254,7 +273,11 @@ mod tests {
         let wraps = json!([one("index.html"), { "path": "a.wasm", "size": u64::MAX, "sha256": HASH }, { "path": "b.wasm", "size": 2, "sha256": HASH }]);
         assert!(Build::read(&listing(wraps)).unwrap_err().contains("at most 40.0 MiB"));
         let exactly = json!([{ "path": "index.html", "size": MOST_BYTES, "sha256": HASH }]);
-        assert!(Build::read(&listing(exactly)).is_ok(), "the cap itself is taken");
+        assert!(Build::read(&listing(exactly.clone())).is_ok(), "the cap itself is taken");
+        // The machine's files count apart from the page's, and as much.
+        let with_a_machine = |size: u64| json!({ "version": "0.1.0", "protocol": PROTOCOL, "files": exactly, "machine": [{ "path": "unkernel/tools.js", "size": size, "sha256": HASH }] }).to_string();
+        assert_eq!(Build::read(&with_a_machine(MOST_BYTES)).unwrap().said(), "80.0 MiB in 2 files");
+        assert_eq!(Build::read(&with_a_machine(MOST_BYTES + 1)).unwrap_err(), "web.json lists 40.0 MiB for its Linux machine, and at most 40.0 MiB is fetched.");
         let many: Vec<_> = (0..=MOST_FILES).map(|at| one(&format!("f{at}.js"))).collect();
         assert!(Build::read(&listing(json!(many))).unwrap_err().contains("at most 256 are fetched"));
     }
@@ -268,6 +291,8 @@ mod tests {
         assert!(Build::read(&listing(json!([one("index.html"), one("INDEX.HTML")]))).unwrap_err().contains("twice"), "a disk may take the two for one");
         assert!(Build::read(&listing(json!([one("index.html"), one("a.js"), one("a.js.gz")]))).unwrap_err().contains("its own packed copy"));
         assert!(Build::read(&listing(json!([one("index.html"), one("web.json")]))).unwrap_err().contains("lists itself"));
+        let odd = |path: &str| Build::read(&json!({ "version": "0.1.0", "protocol": PROTOCOL, "files": [one("index.html")], "machine": [one(path)] }).to_string()).unwrap_err();
+        assert!(odd("../secret").contains("is not a path this app keeps") && odd("INDEX.html").contains("twice"), "the machine's files are held to the same");
         for hash in ["", "abc", &HASH.to_uppercase(), &format!("{HASH}0"), &"g".repeat(64)] {
             let refused = Build::read(&listing(json!([{ "path": "index.html", "size": 3, "sha256": hash }]))).unwrap_err();
             assert!(refused.contains("is not 64 hex characters"), "{hash}: {refused}");
@@ -299,7 +324,7 @@ mod tests {
     }
 
     /// Every plain file under `folder`, by its path from it, but the
-    /// kernel's, hidden ones and the list itself: what a list must name.
+    /// machine's, hidden ones and the list itself: what `files` must name.
     fn files_of(folder: &Path, under: &str, into: &mut Vec<String>) {
         for entry in fs::read_dir(folder.join(under)).unwrap().flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -338,6 +363,7 @@ mod tests {
         }
         fs::write(dist.join("unkernel/tools.js"), "the kernel's").unwrap();
         fs::write(dist.join("unkernel/vendor/alpine.erofs"), "a disk").unwrap();
+        fs::write(dist.join("unkernel/vendor/instance-bun.erofs"), "Bun's disk").unwrap();
         fs::write(dist.join(".DS_Store"), "hidden").unwrap();
         fs::write(dist.join(LIST), "a list from before").unwrap();
 
@@ -348,7 +374,9 @@ mod tests {
         assert_eq!(fs::read_to_string(dist.join(LIST)).unwrap(), "a list from before");
         let build = Build::read(&fs::read_to_string(&out).unwrap()).unwrap();
         assert_eq!((build.version.as_str(), build.protocol), (env!("CARGO_PKG_VERSION"), PROTOCOL), "each read from where it is written");
-        assert_eq!(build.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), files.map(|(path, _)| path), "every file but the kernel's, hidden ones and the list, in one order");
+        assert_eq!(build.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), files.map(|(path, _)| path), "every file of the page, but hidden ones and the list, in one order");
+        assert_eq!(build.machine.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["unkernel/tools.js", "unkernel/vendor/alpine.erofs"], "the machine's by themselves, without Bun's disk");
+        assert_eq!(checked(&build.machine[1], b"a disk"), Ok(()));
         for (listed, (_, bytes)) in build.files.iter().zip(files) {
             assert_eq!(checked(listed, bytes), Ok(()), "{}", listed.path);
         }
@@ -403,13 +431,14 @@ mod tests {
         there.sort();
         let mut listed: Vec<String> = build.files.iter().map(|file| file.path.clone()).collect();
         listed.sort();
-        assert_eq!(listed, there, "every file but the kernel's");
+        assert_eq!(listed, there, "every file but the machine's");
         assert!(listed.len() >= 3 && listed.iter().all(|path| !path.starts_with("unkernel/")), "{listed:?}");
-        for file in &build.files {
+        assert!(build.machine.iter().any(|file| file.path == "unkernel/tools.js") && build.machine.iter().all(|file| file.path.starts_with("unkernel/")));
+        for file in build.every() {
             assert_eq!(checked(file, &fs::read(dist.join(&file.path)).unwrap()), Ok(()), "{}", file.path);
         }
         // Under the cap, it is a list the app takes as it is.
-        if build.bytes() <= MOST_BYTES {
+        if bytes(&build.files) <= MOST_BYTES {
             assert_eq!(Build::read(&fs::read_to_string(&out).unwrap()), Ok(build));
         }
         let _ = fs::remove_dir_all(&folder);

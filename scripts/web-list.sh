@@ -12,7 +12,8 @@
 #     dry-<hash>.js                   ──►      "files": [ { "path": "index.html", "size": 11133,
 #     dry-<hash>_bg.wasm              ──►                   "sha256": "<64 hex characters>" }, … ] }
 #     snippets/…                      ──►
-#     unkernel/…                           left out: a remote control needs no kernel
+#     unkernel/…                      ──►      "machine": the same, of the Linux machine an agent runs its
+#                                              commands in; without Bun's disk, larger than all the rest
 #
 # The version is the workspace's (Cargo.toml), and the protocol the one the
 # server speaks (PROTOCOL in crates/core/src/remote/mod.rs): each is read
@@ -23,7 +24,7 @@
 #   - a path the app would refuse (the server's path rule: letters, digits,
 #     . - _ and / only; hidden files are left out, as the server never
 #     sends one);
-#   - a build over 40 MiB, the most the app fetches;
+#   - a page over 40 MiB, or a machine over as much: the most the app fetches;
 #   - a build whose page names its files under a folder (/dry/dry-….js):
 #     such a build runs only under that folder, and a Mac serves it at /.
 #     Built with `trunk build --release --public-url ./` it runs anywhere.
@@ -71,16 +72,20 @@ else
 fi
 
 # Every plain file, by its path from the build's folder, in one order on
-# every machine. Left out: the kernel, hidden files, and the list itself.
-files="$(cd "$dist" && find . -type f ! -path './unkernel/*' ! -path '*/.*' ! -path './web.json' | sed 's|^\./||' | LC_ALL=C sort)"
+# every machine. Left out: hidden files, and the list itself.
+every="$(cd "$dist" && find . -type f ! -path '*/.*' ! -path './web.json' | sed 's|^\./||' | LC_ALL=C sort)"
+files="$(echo "$every" | grep -v '^unkernel/' || true)"
+machine="$(echo "$every" | grep '^unkernel/' | grep -v '^unkernel/vendor/instance-bun\.' || true)"
 
 next="$out.tmp"
 # Whatever ends this script, no half-written list is left behind.
 trap 'rm -f "$next"' EXIT
 total=0
 count=0
-{
-  printf '{\n  "version": "%s",\n  "protocol": %s,\n  "files": [' "$version" "$protocol"
+# The files named on stdin, as the inside of a JSON list. What they come to
+# is held to the most the app takes, and added to the whole.
+list_of() {
+  local path size first=yes bytes=0
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     # The server's path rule, so a name it would refuse stops the build
@@ -88,17 +93,24 @@ count=0
     # the path is written into the JSON as it is.)
     echo "$path" | grep -qE '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$' || fail "$path: not a path the app keeps (letters, digits, . - _ and / only)."
     size="$(wc -c < "$dist/$path" | tr -d ' ')"
-    [ "$count" -eq 0 ] || printf ','
+    [ "$first" = yes ] || printf ','
+    first=no
     printf '\n    { "path": "%s", "size": %s, "sha256": "%s" }' "$path" "$size" "$(hash_of "$dist/$path")"
-    total=$((total + size))
+    bytes=$((bytes + size))
     count=$((count + 1))
-  done <<< "$files"
+  done
+  total=$((total + bytes))
+  [ "$bytes" -gt "$most" ] || return 0
+  [ -n "$any_size" ] || fail "the $1 is $bytes bytes, and the app fetches at most $most (40 MiB) of it."
+  echo "web-list: the $1 is $bytes bytes, over the $most (40 MiB) the app fetches: no Mac will fetch this build." >&2
+}
+{
+  printf '{\n  "version": "%s",\n  "protocol": %s,\n  "files": [' "$version" "$protocol"
+  list_of page <<< "$files"
+  printf '\n  ],\n  "machine": ['
+  list_of "Linux machine" <<< "$machine"
   printf '\n  ]\n}\n'
 } > "$next"
 
-if [ "$total" -gt "$most" ]; then
-  [ -n "$any_size" ] || fail "the build is $total bytes in $count files, and the app fetches at most $most (40 MiB)."
-  echo "web-list: the build is $total bytes, over the $most (40 MiB) the app fetches: no Mac will fetch this build." >&2
-fi
 mv "$next" "$out"
 echo "web-list: $out lists $count files, $total bytes, version $version, protocol $protocol."

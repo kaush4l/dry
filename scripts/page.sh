@@ -30,6 +30,10 @@ sed -n 's/.*{ "path": "\([^"]*\)".*/\1/p' "$made/web.json" | while IFS= read -r 
   mkdir -p "$next/$(dirname "$path")"
   gzip -9 -n -c "$made/$path" > "$next/$path.gz"
 done
+# (Bun's disk is too large for a fetch, so the list leaves it out. It is here already.)
+for path in "$made"/unkernel/vendor/instance-bun.*; do
+  gzip -9 -n -c "$path" > "$next/unkernel/vendor/$(basename "$path").gz"
+done
 cp "$made/web.json" "$next/web.json"
 rm -rf "$beside/web"
 mv "$next" "$beside/web"

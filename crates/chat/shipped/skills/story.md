@@ -25,7 +25,7 @@ canvas.show(how-i-work, story, <<<
 ## The model is asked
 - when: thinks
 - Engine -> Model: one prompt
-- says: The prompt that comes next has {tokens} tokens, {full}% of what the model can read.
+- says: All that happened so far goes into it: {answers} answers, {calls} calls.
 - learn: A longer prompt is slower to read and easier to get lost in.
 
 ## It wants a tool
@@ -52,7 +52,7 @@ canvas.show(how-i-work, story, <<<
 ## You have the reply
 - when: replies
 - Engine -> You: the reply
-- says: It took {answers} answers and {calls} calls.
+- says: It took {answers} answers and {calls} calls. The next prompt would have {tokens} tokens, {full}% of what the model can read.
 >>>)
 ```
 - Cast: each who, and what it does. Inside it, up to four lines that change, `now: {tool}`; `wakes:` says when it lights up by itself; `looks: hand` gives it your own drawing, the part `hand` of kind drawing on this canvas, which you show first.
@@ -60,5 +60,5 @@ canvas.show(how-i-work, story, <<<
 - What can be happening: asked, thinks, decides, acts, fails, corrected, shortens, replies, stopped.
 - A `when` may name a value: `acts and tool = files`, `calls > 5`. A comma between two means either.
 - {came} is what a tool gave; {told} is what the engine said of an answer that it could not use, or why the run was stopped.
-- Values: {phase} {said} {thought} {tool} {given} {came} {told} {reply} {answers} {calls} {failed} {at} {all}; and of the newest moment alone {goal} {open} {tokens} {window} {full}.
+- Values: {phase} {said} {thought} {tool} {given} {came} {told} {reply} {answers} {calls} {failed} {at} {all}; and of the newest moment alone {goal} {open} {tokens} {window} {full}, the last three once your run is over. A sentence that names one that is not known is left out.
 - Give the cast the names of what the person learns about: a shop's order desk, a post office, the parts of their program. What moves it stays your real run. Say in a `learn` where the picture stops being true.

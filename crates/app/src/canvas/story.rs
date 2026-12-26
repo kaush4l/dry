@@ -23,7 +23,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
 
 use super::graph::{self, Card, Drawing, Line};
-use super::run::{Moment, PHASES, Run, VALUES, filled, named};
+use super::run::{Moment, PHASES, Run, VALUES, filled, named, told_in_full};
 use crate::chat::ink::Ink;
 use crate::components::Typed;
 use crate::text::{InStyle as _, sign};
@@ -299,8 +299,9 @@ pub fn draw(id: &str, part: &Part, run: &Run, kept: &mut Typed, ink: &Ink, windo
     let told = ink.say.fill(word::CANVAS_MOMENT, &[("at", &(at + 1).to_string()), ("all", &run.moments.len().to_string()), ("what", what)]);
     let walk = h_flex().w_full().gap(ink.gap[0]).child(step("back", icon::STEP_BACK, at.checked_sub(1), word::CANVAS_BACK)).child(step("on", icon::STEP_ON, Some(at + 1).filter(|to| *to < run.moments.len()), word::CANVAS_ON)).child(div().flex_1().min_w_0().in_style(&ink.small).child(told)).child(follow);
     let of_the_scene = scene.map(|scene| &story.scenes[scene]).map(|scene| {
-        let says = scene.says.as_ref().map(|says| div().in_style(&ink.small).child(filled(says, moment, not_known)));
-        v_flex().w_full().min_w_0().gap(ink.gap[0]).children(says).children(scene.learn.as_ref().map(|learn| ink.note(filled(learn, moment, not_known))))
+        let told = |words: &Option<String>| words.as_ref().and_then(|words| told_in_full(words, moment));
+        let says = told(&scene.says).map(|says| div().in_style(&ink.small).child(says));
+        v_flex().w_full().min_w_0().gap(ink.gap[0]).children(says).children(told(&scene.learn).map(|learn| ink.note(learn)))
     });
     let guesses: Entity<Guesses> = kept.get_or_make_from(&format!("{id}, guesses"), &format!("{}\n{}", run.began, part.text), || cx.new(|_| Guesses::default()));
     whole.child(walk).children(of_the_scene).children(guess(id, &story, run, at, gone_to.is_some(), guesses, go, ink, cx)).into_any_element()

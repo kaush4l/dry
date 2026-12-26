@@ -153,7 +153,7 @@ pub fn said(state: &Path, named: Option<&str>) -> String {
         }
         From::Beside { folder, build } => format!("The page for phones is the build made with this program, in {}: version {}, {}.", folder.display(), build.version, build.said()),
         From::Fetched { folder, build } => {
-            let kept: u64 = build.files.iter().filter_map(|file| std::fs::metadata(folder.join(web_build::kept_as(&file.path))).ok()).map(|about| about.len()).sum();
+            let kept: u64 = build.every().filter_map(|file| std::fs::metadata(folder.join(web_build::kept_as(&file.path))).ok()).map(|about| about.len()).sum();
             format!("The page for phones is the build fetched into {}: version {}, {} ({} as kept, packed).", folder.display(), build.version, build.said(), mebibytes(kept))
         }
         From::Nowhere { why } => format!("No page for phones is served: {why}. A phone that scans the QR picture is told so. Fetch it once: dry web fetch"),

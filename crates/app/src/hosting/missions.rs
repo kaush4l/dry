@@ -235,7 +235,7 @@ impl Missions {
 
     /// The server of what was made runs while the person wants to see it, and no longer.
     fn shows(&self, record: &Mission, files: &Arc<dyn engine::Store>, store: &dyn Store) -> Result<(), String> {
-        if !record.is_open && record.port.is_none() {
+        if !record.is_open && !record.is_closing && record.port.is_none() {
             return Ok(());
         }
         let here = self.here(record, files, store)?;
@@ -251,7 +251,14 @@ impl Missions {
             (true, true) => runs()?.port,
             (false, false) => None,
         };
-        mission::change(files, &record.name, |mission| Ok(mission.port = port)).map_err(|problem| problem.to_string())
+        let seen = |mission: &mut Mission| {
+            // (Closed or opened again meanwhile: the next look sees to that.)
+            if mission.is_open == record.is_open {
+                (mission.port, mission.is_closing) = (port, false);
+            }
+            Ok(())
+        };
+        mission::change(files, &record.name, seen).map_err(|problem| problem.to_string())
     }
 
     /// Everybody lets go, and what they run ends. The records stay as they are: the next host goes on from them.
@@ -778,9 +785,15 @@ mod tests {
         let port = trial.now().port.expect("it has a port");
         let answers = || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
         until("it answers", answers);
-        mission::change(&trial.files, &trial.name, |mission| Ok(mission.is_open = false)).unwrap();
+        // (Closed, opened and closed before anybody looked: it runs all the same.)
+        for is_open in [false, true, false] {
+            mission::show(&trial.files, &trial.name, is_open).unwrap();
+        }
         assert_eq!(trial.missions.keep_up(&trial.store), [""; 0]);
         until("it ended", || !answers());
-        assert_eq!(trial.now().port, None);
+        assert_eq!((trial.now().port, trial.now().is_closing), (None, false));
+        // What does not run has nothing to end.
+        mission::show(&trial.files, &trial.name, false).unwrap();
+        assert!(!trial.now().is_closing);
     }
 }

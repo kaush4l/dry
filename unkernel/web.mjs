@@ -72,11 +72,23 @@ export function packages() {
   return fetchRoutes(undefined, Object.fromEntries(HOSTS.map((host) => [host, (request) => fromIndex(host, request)])));
 }
 
+// How often this page could not reach an index, and what is said of it: pip and bun show a status and no more,
+// so whoever runs a command says it beside what they wrote (work, in tools.js).
+export const unreached = { times: 0, words: "" };
+
 async function fromIndex(host, request) {
   const { pathname, search } = new URL(request.url);
   const wanted = request.headers.get("accept") ?? "";
   const headers = { accept: PLAIN.test(wanted) ? wanted : "*/*" };
-  const answer = await fetch(`https://${host}${pathname}${search}`, { method: request.method, headers, credentials: "omit", referrerPolicy: "no-referrer", signal: request.signal });
+  const asked = fetch(`https://${host}${pathname}${search}`, { method: request.method, headers, credentials: "omit", referrerPolicy: "no-referrer", signal: request.signal });
+  // (No answer at all: this browser has no network, or the page is one that a computer's dry serves, whose
+  // content policy lets it ask that computer alone.)
+  const answer = await asked.catch((problem) => {
+    if (request.signal?.aborted) throw problem;
+    unreached.times += 1;
+    unreached.words = `this page cannot reach ${host}: there is no network, or the page is served by a computer's own dry, where no packages can be installed`;
+    return new Response(null, { status: 403 });
+  });
   const type = answer.headers.get("content-type") ?? "application/octet-stream";
   const about = { status: answer.status, headers: { "content-type": type } };
   if (!/json|html/.test(type) || request.method === "HEAD") return new Response(answer.body, about);

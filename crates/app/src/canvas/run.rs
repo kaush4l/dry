@@ -163,6 +163,20 @@ pub fn filled(words: &str, moment: &Moment, not_known: &str) -> String {
     told + rest
 }
 
+/// The same of what is said in sentences: one that names what is not known of this moment is left out, since with a
+/// gap in it, it says nothing. None when none is left.
+pub fn told_in_full(words: &str, moment: &Moment) -> Option<String> {
+    let is_known = |sentence: &&str| named(sentence).iter().all(|name| !OF_NOW.contains(name) || moment.contains_key(name));
+    let mut before = ' ';
+    let ends = |letter: char| {
+        let is_end = "。！？".contains(letter) || letter == ' ' && ".!?".contains(before);
+        before = letter;
+        is_end
+    };
+    let left: String = words.split_inclusive(ends).filter(is_known).collect();
+    Some(filled(left.trim_end(), moment, "")).filter(|told| !told.is_empty())
+}
+
 /// The values the words name, each as it is written.
 pub fn named(words: &str) -> Vec<&str> {
     words.split('{').skip(1).filter_map(|rest| rest.split_once('}')).map(|(name, _)| name.trim()).collect()
@@ -238,5 +252,20 @@ pub mod tests {
         let run = a_run(false);
         assert_eq!(filled("{tool} gave {came}, {calls} so far", &run.moments[6], "not kept"), "files.open gave opened a.txt, 2 so far");
         assert_eq!(filled("{tool}, {tokens}, {open", &run.moments[0], "not kept"), "–, not kept, {open");
+    }
+
+    #[test]
+    fn a_sentence_that_would_have_a_gap_is_left_out_and_the_others_stay() {
+        let run = a_run(false);
+        let told = |words: &str| told_in_full(words, &run.moments[6]);
+        assert_eq!(told("The prompt has {tokens} tokens, {full}% of all."), None);
+        assert_eq!(told("It made {calls} calls. The prompt has {tokens} tokens. {tool} came last.").as_deref(), Some("It made 2 calls. files.open came last."));
+        assert_eq!(told("It made {calls} calls. The prompt has {tokens} tokens.").as_deref(), Some("It made 2 calls."));
+        assert_eq!(told("It made {calls} calls! The prompt has {tokens} tokens.").as_deref(), Some("It made 2 calls!"));
+        assert_eq!(told("{calls}次。{tokens}个。").as_deref(), Some("2次。"));
+        let known = Moment::from([("tokens", "900".to_string())]);
+        assert_eq!(told_in_full("The prompt has {tokens} tokens.", &known).as_deref(), Some("The prompt has 900 tokens."));
+        // (Of a moment before any call there is no tool, and that is known.)
+        assert_eq!(told_in_full("Now {tool}.", &run.moments[0]).as_deref(), Some("Now –."));
     }
 }

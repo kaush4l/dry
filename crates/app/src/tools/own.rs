@@ -210,7 +210,7 @@ pub mod far {
     /// Asks for it, and says whether it is another than before. It waits for a network: not on a window's thread.
     pub async fn look(way: &Way, language: &Language) -> bool {
         let path = format!("/v1/own-tools?language={}", language.code);
-        let Some(came) = pictures::asked::<Vec<Record>>(way, &path).await else { return false };
+        let Ok(came) = pictures::asked::<Vec<Record>>(way, &path).await else { return false };
         let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
         let is_new = *held != came;
         *held = came;

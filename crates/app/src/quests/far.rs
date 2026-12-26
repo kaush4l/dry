@@ -10,13 +10,14 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use dry_core::remote::{Code, Problem};
 use dry_core::ui::{Language, word};
 use serde_json::{Value, json};
 
 use crate::instances::pictures::{self, Way};
 use crate::tasks::{Opened, Shown};
 
-/// What the other computer said last, and why a press came to nothing there.
+/// What the other computer said last, and why a press came to nothing there, or why it has not said anything.
 static HELD: Mutex<(Option<Shown>, Option<String>)> = Mutex::new((None, None));
 
 /// What the page shows of the other computer's missions, as far as it is known here.
@@ -56,11 +57,31 @@ pub fn path(opened: &Opened, say: &Language) -> String {
 
 /// Asks for it, and says whether it is another than before. It waits for a network: not on a window's thread.
 pub async fn look(way: &Way, path: &str) -> bool {
-    let Some(came) = pictures::asked::<Shown>(way, path).await else { return false };
+    came(pictures::asked::<Shown>(way, path).await)
+}
+
+/// Keeps what came of a look, and says whether the page is another for it.
+fn came(came: Result<Shown, Problem>) -> bool {
     let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    let is_new = held.0.as_ref() != Some(&came);
-    held.0 = Some(came);
-    is_new
+    match came {
+        Ok(came) => {
+            // (Why nothing had come counts no more; why a press came to nothing still does.)
+            if held.0.is_none() {
+                held.1 = None;
+            }
+            let is_new = held.0.as_ref() != Some(&came);
+            held.0 = Some(came);
+            is_new
+        }
+        // Not let see them, say, or no longer: an empty page would look as if nobody worked there, and the one from
+        // before as if it were so now.
+        Err(why) if held.0.is_none() || matches!(why.code, Code::SeeingOff | Code::NotPaired) => {
+            let had = held.0.take().is_some();
+            held.1.replace(why.error.clone()) != Some(why.error) || had
+        }
+        // (What is shown stays, over a network that is gone for a moment.)
+        Err(_) => false,
+    }
 }
 
 /// What a press sends there, one or more; none for a tool that has no way there.
@@ -158,6 +179,34 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_is_refused_says_why_until_something_comes_and_then_stays_over_a_lost_network() {
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        forget();
+        let note = || shown(&dry_core::ui::LANGUAGES[0]).said.into_iter().find(|(name, _)| name == "note").map(|(_, words)| words);
+        let page = Shown { stopped: vec!["a-shop".into()], ..Shown::default() };
+        let refused = || Err(Problem::new(Code::SeeingOff, "Not let see them."));
+        assert!(came(refused()));
+        assert_eq!(note().as_deref(), Some("Not let see them."));
+        assert!(!came(refused()), "the same again is nothing new to draw");
+        assert!(came(Ok(page.clone())));
+        assert_eq!((note(), shown(&dry_core::ui::LANGUAGES[0]) == page), (None, true));
+        assert!(!came(Err(Problem::new(Code::Unknown, "No network."))));
+        assert_eq!((note(), shown(&dry_core::ui::LANGUAGES[0]) == page), (None, true));
+        // Seeing is switched off meanwhile: what was seen before is no longer shown as if it were so.
+        assert!(came(refused()) && !came(refused()));
+        assert_eq!((note().as_deref(), shown(&dry_core::ui::LANGUAGES[0]).stopped.len()), (Some("Not let see them."), 0));
+        assert!(came(Ok(page.clone())) && note().is_none());
+        // What a press was refused for stays through the looks after it.
+        HELD.lock().unwrap().1 = Some("Not yours to stop.".into());
+        assert!(!came(Ok(page)));
+        assert_eq!(note().as_deref(), Some("Not yours to stop."));
+        forget();
+    }
+
+    /// `HELD` is one for all: a test that writes it is alone with it.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    #[test]
     fn a_press_goes_to_the_mission_it_is_of_and_what_has_no_way_is_none() {
         let one = |tool: &str, with: Value| posts(tool, &with);
         assert_eq!(one("answer-mission", json!({ "mission": "a-shop", "question": "2", "answer": "yes" })), Some(vec![("/v1/missions/a-shop/answer".into(), json!({ "question": 2, "answer": "yes" }))]));
@@ -166,6 +215,7 @@ mod tests {
             assert_eq!(one(tool, json!({ "mission": "a-shop" })), None, "{tool}");
         }
         // One press stops each that goes on.
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         let going = |id: &str| dry_core::Record { id: id.into(), values: Vec::new() };
         HELD.lock().unwrap().0 = Some(Shown { going: vec![going("a-shop"), going("old"), going("b")], stopped: vec!["old".into()], ..Shown::default() });
         let all: Vec<String> = one("stop-mission", json!({ "mission": "every" })).unwrap().into_iter().map(|(path, _)| path).collect();

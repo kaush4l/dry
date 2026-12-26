@@ -34,7 +34,7 @@ import { programs } from "./guest.mjs";
 import { preview } from "./preview.mjs";
 import { Runs } from "./runs.mjs";
 import { checkSupport, createKernel, dataDiskInfo, MemoryFs, resetDataDisk } from "./vendor/unkernel/dist/web.mjs";
-import { ask, packages } from "./web.mjs";
+import { ask, packages, unreached } from "./web.mjs";
 
 // Where the instance's folder is, inside its kernel.
 const WORK = "/work";
@@ -899,6 +899,7 @@ async function work(one, { folder, command, seconds, by = "" }) {
       return program && one.vm.exec("pkill", ["-KILL", "-s", String(program.pid)]).catch(() => program.kill("KILL"));
     },
   };
+  const before = unreached.times;
   one.working ??= new Set();
   one.working.add(doing);
   let timer;
@@ -923,7 +924,8 @@ async function work(one, { folder, command, seconds, by = "" }) {
     const code = said ?? (how.type === "exit" ? how.code : null);
     const signalled = how.type === "signal" ? `[stopped by signal ${how.signal}]` : "[stopped: its machine ended]";
     const ended = stopped || (code === null ? signalled : `[exit ${code}]`);
-    return { words: `${first}${text}${errors}${ended}`, failed: Boolean(stopped) || code !== 0 };
+    const lost = unreached.times > before ? `[${unreached.words}]\n` : "";
+    return { words: `${first}${text}${errors}${lost}${ended}`, failed: Boolean(stopped) || code !== 0 };
   } finally {
     clearTimeout(timer);
     one.working.delete(doing);

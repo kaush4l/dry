@@ -164,7 +164,9 @@
     let fetched; // the kernel's code, once something needed it
     const code = () => {
       if (!fetched) {
-        fetched = import("./unkernel/tools.js");
+        fetched = import("./unkernel/tools.js").catch((problem) => {
+          throw new Error(`its files did not come (${problem.message}). Check the connection. Where a computer of yours serves this page, it may not have them: \`dry web fetch\` there gets them`);
+        });
         fetched.catch(() => (fetched = undefined)); // not fetched: the next call tries again
       }
       return fetched;

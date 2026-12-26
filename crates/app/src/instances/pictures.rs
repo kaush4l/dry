@@ -24,6 +24,7 @@ use chrono::TimeZone as _;
 use dry_core::Record;
 use dry_core::engine::Seen;
 use dry_core::instances::Drawn;
+use dry_core::remote::Problem;
 use dry_core::ui::{Language, word};
 use gpui::Image;
 
@@ -124,7 +125,7 @@ impl Place {
     async fn look_there(&self, way: &Way) -> bool {
         let path = format!("/v1/instances/{}/pictures", self.id);
         let listed: Vec<Drawn> = asked(way, &path).await.unwrap_or_default();
-        let seen: Option<Seen> = asked(way, &format!("/v1/instances/{}/artifacts", self.id)).await;
+        let seen: Option<Seen> = asked(way, &format!("/v1/instances/{}/artifacts", self.id)).await.ok();
         let mut is_new = seen.is_some() && take(&self.id, |held| std::mem::replace(&mut held.seen, seen.clone()) != seen);
         for one in listed.iter().skip(listed.len().saturating_sub(MOST)) {
             // (Its key goes in an address: only one as they are made here.)
@@ -132,7 +133,7 @@ impl Place {
             if !is_a_key || held().get(&self.id).is_some_and(|held| held.made.iter().any(|made| made.key == one.key)) {
                 continue;
             }
-            let Some(picture) = asked::<Drawn>(way, &format!("{path}/{}", one.key)).await.and_then(|one| whole(one.bytes)) else { continue };
+            let Some(picture) = asked::<Drawn>(way, &format!("{path}/{}", one.key)).await.ok().and_then(|one| whole(one.bytes)) else { continue };
             take(&self.id, |held| held.add(Made { key: one.key.clone(), name: one.name.clone(), at: one.at, picture }));
             is_new = true;
         }
@@ -196,27 +197,27 @@ fn take<T>(id: &str, how: impl FnOnce(&mut Held) -> T) -> T {
     how(all.entry(id.to_string()).or_default())
 }
 
-/// What the other computer has at `path`.
+/// What the other computer has at `path`, or why it did not come.
 #[cfg(target_family = "wasm")]
-pub async fn asked<T: serde::de::DeserializeOwned>(way: &Way, path: &str) -> Option<T> {
-    let reply = crate::web::connect::asked("GET", path, Some(way), None).await.ok()?;
-    serde_json::from_str(&reply.body).ok().filter(|_| reply.status == 200)
+pub async fn asked<T: serde::de::DeserializeOwned>(way: &Way, path: &str) -> Result<T, Problem> {
+    let lost = |why: String| Problem::new(dry_core::remote::Code::Unknown, why);
+    let reply = crate::web::connect::asked("GET", path, Some(way), None).await.map_err(lost)?;
+    if reply.status != 200 {
+        return Err(dry_core::remote::problem_in(&reply));
+    }
+    serde_json::from_str(&reply.body).map_err(|problem| lost(format!("The computer sent something else than was asked: {problem}")))
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub async fn asked<T: serde::de::DeserializeOwned>(way: &Way, path: &str) -> Option<T> {
-    way.read(path).ok()
+pub async fn asked<T: serde::de::DeserializeOwned>(way: &Way, path: &str) -> Result<T, Problem> {
+    way.read(path)
 }
 
 /// Has the other computer do what `path` is for, or says why it did not.
 #[cfg(target_family = "wasm")]
 pub async fn told(way: &Way, path: &str, body: &serde_json::Value) -> Result<(), String> {
     let reply = crate::web::connect::asked("POST", path, Some(way), Some(body)).await?;
-    if reply.status == 200 {
-        return Ok(());
-    }
-    let problem: Result<dry_core::remote::Problem, _> = serde_json::from_str(&reply.body);
-    Err(problem.map_or_else(|_| format!("The computer answered {}.", reply.status), |problem| problem.error))
+    if reply.status == 200 { Ok(()) } else { Err(dry_core::remote::problem_in(&reply).error) }
 }
 
 #[cfg(not(target_family = "wasm"))]
