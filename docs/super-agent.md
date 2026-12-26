@@ -59,12 +59,13 @@ file that has more by now gives nothing more to it. One sees and directs only th
 ## 4. Watching, and directing
 
 - **By count:** after 15 model calls, or as many as its maker said, one who works is asked how it stands. It says so with
-  `status(…)` beside its next call. Its maker reads it when it next has a turn; nothing waits for that, and nobody is woken by it but where it says it is stuck.
+  `status(…)` beside its next call, and works on. Its maker is woken by it, if it rests, and can direct the work while it goes
+  on. That costs the maker one call for each status: a larger number of `status-every` asks less often.
 - **Asked as its turn ends,** it still gives one, and no call is made for that alone:
 
   | its turn ends since | how it stands is told by |
   |---|---|
-  | it waits for those it made | what it says then, with whom it waits for: at once. Where it says `stuck:` or `ask:` its maker is woken by it, asked or not |
+  | it waits for those it made | what it says then, with whom it waits for: at once. Where it says `stuck:` or `ask:` its maker is told also when it was not asked |
   | it is done, stuck, or asks | its callback, and the record says so |
   | its proof failed, or a word came just then | itself, asked anew in its next call, which comes at once |
   | the mission was stopped, or the app ended | itself, asked anew in its first call when it goes on |
@@ -132,6 +133,17 @@ answered. 29 model calls (14, 10 and 5), 435,192 tokens read, 367,416 of them fr
   code and its test ten seconds later. The stop was over in 0.14 seconds, with no program of the mission left.
 - A status was asked for by count eight times, and given each time in the next call. No agent directed another because of one:
   each said that all goes as planned. So whether a super agent sees by a status that something goes wrong was not seen yet.
+
+**And two since a status wakes its maker,** the same evening, with a status every 5 calls:
+
+- A yarn shop's stock in four features and two improvements that the super agent chose after it had used the whole: six leads,
+  five workers, up to three at once, about 16 minutes, 115 calls and 2,455,043 tokens read when it was last counted. It went
+  from one feature to the next with no word from anyone. Four statuses reached the super agent while the work went on. After
+  three of them it read or tried what was there at once; it found nothing to correct.
+- A tide table by one lead. The words of the mission told the super agent to give one change only after the first status. It
+  gave it 8 seconds after that status, in the middle of the work; the next status, 24 seconds later, said that the change is in.
+
+So a direction does follow from a status. That a super agent finds a fault by one, unasked, was not seen yet.
 
 A file that both changed and a plan that is used up were tried only with made-up answers.
 

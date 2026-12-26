@@ -373,6 +373,7 @@ mod tests {
         }).collect()
     }
 
+    #[cfg(not(target_os = "ios"))] // (A phone has none of it.)
     #[test]
     fn each_is_shown_by_itself_the_newest_first_and_one_written_over_stays_among_the_earlier() {
         let (_scratch, place) = scratch("order");

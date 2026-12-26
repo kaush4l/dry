@@ -603,7 +603,7 @@ Who thinks, who hears and who speaks: the page Models. Each is a file that says 
 - **How it stands:** asked for by count, `status-every`. One that gives none within `status-within` calls is asked once more, and then the code writes it from what it did last.
 - **Its reply** is looked at before it counts (section 3). What does not hold goes back `back` times, then its maker is told. Then the copy is joined, one at a time: only files that it changed. The proof is looked at once more in the folder; where it does not hold there, all of it is taken out again. What holds is a commit in the folder's git.
 - **One file changed by two** is joined line by line. Where both changed the same lines, the worker gets both ways in its copy and makes one of them; what is no text goes to its maker.
-- **A status** wakes nobody but where it says that one is stuck.
+- **A status** wakes its maker, which can direct the work while it goes on, or say nothing. The work does not wait for that.
 - **In vain:** when so many as `same` that one made have come back and nothing more is shown than before, it is told so, and makes no other for the same.
 - **Ended:** by whoever made it, with all it made itself and every process it began.
 

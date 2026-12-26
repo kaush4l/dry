@@ -190,7 +190,7 @@ tool! {
     }
 }
 
-#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+#[cfg(all(unix, not(target_os = "ios")))]
 fn end_run(store: &dyn Store, mission: &Mission, name: &str, folder: Option<String>) -> Result<(), String> {
     let home = crate::place::wish(store)?.home;
     let state = store.state_folder().ok_or("this state is in no folder, so nothing runs for it")?;
@@ -200,7 +200,7 @@ fn end_run(store: &dyn Store, mission: &Mission, name: &str, folder: Option<Stri
     Ok(())
 }
 
-#[cfg(any(target_family = "wasm", target_os = "ios"))]
+#[cfg(not(all(unix, not(target_os = "ios"))))]
 fn end_run(_: &dyn Store, _: &Mission, name: &str, _: Option<String>) -> Result<(), String> {
     Err(format!("{name}: a mission runs on a computer, and here there is none"))
 }

@@ -946,6 +946,7 @@ mod tests {
         assert_eq!(dry_core::engine::wire::session::id_of(&whole.run), Some("s1"), "it goes on with the program's own session");
     }
 
+    #[cfg(not(target_os = "ios"))] // (A phone has none of it.)
     #[test]
     fn a_run_goes_on_in_a_terminal_once_it_rests_and_in_one_place_at_a_time() {
         let root = std::env::temp_dir().join(format!("dry-in-a-terminal-{}", std::process::id()));

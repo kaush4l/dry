@@ -26,11 +26,12 @@ pub mod far;
 // (A mission works on a computer: a phone and a browser's page have none of their own, and show another's.)
 #[cfg_attr(any(target_family = "wasm", target_os = "ios"), allow(dead_code))]
 pub mod earlier;
-#[cfg_attr(any(target_family = "wasm", target_os = "ios"), allow(dead_code))]
+#[cfg_attr(any(target_family = "wasm", target_os = "ios", windows), allow(dead_code))]
 pub mod files;
 #[cfg_attr(any(target_family = "wasm", target_os = "ios"), allow(dead_code))]
 mod goal;
-#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+// (Nor does Windows work on one yet: `hosting/missions.rs` starts programs as Unix does.)
+#[cfg(all(unix, not(target_os = "ios")))]
 pub mod here;
 #[cfg_attr(any(target_family = "wasm", target_os = "ios"), allow(dead_code))]
 mod log;
@@ -81,7 +82,7 @@ pub fn read(store: &dyn Store, models: &crate::models::Current, language: &'stat
 }
 
 /// The same for whoever looks, with what they have open.
-#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+#[cfg(all(unix, not(target_os = "ios")))]
 pub fn shown(store: &dyn Store, opened: &Opened, is_modelless: bool, held: Option<&str>, language: &'static Language, notes: &mut Vec<String>) -> Shown {
     let Ok(files) = store.agents() else { return Shown::default() };
     let around = here::Computer::of(store, language);
@@ -90,7 +91,7 @@ pub fn shown(store: &dyn Store, opened: &Opened, is_modelless: bool, held: Optio
 }
 
 /// (Asked before they write anything: a mission needs a computer to work on.)
-#[cfg(any(target_family = "wasm", target_os = "ios"))]
+#[cfg(not(all(unix, not(target_os = "ios"))))]
 fn shown(_: &dyn Store, _: &Opened, _: bool, _: Option<&str>, language: &'static Language, _: &mut Vec<String>) -> Shown {
     Shown { said: vec![("note".into(), language.say(dry_core::ui::word::QUESTS_NO_COMPUTER).into())], ..Shown::default() }
 }

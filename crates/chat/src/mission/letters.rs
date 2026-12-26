@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use engine::{Message, Role};
 
-use super::{LEADS, Mission, Status, now};
+use super::{LEADS, Mission, now};
 
 /// Who writes as the person, and as the code.
 pub const PERSON: &str = "the person";
@@ -138,11 +138,10 @@ impl Mission {
         self.letters.iter().filter(move |letter| letter.to == name && letter.given.is_none())
     }
 
-    /// Whether one of them is a reason to begin a turn. How another stands is read at the next turn there is, unless
-    /// that one is stuck.
+    /// Whether there is one, which is a reason to begin a turn. How another stands is one too: only who reads it while
+    /// the work goes on can still direct it. (It costs one call for each status, so `status-every` says how often.)
     pub(super) fn has_to_hear(&self, name: &str) -> bool {
-        let is_reason = |letter: &Letter| letter.about != About::Status || self.agent(&letter.from).is_ok_and(|from| from.status.as_ref().is_some_and(Status::is_stuck));
-        self.letters_to(name).any(is_reason)
+        self.letters_to(name).next().is_some()
     }
 
     /// What of its letters its chat does not have yet, as messages; those it has are marked as given.

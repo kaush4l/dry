@@ -369,6 +369,7 @@ mod tests {
         assert!(news(&[asks(two)], &[asks(one)], &LANGUAGES[0]).is_empty());
     }
 
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     #[test]
     fn a_notice_opens_what_it_is_about() {
         assert_eq!(opens("helper-1"), [("set_preferences", serde_json::json!({ "page": "instance", "instance": "helper-1" }))]);

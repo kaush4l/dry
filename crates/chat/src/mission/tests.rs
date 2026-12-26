@@ -130,8 +130,9 @@ impl Shop {
 
     fn until(&self, what: &str, is_so: impl Fn(&Mission) -> bool) {
         let began = Instant::now();
+        // (A slow machine that does much else needs most of a minute for some.)
         while !is_so(&self.now()) {
-            assert!(began.elapsed().as_secs() < 30, "never came: {what}\n{:#?}", self.now());
+            assert!(began.elapsed().as_secs() < 120, "never came: {what}\n{:#?}", self.now());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
@@ -234,10 +235,10 @@ fn a_status_is_asked_for_by_count_and_neither_stops_nor_delays_who_works() {
     let at = |words: &str| lead.find(words).unwrap_or_else(|| panic!("{words}: {lead}"));
     assert!(at("a4.txt") < at("Say how it stands") && at("Say how it stands") < at("status(a is written") && at("status(a is written") < at("c.txt"));
     assert_eq!(shop.asked("Feature 1 of it.").len(), 8, "no call more than its own work");
-    // It stands in the record, with what the code knows beside its words. Its maker rested, and was not woken for it.
+    // It stands in the record, with what the code knows beside its words. Its maker is told of it once at most: a callback that comes before it was read takes its place.
     let status = shop.now().agent("l1").unwrap().status.clone().unwrap();
     assert!(status.words().starts_with("done: a is written") && status.facts.starts_with("6 calls; 5 files changed"), "{status:?}");
-    assert_eq!(count(&shop.chat(LEADS), "how it stands"), 0, "{}", shop.chat(LEADS));
+    assert!(count(&shop.chat(LEADS), "From l1, how it stands") <= 1, "{}", shop.chat(LEADS));
     assert!(!status.is_by_code && status.next == "then c");
     shop.end();
 }
@@ -265,7 +266,7 @@ fn a_status_that_is_asked_for_as_a_turn_ends_is_given_by_what_ends_it() {
     let shop = with_a_lead("ends-waiting", "5", does.into()).plays("First hand.", [Says::Held("reply(The page is there.)".into(), held.clone())]);
     let (_, (then, letters)) = shop.goes_while(|_| {
         shop.until("the lead rests", |mission| mission.agent("l1").is_ok_and(|lead| lead.stands == Stands::Rests));
-        let came = (shop.now().agent("l1").unwrap().clone(), shop.now().letters_to(LEADS).map(|letter| letter.words.clone()).collect::<Vec<_>>());
+        let came = (shop.now().agent("l1").unwrap().clone(), shop.now().letters.iter().filter(|letter| letter.to == LEADS).map(|letter| letter.words.clone()).collect::<Vec<_>>());
         *held.lock().unwrap() = true;
         happened();
         came
@@ -350,20 +351,20 @@ fn a_stop_takes_back_every_question_and_what_was_asked_of_the_person_is_asked_ag
 }
 
 #[test]
-fn how_one_stands_waits_for_its_makers_next_turn_and_one_that_is_stuck_begins_it() {
-    let status = |stuck: &str| vec![act(&format!("status(a, b, c, {stuck})")), act("files.write(a.txt, one)"), act("ask(Which?, \"one\ntwo\")")];
-    for (stuck, is_woken) in [("none", false), ("the disk is read only", true)] {
+fn how_one_stands_wakes_its_maker_whose_direction_comes_in_the_middle_of_the_work() {
+    for stuck in ["none", "the disk is read only"] {
         let held = Arc::new(Mutex::new(false));
-        let shop = with_a_lead(&format!("stands-{is_woken}"), "", [status(stuck), vec![Says::Held("reply(done)".into(), held.clone())]].concat());
+        let shop = Shop::new(&format!("stands-{}", stuck.len()), "Make me a shop.")
+            .plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead)"), act("reply(at work)"), act("agent.say(l1, Name it two.txt.)"), act("reply(It is told.)"), act("reply(Heard.)")])
+            .plays("Feature 1 of it.", [act(&format!("status(a, b, c, {stuck})")), Says::Held("files.write(one.txt, one)".into(), held.clone()), act("files.write(two.txt, two)"), act("reply(done)")]);
         shop.goes_while(|_| {
-            shop.until_asked("Feature 1 of it.", 4);
-            if is_woken {
-                shop.until_asked(SUPER, 3);
-            }
-            assert_eq!((shop.asked(SUPER).len() > 2, shop.chat(LEADS).contains("From l1, how it stands: done: a")), (is_woken, is_woken));
+            shop.until("its maker directs it, while it works", |mission| mission.letters.iter().any(|letter| letter.to == "l1" && letter.words == "Name it two.txt."));
+            assert!(shop.chat(LEADS).contains("From l1, how it stands: done: a") && !shop.now().agent("l1").unwrap().stands.is_over());
             *held.lock().unwrap() = true;
             happened();
+            shop.until("it has heard it", |_| shop.chat("l1").contains("Name it two.txt."));
         });
+        assert_eq!(shop.file("two.txt").as_deref(), Some("two"));
         shop.end();
     }
 }
@@ -457,10 +458,11 @@ fn a_stop_ends_every_process_and_only_then_the_mission_has_stopped_and_it_goes_o
 #[test]
 fn one_that_is_ended_calls_nobody_back_and_all_it_made_ends_with_it() {
     let held = Arc::new(Mutex::new(false));
+    let long = format!("302.{}", std::process::id()); // this run's own: another's processes are counted by nobody
     let shop = Shop::new("ended", "Make me a shop.")
         .plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead)"), Says::Held("agent.stop(l1, not wanted any more)".into(), held.clone()), act("reply(ended)"), act("reply(Heard.)")])
         .plays("Feature 1 of it.", [act("agent.make(w1, Serve it too., worker)"), act("reply(w1 is at work)")])
-        .plays("Serve it too.", [act("terminal.start(two, sleep 302)"), Says::Held("reply(done)".into(), Arc::new(Mutex::new(false)))]);
+        .plays("Serve it too.", [act(&format!("terminal.start(two, sleep {long})")), Says::Held("reply(done)".into(), Arc::new(Mutex::new(false)))]);
     shop.goes_while(|_| {
         shop.until_asked("Serve it too.", 2);
         *held.lock().unwrap() = true;
@@ -469,7 +471,7 @@ fn one_that_is_ended_calls_nobody_back_and_all_it_made_ends_with_it() {
     let now = shop.now();
     assert_eq!((now.agent("w1").unwrap().stands, now.agent("l1").unwrap().stands), (Stands::Stopped, Stands::Stopped));
     assert!(!shop.chat(LEADS).contains("From l1") && !shop.chat("l1").contains("From w1"));
-    assert_eq!(std::process::Command::new("pgrep").args(["-f", "^sleep 302$"]).output().unwrap().stdout.len(), 0);
+    assert_eq!(std::process::Command::new("pgrep").args(["-f", &format!("^sleep {long}$")]).output().unwrap().stdout.len(), 0);
     shop.end();
 }
 
@@ -570,11 +572,20 @@ fn two_who_changed_other_lines_of_one_file_are_joined() {
 
 #[test]
 fn one_whose_lines_another_changed_too_makes_one_of_both_and_is_taken_in() {
+    // (The folder is changed once the copy is made, and the copy comes back once that is done.)
+    let [is_copied, is_changed] = [(); 2].map(|()| Arc::new(Mutex::new(false)));
     let shop = Shop::new("mend", "Make me a shop.")
         .plays(SUPER, [act("agent.make(l1, Feature 1 of it., lead)"), act("reply(at work)"), act("reply(Heard.)")])
-        .plays("Feature 1 of it.", [act("files.write(a.txt, none), agent.make(w1, First hand., worker)"), act("files.write(a.txt, first)"), act("reply(at work)"), act("reply(I see.)")])
-        .plays("First hand.", [act("files.write(a.txt, second)"), act("files.write(a.txt, second)"), act("reply(second is there)"), act("files.write(a.txt, first and second)"), act("files.write(a.txt, first and second)"), act("reply(both are there)")]);
-    shop.goes();
+        .plays("Feature 1 of it.", [act("files.write(a.txt, none), agent.make(w1, First hand., worker)"), Says::Held("files.write(a.txt, first)".into(), is_copied.clone()), act("reply(at work)"), act("reply(I see.)")])
+        .plays("First hand.", [act("files.write(a.txt, second)"), act("files.write(a.txt, second)"), Says::Held("reply(second is there)".into(), is_changed.clone()), act("files.write(a.txt, first and second)"), act("files.write(a.txt, first and second)"), act("reply(both are there)")]);
+    shop.goes_while(|_| {
+        shop.until_asked("First hand.", 1);
+        *is_copied.lock().unwrap() = true;
+        happened();
+        shop.until("the folder is changed", |_| shop.file("a.txt").as_deref() == Some("first"));
+        *is_changed.lock().unwrap() = true;
+        happened();
+    });
     assert_eq!((shop.file("a.txt").as_deref(), shop.now().agent("w1").unwrap().back), (Some("first and second"), 1), "{}", shop.chat("w1"));
     assert!(!shop.machine.as_ref().unwrap().folder("dev/shop.copies/w1").exists());
     shop.end();

@@ -109,6 +109,9 @@ pub(super) fn held(held: &Held, folder: &Path, home: &Path) -> Result<Command, S
     if cfg!(target_os = "linux") {
         gits_places(git)?;
     }
+    if cfg!(target_os = "macos") {
+        looked_up();
+    }
     Ok(if cfg!(target_os = "macos") { on_a_mac(held.network, &writes, git, &closed, &real(home)) } else { on_linux(held.network, &writes, git, &closed, &real(home), knows_perms()) })
 }
 
@@ -133,6 +136,22 @@ fn gits_places(git: &[PathBuf]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A Mac's git, compiler and others only stand for the real ones: where those are is looked up, and kept in a file that
+/// a held command may not write (it could name another program there, for the person's own shell to run). So it is
+/// looked up once out here: else each held command does it again, and says each time that it could not keep it.
+fn looked_up() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let said = |program: &str, word: &str| Command::new(program).arg(word).env_clear().stdin(std::process::Stdio::null()).output().is_ok_and(|came| came.status.success());
+        // (Where there are none, to call one would ask the person to install them.)
+        if said("/usr/bin/xcode-select", "-p") {
+            for name in ["git", "python3", "cc", "c++", "make"] {
+                said(&format!("/usr/bin/{name}"), "--version");
+            }
+        }
+    });
 }
 
 /// The last rule that fits is the one that holds.

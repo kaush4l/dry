@@ -122,6 +122,7 @@ mod tests {
         assert_eq!(path(&opened, &dry_core::ui::LANGUAGES[0]), "/v1/mission-page?language=en&quest=a-shop&step=3&file=docs%2Fa%20b%26all%3Dyes.md");
     }
 
+    #[cfg(not(target_os = "ios"))] // (A phone has none of it.)
     #[test]
     fn whoever_looks_from_there_reads_no_file_beside_the_folder_and_has_no_button_that_does_nothing() {
         let root = std::env::temp_dir().join(format!("dry-far-{}", std::process::id()));
