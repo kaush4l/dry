@@ -17,12 +17,13 @@
 //! (`read`), by the same functions that fill the instance page.
 
 use dry_core::Record;
+use dry_core::engine::Seen;
 use dry_core::instances::{Shown as Instance, Summary};
 use dry_core::ui::{Language, Ui, word};
 use dry_core::ui::keys::InForce;
 
 use super::{Kind, Layout, Thing, act};
-use crate::instances::Whole;
+use crate::instances::{Whole, pictures};
 use crate::instances::shown::{self as instances, On};
 use crate::instances::steered::Steered;
 use crate::store::Store;
@@ -122,13 +123,16 @@ impl Read {
 }
 
 /// What a pane showing the instance `one` is drawn from: its panel (the
-/// box that tells it more, and its buttons), its run, and its question
-/// when it waits for a yes or no. As the instance page's objects are
-/// filled for the open one (`live.rs`).
-pub fn of_instance(one: &Instance, on: On, steered: &dyn Steered, language: &Language) -> Held {
+/// box that tells it more, and its buttons), its run, what it keeps in
+/// front of itself, the picture it drew last, and its question when it
+/// waits for a yes or no. As the instance page's objects are filled for
+/// the open one (`live.rs`).
+pub fn of_instance(one: &Instance, on: On, steered: &dyn Steered, seen: Option<&Result<Seen, String>>, language: &Language) -> Held {
     let here = steered.known_here(&one.instance.id);
     let turns = instances::with_growing(instances::turns(&one.run, &steered.answered_by(&one.instance.id), language), one.growing.as_ref(), language);
-    vec![("turns", turns), ("question", instances::question(one, on, language).into_iter().collect()), ("instance", vec![instances::panel(one, on, here.as_ref(), language)])]
+    let artifacts = seen.map(|seen| instances::artifacts(on, Some(seen), language)).unwrap_or_default();
+    let (newest, _) = pictures::records(&one.instance.id, language);
+    vec![("turns", turns), ("artifacts", artifacts), ("newest-picture", newest), ("question", instances::question(one, on, language).into_iter().collect()), ("instance", vec![instances::panel(one, on, here.as_ref(), language)])]
 }
 
 /// The one card of `all` (an instance's artifacts, as its page lists
@@ -169,16 +173,18 @@ pub fn read(from: From, notes: &mut Vec<String>) -> Read {
     let (kept, problems) = super::written::read(store);
     notes.extend(problems);
     let layout = act::without_the_gone(&kept, store, steered, ui);
+    // What an instance keeps in front of itself: of one kept here its files say it, of another what its computer said last.
+    let seen_of = |id: &str| match wholes.iter().find(|whole| whole.instance.id == id).filter(|_| steered.known_here(id).is_some()) {
+        Some(whole) => Some(crate::instances::seeing::for_page(store, &whole.instance, cards).0),
+        None => pictures::seen_there(id).map(Ok),
+    };
     let mut held = Vec::new();
     for thing in layout.panes().into_iter().filter_map(|pane| pane.showing()) {
         let records = match thing.kind {
-            Kind::Instance => shown.iter().find(|one| one.instance.id == thing.id).map(|one| of_instance(one, on, steered, language)),
+            Kind::Instance => shown.iter().find(|one| one.instance.id == thing.id).map(|one| of_instance(one, on, steered, seen_of(&thing.id).as_ref(), language)),
             Kind::Artifact => {
                 let (instance, name) = thing.id.split_once('/').unwrap_or((&thing.id, ""));
-                // Only of one kept here: a far server's files are not this machine's.
-                let here = wholes.iter().find(|whole| whole.instance.id == instance).filter(|_| steered.known_here(instance).is_some());
-                let seen = here.map(|whole| crate::instances::seeing::for_page(store, &whole.instance, cards).0);
-                Some(vec![("artifacts", one_artifact(instances::artifacts(on, seen.as_ref(), language), name, language))])
+                Some(vec![("artifacts", one_artifact(instances::artifacts(on, seen_of(instance).as_ref(), language), name, language))])
             }
             Kind::Session | Kind::Page => None,
         };
@@ -199,7 +205,8 @@ pub fn sample(panes: usize, shown: &[Instance], language: &Language) -> Read {
             Kind::Instance => shown.iter().find(|one| one.instance.id == thing.id).map(|one| {
                 let here = instances::sample_here();
                 let turns = instances::turns(&one.run, &std::collections::BTreeMap::new(), language);
-                vec![("turns", turns), ("question", instances::question(one, On::ThisMachine, language).into_iter().collect()), ("instance", vec![instances::panel(one, On::ThisMachine, Some(&here), language)])]
+                let plan = one_artifact(instances::artifacts(On::ThisMachine, Some(&Ok(instances::sample_seen())), language), "plan", language);
+                vec![("turns", turns), ("artifacts", plan), ("newest-picture", pictures::sample().0), ("question", instances::question(one, On::ThisMachine, language).into_iter().collect()), ("instance", vec![instances::panel(one, On::ThisMachine, Some(&here), language)])]
             }),
             Kind::Artifact => Some(vec![("artifacts", one_artifact(instances::artifacts(On::ThisMachine, Some(&Ok(instances::sample_seen())), language), "plan", language))]),
             Kind::Session | Kind::Page => None,
@@ -286,7 +293,7 @@ mod tests {
         let (shown, _) = crate::running::sample(12);
         let read = sample(4, &shown, &LANGUAGES[0]);
         let held: Vec<String> = read.held.iter().map(|(thing, records)| format!("{}: {}", thing.written(), records.iter().map(|(object, records)| format!("{object} {}", records.len())).collect::<Vec<_>>().join(", "))).collect();
-        assert_eq!(held, ["artifact:helper-1/plan: artifacts 1", "instance:helper-1: turns 4, question 1, instance 1"]);
+        assert_eq!(held, ["artifact:helper-1/plan: artifacts 1", "instance:helper-1: turns 4, artifacts 1, newest-picture 1, question 1, instance 1"]);
         assert!(read.of(&Thing::new(Kind::Session, "shell-1")).is_empty());
         assert_eq!(in_front(&read.layout), Some("shell-1"));
     }

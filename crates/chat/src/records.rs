@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use engine::read::typed;
 use engine::store::{Values, Written, cleaned};
 use engine::tool::{Artifact, Part, Tool, at_once};
-use engine::{ArtifactSpec, EngineSpec, Error, Kind, Markdown, Phase, Record, ResponseSpec, Skill, Store, Toolbox};
+use engine::{ArtifactSpec, EngineSpec, Error, Kind, Markdown, Record, ResponseSpec, Skill, Store, Toolbox};
 
 use crate::machine::Machine;
-use crate::quest::cycle::Watching;
-use crate::quest::shape::{self, Once, RoundByRound, SideBySide};
-use crate::{Desk, Themes, agents, checked, kept, roles};
+use crate::team::BEFORE;
+use crate::mission::cycle::Managing;
+use crate::{Desk, Themes, agents, checked, kept, own, roles};
 
 /// One kind of record.
 pub struct Table {
@@ -22,16 +22,19 @@ pub struct Table {
     check: fn(&Arc<dyn Store>, &str, &Written) -> Result<(), Error>,
 }
 
-pub static EVERY: [Table; 8] = [
-    Table { name: "agent", kind: EngineSpec::KIND, check: |store, name, written| works(&agents::changed_to(store, name, written)?) },
-    Table { name: "role", kind: roles::KIND, check: |store, name, written| works(&roles::typed_role(store, name, written)?) },
+pub static EVERY: [Table; 7] = [
+    Table { name: "agent", kind: EngineSpec::KIND, check: |store, name, written| works(store, &agents::changed_to(store, name, written)?) },
+    Table { name: "role", kind: roles::KIND, check: |store, name, written| works(store, &roles::typed_role(store, name, written)?) },
     Table { name: "skill", kind: Skill::KIND, check: |store, name, written| typed::<Skill>(store.as_ref(), name, written).map(drop) },
     Table { name: "artifact", kind: ArtifactSpec::KIND, check: artifact },
-    Table { name: "phase", kind: Phase::KIND, check: |store, name, written| typed::<Phase>(store.as_ref(), name, written).map(drop) },
     Table { name: "response", kind: ResponseSpec::KIND, check: |store, name, written| typed::<ResponseSpec>(store.as_ref(), name, written).map(drop) },
     Table { name: "cycle", kind: engine::cycle::KIND, check: cycle },
-    Table { name: "shape", kind: shape::KIND, check: shape },
+    Table { name: "tool", kind: own::Own::KIND, check: |store, name, written| own::check(&typed(store.as_ref(), name, written)?) },
 ];
+
+/// The kinds of `EVERY`: all that a person writes of an agent.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const KINDS: [Kind; EVERY.len()] = [EngineSpec::KIND, roles::KIND, Skill::KIND, ArtifactSpec::KIND, ResponseSpec::KIND, engine::cycle::KIND, own::Own::KIND];
 
 pub fn table(name: &str) -> Option<&'static Table> {
     EVERY.iter().find(|table| table.name == name)
@@ -71,17 +74,17 @@ impl Table {
 }
 
 /// Whether an agent of these lines could work: its machine is one, and each tool it names is there.
-fn works(spec: &EngineSpec) -> Result<(), Error> {
+fn works(store: &Arc<dyn Store>, spec: &EngineSpec) -> Result<(), Error> {
     if let Some(place) = &spec.place {
         Machine::named(place).map_err(|problem| Error::file(&spec.name, problem))?;
     }
-    spec.parts(&every_tool()).map(drop)
+    spec.parts(&every_tool(), store.as_ref()).map(drop)
 }
 
 fn artifact(store: &Arc<dyn Store>, name: &str, written: &Written) -> Result<(), Error> {
     let tools = typed::<ArtifactSpec>(store.as_ref(), name, written)?.tools;
     let with_them = Written { place: name.to_string(), keys: Vec::new() }.with("tools", &tools.join(", ")).with("instructions", name);
-    works(&typed(store.as_ref(), name, &with_them)?)
+    works(store, &typed(store.as_ref(), name, &with_them)?)
 }
 
 /// There are two, and which they are is code.
@@ -89,28 +92,17 @@ fn cycle(store: &Arc<dyn Store>, name: &str, written: &Written) -> Result<(), Er
     use engine::cycle::{Cycle, Request, checked};
     match name {
         Request::NAME => checked::<Request>(store.as_ref(), written).map(drop),
-        Watching::NAME => checked::<Watching>(store.as_ref(), written).map(drop),
-        _ => Err(Error::file(name, format!("there are two cycles, {} and {}", Request::NAME, Watching::NAME))),
-    }
-}
-
-/// There are three, and which one an item has is code.
-fn shape(store: &Arc<dyn Store>, name: &str, written: &Written) -> Result<(), Error> {
-    use engine::cycle::{Cycle, checked};
-    match name {
-        Once::NAME => checked::<Once>(store.as_ref(), written).map(drop),
-        RoundByRound::NAME => checked::<RoundByRound>(store.as_ref(), written).map(drop),
-        SideBySide::NAME => checked::<SideBySide>(store.as_ref(), written).map(drop),
-        _ => Err(Error::file(name, format!("there are three shapes, {}, {} and {}", Once::NAME, RoundByRound::NAME, SideBySide::NAME))),
+        Managing::NAME => checked::<Managing>(store.as_ref(), written).map(drop),
+        _ => Err(Error::file(name, format!("there are two cycles, {} and {}", Request::NAME, Managing::NAME))),
     }
 }
 
 /// Every tool an agent may have, and none that does anything: what its file names is held to it. Those that a
-/// request brings along stand here by their names alone.
+/// request brings along stand here by their names alone; so do those of before, for a file that still names one.
 pub(crate) fn every_tool() -> Toolbox {
-    const BROUGHT: [(&str, &[&str]); 3] = [("memory", &["add", "remove"]), ("team", &["make", "ask", "list", "end"]), ("job", &["start"])];
+    const BROUGHT: [(&str, &[&str]); 3] = [("memory", &["add", "remove"]), (BEFORE[0], &[]), (BEFORE[1], &[])];
     let mut toolbox = crate::toolbox(Arc::new(Mutex::new(Themes::of(Vec::new()))), &Desk::closed());
-    let call = |name: &&str| Part::Tool(Tool { name: name.to_string(), description: String::new(), args: Vec::new(), call: at_once(|_| Err("it is only named here".to_string())) });
+    let call = |name: &&str| Part::Tool(Tool::new(name, "", &[], at_once(|_| Err("it is only named here".to_string()))));
     toolbox.parts.extend(BROUGHT.map(|(name, calls)| Artifact { name: name.into(), description: String::new(), parts: calls.iter().map(call).collect(), context: None }.into()));
     toolbox
 }

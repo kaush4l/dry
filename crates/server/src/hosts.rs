@@ -19,6 +19,8 @@
 //! | `localhost:<port>`, `127.0.0.1:<port>`   | this machine, to itself |
 //! | `<an address of this machine>:<port>`    | an address it listens on: the home network's, a second network's |
 //! | `<its name>.local:<port>`                | the name the home network knows it by, which the QR link carries |
+//! | `<DRY_NAME>:<port>`                      | the same, where the system is not asked for a name (`names.rs`) |
+//! | `<DRY_FRONT>`, at port 443               | a proxy in front, which has a certificate that browsers know (`names.rs`) |
 //!
 //! The port is the one the server listens on; a host with no port means
 //! 443, as a browser leaves that one out. Names are compared case aside.
@@ -48,7 +50,7 @@ use dry_core::remote::{Code, Problem};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 
 /// The port a host means when it names none: the one of `https`.
-const HTTPS: u16 = 443;
+pub const HTTPS: u16 = 443;
 
 /// `Ok` when `host` is one of this server's own names for itself: it
 /// listens on `port`, the home network knows it as `name` (`studio.local`),
@@ -65,6 +67,13 @@ pub fn own(host: &str, port: u16, name: Option<&str>, is_ours: impl Fn(IpAddr) -
         Named::Name(word) => word.eq_ignore_ascii_case("localhost") || name.is_some_and(|name| word.eq_ignore_ascii_case(name)),
     };
     if ours { Ok(()) } else { Err(refused()) }
+}
+
+/// Whether `host` is the name of the proxy in front of this server, at the
+/// port of `https`: that proxy passes the name on as the browser sent it.
+fn is_front(host: &str, front: Option<&str>) -> bool {
+    let Some(front) = front else { return false };
+    parts(host).is_some_and(|(named, port)| port == HTTPS && matches!(named, Named::Name(word) if word.eq_ignore_ascii_case(front)))
 }
 
 /// What a host names, beside its port.
@@ -129,7 +138,9 @@ pub fn host_of(request: &HttpRequest) -> Option<&str> {
 /// Refused unless every host this request names is this server's own.
 pub fn check(request: &HttpRequest, shared: &Shared) -> Result<(), Problem> {
     for host in named(request) {
-        own(host, shared.port(), shared.named(), is_ours)?;
+        if !is_front(host, shared.front()) {
+            own(host, shared.port(), shared.named(), is_ours)?;
+        }
     }
     Ok(())
 }
@@ -187,6 +198,15 @@ mod tests {
         assert!(!passes("other.local:8443"));
         assert!(!passes("studio.local.evil.example:8443"));
         assert!(own("studio.local:8443", 8443, None, |_| false).is_err(), "a server with no name has none to pass");
+    }
+
+    #[test]
+    fn the_name_of_a_proxy_in_front_passes_at_the_port_of_https_alone() {
+        assert!(is_front("den.example.ts.net", Some("Den.example.ts.net")));
+        assert!(is_front("den.example.ts.net:443", Some("den.example.ts.net")));
+        assert!(!is_front("den.example.ts.net:8443", Some("den.example.ts.net")));
+        assert!(!is_front("evil.example", Some("den.example.ts.net")));
+        assert!(!is_front("den.example.ts.net", None));
     }
 
     #[test]

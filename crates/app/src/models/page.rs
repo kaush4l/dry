@@ -241,7 +241,7 @@ impl Models {
         let state = match current.endpoint(&model.id) {
             Some(endpoint) => {
                 // (More than one may answer on this computer.)
-                let server = Some(&endpoint.address).filter(|address| engine::inference::address::is_here(address)).and_then(|address| dry_core::models::host(address));
+                let server = Some(&endpoint.address).filter(|address| engine::inference::address::is_here(address) && !super::paired::is_there(address)).and_then(|address| dry_core::models::host(address));
                 let place = [Some(super::chip::where_it_is(current, model, ink, cx)), server.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join(", ");
                 format!("{}. {}", kind_first(&place), self.length(model, current, ink))
             }

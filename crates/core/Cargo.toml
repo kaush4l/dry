@@ -7,6 +7,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# A tool as a model's server takes it, and its calls: the same for the chat's engine.
+calls = { path = "../calls" }
 toml.workspace = true
 # A kept document is a tree (a JSON value); serde maps a tree onto a struct.
 serde.workspace = true

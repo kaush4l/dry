@@ -156,7 +156,7 @@ fn tokens(usage: &Value) -> Option<Used> {
 
 /// One tool's card, as this API lists it.
 fn tool(card: &Card) -> Value {
-    json!({ "name": names::sent(&card.name), "description": card.about, "input_schema": card.takes })
+    calls::Api::Messages.tool(&names::sent(&card.name), &card.about, &card.takes)
 }
 
 /// The run as messages that take turns. A person's words and a tool's
@@ -258,7 +258,7 @@ fn plain_blocks(answer: &Answer) -> Vec<Value> {
 
 /// One call the model asks for, as this API words it.
 fn call(block: &Value) -> Call {
-    Call { id: text(&block["id"]), name: names::heard(&text(&block["name"])), with: values(&block["input"]) }
+    names::call(calls::Api::Messages, block)
 }
 
 #[cfg(test)]

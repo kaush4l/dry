@@ -11,11 +11,12 @@
 //!                                                              is_local(asked, port, local)
 //! ```
 //!
-//! A request is local only when all four hold:
+//! A request is local only when all five hold:
 //!
 //! | what must hold                                         | whom it keeps out |
 //! |--------------------------------------------------------|-------------------|
-//! | its peer address is this machine's own (loopback)      | every other machine, a paired device too |
+//! | its peer address is this machine's own (loopback)      | every other machine, a paired device too, but for one that comes through a proxy here |
+//! | it does not say that it was passed on (`PASSED_ON`)    | what a proxy in front brings from elsewhere (`DRY_FRONT`), whatever `Host` it names: such a one writes down whom it speaks for |
 //! | its `Host` is `127.0.0.1:<port>` or `localhost:<port>` | a page whose site was renamed to point here (DNS rebinding) |
 //! | it has no `Origin` at all                              | every page in a browser, this server's own too: a browser adds `Origin` to each POST, and a page cannot take it off |
 //! | its token's hash is the one kept                       | every program that cannot read the host's file: another user's, a page's |
@@ -62,11 +63,16 @@ impl Local {
     }
 }
 
+/// What a proxy adds to a request it passes on. None of it lets anybody in: it is said by whoever sends the request.
+pub const PASSED_ON: [&str; 4] = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip"];
+
 /// The parts of one request that say whether it is local.
 #[derive(Clone, Copy, Debug)]
 pub struct Asked<'a> {
     /// The address the connection came from; `None` when it is not known.
     pub peer: Option<IpAddr>,
+    /// Whether it has a header of `PASSED_ON`.
+    pub is_passed_on: bool,
     /// The name and port the request says it reached (`Host`).
     pub host: Option<&'a str>,
     /// The page that sent it, when a browser did (`Origin`).
@@ -76,10 +82,10 @@ pub struct Asked<'a> {
 }
 
 /// Whether a request is local, for a server listening on `port` and
-/// keeping `local`. The four rules of the table above, all of them.
+/// keeping `local`. The five rules of the table above, all of them.
 pub fn is_local(asked: &Asked<'_>, port: u16, local: &Local) -> bool {
     // A server that does not know its port yet has no `Host` to expect.
-    if port == 0 || asked.origin.is_some() {
+    if port == 0 || asked.origin.is_some() || asked.is_passed_on {
         return false;
     }
     // (`is_some_and`: there is one, and it passes the test.)
@@ -98,9 +104,9 @@ mod tests {
 
     const TOKEN: &str = "the-hosts-own-token";
 
-    /// A request with all four rules kept, for a server on port 8443.
+    /// A request with all five rules kept, for a server on port 8443.
     fn local_one() -> Asked<'static> {
-        Asked { peer: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)), host: Some("127.0.0.1:8443"), origin: None, token: Some(TOKEN) }
+        Asked { peer: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)), is_passed_on: false, host: Some("127.0.0.1:8443"), origin: None, token: Some(TOKEN) }
     }
 
     fn is(asked: Asked<'_>) -> bool {

@@ -46,6 +46,9 @@ pub struct Growing {
     /// The tools it has started to ask for, by name.
     #[serde(default)]
     pub calls: Vec<String>,
+    /// The plan its program is paid by is used up: it waits for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<super::session::Limit>,
 }
 
 impl Growing {

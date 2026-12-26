@@ -10,7 +10,8 @@
 //!
 //! Only a Mac is asked: the command is the system's own way to read the
 //! name (System Settings, General, Sharing, "Local hostname"). Elsewhere
-//! there is no name, and the address is used, as it always was.
+//! the person names it in `DRY_NAME`; without that there is no name, and
+//! the address is used, as it always was.
 
 /// The longest a name between two dots may be.
 const MOST_LABEL: usize = 63;
@@ -28,10 +29,27 @@ pub fn local_name() -> Option<String> {
     as_local(&String::from_utf8_lossy(&asked.stdout))
 }
 
-/// On other systems no name is asked for.
+/// On other systems the name is the one the person gives it, in the
+/// environment variable `DRY_NAME`: `den.local`, or its whole name on
+/// their own private network (`den.example.net`).
 #[cfg(not(target_os = "macos"))]
 pub fn local_name() -> Option<String> {
-    None
+    as_whole(&std::env::var("DRY_NAME").ok()?)
+}
+
+/// The name under which something in front of this server passes requests on
+/// to it from port 443, with a certificate that browsers know: `DRY_FRONT`,
+/// as `den.example.ts.net` for `tailscale serve`. A phone puts a page on
+/// its home screen, and takes notices for it, only from such an address.
+pub fn in_front() -> Option<String> {
+    as_whole(&std::env::var("DRY_FRONT").ok()?)
+}
+
+/// A name of several labels, each held to the rule of `as_local`.
+fn as_whole(said: &str) -> Option<String> {
+    let name = said.trim();
+    let fits = name.contains('.') && name.len() <= 253 && name.parse::<std::net::IpAddr>().is_err() && name.split('.').all(|label| as_local(label).is_some());
+    fits.then(|| name.to_string())
 }
 
 /// What the system said, as the name a link carries: `Studio-Mac` is
@@ -51,9 +69,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_name_the_person_gives_is_a_whole_host_name_and_nothing_else() {
+        assert_eq!(as_whole(" den.example.net\n"), Some("den.example.net".to_string()));
+        for odd in ["", "den", "den..net", "den.net/x", "den.net:80", "203.0.113.2", ".net"] {
+            assert_eq!(as_whole(odd), None, "{odd}");
+        }
+    }
+
+    #[test]
     fn the_systems_name_becomes_a_local_name() {
         assert_eq!(as_local("Studio-Mac\n"), Some("Studio-Mac.local".to_string()));
-        assert_eq!(as_local("  kaushs-macbook-pro  "), Some("kaushs-macbook-pro.local".to_string()));
+        assert_eq!(as_local("  annas-macbook-pro  "), Some("annas-macbook-pro.local".to_string()));
     }
 
     #[test]

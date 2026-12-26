@@ -65,6 +65,8 @@ pub struct From<'a> {
     pub engines: &'a [crate::instances::There],
     /// The engine the home page shows.
     pub engine: &'a str,
+    /// How a run of it is begun, when it is a program with its own tools.
+    pub own: Option<&'a crate::instances::models::ItsOwn>,
     /// Whether a new instance may be started from here.
     pub may_start: bool,
     /// This app as a server.
@@ -198,14 +200,12 @@ fn asks(from: &From, one: &Running) -> String {
     question.map_or_else(|| one.doing.clone(), |question| question.words("title").to_string())
 }
 
-/// Each quest that needs the person: one that asks something, or could not go on, with its question in a line, then
-/// one whose model has said nothing for long, with that. Each is answered on its page.
+/// Each mission that needs the person, with its question in a line where that is the one the page puts first. Each is
+/// answered on its page.
 fn quests(from: &From) -> Vec<Record> {
-    let words = |one: &Record, names: [&str; 2]| names.iter().find_map(|name| one.some(name).map(|words| words.to_string())).unwrap_or_default();
-    let asks: Vec<Record> = from.quests.questions.iter().map(|one| tile(&one.id, &words(one, ["title", "line"]), &words(one, ["asks", "line-asks"]), Some(State::NeedsYou), None, false, quests_page())).collect();
+    let asked = |id: &str| from.quests.asks.iter().find(|asked| *asked.words("quest") == *id).and_then(|asked| asked.some("asks")).map(|asks| asks.to_string());
     let needs = running::of_tasks(from.quests).into_iter().filter(|one| one.state == State::NeedsYou);
-    let quiet: Vec<Record> = needs.filter(|one| asks.iter().all(|asked| asked.id != one.id)).map(|one| tile(&one.id, &one.name, &one.doing, Some(one.state), None, false, quests_page())).collect();
-    asks.into_iter().chain(quiet).collect()
+    needs.map(|one| tile(&one.id, &one.name, &asked(&one.id).unwrap_or(one.doing), Some(one.state), None, false, quests_page())).collect()
 }
 
 /// Each chat that needs the person: it asks for a yes, or its model has said nothing for long.
@@ -406,6 +406,17 @@ pub fn records(object: &str, from: &From) -> Option<Vec<Record>> {
             let about = from.engines.iter().find(|(name, _)| name == from.engine).map(|(_, about)| crate::instances::shown::about_engine(about, language)).unwrap_or_default();
             vec![record("home-engine", &[("name", from.engine.to_string()), ("about", about)])]
         }
+        "own-run" => {
+            let Some(own) = from.own.filter(|_| from.may_start) else { return Some(Vec::new()) };
+            let values = [
+                ("about", language.fill(word::TILES_OWN_RUN, &[("program", &own.program), ("computer", &from.on.place(language))])),
+                ("line", language.fill(word::TILES_OWN_LINE, &[("line", &own.line)])),
+                ("mode", own.modes.first().cloned().unwrap_or_default()),
+            ];
+            vec![record("own-run", &values)]
+        }
+        "own-ways" => from.own.iter().flat_map(|own| &own.modes).map(|mode| Record { id: mode.clone(), values: vec![("name".to_string(), mode.clone())] }).collect(),
+        "new-run" if from.own.is_some() && from.may_start => Vec::new(),
         "new-run" => {
             let about = match (no_model, from.may_start) {
                 (true, _) => language.say(word::TILES_NO_MODEL).to_string(),
@@ -470,6 +481,7 @@ mod tests {
             asks: &asks,
             engines: &crate::instances::engines(None),
             engine: "helper",
+            own: None,
             may_start: true,
             server: &network::sample_here().server,
             look: ["Default", "light", "Amarante", "cat"],
@@ -516,7 +528,7 @@ mod tests {
 
     fn tiles_from_nothing() -> From<'static> {
         static NONE: std::sync::LazyLock<(sessions::Shown, ServerCard, crate::tasks::Shown)> = std::sync::LazyLock::new(|| (sample(0, 0).1, ServerCard::default(), Default::default()));
-        From { instances: &[], on: On::ThisMachine, opened: None, sessions: &NONE.0, models: &[], new_asks: "local", asks: &[], engines: &[], engine: "helper", may_start: true, server: &NONE.1, look: ["Default", "light", "Amarante", "cat"], kept: &[], changes: 0, quests: &NONE.2, chats: &[], language: &LANGUAGES[0] }
+        From { instances: &[], on: On::ThisMachine, opened: None, sessions: &NONE.0, models: &[], new_asks: "local", own: None, asks: &[], engines: &[], engine: "helper", may_start: true, server: &NONE.1, look: ["Default", "light", "Amarante", "cat"], kept: &[], changes: 0, quests: &NONE.2, chats: &[], language: &LANGUAGES[0] }
     }
 
     /// With nothing running and nothing kept, every list of things is
@@ -529,7 +541,7 @@ mod tests {
         }
         assert_eq!(said(&tiles("summary", 0, 0, &[])), [four("0", "need you", "", "page:dashboard"), four("0", "run", "", "page:server"), four("0", "Linux machines in use", "", "page:server")]);
         assert_eq!(tiles("device-tiles", 0, 0, &[]).len(), 2, "the server, and the sample's one device");
-        assert_eq!(tiles("engine-tiles", 0, 0, &[]).iter().map(|tile| tile.id.as_str()).collect::<Vec<_>>(), ["helper", "builder", "designer"]);
+        assert_eq!(tiles("engine-tiles", 0, 0, &[]).iter().map(|tile| tile.id.as_str()).collect::<Vec<_>>(), ["helper", "builder", "designer", "coder"]);
         assert_eq!(tiles("app-tiles", 0, 0, &[]).len(), 4);
         let counts = &tiles("counts", 0, 0, &[])[0];
         assert_eq!((&*counts.words("runs"), &*counts.words("sessions"), &*counts.words("machines"), &*counts.words("models"), &*counts.words("failures")), ("None yet", "None yet", "None in use", "None kept", "None"));
@@ -554,23 +566,15 @@ mod tests {
         assert_eq!(said(&changed)[0], four("1", "needs you", "needs-you", "page:dashboard"));
         // So is a task, whose work nobody sees from here, and one that asks: with its question, answered on its page.
         let sample = |name: &str| crate::quests::sample::EVERY.iter().find(|(known, _)| *known == name).unwrap().1.shown();
-        let quests = sample("needs-you");
+        let quests = sample("asks");
         let from = From { quests: &quests, ..tiles_from_nothing() };
         let summary = said(&records("summary", &from).unwrap());
-        assert_eq!((quests.run, quests.going.len()), (3, 7), "three tasks; the parts of one have a place each, and are not counted");
-        assert_eq!((&summary[0], &summary[1]), (&four("1", "needs you", "needs-you", "page:super-agent"), &four(&quests.run.to_string(), "run", "", "page:super-agent")));
+        assert_eq!((quests.run, quests.going.len()), (1, 2), "those who work on it are not counted, nor one that the person stopped");
+        assert_eq!((&summary[0], &summary[1]), (&four("1", "needs you", "needs-you", "page:super-agent"), &four("1", "runs", "", "page:super-agent")));
         let waiting = said(&records("waiting", &from).unwrap());
-        assert_eq!(waiting.len(), quests.questions.len());
+        assert_eq!((waiting.len(), &*waiting[0].1), (1, &*quests.asks[0].words("asks")));
         assert!(waiting.iter().all(|(name, asks, state, goes)| !name.is_empty() && !asks.is_empty() && (&**state, &**goes) == ("needs-you", "page:super-agent")), "{waiting:?}");
-        // One whose model has said nothing for long needs them too, though it asks nothing; and so does a chat that asks.
-        let mut quests = sample("three");
-        let first = running::of_tasks(&quests)[0].id.clone();
-        for place in quests.going.iter_mut().filter(|place| place.id == first) {
-            place.values.retain(|(name, _)| name != "state");
-            place.values.push(("state".to_string(), "needs-you".to_string()));
-        }
-        let needs = running::of_tasks(&quests).iter().filter(|one| one.state == State::NeedsYou).count();
-        assert_eq!((quests.questions.len(), needs), (0, 1));
+        // So does a chat that asks.
         let chat = |state: State| Running { id: "chat-1".into(), name: "Chat".into(), what: "chat".into(), place: String::new(), state, doing: "asks".into(), page: "chat", changed: None, number: 1, is_open: false };
         for (chats, count) in [(vec![], "1"), (vec![chat(State::Working)], "1"), (vec![chat(State::NeedsYou)], "2")] {
             let from = From { quests: &quests, chats: &chats, ..tiles_from_nothing() };
@@ -663,7 +667,7 @@ mod tests {
         let open: Vec<&str> = runs.iter().filter(|run| run.some("open").is_some()).map(|run| run.id.as_str()).collect();
         assert_eq!(open, ["helper-1"]);
         let engines = tiles("engine-tiles", 0, 0, &[]);
-        assert_eq!(engines.iter().map(|engine| (engine.id.as_str(), engine.some("open").is_some(), engine.words("to").to_string())).collect::<Vec<_>>(), [("helper", true, "engine:helper".to_string()), ("builder", false, "engine:builder".to_string()), ("designer", false, "engine:designer".to_string())]);
+        assert_eq!(engines.iter().map(|engine| (engine.id.as_str(), engine.some("open").is_some(), engine.words("to").to_string())).collect::<Vec<_>>(), [("helper", true, "engine:helper".to_string()), ("builder", false, "engine:builder".to_string()), ("designer", false, "engine:designer".to_string()), ("coder", false, "engine:coder".to_string())]);
         let shown = &tiles("home-engine", 0, 0, &[])[0];
         assert_eq!(&*shown.words("name"), "helper");
         assert!(!shown.words("about").is_empty());

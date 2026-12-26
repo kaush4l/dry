@@ -8,16 +8,19 @@ use engine::tool::{Tool, at_once};
 use engine::{EngineSpec, Files, Local, Markdown, Memory, ReactEngine, Role, Scripted, Stop, Toolbox, read};
 
 const REACT: &str = include_str!("../../chat/shipped/responses/React.md");
-const BRIEF: &str = include_str!("../../chat/shipped/skills/brief.md");
+const BRIEF: &str = "---\ndescription: Answers in as few words as will do.\n---\nAnswer in one short sentence. No greeting, no offer of more help.\nIf a number is the answer, give the number alone.\n";
+
+/// A script here calls and replies in one answer: what is tried is what the calls do (`context.rs` has the rest).
+const SHORT: &str = "---\nreply-alone: off\nactions: 15\n---\n";
 
 fn files(engine: &str) -> Arc<dyn Files> {
-    Arc::new(Memory::of([("responses/React.md", REACT), ("skills/brief.md", BRIEF), ("agents/helper/agent.md", engine)]))
+    Arc::new(Memory::of([("responses/React.md", REACT), ("skills/brief.md", BRIEF), ("agents/helper/agent.md", engine), ("cycles/request.md", SHORT)]))
 }
 
 fn engine(files: &Arc<dyn Files>, answers: &[&str]) -> ReactEngine {
     let spec: EngineSpec = read(&Markdown::new(files.clone()), "helper").unwrap();
     let model = Arc::new(Scripted::new(answers.iter().copied()));
-    let echo = Tool { name: "echo".into(), description: "Says it again.".into(), args: vec!["words".into()], call: at_once(|words| Ok(words.to_string())) };
+    let echo = Tool::new("echo", "Says it again.", &["words"], at_once(|words| Ok(words.to_string())));
     ReactEngine::new(spec, model, Arc::new(Markdown::new(files.clone())), &Toolbox::of([echo.into()])).unwrap()
 }
 
@@ -27,11 +30,11 @@ const WITH_SKILLS: &str = "---\nskills: brief\n---\nHelp.\n";
 fn a_skill_opened_is_in_the_prompt_and_still_open_in_the_next_request() {
     let files = files(WITH_SKILLS);
     let mut first = engine(&files, &["think [short]\nact [skills.open(brief), reply(ok)]"]);
-    assert!(first.write().contains("## Available skills\n[\n\tbrief: Answers in as few words as will do.\n]"));
+    assert!(first.write().contains("\nbrief (40): Answers in as few words as will do."));
     assert_eq!(pollster::block_on(first.run("hi")).unwrap(), "ok");
     let second = engine(&files, &[]);
     assert_eq!(second.skills.opened(), ["brief"]);
-    assert!(second.write().contains("## Open skills\n### brief\nAnswer in one short sentence."));
+    assert!(second.write().contains("# Open\n## brief\nAnswer in one short sentence."));
 }
 
 #[test]
@@ -41,7 +44,7 @@ fn a_skill_closed_leaves_the_prompt() {
     pollster::block_on(engine(&files, &["think [b]\nact [skills.close(brief), reply(ok)]"]).run("again")).unwrap();
     let third = engine(&files, &[]);
     assert!(third.skills.opened().is_empty());
-    assert!(!third.write().contains("### brief"));
+    assert!(!third.write().contains("## brief"));
 }
 
 #[test]
@@ -51,7 +54,7 @@ fn an_answer_that_cannot_be_read_is_asked_again_once_then_the_engine_stops() {
     assert_eq!(pollster::block_on(retried.run("hi")).unwrap(), "fine");
     let mut stopped = engine(&files, &["nonsense", "still nonsense"]);
     let error = pollster::block_on(stopped.run("hi")).unwrap_err();
-    assert!(matches!(&error, engine::Error::Unread(why) if why.starts_with("parse failed 2 times")), "{error}");
+    assert!(matches!(&error, engine::Error::Unread(why) if why.starts_with("no answer could be read, 2 times running")), "{error}");
     assert!(files.read("agents/helper/history.jsonl").unwrap().unwrap().contains("could not be read"));
 }
 
@@ -70,13 +73,25 @@ fn an_answer_with_no_call_is_told_so_and_the_loop_goes_on() {
     assert!(files.read("agents/helper/history.jsonl").unwrap().unwrap().contains("You called no tool"));
 }
 
+/// What only turns text into other text answers so, for ever: here the answer itself is the same each time.
+#[test]
+fn one_empty_answer_again_and_again_ends_the_request_and_others_do_not() {
+    let empty = "think []\nact []";
+    let files = files("---\ntools: echo\n---\nHelp.\n");
+    let error = pollster::block_on(engine(&files, &[empty; 50]).run("hi")).unwrap_err();
+    assert!(matches!(&error, engine::Error::Unread(why) if why.contains("3 times running")), "{error}");
+    let (thinks, acts) = ("think [I look first]\nact []", "think [x]\nact [echo(a)]");
+    let goes_on = [empty, empty, thinks, empty, empty, acts, empty, empty, "think [y]\nact [reply(done)]"];
+    assert_eq!(pollster::block_on(engine(&files, &goes_on).run("hi")).unwrap(), "done");
+}
+
 #[test]
 fn a_tool_called_inside_its_artifact_or_itself_is_the_one_that_was_meant() {
     let files = files("---\nskills: brief\ntools: echo\n---\nHelp.\n");
     let mut engine = engine(&files, &["think [x]\nact [skills(open(brief)), skills(skills.close(brief)), skills(open: brief), skills(close=brief), echo(echo(a)), echo(sum(b)), skills(shut(brief)), reply(ok)]"]);
     pollster::block_on(engine.run("hi")).unwrap();
     let told: Vec<&str> = engine.history.messages.iter().filter(|message| message.role == Role::Tool).map(|message| message.words.as_str()).collect();
-    assert_eq!(told, ["skills.open(brief) → opened brief", "skills.close(brief) → closed brief", "skills.open(brief) → opened brief", "skills.close(brief) → closed brief", "echo(a) → a", "echo(sum(b)) → sum(b)", "skills(shut(brief)) → error: no tool named skills. There is: skills.open(name), skills.close(name)"]);
+    assert_eq!(told, ["skills.open(brief) → opened brief", "skills.close(brief) → closed brief", "skills.open(brief) → opened brief", "skills.close(brief) → closed brief", "echo(a) → a", "echo(sum(b)) → sum(b)", "skills(shut(brief)) → error: no tool named skills. There is: skills.open(skill), skills.close(skill)"]);
 }
 
 #[test]
@@ -85,8 +100,22 @@ fn the_same_call_with_the_same_result_is_told_so_at_the_third_time() {
     let answers = ["think [a]\nact [echo(a)]", "think [a]\nact [echo(a)]", "think [a]\nact [echo(a)]", "think [b]\nact [echo(b), reply(ok)]"];
     let mut engine = engine(&files, &answers);
     pollster::block_on(engine.run("hi")).unwrap();
-    let told: Vec<bool> = engine.history.messages.iter().filter(|message| message.role == Role::Tool).map(|message| message.words.contains("3 times running")).collect();
+    let told: Vec<bool> = engine.history.messages.iter().filter(|message| message.role == Role::Tool).map(|message| message.words.contains("3 times, and nothing new")).collect();
     assert_eq!(told, [false, false, true, false]);
+}
+
+/// Two calls in turn that give nothing new are a loop too; one that comes again after something new is none.
+#[test]
+fn calls_that_only_take_turns_are_told_so_and_what_comes_again_after_something_new_is_not() {
+    let answers = |calls: [&str; 7]| calls.map(|call| format!("think [a]\nact [echo({call})]")).into_iter().chain(["think [b]\nact [reply(ok)]".to_string()]).collect::<Vec<_>>();
+    for (calls, told) in [(["a", "b", "a", "b", "a", "b", "a"], [false, false, false, false, false, true, true]), (["a", "b", "a", "c", "a", "d", "a"], [false; 7])] {
+        let files = files("---\ntools: echo\n---\nHelp.\n");
+        let answers = answers(calls);
+        let mut engine = engine(&files, &answers.iter().map(String::as_str).collect::<Vec<_>>());
+        pollster::block_on(engine.run("hi")).unwrap();
+        let came: Vec<bool> = engine.history.messages.iter().filter(|message| message.role == Role::Tool).map(|message| message.words.contains("nothing new came in between")).collect();
+        assert_eq!(came, told);
+    }
 }
 
 /// Whoever watches from outside speaks in the chat before a prompt, and ends the request with an error.
@@ -109,21 +138,17 @@ fn what_is_said_before_a_prompt_is_in_it_and_an_error_there_ends_the_request() {
     }));
     assert_eq!(pollster::block_on(engine.run("hi")), Err(engine::Error::Stopped("enough".into())));
     let prompts = prompts.borrow();
-    assert_eq!((prompts.len(), prompts[0].contains("Look at b."), prompts[1].contains("[engine] Look at b.")), (2, false, true));
+    assert_eq!((prompts.len(), prompts[0].contains("Look at b."), prompts[1].contains("Look at b.")), (2, false, true));
 }
 
 #[test]
-fn a_long_message_is_shortened_in_the_prompt_once_it_is_old_and_kept_whole_in_the_file() {
+fn a_long_call_is_told_in_short_among_the_calls_and_kept_whole_in_the_file() {
     let files = files("---\ntools: echo\n---\nHelp.\n");
     let long = format!("echo(begins {} ends)", "x".repeat(2_000));
     let mut engine = engine(&files, &[&format!("think [a]\nact [{long}, reply(ok)]")]);
     pollster::block_on(engine.run("hi")).unwrap();
-    assert!(engine.write().contains(&long));
-    for n in 0..12 {
-        engine.history.add(Role::Person, format!("message {n}")).unwrap();
-    }
     let shown = engine.write();
-    assert!(!shown.contains(&long) && shown.contains("begins xx") && shown.contains(" characters left out here …]"), "{shown}");
+    assert!(!shown.contains(&long) && shown.contains(" echo(begins xx") && shown.contains("## result "), "{shown}");
     assert!(files.read("agents/helper/history.jsonl").unwrap().unwrap().contains(&long));
 }
 
@@ -187,14 +212,16 @@ fn an_artifact_from_a_file_brings_its_tools_skills_and_text_each_to_its_own_sect
     files.write("skills/kind.md", KIND).unwrap();
     let mut engine = engine(&files, &["think [x]\nact [echo(a), skills.open(brief), skills.close(kind), reply(ok)]"]);
     let prompt = engine.write();
-    assert!(prompt.contains("\techo(words): Says it again."), "{prompt}");
-    assert!(prompt.contains("# Skills\n## Always\n### kind\nSay please.\n## Available skills\n[\n\tbrief: "), "{prompt}");
+    assert!(prompt.contains("\necho(words): Says it again."), "{prompt}");
+    assert!(prompt.contains("\nbrief (40): ") && prompt.contains("# Open\n## kind\nSay please."), "{prompt}");
     assert!(prompt.contains("\n## desk\nEcho is patient.\nAsk it twice."), "{prompt}");
-    let titles: Vec<usize> = ["# Instructions", "# Tools", "# Skills", "# Quest", "# Context", "# History", "# Response Format"].iter().map(|title| prompt.find(title).unwrap()).collect();
+    let titles: Vec<usize> = ["# You", "# Tools", "# Skills", "# Open", "# How you answer", "# Now"].iter().map(|title| if *title == "# You" { 0 } else { prompt.find(&format!("
+{title}
+")).unwrap() }).collect();
     assert!(titles.is_sorted(), "the sections keep their order");
     pollster::block_on(engine.run("hi")).unwrap();
     let told: Vec<&str> = engine.history.messages.iter().filter(|message| message.role == Role::Tool).map(|message| message.words.as_str()).collect();
-    assert_eq!(told, ["echo(a) → a", "skills.open(brief) → opened brief", "skills.close(kind) → error: kind is always open: it stands in # Skills"]);
+    assert_eq!(told, ["echo(a) → a", "skills.open(brief) → opened brief", "skills.close(kind) → error: kind is always open: it stands in # Open"]);
 }
 
 #[test]
@@ -211,18 +238,19 @@ fn what_an_agent_or_an_artifact_names_and_is_not_there_is_an_error_at_its_line()
     assert_eq!(refused.to_string(), "artifacts/desk.md: tools: no tool named gone");
 }
 
-/// An engine in the middle of long work: its model reads `window` words, and an older request and
-/// its nine calls are in the history.
-fn long_at_work(files: &Arc<dyn Files>, answers: &[&str], window: usize) -> ReactEngine {
+/// An engine in the middle of a long talk: its model reads `window` words, and it has no tools, so it is
+/// never asked for a goal.
+fn long_talk(files: &Arc<dyn Files>, answers: &[&str], window: usize) -> ReactEngine {
     let mut engine = engine(files, &[]);
-    engine.history.add(Role::Person, "First: build a boat.").unwrap();
-    for n in 0..9 {
-        engine.history.add(Role::Model, format!("think [step {n} {}]\nact [echo(part {n})]", "so ".repeat(60))).unwrap();
-        engine.history.add(Role::Tool, format!("echo(part {n}) → part {n}")).unwrap();
+    for n in 0..10 {
+        engine.history.add(Role::Person, format!("Part {n} {}", "so ".repeat(60))).unwrap();
+        engine.history.add(Role::Model, format!("think [step {n}]\nact [reply(part {n} it is)]")).unwrap();
     }
     engine.inference = Arc::new(Scripted { window: Some(window), ..Scripted::new(answers.iter().copied()) });
     engine
 }
+
+const TALKS: &str = "---\n---\nHelp.\n";
 
 /// How many words the prompt has with nothing said yet: a window is chosen from it.
 fn empty_prompt(files: &Arc<dyn Files>) -> usize {
@@ -230,29 +258,30 @@ fn empty_prompt(files: &Arc<dyn Files>) -> usize {
 }
 
 #[test]
-fn a_nearly_full_prompt_has_its_older_messages_summed_up_and_the_store_keeps_them_all() {
-    let files = files("---\ntools: echo\nskills: brief\n---\nHelp.\n");
-    let window = empty_prompt(&files) + 500;
-    let mut engine = long_at_work(&files, &["The person wants a boat. Parts 0 to 5 are done.", "think [go]\nact [echo(sail), reply(It floats.)]"], window);
+fn what_no_longer_fits_is_summed_up_and_the_store_keeps_it_all() {
+    let files = files(TALKS);
+    let window = empty_prompt(&files) + 700;
+    let mut engine = long_talk(&files, &["The person wants a boat.", "think [go]\nact [reply(It floats.)]"], window);
     let request = "Paint the boat red, and only red.";
     assert_eq!(pollster::block_on(engine.run(request)).unwrap(), "It floats.");
     let prompt = engine.write();
-    assert!(prompt.contains("# History\n[summary] In place of the first 13 messages:\nThe person wants a boat."), "{prompt}");
-    assert!(prompt.contains("[model] think [step 6") && !prompt.contains("[model] think [step 5"), "{prompt}");
-    assert!(prompt.contains(&format!("# Quest\n{request}")) && !prompt.contains("Close what you do not need"), "{prompt}");
+    assert!(prompt.contains("# Said before\nIn place of the first ") && prompt.contains("The person wants a boat."), "{prompt}");
+    assert!(prompt.contains("person: Part 9") && !prompt.contains("person: Part 0"), "{prompt}");
+    assert!(prompt.contains(&format!("# Asked\n{request}")), "{prompt}");
     let kept = files.read("agents/helper/history.jsonl").unwrap().unwrap();
-    assert!(kept.contains("step 0") && kept.contains("\"role\":\"summary\""), "{kept}");
-    // The next request's engine reads the same prompt back.
-    assert!(self::engine(&files, &[]).write().contains("[summary] In place of the first 13 messages:"));
+    assert!(kept.contains("Part 0") && kept.contains("\"role\":\"summary\""), "{kept}");
+    // The next request's engine reads the same summary back.
+    assert!(self::engine(&files, &[]).write().contains("# Said before\nIn place of the first "));
 }
 
 #[test]
 fn a_summary_that_does_not_come_loses_nothing_and_the_work_goes_on() {
     for summary in ["", &"far too long ".repeat(2_000)] {
-        let files = files("---\ntools: echo\n---\nHelp.\n");
-        let mut engine = long_at_work(&files, &[summary, "think [go]\nact [reply(It floats.)]"], empty_prompt(&files) + 500);
+        let files = files(TALKS);
+        let mut engine = long_talk(&files, &[summary, "think [go]\nact [reply(It floats.)]"], empty_prompt(&files) + 700);
         assert_eq!(pollster::block_on(engine.run("Go on.")).unwrap(), "It floats.");
-        assert!(engine.write().contains("think [step 0") && !engine.write().contains("[summary]"));
+        assert!(engine.write().contains("person: Part 9") && !engine.write().contains("In place of the first"));
+        assert!(files.read("agents/helper/history.jsonl").unwrap().unwrap().contains("Part 0"));
     }
 }
 
@@ -267,25 +296,12 @@ fn told_by(engine: ReactEngine, said: &str) -> (ReactEngine, Vec<(String, String
 }
 
 #[test]
-fn long_answers_that_stand_whole_in_the_prompt_are_summed_up_by_what_they_take_there() {
-    let files = files("---\ntools: echo\n---\nHelp.\n");
-    let window = empty_prompt(&files) + 1700;
-    let mut engine = engine(&files, &[]);
-    for n in 0..5 {
-        engine.history.add(Role::Model, format!("think [step {n}]\nact [echo({})]", "word ".repeat(400))).unwrap();
-        engine.history.add(Role::Tool, format!("echo(part {n}) → part {n}")).unwrap();
-    }
-    engine.inference = Arc::new(Scripted { window: Some(window), ..Scripted::new(["Two parts are done.", "think [go]\nact [reply(ok)]"]) });
-    assert!(told_by(engine, "Go on.").0.write().contains("[summary] In place of the first 4 messages:"));
-}
-
-#[test]
-fn a_chat_longer_than_the_model_can_read_is_summed_up_in_rounds_it_can_read() {
-    let files = files("---\ntools: echo\n---\nHelp.\n");
-    let window = empty_prompt(&files) + 2000;
-    let mut engine = long_at_work(&files, &[], window);
+fn a_talk_longer_than_the_model_can_read_is_summed_up_in_rounds_it_can_read() {
+    let files = files(TALKS);
+    let window = empty_prompt(&files) + 1500;
+    let mut engine = long_talk(&files, &[], window);
     for n in 0..60 {
-        engine.history.add(Role::Model, format!("think [more {n} {}]", "so ".repeat(60))).unwrap();
+        engine.history.add(Role::Person, format!("more {n} {}", "so ".repeat(60))).unwrap();
     }
     engine.inference = Arc::new(Scripted { window: Some(window), ..Scripted::new(std::iter::repeat_n("So far.", 40)) });
     let asked: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
@@ -295,45 +311,30 @@ fn a_chat_longer_than_the_model_can_read_is_summed_up_in_rounds_it_can_read() {
     pollster::block_on(engine.run("Go on.")).unwrap_err();
     let asked = asked.lock().unwrap().clone();
     assert!(asked.len() > 1 && asked.iter().all(|question| question.split_whitespace().count() < window), "{} rounds", asked.len());
-    assert!(!engine.context.length.clone().unwrap().is_nearly_full(80));
+    assert!(!engine.now.length.clone().unwrap().is_nearly_full(80));
 }
 
 #[test]
 fn a_summary_that_did_not_come_is_not_asked_for_again_at_every_step() {
-    let files = files("---\ntools: echo\n---\nHelp.\n");
-    let step = "think [go]\nact [echo(a)]";
-    let engine = long_at_work(&files, &["", step, step, "think [go]\nact [reply(It floats.)]"], empty_prompt(&files) + 500);
+    let files = files(TALKS);
+    let step = "think [go]\nact []";
+    let engine = long_talk(&files, &["", step, step, "think [go]\nact [reply(It floats.)]"], empty_prompt(&files) + 700);
     let (_, told) = told_by(engine, "Go on.");
     assert_eq!(told.iter().filter(|(what, _)| what == "summing up").count(), 1);
 }
 
 #[test]
-fn a_last_answer_too_long_for_the_prompt_is_shortened_there_and_what_it_gave_is_not() {
-    let files = files("---\ntools: echo\n---\nHelp.\n");
-    let window = empty_prompt(&files) + 1000;
-    let mut engine = engine(&files, &[]);
-    let answer = format!("think [go]\nact [echo(sail {})]", "so ".repeat(1_000));
-    engine.inference = Arc::new(Scripted { window: Some(window), ..Scripted::new([answer.as_str(), "think [go]\nact [reply(ok)]"]) });
-    let (engine, told) = told_by(engine, "Go on.");
-    let prompts: Vec<&String> = told.iter().filter(|(what, _)| what == "prompt").map(|(_, text)| text).collect();
-    let history = prompts[1].split("\n# History").nth(1).unwrap();
-    let (model, tool) = history.split_once("[tool]").unwrap();
-    assert!(model.contains("characters left out here") && !tool.contains("characters left out here"), "{history}");
-    assert!(engine.history.messages.iter().any(|message| message.words == answer));
-}
-
-#[test]
 fn a_prompt_full_of_what_is_open_says_what_to_close_and_asks_for_no_summary() {
     let files = files(WITH_SKILLS);
+    files.write("skills/brief.md", &format!("---\ndescription: x\n---\n{}\n", "Short. ".repeat(300))).unwrap();
+    let window = (empty_prompt(&files) + 460) * 100 / 73;
     let mut engine = engine(&files, &[]);
-    engine.skills.open("brief").unwrap();
-    engine.inference = Arc::new(Scripted { window: Some(100), ..Scripted::new(["think [x]\nact [skills.close(brief), reply(ok)]"]) });
-    let seen: Arc<std::sync::Mutex<String>> = Arc::default();
-    let shown = seen.clone();
-    let mut engine = engine.watching(move |what, text| if what == "prompt" { *shown.lock().unwrap() = text.to_string() });
-    pollster::block_on(engine.run("hi")).unwrap();
-    let prompt = seen.lock().unwrap().clone();
-    assert!(prompt.contains("What fills it: skills.close(brief) frees "), "{prompt}");
+    engine.skills.opens("brief").unwrap();
+    engine.inference = Arc::new(Scripted { window: Some(window), ..Scripted::new(["think [x]\nact [skills.close(brief), reply(ok)]"]) });
+    let (_, told) = told_by(engine, "hi");
+    let prompt = &told.iter().find(|(what, _)| what == "prompt").unwrap().1;
+    assert!(prompt.contains("skills.close frees: brief (") && prompt.contains("nearly as long as you can read"), "{prompt}");
+    assert!(told.iter().all(|(what, _)| what != "summing up"));
 }
 
 #[test]
@@ -345,8 +346,8 @@ fn a_step_that_changes_nothing_but_the_history_leaves_the_prompt_before_it_as_it
     let mut engine = engine.watching(move |what, text| if what == "prompt" { shown.lock().unwrap().push(text.to_string()) });
     pollster::block_on(engine.run("hi")).unwrap();
     let prompts = seen.lock().unwrap().clone();
-    let (before, _) = prompts[1].split_once("\n\n# Response").unwrap();
-    assert!(before.contains("[tool] echo(a)") && prompts[2].starts_with(before), "{before}\n----\n{}", prompts[2]);
+    let (before, _) = prompts[1].split_once("\n\n# Now").unwrap();
+    assert!(before.contains(" echo(a) → a") && prompts[2].starts_with(before), "{before}\n----\n{}", prompts[2]);
 }
 
 #[test]
@@ -356,7 +357,9 @@ fn a_prompt_no_tokenizer_counts_is_measured_by_its_characters() {
     // Port 9 answers nobody.
     engine.inference = Arc::new(Local { base: "http://127.0.0.1:9".into(), ..Local::default() });
     let prompt = pollster::block_on(engine.prompt());
-    assert!(prompt.contains("Prompt length: under 10% of 28672 tokens"), "{prompt}");
+    // (Nobody told how much it holds: 32,768 tokens, and 73 percent of them are the prompt's.)
+    let length = engine.now.length.clone().unwrap();
+    assert!(!length.is_counted && length.tokens >= prompt.len() / 4 && engine.now.most == Some(23_920), "{length:?}");
 }
 
 #[test]
@@ -372,8 +375,21 @@ fn a_call_written_inside_itself_is_that_call_even_with_a_bracket_too_few() {
 fn several_calls_written_inside_an_artifacts_name_are_each_made() {
     let files = files("---\nskills: brief, kind\n---\nHelp.\n");
     files.write("skills/kind.md", KIND).unwrap();
-    let mut engine = engine(&files, &["think [x]\nact [skills(open(brief)\nopen(name: kind)\nclose(brief)), skills(close, brief), skills.open((name: kind)), skills({\"open\": \"brief\"}), reply(ok)]"]);
+    let mut engine = engine(&files, &["think [x]\nact [skills(open(brief)\nopen(name: kind)\nclose(brief)), skills(close, brief), skills.open((name: kind)), skills({\"open\": \"brief\"}), skills.close(kind); skills.open(kind); skills.close(kind);, skills.open(a); b(c), reply(ok)]"]);
     pollster::block_on(engine.run("hi")).unwrap();
     let told: Vec<&str> = engine.history.messages.iter().filter(|message| message.role == Role::Tool).map(|message| message.words.as_str()).collect();
-    assert_eq!(told, ["skills.open(brief) → opened brief", "skills.open(kind) → opened kind", "skills.close(brief) → closed brief", "skills.close(brief) → closed brief", "skills.open(kind) → opened kind", "skills.open(brief) → opened brief"]);
+    assert_eq!(told, ["skills.open(brief) → opened brief", "skills.open(name: kind) → opened kind", "skills.close(brief) → closed brief", "skills.close(brief) → brief is not open", "skills.open(name: kind) → kind is open already: its text and its tools stand in # Open. Call one of them", "skills.open(brief) → opened brief", "skills.close(kind) → closed kind", "skills.open(kind) → opened kind", "skills.close(kind) → closed kind", "skills.open(a); b(c) → error: no skill named a); b(c (there are: brief, kind)"]);
+}
+/// Work went in phases once. A file from then opens; one that is to wait for the person after a phase does not start,
+/// for nothing would hold it there now.
+#[test]
+fn a_file_with_phases_opens_and_one_that_waited_after_a_phase_does_not_go_on_without_the_persons_word() {
+    let store = |ask: &str| -> Arc<dyn engine::Store> { Arc::new(Markdown::new(Arc::new(Memory::of([("responses/React.md", include_str!("../../chat/shipped/responses/React.md")), ("agents/ada/agent.md", &format!("---\nphases: design, build\n{ask}---\nHi.\n"))])))) };
+    let begins = |ask: &str| {
+        let store = store(ask);
+        let spec: EngineSpec = read(store.as_ref(), "ada").unwrap();
+        ReactEngine::new(spec, Arc::new(Scripted::new([""; 0])), store, &Toolbox::default()).map(|_| ())
+    };
+    assert_eq!(begins(""), Ok(()));
+    assert!(begins("ask: design\n").unwrap_err().to_string().contains("it would not wait for your word there"));
 }

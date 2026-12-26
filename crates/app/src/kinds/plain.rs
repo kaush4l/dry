@@ -242,14 +242,17 @@ fn lines(values: impl Iterator<Item = (String, String)>) -> String {
     values.map(|(name, words)| format!("{name}: {}", on_a_line(&words))).collect::<Vec<_>>().join("\n")
 }
 
-/// `projects/dry`, as the object and the id.
-fn parts(name: &str) -> (&str, &str) {
-    name.split_once('/').unwrap_or((name, ""))
+/// `projects/dry`, as the object and the id; `films/The Thing` is `the-thing` there.
+fn parts(name: &str) -> (&str, String) {
+    let (object, id) = name.split_once('/').unwrap_or((name, ""));
+    (object, dry_core::plain(id))
 }
 
 pub fn record(store: &dyn Store, name: &str) -> Result<Thing, String> {
     let (object, id) = parts(name);
-    Ok(only(lines(found(store, object, id)?.values.into_iter())))
+    // (By its own letters too: a file edited by hand may have any.)
+    let as_written = name.split_once('/').map_or("", |(_, id)| id);
+    Ok(only(lines(found(store, object, as_written).or_else(|_| found(store, object, &id))?.values.into_iter())))
 }
 
 pub fn record_plan(store: &dyn Store, name: &str, want: &Want) -> Result<Plan, String> {
@@ -261,9 +264,8 @@ pub fn record_plan(store: &dyn Store, name: &str, want: &Want) -> Result<Plan, S
     }
     let file = state::data_name(place);
     let mut kept: Records = state::changeable(state::read_or_new(store, &file))?;
-    if !id.is_empty() && id != dry_core::plain(id) {
-        return Err(format!("{id:?}: an id is letters a-z, digits and dashes"));
-    }
+    // (One of other letters alone has no name to be kept by: the next free number, as for one with none.)
+    let id = id.as_str();
     let said = match want {
         Want::Gone => {
             found(store, object, id)?;

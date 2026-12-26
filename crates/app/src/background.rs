@@ -68,6 +68,17 @@ pub struct CurrentBackground(pub Option<Background>);
 
 impl Global for CurrentBackground {}
 
+/// One made beside the window's thread, for the look that is read next.
+struct Ready(Background);
+
+impl Global for Ready {}
+
+/// Have `apply` show this one, if it is what the look then asks for.
+#[cfg(not(target_family = "wasm"))]
+pub fn have_ready(background: Background, cx: &mut App) {
+    cx.set_global(Ready(background));
+}
+
 /// What `apply` does with the background.
 pub enum Next {
     /// The look wants what is shown: nothing to do.
@@ -168,9 +179,12 @@ pub fn next(current: Option<&Background>, wanted: Option<(&Picture, f32)>) -> Ne
 pub fn apply(cx: &mut App, wanted: Option<Picture>) {
     let blur = cx.global::<CurrentLook>().0.size(id::GLASS_BLUR);
     let current = cx.try_global::<CurrentBackground>().and_then(|current| current.0.clone());
+    // (Taken either way: it is for this look, and no later one.)
+    let ready = cx.has_global::<Ready>().then(|| cx.remove_global::<Ready>().0);
 
     let made = match (next(current.as_ref(), wanted.as_ref().map(|picture| (picture, blur))), wanted) {
         (Next::Keep, _) => return,
+        (Next::Make, Some(picture)) if matches!(next(ready.as_ref(), Some((&picture, blur))), Next::Keep) => ready,
         (Next::Make, Some(picture)) => match Background::make(&picture, blur) {
             Ok(background) => Some(background),
             // One that will not decode is not a reason to stop the app.

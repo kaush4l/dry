@@ -40,11 +40,11 @@ Size: **S** one or two files, **M** several files in one or two crates, **L** a 
 | 10 | Ask before acting, with modes | H O T B CC CX OC CU | **partly**: `Asking` for app writes; commands in the sealed machine are not asked about; no modes | Little today, as the machine has no network. More once MCP servers arrive | M | Yes: a key in `agent.md` |
 | 11 | The agent asks a question with choices | H T CC CX OC | **partly**: a reply can draw `radio` and `button` (`genui.rs`), but that ends the request | The work stops to ask | S | Yes, with no new tool: use the reply |
 | | **Long work** | | | | | |
-| 12 | A plan or checklist the person sees | H O T CC CX OC CU | **yes**: `plan.rs`, phases; the person cannot tick or move one | Seen, not steered | S | Yes |
+| 12 | A plan or checklist the person sees | H O T CC CX OC CU | **in a mission**: its ideas and a lead's steps, ticked by the code | Seen, and steered by words | S | Yes |
 | 13 | Older messages summed up when full | H CC CX OC CU | **coming**: `compact.rs`, at 80% | – | – | Yes |
 | 14 | Memory across chats | H O CC CX CU | **yes**: `memory.rs`, two notes | – | – | Yes |
 | 15 | Skills opened when needed | H O T CC CX OC CU | **yes**; the three kinds are **coming** | – | – | Yes |
-| 16 | Helpers and teams | H O T CC CX OC CU | **coming**: `team:` in `agent.md` | – | – | Yes, as a skill |
+| 16 | Helpers and teams | H O T CC CX OC CU | **yes**: a mission has leads and workers ([lifecycles.md](lifecycles.md), 13) | – | – | Yes, as a skill |
 | 17 | More than one agent working at once | H O T CC CX OC CU | A: **no**, one request for the whole page (`Running`); B-side: yes | One long job blocks every agent; teams need this | M | Yes |
 | 18 | Work on a schedule or an event | H O T CC CX | **no** | Nothing happens unless asked | L | Yes on the Mac. A closed page runs nothing, and must say so |
 | | **Code** | | | | | |
@@ -193,7 +193,6 @@ Names in `code` are in the code today. ✋ marks where a person can steer. ⚠ m
         │     ├─ act:   run the calls in order ──► results in history ──┐
         │     │            └─ a call may ask: Allow ✋ / Refuse ✋       │
         └─────┼─────────────────────────────────────────────────────────┘
-              ├─ reply, but phases unfinished ──► held back once ──► round again
               ▼
             reply ──► shown                        Stop ✋ ─► stops before a step or in a model call
 ```

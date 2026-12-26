@@ -37,7 +37,7 @@ use crate::store::Store;
 use crate::instances::kept::Kept;
 use crate::instances::steered::Steered;
 use crate::{components, fonts, kinds, live, network, state};
-use dry_core::instances::Action;
+use dry_core::instances::{Action, Begin};
 
 /// Every tool, described, in name order: the desktop's `--tools`, and the
 /// page Permissions. Not the names that stay for old files alone
@@ -442,7 +442,14 @@ tool! {
         all.extend(values);
         (saved["values"], saved["pictures"]) = (all.into(), pictures.into());
         call(store, "save_theme", saved)?;
-        call(store, "set_preferences", serde_json::json!({ "theme": theme, "variation": look.variation_name() }))?;
+        // To paint it took a while. What the person picked meanwhile stays: another variation, or another
+        // theme, beside which this one is kept.
+        let now: Preferences = state::read_or_new(store, state::PREFERENCES);
+        let (now, _) = state::read_themes(store).0.with_preferences(&now, &fonts::installed());
+        if now.current().name != shown.name {
+            return Ok(format!("the wallpaper is in the theme {theme}; another theme was picked meanwhile, and stays"));
+        }
+        call(store, "set_preferences", serde_json::json!({ "theme": theme, "variation": now.variation_name() }))?;
         Ok(match picture.trim() {
             "none" => format!("{theme} is shown, with no wallpaper"),
             _ => format!("the wallpaper is in the theme {theme}, which is shown now"),
@@ -1173,8 +1180,10 @@ tool! {
         store: &dyn Store,
         instances: &dyn Steered,
         /// The engine it runs, of those the app carries: "helper" when left
-        /// out, "builder", which works in phases (plan, build, prove), or
-        /// "designer", which changes the app itself with the app's tools.
+        /// out, "builder", which works in phases (plan, build, prove),
+        /// "designer", which changes the app itself with the app's tools, or
+        /// "coder", a program of the person's with the tools it brings itself:
+        /// it can do what the person can in a terminal, and asks as it is set to.
         engine: Option<String>,
         /// The model it asks, by its endpoint file's name: "local" for
         /// models/local.md in the state folder. Left out: the one the engine
@@ -1185,6 +1194,14 @@ tool! {
         /// of its own. Its file tools stay inside the folder; a command it
         /// runs in the terminal can reach further, and asks first.
         folder: Option<String>,
+        /// For an engine whose program works with its own tools ("coder"):
+        /// how it asks before it does something, one of the ways its model's
+        /// file names, e.g. "manual", "acceptEdits" or "plan". Left out: the
+        /// first of them, which asks.
+        mode: Option<String>,
+        /// For the same: which of its models the program asks, by the
+        /// program's own name for it. Left out: the one it is set to.
+        its_model: Option<String>,
         /// A page's name, e.g. "server": the app goes to that page, and the
         /// new instance is the one it shows. Left out: nothing is opened.
         open: Option<String>,
@@ -1193,10 +1210,10 @@ tool! {
             return Err("The server this app is connected to does not let its clients start instances.".to_string());
         }
         let engine = engine.unwrap_or_else(|| crate::instances::ENGINE.to_string());
-        let folder = folder.filter(|folder| !folder.trim().is_empty());
+        let begin = Begin { folder, mode, its_model };
         let ids = || instances.list().into_iter().map(|instance| instance.id).collect::<Vec<String>>();
         let before = ids();
-        let said = instances.start(&engine, model.as_deref(), folder.as_deref())?;
+        let said = instances.start(&engine, model.as_deref(), None, &begin)?;
         // The new one is the one that was not there before.
         if let (Some(page), Some(id)) = (open, ids().into_iter().find(|id| !before.contains(id))) {
             call_on(store, instances, "set_preferences", serde_json::json!({ "page": page, "instance": id }))?;
@@ -1215,9 +1232,15 @@ tool! {
         instances: &dyn Steered,
         /// What the run should do: its first words.
         words: String,
-        /// The engine it runs: "helper", "builder" or "designer". Left out: the one
+        /// The engine it runs: "helper", "builder", "designer" or "coder". Left out: the one
         /// the home page shows.
         engine: Option<String>,
+        /// The folder, as for start_instance.
+        folder: Option<String>,
+        /// How it asks, as for start_instance.
+        mode: Option<String>,
+        /// Which of its models, as for start_instance.
+        its_model: Option<String>,
         /// A page's name, e.g. "home": the app goes to that page. Left
         /// out: the page shown stays, and the run is still the open one.
         open: Option<String>,
@@ -1230,22 +1253,26 @@ tool! {
         }
         // Asked before anything is started: a run with no model to ask
         // would only be kept to fail.
-        if instances.kept_here() && crate::instances::models::to_ask(store).is_empty() {
+        let engine = engine.unwrap_or_else(|| crate::board::home_engine(store, &state::read_or_new(store, state::PREFERENCES)));
+        // (One that is a program by its own file needs none kept here.)
+        let has_its_own = crate::instances::engine_named(store, &engine).is_ok_and(|engine| engine.has_its_own());
+        if instances.kept_here() && !has_its_own && crate::instances::models::to_ask(store).is_empty() {
             return Err(crate::words::spoken(store).say(dry_core::ui::word::TILES_NO_MODEL).to_string());
         }
-        let engine = engine.unwrap_or_else(|| crate::board::home_engine(store, &state::read_or_new(store, state::PREFERENCES)));
         let ids = || instances.list().into_iter().map(|instance| instance.id).collect::<Vec<String>>();
         let before = ids();
-        let started = instances.start(&engine, None, None)?;
-        // The new one is the one that was not there before.
-        let Some(id) = ids().into_iter().find(|id| !before.contains(id)) else { return Ok(started) };
-        instances.act(Action::Say { id: id.clone(), words }).map_err(|problem| format!("{started}, but its first words were not told: {}", problem.error))?;
-        let mut shows = serde_json::json!({ "instance": id });
+        let started = instances.start(&engine, None, Some(&words), &Begin { folder, mode, its_model })?;
+        // The new one is the one that was not there before. A far server's comes a moment later:
+        // with none picked, the newest of its engine is the open one once it is there.
+        let mut shows = match ids().into_iter().find(|id| !before.contains(id)) {
+            Some(id) => serde_json::json!({ "instance": id }),
+            None => serde_json::json!({ "engine": engine, "instance": "" }),
+        };
         if let Some(page) = open {
             shows["page"] = page.into();
         }
         call_on(store, instances, "set_preferences", shows)?;
-        Ok(format!("{started}, and told its first words"))
+        Ok(started)
     }
 }
 
@@ -1280,6 +1307,43 @@ tool! {
         page: String,
     ) -> Result<String, String> {
         changed(store, "reset_page", json!({ "page": page }))
+    }
+}
+
+tool! {
+    /// Run one of the person's own tools, a file of theirs (the kind `tool`),
+    /// and give back what it says.
+    fn run_tool(
+        store: &dyn Store,
+        /// Its name, e.g. "bins".
+        tool: String,
+        /// What it is given, a value for each name it takes: {"street":
+        /// "High Street"}. Of one that is a server: `call`, which of its
+        /// tools, and `with`, what that is given; left out, it lists them.
+        with: Option<Value>,
+    ) -> Result<String, String> {
+        let ready = own::Ready::of(store, &json!({ "tool": tool, "with": with }))?;
+        // (Called so, the person called it: a model's call goes by `tools/model.rs`.)
+        ready.let_run(store)?;
+        let came = ready.run("the person", &Default::default());
+        own::end("the person");
+        came
+    }
+}
+
+tool! {
+    /// Look again at one of the person's own tools that stands on the
+    /// dashboard. It may run by itself from then on, until its file changes.
+    fn show_tool(
+        store: &dyn Store,
+        /// Its name, e.g. "bins".
+        tool: String,
+    ) -> Result<String, String> {
+        let ready = own::Ready::of(store, &json!({ "tool": tool }))?;
+        ready.let_run(store)?;
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+        own::look(ready);
+        Ok(format!("{tool}: it is looked at"))
     }
 }
 
@@ -1376,6 +1440,24 @@ tool! {
 }
 
 tool! {
+    /// Go on with an instance in a terminal of this computer: the session
+    /// of its program, in its folder, as the person's own. Only for one
+    /// whose program has its own tools, once it rests. When that terminal
+    /// has ended, what is said to the instance goes on from there.
+    fn open_in_terminal(
+        store: &dyn Store,
+        instances: &dyn Steered,
+        /// The instance's id, e.g. "coder-1".
+        id: String,
+    ) -> Result<String, String> {
+        let session = crate::host::goes_on(store, &id)?;
+        call_on(store, instances, "set_preferences", serde_json::json!({ "session": session.id }))?;
+        crate::workspace::act::started(store, instances, &session.id);
+        Ok(format!("{id}: it goes on in the terminal {}", session.id))
+    }
+}
+
+tool! {
     /// Change who thinks, from now on: for an instance (its run stays), or
     /// with no id for the chat, and what is set of a model there. An endpoint
     /// file is read again, so the same name takes in one that was edited. One
@@ -1406,7 +1488,10 @@ tool! {
         match (model, option) {
             (None, None) => return Ok(choose::all(&now, &[Role::Think])),
             (None, Some(_)) => return Err("model: give the one whose option it is".to_string()),
-            (Some(model), None) => choose::point(&mut preferences, &now, Role::Think, &model)?,
+            (Some(model), None) => {
+                choose::point(&mut preferences, &now, Role::Think, &model)?;
+                crate::models::paired::is_picked_here(store)?;
+            }
             (Some(model), Some(option)) => {
                 let model = now.model(&model)?;
                 if !model.roles.contains(&Role::Think) {
@@ -1677,7 +1762,8 @@ tool! {
 tool! {
     /// Have the system, or the browser, ask the person for one permission of
     /// the page Permissions; or open the system's settings, where it is
-    /// taken back. It gives none itself.
+    /// taken back (the notices of a browser page: in the page itself). It
+    /// gives none itself.
     fn permission(
         store: &dyn Store,
         /// The row's name on that page: "microphone", "speech-to-text",
@@ -1752,11 +1838,13 @@ mod workspace;
 mod arrange;
 mod parts;
 mod quests;
+pub mod missions;
 use arrange::PaneSize;
 
 // Who may call each tool (`may.rs`), a model's call of one (`model.rs`),
 // and a tool run on a store that keeps nothing (`trial.rs`).
 pub mod may;
+pub mod own;
 pub mod model;
 pub mod trial;
 
@@ -1801,7 +1889,11 @@ mod tests {
             assert_eq!(call(store, "confirm_ui", json!({ "kind": "page", "name": "notes" })), Ok("notes: changed".into()));
             assert_eq!(shown().shown.unwrap().fill(&Default::default()).nodes.len(), 2);
 
-            assert_eq!(call(store, "save_ui", json!({ "kind": "page", "name": "server", "text": "## content\n- label: A\n" })), Err("pages/server.md: `server` is a page the app ships: another name".into()));
+            assert!(call(store, "save_ui", json!({ "kind": "page", "name": "settings/keys", "text": "## content\n- label: A\n" })).is_err());
+            // One the app ships is theirs to change, and to have back.
+            assert!(call(store, "save_ui", json!({ "kind": "page", "name": "server", "text": "## content\n- label: A\n" })).unwrap().starts_with("server: this change waits"));
+            assert_eq!(call(store, "confirm_ui", json!({ "kind": "page", "name": "server" })), Ok("server: changed".into()));
+            assert_eq!(call(store, "remove", json!({ "kind": "page", "name": "server" })), Ok("server: as shipped again".into()));
             assert!(save("## content\n- nothing-like-it: A\n").is_err());
             assert!(shown().notes.is_empty(), "{:?}", shown().notes);
         }
@@ -1872,7 +1964,7 @@ mod tests {
         let (files, database) = (Files::new(&root), Database::in_memory());
         for store in [&files as &dyn Store, &database] {
             for page in dry_core::ui::PINNED {
-                let stays = Err(format!("{page}: a pinned page (dashboard, home, settings), so it is never taken away or renamed, and stays in the page list. What it shows can be changed; remove puts it back as shipped, which only the person does."));
+                let stays = Err(format!("{page}: a page the app ships, so it is never taken away or renamed, and stays in the page list. What it shows can be changed; remove puts it back as shipped, which only the person does."));
                 assert_eq!(call(store, "save_ui", json!({ "kind": "page", "name": page, "text": "" })), stays);
                 assert_eq!(call(store, "save_ui", json!({ "kind": "page", "name": page, "text": "  \n" })), stays);
                 assert!(store.all().is_empty(), "{page}: a refusal keeps nothing: {:?}", store.all());
@@ -1955,10 +2047,10 @@ mod tests {
             assert_eq!(call(store, "reset_page", json!({ "page": "dashboard" })), Ok("dashboard: already as shipped".into()));
             let shared: Value = serde_json::from_str(&call(store, "share_ui", json!({ "kind": "page", "name": "dashboard" })).unwrap()).unwrap();
             assert_eq!(shared["text"], dry_core::ui::shipped_text("pages", "dashboard").unwrap());
-            // Only a pinned page has a shipped one to go back to.
+            // One under another page stays as it ships.
             assert_eq!(
-                call(store, "reset_page", json!({ "page": "server" })),
-                Err("server: not a pinned page (dashboard, home, settings). Only those have a shipped page to go back to; one you saved is changed with save, or taken away with remove.".into())
+                call(store, "reset_page", json!({ "page": "settings/keys" })),
+                Err("settings/keys: the app ships no page by that name that can be changed, so there is none to go back to; one you saved is changed with save, or taken away with remove.".into())
             );
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -2034,7 +2126,7 @@ mod tests {
         assert_eq!(loaded.data.records("run-tiles").len(), 3, "the dashboard lists the runs of every engine");
 
         assert!(call(&store, "go_to", json!({ "to": "run:nothing-9" })).unwrap_err().contains("no instance by that id"));
-        assert!(call(&store, "go_to", json!({ "to": "engine:nothing" })).unwrap_err().starts_with("nothing: not an engine there is (helper, builder, designer)"));
+        assert!(call(&store, "go_to", json!({ "to": "engine:nothing" })).unwrap_err().starts_with("nothing: not an engine there is (helper, builder, designer, coder)"));
         assert!(call(&store, "go_to", json!({ "to": "page:nowhere" })).unwrap_err().starts_with("nowhere: not a page this app has"));
         assert!(call(&store, "go_to", json!({ "to": "somewhere" })).unwrap_err().starts_with("somewhere: say where to go as a kind and a name"));
         assert_eq!(shown(), shows("home", "helper", "helper-1"), "a refusal changes nothing");
@@ -2073,10 +2165,11 @@ mod tests {
         assert_eq!(bare, Vec::<String>::new(), "a grid with no tile and no words for it");
         // The three figures, and the app's four.
         assert_eq!(tiles, ["0", "0", "0", "Theme", "Font", "Pet", "State"]);
-        // And the home page: its engine's tiles, and no run yet.
+        // And the home page: its engine's tiles, and no run yet. (Of the pictures a run makes nothing is said before
+        // there is one: most make none.)
         let (mut empty, mut tiles, mut bare) = (Vec::new(), Vec::new(), Vec::new());
         found(&loaded.ui.page("home").unwrap().fill(&loaded.data).nodes, &mut empty, &mut tiles, &mut bare);
-        assert_eq!((empty, tiles, bare), (vec!["No run yet".to_string(), "Nothing was changed yet".to_string(), "No run is open".to_string(), "No artifact yet".to_string()], vec!["helper".to_string(), "builder".to_string(), "designer".to_string()], Vec::new()));
+        assert_eq!((empty, tiles, bare), (vec!["No run yet".to_string(), "Nothing was changed yet".to_string(), "No run is open".to_string(), "No artifact yet".to_string()], vec!["helper".to_string(), "builder".to_string(), "designer".to_string(), "coder".to_string()], vec!["home/content/9".to_string()]));
     }
 
     /// A new object, a component that shows one and a page that puts the two
@@ -2324,8 +2417,9 @@ mod tests {
                 "allow_starting",
                 "allow_typing",
                 "answer_instance",
-                "answer_quest",
+                "answer_mission",
                 "attach_session",
+                "begin_mission",
                 "change_model",
                 "close_tab",
                 "confirm_ui",
@@ -2337,9 +2431,8 @@ mod tests {
                 "fetch_web_client",
                 "focus_pane",
                 "forget_device",
-                "forget_quest",
-                "give_quest",
-                "go_on_with_quest",
+                "forget_mission",
+                "go_on_with_mission",
                 "go_to",
                 "grant_device",
                 "list",
@@ -2347,8 +2440,10 @@ mod tests {
                 "list_mcp",
                 "look_at_models",
                 "look_at_server",
+                "missions",
                 "move_tab",
                 "only_this_pane",
+                "open_in_terminal",
                 "open_in_workspace",
                 "open_next_waiting",
                 "open_palette",
@@ -2365,9 +2460,12 @@ mod tests {
                 "remove_session",
                 "resize_pane",
                 "retry_instance",
+                "run_made",
+                "run_tool",
                 "save",
                 "save_data",
                 "say_to_instance",
+                "say_to_mission",
                 "serve",
                 "set",
                 "set_agents_work",
@@ -2378,13 +2476,15 @@ mod tests {
                 "shorten_instance",
                 "show_done_quests",
                 "show_tab",
+                "show_tool",
                 "split_pane",
                 "start_instance",
                 "start_run",
                 "start_session",
                 "stop_instance",
                 "stop_kernel",
-                "stop_quest",
+                "stop_mission",
+                "stop_run",
                 "stop_session",
                 "web_client",
             ]
@@ -2468,7 +2568,7 @@ mod tests {
         assert_eq!(titles(), [shipped.clone(), vec!["Mine".to_string()]].concat());
         assert_eq!(save(json!({ "place": "projects", "id": "projects-1", "values": { "title": "Ours" } })), Ok("projects-1: changed".into()));
         assert_eq!(save(json!({ "place": "projects", "values": { "title": "" } })), Err("projects: the title is missing".into()));
-        assert_eq!(save(json!({ "place": "nowhere", "values": {} })), Err("nowhere: not an object this app has (agents-work, app-tiles, app, artifacts, asked-model, asking-there, asks-first, builds, changed, connect, connection, counts, device-tiles, devices, ended-sessions, engine-runs, engine-tiles, engines, failure-tiles, far-server, far-sessions, fonts, home-engine, instance, instances, kernels, keys, languages, looked, loop-asks, loop-lines, loop-opened, loop-sides, loop-tabs, loop-tries, loop-who, loops-done, loops-going, loops-said, low-powers, machine-tiles, marks, model-tiles, models, new-instance, new-run, notices, on-off, pages, pairing, palette, pane-empty, pane-tabs, panes, part-lines, part-open, part-text, part-values, permissions, pets, places, preferences, projects, quest-questions, question, reactions, remote-code, remote-phone, remote, run-tiles, running, server, session-kinds, session-place, session-tiles, session, sessions, speech-languages, speech-voices, starting, state, status, summary, themes, tokens, tool-marks, turns, variations, voice, waiting)".into()));
+        assert_eq!(save(json!({ "place": "nowhere", "values": {} })), Err("nowhere: not an object this app has (agents-work, app-tiles, app, artifacts, asked-model, asking-there, asks-first, builds, changed, connect, connection, counts, device-tiles, devices, earlier-pictures, ended-sessions, engine-runs, engine-tiles, engines, failure-tiles, far-server, far-sessions, fonts, home-engine, instance, instances, kernels, keys, languages, looked, loop-asks, loop-lines, loop-log, loop-opened, loop-places, loop-tabs, loops-asks, loops-done, loops-going, loops-said, low-powers, machine-tiles, marks, model-tiles, models, new-instance, new-run, newest-picture, notices, on-off, own-run, own-tools, own-ways, pages, pairing, palette, pane-empty, pane-tabs, panes, part-lines, part-open, part-text, part-values, permissions, pets, places, preferences, projects, question, reactions, remote-code, remote-phone, remote, run-tiles, running, server, session-kinds, session-place, session-tiles, session, sessions, speech-languages, speech-voices, starting, state, status, summary, themes, tokens, tool-marks, turns, variations, voice, waiting)".into()));
         assert_eq!(save(json!({ "place": "app", "values": { "theme": "Mine" } })), Err("app: the app fills it while it runs; nothing is saved there".into()));
         assert_eq!(titles().last().unwrap(), "Ours");
         assert_eq!(save(json!({ "place": "projects", "id": "projects-1" })), Ok("projects-1: removed".into()));

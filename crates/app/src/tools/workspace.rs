@@ -325,7 +325,7 @@ mod tests {
         assert_eq!(said(&again.workspace.layout), "row(38 [session:shell-1] | 62 *[instance:helper-1])");
         // The pane that shows the instance has its run's records; the terminal needs none.
         let held: Vec<String> = again.workspace.held.iter().map(|(thing, records)| format!("{} {}", thing.written(), records.len())).collect();
-        assert_eq!(held, ["instance:helper-1 3"]);
+        assert_eq!(held, ["instance:helper-1 5"]);
         let panes: Vec<String> = again.data.records("panes").iter().map(|pane| format!("{} {} {}", pane.id, pane.words("shows"), pane.words("focused"))).collect();
         assert_eq!(panes, ["1 shell 1 ", "2 helper 1 yes"]);
         // A document that cannot be read: the stock layout, said once among the notes.

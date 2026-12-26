@@ -12,11 +12,13 @@ pub mod canvas;
 pub mod desk;
 pub mod env;
 pub mod folder;
-pub mod job;
+mod job;
 mod kept;
 pub mod live;
 mod machine;
 mod memory;
+pub mod mission;
+pub mod own;
 mod preview;
 pub mod quest;
 pub mod records;
@@ -31,12 +33,13 @@ pub use desk::{Answer, Desk, Request, Target, Wish, Work};
 pub use machine::{Known, Machine, Machines};
 pub use folder::{Run, close_for, open_for, settle, start};
 pub use state::RequestState;
-pub use team::{Member, team};
 pub use theme::Themes;
 pub use which::{Choice, Choices};
 #[cfg(target_family = "wasm")]
 pub use kept::prepare;
 pub use kept::{Place, keep_in, kept, over_shipped, place};
+#[cfg(not(target_family = "wasm"))]
+pub use kept::kept_beside;
 
 use std::sync::{Arc, Mutex};
 
@@ -44,20 +47,21 @@ use engine::inference::address::is_here;
 use engine::inference::key::Key;
 use engine::inference::line::Stand;
 use engine::inference::length::Told;
+use engine::inference::tools::Calls;
 use engine::inference::local::{Api, context_tokens, listed};
 use engine::inference::trouble::Trouble;
 use engine::inference::Makes;
 pub use engine::inference::local::Listed;
 pub use engine::inference::program::Program;
 use engine::inference::program::ByProgram;
+use engine::inference::session::BySession;
 use engine::record::written;
 use engine::{EngineSpec, Error, Inference, Kind, Local, Message, ReactEngine, Record, Role, Store, Toolbox, read};
-pub use engine::{Plan, Standing, Step, Stop, Word};
+pub use engine::Stop;
 use engine::element::Element;
 use serde::{Deserialize, Serialize};
 
 use crate::quest::moment::Works;
-use crate::team::Shared;
 
 /// Which model is asked, and how. The app makes them of a model's file (`models/{name}.md`); until 2026-12-24 the
 /// chat kept its one model here itself, as `settings.md`, which is still read to carry it over.
@@ -104,6 +108,12 @@ pub struct Settings {
     pub says: Option<usize>,
     #[serde(skip)]
     pub holds: Option<usize>,
+    /// How the person has its calls, and whether its server takes tools as its file has it from before
+    /// (`engine::inference::tools`).
+    #[serde(skip)]
+    pub calls: Calls,
+    #[serde(skip)]
+    pub takes_tools: Option<bool>,
     /// How many requests its server answers at once, where the person set it (`engine::inference::line`).
     /// It is kept with what else is set of a model, so not here.
     #[serde(skip)]
@@ -144,7 +154,7 @@ fn as_before() -> String {
 impl Default for Settings {
     /// Nothing connected, and nothing set that a server might refuse.
     fn default() -> Self {
-        Settings { name: settings_name(), api: chat_api(), base: String::new(), model: String::new(), sees_pictures: false, makes_pictures: false, needs_key: false, key: Key::default(), reasoning: String::new(), temperature: String::new(), max_tokens: most(), context: String::new(), says: None, holds: None, at_once: None, program: None }
+        Settings { name: settings_name(), api: chat_api(), base: String::new(), model: String::new(), sees_pictures: false, makes_pictures: false, needs_key: false, key: Key::default(), reasoning: String::new(), temperature: String::new(), max_tokens: most(), context: String::new(), says: None, holds: None, calls: Calls::default(), takes_tools: None, at_once: None, program: None }
     }
 }
 
@@ -204,7 +214,7 @@ pub fn settings(files: &Arc<dyn Store>) -> Result<Settings, Error> {
     Ok(settings)
 }
 
-/// A context length is one of the five, a number of tokens, or not set.
+/// A context length is one of the five, a number of tokens (a model may hold what none of the five is), or not set.
 pub fn checked_context(name: &str) -> Result<(), Error> {
     match context_tokens(name) {
         _ if name.is_empty() => Ok(()),
@@ -280,7 +290,11 @@ pub fn inference(settings: &Settings) -> Arc<dyn Inference> {
 /// Asked by whoever stands so in its server's line.
 pub fn inference_in(settings: &Settings, stand: Stand) -> Arc<dyn Inference> {
     if let Some(program) = &settings.program {
-        return Arc::new(ByProgram { program: program.clone(), max_tokens: settings.max_tokens, told: settings.told(), stand: Stand { at_once: settings.at_once, ..stand } });
+        let once = ByProgram { program: program.clone(), max_tokens: settings.max_tokens, told: settings.told(), stand: Stand { at_once: settings.at_once, ..stand } };
+        return match program.held.clone() {
+            Some(held) => Arc::new(BySession { held, once }),
+            None => Arc::new(once),
+        };
     }
     Arc::new(Local {
         api: settings.api(),
@@ -292,31 +306,33 @@ pub fn inference_in(settings: &Settings, stand: Stand) -> Arc<dyn Inference> {
         temperature: settings.temperature.parse().ok(),
         max_tokens: settings.max_tokens,
         told: settings.told(),
+        calls: settings.calls,
+        takes_tools: settings.takes_tools,
         stand: Stand { at_once: settings.at_once, ..stand },
         ..Local::default()
     })
 }
 
-/// The built-in tools' names, as an engine file names them: every new chat has them.
-pub const BUILT_IN: &str = "theme, app, screen, live, files, terminal";
-/// The skills every new chat may open: they say what the tools above only name.
-pub const SKILLS: &str = "reply-elements, app-change";
+/// The skills every new chat may open. Each brings its tools (`engine::BY_SKILL`).
+pub const SKILLS: &str = "theme, app, app-agents, elements, live, files, python-app, web-app, bun-app, change-code, write-code, design, look-back";
 /// What every new chat says it is.
 const ABOUT: &str = "A chat with the model, that can see the app, change it, and write and run programs in a folder of its own.";
 
 /// The tools built in, that an engine file may name: `theme`, over the app's themes; `app` and
 /// `screen`, which ask the app behind `desk`; `files` and `terminal`, in the agent's own folder, and
 /// `preview`, of what runs there; `live` and `canvas`, which an app that draws elements puts its own
-/// in place of. `memory` and `team` need what a request has, and join it there; `env` joins every agent
-/// with a terminal.
+/// in place of. `memory` needs what a request has, and joins it there; `env` joins every agent
+/// with a terminal. One that none of these is may be a file of the person's (`own.rs`).
 pub fn toolbox(themes: Arc<Mutex<Themes>>, desk: &Desk) -> Toolbox {
     let shared = Toolbox::of([theme::artifact(themes).into(), desk::app(desk).into(), desk::screen(desk).into()]);
     let mut made = folder::made(desk);
     made.push(env::made(desk));
     made.push(live::Pieces::as_written().made());
     made.push(canvas::Canvases::as_written().made(desk));
-    made.push(quest::tool::made());
-    Toolbox { made, ..shared }
+    made.extend(mission::tools::listed(desk));
+    let desk = desk.clone();
+    let kept: engine::tool::Kept = Arc::new(move |store, name, spec| own::part_of(&desk, store, name, spec));
+    Toolbox { made, kept: Some(kept), ..shared }
 }
 
 /// Forgets everything said to this engine and by it. Its file, and what its tools changed, stay.
@@ -325,24 +341,53 @@ pub fn clear(files: &Arc<dyn Store>, name: &str) -> Result<(), Error> {
 }
 
 pub fn engine(files: &Arc<dyn Store>, toolbox: &Toolbox, name: &str, inference: Arc<dyn Inference>) -> Result<ReactEngine, Error> {
-    engine_of(&Shared { files: files.clone(), toolbox: toolbox.clone(), inference, stop: Stop::default(), steps: Default::default(), waiting: Vec::new(), works: None }, name)
+    engine_of(&Shared { files: files.clone(), toolbox: toolbox.clone(), inference, stop: Stop::default(), steps: Default::default(), works: None }, name)
+}
+
+/// What was done for a request, step by step: what, and its text.
+type Steps = Arc<Mutex<Vec<(String, String)>>>;
+
+/// What a request has at hand.
+#[derive(Clone)]
+struct Shared {
+    files: Arc<dyn Store>,
+    toolbox: Toolbox,
+    inference: Arc<dyn Inference>,
+    stop: Stop,
+    steps: Steps,
+    /// Where what goes on at each moment is written; none where nobody looks.
+    works: Option<Arc<Works>>,
 }
 
 fn engine_of(shared: &Shared, name: &str) -> Result<ReactEngine, Error> {
-    agents::can_start(&shared.files, name)?;
     let mut spec = team::as_it_works(&shared.files, name, &mut Vec::new())?;
     let mut toolbox = shared.toolbox.clone();
+    without_memory(&mut spec);
     if spec.memory {
         toolbox.parts.push(memory::artifact(&shared.files, name).into());
-        spec.tools.push("memory".into());
+        give(&mut spec, &shared.files, "memory", "memory")?;
     }
-    if env::has(&spec) && toolbox.part(env::ENV, &spec).is_some() {
-        spec.tools.push(env::ENV.into());
-    }
-    if spec.has_tool("team") {
-        toolbox.parts.push(team::artifact(shared, &spec).into());
+    if env::has(&spec) && toolbox.part(env::ENV, &spec, shared.files.as_ref()).is_some() {
+        give(&mut spec, &shared.files, env::ENV, "machines")?;
     }
     engine_with(spec, shared.inference.clone(), &shared.files, &toolbox)
+}
+
+/// A tool that an agent has by what it is: with the skill that brings it, where its tools come so.
+fn give(spec: &mut EngineSpec, files: &Arc<dyn Store>, tool: &str, skill: &str) -> Result<(), Error> {
+    if spec.is_by_skill() {
+        spec.skills.push(engine::read(files.as_ref(), skill)?);
+    } else {
+        spec.tools.push(tool.into());
+    }
+    Ok(())
+}
+
+/// Memory is an agent's own line, `memory: on`, whichever skills it names.
+pub(crate) fn without_memory(spec: &mut EngineSpec) {
+    let is_of_it = |skill: &engine::Skill| skill.tools.iter().any(|tool| tool == "memory" || tool.starts_with("memory."));
+    spec.skills.retain(|skill| !is_of_it(skill));
+    spec.always.retain(|skill| !is_of_it(skill));
 }
 
 /// The engine of this spec, whoever it is of: an agent, or one who works on a quest.
@@ -354,15 +399,13 @@ fn engine_with(spec: EngineSpec, inference: Arc<dyn Inference>, files: &Arc<dyn 
     Ok(engine)
 }
 
-/// One request of an agent, to its reply. An agent that another asked has its name before each of its
-/// steps.
+/// One request of an agent, to its reply.
 async fn work(shared: Shared, name: &str, said: &str) -> Result<String, Error> {
     let (steps, stop) = (shared.steps.clone(), shared.stop.clone());
-    let before = if shared.waiting.is_empty() { String::new() } else { format!("{name}: ") };
     let works = shared.works.clone();
     let mut engine = engine_of(&shared, name)?.watching(move |what, text| {
         works.iter().for_each(|works| works.sees(what, text));
-        steps.lock().unwrap().push((format!("{before}{what}"), text.to_string()));
+        steps.lock().unwrap().push((what.to_string(), text.to_string()));
     });
     engine.stop = stop;
     let reply = engine.run(said).await;
@@ -394,6 +437,8 @@ pub struct View {
     pub inference: Vec<(String, String)>,
     /// Not known before it was counted or guessed.
     pub length: Option<engine::compact::Length>,
+    /// Its goal, what is open, and how much of what it did stands in the prompt.
+    pub holds: engine::Holds,
     /// Each tool's call, `reply(words)`, and its description.
     pub tools: Vec<(String, String)>,
     pub tools_section: String,
@@ -412,12 +457,8 @@ pub struct View {
     /// How many of the first messages the last summary stands for: they are kept, and no longer in
     /// the prompt. The summary itself is a message further down, with the role `Summary`.
     pub summed_up: usize,
-    /// Where it is in its phases; none for an agent without phases.
-    pub plan: Option<Plan>,
     /// Its folder, as it was last looked at; none for an agent without files.
     pub folder: Option<Folder>,
-    /// The agents it made to work for it.
-    pub team: Vec<Member>,
     /// The pieces of UI that stay in its chat.
     pub live: Vec<live::Piece>,
     /// The parts of its design canvas.
@@ -453,13 +494,11 @@ pub struct Entry {
 pub async fn view(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn Inference>, name: &str, said: &str) -> Result<View, Error> {
     let mut engine = engine(files, toolbox, name, inference.clone())?;
     engine.quest.text = said.to_string();
-    let rendered = engine.prompt().await;
+    let rendered = engine.shown().await;
     let mut about = inference.about();
     about.push(("window".into(), inference.window().map_or("unknown".into(), |n| n.to_string())));
     let opened = engine.skills.opened();
     Ok(View {
-        plan: engine.plan(),
-        team: team(files, name)?,
         summed_up: engine::compact::last(&engine.history.messages).map_or(0, |(_, covered)| shown_before(&engine, covered)),
         ended: RequestState::last(&engine.history.messages),
         folder: folder::shown(&engine),
@@ -469,7 +508,8 @@ pub async fn view(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn 
         name: engine.name.clone(),
         instructions: engine.instructions.text.clone(),
         inference: about,
-        length: engine.context.length.clone(),
+        length: engine.now.length.clone(),
+        holds: engine.holds(),
         tools: engine.tools.every().into_iter().map(|tool| (format!("{}({})", tool.name, tool.args.join(", ")), tool.description)).collect(),
         tools_section: engine.tools.write(),
         skills: engine.skills.skills.iter().map(|skill| (skill.name.clone(), skill.description.clone(), opened.contains(&skill.name))).collect(),
@@ -504,9 +544,10 @@ fn shown_before(engine: &ReactEngine, at: usize) -> usize {
     engine.history.messages[..at].iter().filter(|message| is_shown(message)).count()
 }
 
-/// How a request ended is told by `View::ended`, not among the messages.
+/// How a request ended is told by `View::ended`, not among the messages; and that its goal is cleared by
+/// `View::holds`.
 fn is_shown(message: &Message) -> bool {
-    message.role != Role::Ended
+    !matches!(message.role, Role::Ended | Role::Session) && !engine::element::goal::is_reached(message)
 }
 
 /// A tool's message without the long texts it was given: the model's message before it has them.
@@ -537,7 +578,7 @@ pub async fn send(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn 
 
 /// The same, and what goes on at each moment is written in `works`.
 pub async fn send_seen(files: &Arc<dyn Store>, toolbox: &Toolbox, inference: Arc<dyn Inference>, name: &str, said: &str, stop: &Stop, works: Option<Arc<Works>>) -> Sent {
-    let shared = Shared { files: files.clone(), toolbox: toolbox.clone(), inference, stop: stop.clone(), steps: Default::default(), waiting: Vec::new(), works };
+    let shared = Shared { files: files.clone(), toolbox: toolbox.clone(), inference, stop: stop.clone(), steps: Default::default(), works };
     let kept = shared.steps.clone();
     let reply = work(shared, name, said).await;
     let steps = kept.lock().unwrap().clone();

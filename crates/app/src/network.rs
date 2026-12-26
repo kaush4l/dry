@@ -683,7 +683,8 @@ pub fn new_instance(card: &LinkCard, may_start: bool, language: &Language) -> Ve
 /// The boxes to connect with: always, where this app can connect. While
 /// connected, they connect to another server instead.
 pub fn connect_card(card: &LinkCard, language: &Language) -> Vec<Record> {
-    if card.cannot.is_some() {
+    // (A browser page is a client of the computer that served it, and of no other.)
+    if card.cannot.is_some() || CANNOT_CONNECT.is_some() {
         return Vec::new();
     }
     let title = match card.link {
@@ -696,7 +697,7 @@ pub fn connect_card(card: &LinkCard, language: &Language) -> Vec<Record> {
 /// The buttons that ask the server this app is paired with, where this app
 /// can connect to one.
 pub fn asking_there(card: &LinkCard, language: &Language) -> Vec<Record> {
-    if card.cannot.is_some() {
+    if card.cannot.is_some() || CANNOT_CONNECT.is_some() {
         return Vec::new();
     }
     let say = |word| language.say(word).to_string();

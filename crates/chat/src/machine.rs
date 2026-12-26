@@ -167,7 +167,7 @@ mod tests {
         let (files, desk) = (store(), desk_with(with_a_computer(Machine::Sandbox)));
         with(&files, "ada", &[("place", "computer"), ("folder", "~/dry/dev/ada")]);
         let prompts = worked(&files, &desk, "ada", &LISTS);
-        assert!(prompts[0].contains("Your folder is /Users/pat/dry/dev/ada.") && prompts[0].contains("Runs commands on the person's own computer, with python3."), "{}", prompts[0]);
+        assert!(prompts[1].contains("Your folder is /Users/pat/dry/dev/ada.") && prompts[1].contains("Runs commands on the person's own computer, with python3."), "{}", prompts[0]);
         assert!(!prompts.concat().contains("/home/user") && !prompts.concat().contains("Linux machine"), "{}", prompts[1]);
         assert!(desk.1.lock().unwrap().iter().all(|(machine, _)| *machine == Machine::Computer));
         assert!(desk.1.lock().unwrap().contains(&(Machine::Computer, Work::Run { folder: format!("{HOME}/dev/ada"), command: "ls".into(), by: "ada".into() })));
@@ -202,7 +202,7 @@ mod tests {
         let (files, desk) = (store(), desk_with(Machines { computer: Err("a page in a browser cannot run programs".into()), ..Machines::default() }));
         with(&files, "ada", &[("place", "computer")]);
         let prompts = worked(&files, &desk, "ada", &LISTS);
-        assert!(prompts[0].contains("there is no folder to work in: a page in a browser cannot run programs"), "{}", prompts[0]);
+        assert!(prompts[1].contains("there is no folder to work in: a page in a browser cannot run programs"), "{}", prompts[0]);
         assert!(prompts[1].contains("error: a page in a browser cannot run programs"), "{}", prompts[1]);
         assert_eq!(*desk.1.lock().unwrap(), []);
     }

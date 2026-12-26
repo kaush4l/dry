@@ -10,7 +10,7 @@ pub enum Error {
     Parse(String),
     /// The person stopped it.
     ByPerson,
-    /// Too many answers that could not be read, one after the other.
+    /// Too many answers that could not be read, or one with no call again and again: it is no model for an agent.
     Unread(String),
     /// No reply within the steps the agent may take.
     Stopped(String),

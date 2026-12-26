@@ -41,6 +41,9 @@ fn with_ada() -> Arc<dyn Store> {
 
 const PROGRAM: &str = "print(\"one, (two\")\nprint('it]')";
 
+/// The answer after one that called something: what that gave is read first.
+const THEN_OK: &str = "think [y]\nact [reply(ok)]";
+
 #[test]
 fn a_file_written_is_open_in_the_next_prompt_and_runs() {
     let (files, machine) = (with_ada(), StandIn::new("written"));
@@ -49,8 +52,8 @@ fn a_file_written_is_open_in_the_next_prompt_and_runs() {
     let last = prompts(&sent)[1];
     assert!(last.contains(&format!("### src/app.py\n<<<\n{PROGRAM}\n>>>")), "{last}");
     assert!(last.contains("src/\nsrc/app.py (32 bytes, open)"), "{last}");
-    assert!(last.contains("terminal.run(python3 src/app.py) → instance 1: one, (two\nit]\n[exit 0]"), "{last}");
-    assert!(last.contains("files.write(./src/app.py, <<<2 lines>>>) → instance 1: wrote src/app.py"), "{last}");
+    assert!(last.contains("terminal.run(python3 src/app.py) → instance 1: one, (two · it] · [exit 0]"), "{last}");
+    assert!(last.contains("files.write(./src/app.py, (all 2 lines)) → instance 1: wrote src/app.py"), "{last}");
     assert_eq!(std::fs::read_to_string(machine.folder("dev/ada/src/app.py")).unwrap(), format!("{PROGRAM}\n"));
     machine.end();
 }
@@ -58,8 +61,10 @@ fn a_file_written_is_open_in_the_next_prompt_and_runs() {
 #[test]
 fn what_is_open_is_read_back_from_the_history_and_a_page_starts_no_machine() {
     let (files, machine) = (with_ada(), StandIn::new("replayed"));
-    let answer = "think [x]\nact [files.write({\"path\": \"a.txt\", \"text\": \"one, \\\"two\\\"\\n\"}), files.write(src/b.txt, two), files.close(src/b.txt), files.open(src), reply(ok)]";
-    say(&files, &machine, "ada", "go", &[answer]).reply.unwrap();
+    let answer = "think [x]\nact [files.write({\"path\": \"a.txt\", \"text\": \"one, \\\"two\\\"\\n\"}), files.write(src/b.txt, two), skills.close(src/b.txt), skills.close(src/b.txt), files.open(src)]";
+    say(&files, &machine, "ada", "go", &[answer, THEN_OK]).reply.unwrap();
+    let told = told(&files, &machine, "ada");
+    assert!(told.contains("closed src/b.txt") && told.contains("src/b.txt is not open"), "{told}");
     let looked = machine.asked.lock().unwrap().len();
     let folder = seen(&files, &machine, "ada").folder.unwrap();
     assert_eq!(machine.asked.lock().unwrap().len(), looked);
@@ -68,6 +73,29 @@ fn what_is_open_is_read_back_from_the_history_and_a_page_starts_no_machine() {
     assert_eq!(machine.asked.lock().unwrap().iter().rfind(|work| !matches!(work, Work::Runs { .. })), Some(&Work::Look { folder: "/home/user/dev/ada".into(), expanded: vec!["src".into()], open: vec!["a.txt".into()], needs: None }));
     let entries: Vec<(String, bool, bool)> = seen(&files, &machine, "ada").folder.unwrap().entries.into_iter().map(|entry| (entry.path, entry.is_folder, entry.is_open)).collect();
     assert_eq!(entries, [("a.txt".to_string(), false, true), ("src".to_string(), true, true), ("src/b.txt".to_string(), false, false)]);
+    machine.end();
+}
+
+/// The next request begins with nothing open, and with what was said; one after a question goes on with
+/// the goal and all that is open. The page shows both.
+#[test]
+fn a_reached_goal_closes_its_files_and_one_that_waits_for_the_person_keeps_them() {
+    let (files, machine) = (with_ada(), StandIn::new("goal"));
+    let write = "think [x]\nact [goal.write(a.txt has a line), files.write(a.txt, one line)]";
+    say(&files, &machine, "ada", "Write a.txt.", &[write, "think [x]\nact [reply(Shall it have a title?)]"]).reply.unwrap();
+    let waits = seen(&files, &machine, "ada").holds;
+    assert_eq!((waits.goal.as_deref(), waits.open().as_str(), waits.actions), (Some("a.txt has a line"), "files, a.txt", 1));
+
+    let sent = say(&files, &machine, "ada", "No.", &["think [x]\nact [reply(It is as it was.)]"]);
+    let prompt = prompts(&sent)[0];
+    assert!(prompt.contains("# Goal\na.txt has a line") && prompt.contains("### a.txt\n") && prompt.contains("You wrote # Goal before the person said"), "{prompt}");
+    let over = seen(&files, &machine, "ada");
+    assert_eq!((over.holds.goal, over.holds.open.len(), over.holds.actions), (None, 0, 0));
+    assert_eq!(over.history.last().unwrap().reply.as_deref(), Some("It is as it was."), "the last thing on the page is the reply");
+
+    let sent = say(&files, &machine, "ada", "Thanks.", &["think [x]\nact [reply(Gladly.)]"]);
+    let prompt = prompts(&sent)[0];
+    assert!(!prompt.contains("### a.txt") && !prompt.contains("a.txt has a line") && prompt.contains("person: No.") && prompt.contains("It is as it was."), "{prompt}");
     machine.end();
 }
 
@@ -95,9 +123,69 @@ fn a_folder_that_cannot_be_looked_at_is_told_and_the_work_goes_on() {
     let files = with_ada();
     chat::agents::set(&files, "ada", "folder", "dev/ada").unwrap();
     let tools = chat::toolbox(Arc::new(Mutex::new(Themes::of(Vec::new()))), &chat::Desk::closed());
-    let sent = pollster::block_on(chat::send(&files, &tools, Arc::new(Scripted::new(["think [x]\nact [reply(ok)]"])), "ada", "go", &chat::Stop::default()));
-    assert!(prompts(&sent)[0].contains("could not be looked at just now: no app is open behind this chat"));
+    let sent = pollster::block_on(chat::send(&files, &tools, Arc::new(Scripted::new(["think [x]\nact [skills.open(files)]", "think [x]\nact [reply(ok)]"])), "ada", "go", &chat::Stop::default()));
+    assert!(prompts(&sent)[1].contains("could not be looked at just now: no app is open behind this chat"), "{}", prompts(&sent)[1]);
     assert_eq!(sent.reply.unwrap(), "ok");
+}
+
+/// The first prompt with a skill for files says what is in the folder. What the agent has never read is shown and
+/// not written over; asked for once more, it is written.
+#[test]
+fn a_file_that_was_there_is_read_before_it_is_written_over() {
+    let (files, machine) = (store(), StandIn::new("unread"));
+    std::fs::create_dir_all(machine.folder("dev/chat")).unwrap();
+    std::fs::write(machine.folder("dev/chat/clock.py"), "HOUR = 12\n").unwrap();
+    chat::agents::settled(&files, "chat", None).unwrap();
+    let write = "think [x]\nact [files.write(clock.py, HOUR = 24)]";
+    let sent = say(&files, &machine, "chat", "Mend it.", &["think [x]\nact [goal.write(It is right.), skills.open(files)]", write, write, THEN_OK]);
+    let prompts = prompts(&sent);
+    assert!(prompts[1].contains("In the folder:\nclock.py (10 bytes)"), "{}", prompts[1]);
+    assert!(prompts[2].contains("nothing was written: clock.py is there already") && prompts[2].contains("### clock.py\n<<<\nHOUR = 12\n>>>"), "{}", prompts[2]);
+    assert!(prompts[3].contains("HOUR = 24"), "{}", prompts[3]);
+    machine.end();
+}
+
+/// Of an edit whose old text is not there, the reason stands in the file: it is shown.
+#[test]
+fn a_change_that_misses_opens_the_file_it_was_meant_for() {
+    let (files, machine) = (with_ada(), StandIn::new("misses"));
+    std::fs::create_dir_all(machine.folder("dev/ada")).unwrap();
+    std::fs::write(machine.folder("dev/ada/clock.py"), "HOUR = 12\n").unwrap();
+    let miss = "think [x]\nact [files.edit(clock.py, HOURS = 1, HOURS = 2)]";
+    let sent = say(&files, &machine, "ada", "Mend it.", &[miss, miss, THEN_OK]);
+    let prompts = prompts(&sent);
+    assert!(prompts[1].contains("the old text is not in it, to the letter. Its text is in # Open now") && prompts[1].contains("### clock.py\n<<<\nHOUR = 12\n>>>"), "{}", prompts[1]);
+    assert!(prompts[2].contains("to the letter\n"), "said once: {}", prompts[2]);
+    machine.end();
+}
+
+/// As the tool says it is called, with nothing between the two commas.
+#[test]
+fn an_edit_with_no_old_text_adds_at_the_end() {
+    let (files, machine) = (with_ada(), StandIn::new("adds"));
+    let sent = say(&files, &machine, "ada", "Go.", &["think [x]\nact [files.edit(a.txt, , \"one\"), files.edit(a.txt, , two), files.edit(a.txt, one)]", THEN_OK]);
+    let prompt = prompts(&sent)[1];
+    assert!(prompt.contains("### a.txt\n<<<\none\ntwo\n>>>") && prompt.contains("write it with 3 parts"), "{prompt}");
+    machine.end();
+}
+
+/// What is too long for the prompt is told by its parts, and one of them can be opened; as the file is then.
+#[test]
+fn of_a_long_file_a_part_is_opened_and_one_with_no_room_says_what_begins_where() {
+    let (files, machine) = (with_ada(), StandIn::new("parts"));
+    let functions: Vec<String> = (1..=900).map(|n| format!("def part_{n}():\n    return {n}\n\n")).collect();
+    std::fs::create_dir_all(machine.folder("dev/ada")).unwrap();
+    std::fs::write(machine.folder("dev/ada/long.py"), functions.concat()).unwrap();
+    let run = |answers: &[&str]| {
+        let model = Arc::new(crate::tests::Small(Scripted::new(answers.iter().copied())));
+        pollster::block_on(chat::send(&files, &tools(&machine), model, "ada", "go", &chat::Stop::default()))
+    };
+    let sent = run(&["think [x]\nact [files.open(long.py)]", "think [x]\nact [files.open(long.py, 4-6), files.open(long.py, 9-4)]", "think [x]\nact [terminal.run(sed -i.bak s/part_2/two/ long.py)]", THEN_OK]);
+    let prompts = prompts(&sent);
+    assert!(prompts[1].contains("It has 2700 lines.") && prompts[1].contains("1: def part_1():") && !prompts[1].contains("### long.py"), "{}", prompts[1]);
+    assert!(prompts[2].contains("### long.py\n(lines 4 to 6 of 2700)\n<<<\ndef part_2():\n    return 2\n>>>") && prompts[2].contains("9-4 are no lines"), "{}", prompts[2]);
+    assert!(prompts[3].contains("(lines 4 to 6 of 2700)\n<<<\ndef two():"), "{}", prompts[3]);
+    machine.end();
 }
 
 #[test]
@@ -114,36 +202,10 @@ fn when_too_much_is_open_the_first_opened_give_way() {
 }
 
 #[test]
-fn phases_are_worked_through_and_a_reply_before_the_end_is_held_back_once() {
-    let (files, machine) = (store(), StandIn::new("phases"));
-    let answers = ["think [x]\nact [plan.done(1, 2, 3), plan.next(A list, in app.py)]", "think [x]\nact [reply(Done!)]", "think [x]\nact [reply(Which language?)]"];
-    let sent = say(&files, &machine, "builder", "a list", &answers);
-    assert_eq!(sent.reply.unwrap(), "Which language?");
-    assert!(told(&files, &machine, "builder").contains("so the person was shown nothing: the phase skeleton is not done"));
-    let plan = seen(&files, &machine, "builder").plan.unwrap();
-    assert_eq!((plan.now(), plan.steps[0].summary.as_deref()), (Some(1), Some("A list, in app.py")));
-    // Nothing was begun for this one, so its answer goes to the person at once.
-    assert_eq!(say(&files, &machine, "builder", "Python", &["think [x]\nact [reply(Good.)]"]).reply.unwrap(), "Good.");
-    machine.end();
-}
-
-#[test]
-fn a_request_after_a_finished_plan_begins_a_new_one() {
-    let (files, machine) = (store(), StandIn::new("again"));
-    let answers = ["think [x]\nact [plan.skip(design, it is a list), skills.open(skeleton), skills.open(python-app), plan.done(3, 4, 5), plan.next(b), plan.done(1), plan.next(c), plan.done(1, 2, 3, 4), plan.next(d), plan.done(1, 2, 3, 4), plan.next(e), reply(Built.)]"];
-    assert_eq!(say(&files, &machine, "builder", "a list", &answers).reply.unwrap(), "Built.");
-    assert_eq!(seen(&files, &machine, "builder").plan.unwrap().now(), None);
-    let sent = say(&files, &machine, "builder", "a clock", &["think [x]\nact [reply(Yes.)]"]);
-    assert!(prompts(&sent)[0].contains("You are in phase 1 of 5"));
-    assert_eq!(seen(&files, &machine, "builder").plan.unwrap().now(), Some(0));
-    machine.end();
-}
-
-#[test]
 fn what_is_remembered_is_in_every_prompt_and_a_cleared_chat_keeps_it() {
     let (files, machine) = (with_ada(), StandIn::new("memory"));
-    let answer = "think [x]\nact [memory.add(person, likes tea, not coffee), memory.add(notes, run sh test.sh), memory.add(cats, x), memory.remove(notes, test.sh), reply(ok)]";
-    say(&files, &machine, "ada", "go", &[answer]).reply.unwrap();
+    let answer = "think [x]\nact [memory.add(person, likes tea, not coffee), memory.add(notes, run sh test.sh), memory.add(cats, x), memory.remove(notes, test.sh)]";
+    say(&files, &machine, "ada", "go", &[answer, THEN_OK]).reply.unwrap();
     assert!(told(&files, &machine, "ada").contains("it is about `notes` or `person`"));
     chat::clear(&files, "ada").unwrap();
     assert_eq!((chat::agents::note(&files, "ada", Note::Person), chat::agents::note(&files, "ada", Note::Work)), ("- likes tea, not coffee".to_string(), String::new()));
@@ -157,7 +219,7 @@ fn what_is_remembered_is_in_every_prompt_and_a_cleared_chat_keeps_it() {
 fn a_folder_is_looked_at_only_once_it_is_worked_in_or_when_the_agents_file_names_it() {
     let (files, machine) = (with_ada(), StandIn::new("hello"));
     let sent = say(&files, &machine, "ada", "hello", &["think [x]\nact [reply(Hello.)]"]);
-    assert!(prompts(&sent)[0].contains("files: your folder is /home/user/dev/ada; what is in it is shown here once"));
+    assert!(!prompts(&sent)[0].contains("## files"));
     pollster::block_on(chat::wake(&files, &tools(&machine), "ada")).unwrap();
     assert_eq!(*machine.asked.lock().unwrap(), []);
     // The person's own button starts the machine for it all the same.
@@ -194,7 +256,7 @@ fn what_the_person_opens_is_open_for_an_agent_that_works_and_stays_so() {
     drop(engine);
     let last = shown.lock().unwrap()[1].clone();
     assert!(last.contains("### src/a.txt\n<<<\none\n>>>") && last.contains("### b.txt\n<<<\ntwo\n>>>"), "{last}");
-    assert!(last.contains("[tool] files.open(src/a.txt) → opened src/a.txt, by the person"), "{last}");
+    assert!(last.contains("files.open(src/a.txt) → opened src/a.txt, by the person"), "{last}");
     chat::close_for(&files, &tools(&machine), "ada", "src/a.txt").unwrap();
     let open: Vec<String> = seen(&files, &machine, "ada").folder.unwrap().entries.into_iter().filter(|entry| entry.is_open).map(|entry| entry.path).collect();
     assert_eq!(open, ["b.txt", "src"]);
@@ -228,7 +290,7 @@ fn a_page_the_app_serves_is_looked_at() {
     let sent = say(&files, &machine, "ada", "go", &[&start, "think [x]\nact [reply(ok)]"]);
     let last = prompts(&sent)[1];
     assert!(last.contains("preview.look() → error: instance 1: nothing answers on a port"), "{last}");
-    assert!(last.contains("<h1>Boats</h1>\n\nstatus 200"), "{last}");
+    assert!(last.contains("<h1>Boats</h1> · status 200"), "{last}");
     let asked = machine.asked.lock().unwrap().clone();
     assert!(asked.contains(&Work::Preview { folder: "/home/user/dev/ada".into(), port: None, path: Some("/".into()), width: Some(390) }));
     assert!(asked.contains(&Work::Press { folder: "/home/user/dev/ada".into(), on: Target::Words("Add".into()) }));
@@ -248,8 +310,8 @@ fn two_agents_each_serve_a_page_under_one_name_and_each_sees_and_stops_its_own()
         prompts(&sent)[2].to_string()
     };
     let (ada, bo) = (serves("ada", "Boats"), serves("bo", "Cars"));
-    assert!(ada.contains("<h1>Boats</h1>\n\nstatus 200"), "{ada}");
-    assert!(bo.contains("<h1>Cars</h1>\n\nstatus 200") && !bo.contains("Boats"), "{bo}");
+    assert!(ada.contains("<h1>Boats</h1> · status 200"), "{ada}");
+    assert!(bo.contains("<h1>Cars</h1> · status 200") && !bo.contains("Boats"), "{bo}");
     // Its port is told, and is the one its server listens on.
     let port = bo.split_once("$PORT is ").unwrap().1.split_once(' ').unwrap().0;
     assert!(bo.contains(&format!("- web: running, on port {port}: ")) && bo.matches("- web: ").count() == 1, "{bo}");
@@ -343,22 +405,6 @@ fn how_a_request_ended_is_kept_wherever_the_chat_is() {
 }
 
 #[test]
-fn an_agent_whose_file_says_so_shows_its_design_and_goes_on_only_after_the_persons_word() {
-    let (files, machine) = (store(), StandIn::new("design-seen"));
-    chat::agents::set(&files, "builder", "ask", "design").unwrap();
-    let answers = ["think [x]\nact [plan.skip(design, small), plan.done(1, 2, 3), plan.next(Two files.)]", "think [x]\nact [reply(Two files. Is it right?)]"];
-    assert_eq!(say(&files, &machine, "builder", "a list", &answers).reply.unwrap(), "Two files. Is it right?");
-    assert!(told(&files, &machine, "builder").contains("the person wants to see design"));
-    let plan = seen(&files, &machine, "builder").plan.unwrap();
-    assert_eq!((plan.now(), plan.word), (Some(0), chat::Word::Awaited));
-    let sent = say(&files, &machine, "builder", "Yes.", &["think [x]\nact [plan.next(Two files.)]", "think [x]\nact [reply(a)]", "think [x]\nact [reply(b)]"]);
-    assert!(prompts(&sent)[0].contains("The person has seen design and answered") && prompts(&sent)[1].contains("You are in phase 2 of 5"));
-    chat::agents::set(&files, "builder", "ask", "sleep").unwrap();
-    assert!(pollster::block_on(chat::view(&files, &tools(&machine), Arc::new(Scripted::new([""; 0])), "builder", "")).unwrap_err().to_string().contains("sleep is not one of its phases"));
-    machine.end();
-}
-
-#[test]
 fn a_new_agent_starts_no_machine_and_takes_a_free_folder_when_it_first_works_there() {
     let (files, machine) = (store(), StandIn::new("left"));
     std::fs::create_dir_all(machine.folder("dev/ada")).unwrap();
@@ -388,7 +434,7 @@ fn a_new_agents_folder_is_its_own_when_that_is_free_and_the_chosen_one_when_it_h
         chat::new_chat(&files, name, "Build.").unwrap();
     }
     pollster::block_on(chat::settle(&files, &tools(&machine), "ada")).unwrap();
-    say(&files, &machine, "ada", "go", &["think [x]\nact [files.write(a.txt, one), reply(ok)]"]).reply.unwrap();
+    say(&files, &machine, "ada", "go", &["think [x]\nact [files.write(a.txt, one)]", THEN_OK]).reply.unwrap();
     assert_eq!(seen(&files, &machine, "ada").folder.unwrap().path, "dev/ada");
     chat::agents::set(&files, "bo", "folder", "dev/ada").unwrap();
     pollster::block_on(chat::settle(&files, &tools(&machine), "bo")).unwrap();
@@ -396,20 +442,3 @@ fn a_new_agents_folder_is_its_own_when_that_is_free_and_the_chosen_one_when_it_h
     machine.end();
 }
 
-#[test]
-fn one_on_a_new_agents_team_settles_the_folder_for_both() {
-    let (files, machine) = (store(), StandIn::new("both"));
-    std::fs::create_dir_all(machine.folder("dev/ada")).unwrap();
-    std::fs::write(machine.folder("dev/ada/old.txt"), "of a deleted one").unwrap();
-    chat::agents::duplicate(&files, "lead", "ada").unwrap();
-    let answers = [
-        "think [x]\nact [team.make(helper, writes, workspace, Write.), team.ask(helper, a file)]",
-        "think [x]\nact [files.write(a.txt, one), reply(done)]",
-        "think [x]\nact [reply(ok)]",
-        "think [x]\nact [reply(ok)]",
-    ];
-    say(&files, &machine, "ada", "go", &answers).reply.unwrap();
-    assert!(machine.folder("dev/ada-2/a.txt").exists());
-    assert_eq!(seen(&files, &machine, "ada").folder.unwrap().path, "dev/ada-2");
-    machine.end();
-}

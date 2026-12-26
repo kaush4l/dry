@@ -7,12 +7,15 @@
 //! | `files.rs` | the folder and its files; nothing outside it, whatever a path or a link says, and nothing that git would run |
 //! | `shell.rs` | a command as the person's terminal runs it, without the app's own variables |
 //! | `programs.rs` | what runs, what goes on, and the end of both |
+//! | `hold.rs` | a command that nobody is asked about, held to its folder by the system |
 //! | `page.rs` | what a server started here answers, as text |
 //!
-//! A file is held to the folder. A command is not: it can do whatever the person can. So the app asks
-//! the person before one, and nothing here does: whoever calls `act` has the person's yes.
+//! A file is held to the folder. A command is not, unless `held` says so: it can do whatever the person can. So the
+//! app asks the person before one, and nothing here does: whoever calls `act` has the person's yes.
 
 mod files;
+mod hold;
+mod left;
 mod page;
 mod programs;
 mod shell;
@@ -26,6 +29,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use files::Files;
+pub use hold::{Held, why_it_cannot_hold};
 use programs::Programs;
 pub use shell::Shell;
 
@@ -70,6 +74,8 @@ struct Given {
     expanded: Vec<String>,
     open: Vec<String>,
     seconds: Option<u64>,
+    /// A command with this is held to its folder.
+    held: Option<Held>,
     port: Option<u16>,
     at: u64,
     most: usize,
@@ -118,6 +124,10 @@ impl Computer {
     }
 
     /// The app ends: nothing an agent started goes on without it.
+    pub fn note_in(&self, file: &std::path::Path) -> usize {
+        self.programs.note_in(file)
+    }
+
     pub fn end_all(&self) {
         self.programs.end_all();
     }
@@ -125,12 +135,12 @@ impl Computer {
     fn run(&self, given: &Given, stop: &Stop) -> Result<String, String> {
         let command = named(&given.command, "give the command to run")?;
         let most = given.seconds.unwrap_or(SECONDS).clamp(1, MOST_SECONDS);
-        self.programs.run(self.shell(), &given.folder, command, Duration::from_secs(most), stop)
+        self.programs.run(&self.shell().held(given.held.as_ref()), &given.folder, command, Duration::from_secs(most), stop)
     }
 
     fn start(&self, given: &Given, stop: &Stop) -> Result<String, String> {
         let command = named(&given.command, "give the command to start")?;
-        self.programs.start(self.shell(), &given.folder, &given.name, command, stop)
+        self.programs.start(&self.shell().held(given.held.as_ref()), &given.folder, &given.name, command, stop)
     }
 
     fn runs(&self, folder: &str) -> Result<Value, String> {
@@ -265,7 +275,7 @@ mod tests {
             let home = Home { folder: scratch.path.join("dry"), closed: vec![scratch.path.join("dry/state")] };
             let folder = home.folder.join("dev/ada").to_str().unwrap().to_string();
             let computer = Computer::default();
-            computer.shell.set(Shell { program: "/bin/sh".into(), path: "/usr/bin:/bin:/usr/sbin:/sbin".into() }).unwrap();
+            computer.shell.set(Shell { program: "/bin/sh".into(), path: "/usr/bin:/bin:/usr/sbin:/sbin".into(), held: None }).unwrap();
             Ada { _scratch: scratch, computer, home, folder }
         }
 

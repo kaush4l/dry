@@ -14,8 +14,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use engine::inference::session::News;
+use engine::inference::{Answered, Asked, Gave, Makes, Offered, Picture};
 use engine::inference::line::Stand;
-use engine::inference::{Asked, Makes, Picture};
 use engine::{Error, Inference};
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +49,8 @@ pub struct Choices {
     pub app: Settings,
     pub name: String,
     pub others: Vec<Choice>,
+    /// Only these may be picked, of the ones the person lets it: what the file of who picks says. None named: all.
+    pub may_use: Vec<String>,
 }
 
 /// A model picked for an item, and why.
@@ -71,7 +74,7 @@ pub struct Chosen {
 impl Choices {
     /// The app's model, and no other.
     pub fn only(app: Settings) -> Choices {
-        Choices { app, name: THE_APPS.to_string(), others: Vec::new() }
+        Choices { app, name: THE_APPS.to_string(), others: Vec::new(), may_use: Vec::new() }
     }
 
     /// The same models with another as the app's, for work that keeps the one it began with; where that one cannot
@@ -80,7 +83,21 @@ impl Choices {
         let Some(led) = self.other(name).filter(|choice| choice.why_not.is_none()) else { return self.clone() };
         let before = Choice { name: self.name.clone(), settings: self.app.clone(), may_be_picked: false, why_not: (!self.app.is_connected()).then(|| "it cannot be asked now".to_string()) };
         let others = self.others.iter().filter(|choice| choice.name != name).cloned().chain([before]).collect();
-        Choices { app: led.settings.clone(), name: name.to_string(), others }
+        Choices { app: led.settings.clone(), name: name.to_string(), others, may_use: self.may_use.clone() }
+    }
+
+    /// The same, of which only these may be picked. It takes away, and gives nothing: the person's own leave stays.
+    pub fn within(self, may_use: &[String]) -> Choices {
+        Choices { may_use: may_use.to_vec(), ..self }
+    }
+
+    fn is_let(&self, name: &str) -> bool {
+        self.may_use.is_empty() || self.may_use.iter().any(|one| one == name)
+    }
+
+    /// Every key that is asked for: what is kept or shown is held against these.
+    pub fn keys(&self) -> Vec<engine::inference::key::Key> {
+        std::iter::once(&self.app).chain(self.others.iter().map(|choice| &choice.settings)).map(|settings| settings.key.clone()).filter(|key| key.is_set()).collect()
     }
 
     fn other(&self, name: &str) -> Option<&Choice> {
@@ -96,10 +113,10 @@ impl Choices {
             return self.the_apps(PINNED_TO_IT);
         }
         let Some(picked) = picked else { return self.the_apps(ONE_MODEL) };
-        if picked.model == self.name {
+        if picked.model == self.name && self.is_let(&self.name) {
             return self.the_apps(&picked.why);
         }
-        let settings = self.other(&picked.model).filter(|choice| choice.may_be_picked && choice.why_not.is_none()).map(|choice| choice.settings.clone());
+        let settings = self.other(&picked.model).filter(|choice| choice.may_be_picked && choice.why_not.is_none() && self.is_let(&choice.name)).map(|choice| choice.settings.clone());
         match settings {
             Some(settings) => Chosen { name: picked.model.clone(), settings, why: picked.why.clone(), instead: None },
             None => self.instead(&picked.model, &self.refuses(&picked.model)),
@@ -128,6 +145,7 @@ impl Choices {
     /// Why this one is not the super agent's to pick.
     fn refuses(&self, name: &str) -> String {
         match self.other(name) {
+            _ if !self.is_let(name) => format!("its file lets it use only {}", self.may_use.join(", ")),
             None => "there is no such model".to_string(),
             Some(choice) if !choice.may_be_picked => "you have not let the super agent use it".to_string(),
             Some(choice) => choice.why_not.clone().unwrap_or_default(),
@@ -137,7 +155,7 @@ impl Choices {
     /// Those the super agent may pick now, the app's own first.
     pub fn to_pick(&self) -> Vec<&str> {
         let others = self.others.iter().filter(|choice| choice.may_be_picked && choice.why_not.is_none());
-        std::iter::once(self.name.as_str()).chain(others.map(|choice| choice.name.as_str())).collect()
+        std::iter::once(self.name.as_str()).chain(others.map(|choice| choice.name.as_str())).filter(|name| self.is_let(name)).collect()
     }
 
     /// What the super agent is told of each it may pick: facts, and none of its fame.
@@ -194,12 +212,44 @@ impl Inference for Among {
         self.own.ask(prompt, picture)
     }
 
+    fn ask_within<'a>(&'a self, prompt: &'a str, picture: Option<&'a Picture>, most: Option<usize>) -> Asked<'a, Result<Answered, Error>> {
+        self.own.ask_within(prompt, picture, most)
+    }
+
+    fn ask_with<'a>(&'a self, prompt: &'a str, picture: Option<&'a Picture>, most: Option<usize>, tools: &'a [Offered]) -> Asked<'a, Result<Gave, Error>> {
+        self.own.ask_with(prompt, picture, most, tools)
+    }
+
+    fn keeps(&self) -> bool {
+        self.own.keeps()
+    }
+
+    fn goes_on<'a>(&'a self, news: &'a News) -> Asked<'a, Result<Gave, Error>> {
+        self.own.goes_on(news)
+    }
+
+    fn ends(&self, key: &str) {
+        self.own.ends(key);
+    }
+
+    fn takes_tools(&self) -> Option<bool> {
+        self.own.takes_tools()
+    }
+
+    fn learns_tools(&self) -> Asked<'_, bool> {
+        self.own.learns_tools()
+    }
+
     fn count<'a>(&'a self, text: &'a str) -> Asked<'a, Option<usize>> {
         self.own.count(text)
     }
 
     fn window(&self) -> Option<usize> {
         self.own.window()
+    }
+
+    fn longest_answer(&self) -> Option<usize> {
+        self.own.longest_answer()
     }
 
     fn makes(&self) -> Makes {
@@ -227,7 +277,7 @@ mod tests {
     pub fn choices() -> Choices {
         let choice = |name: &str, may_be_picked, why_not: Option<&str>| Choice { name: name.into(), settings: at(&format!("https://{name}.example/v1"), name), may_be_picked, why_not: why_not.map(str::to_string) };
         let others = vec![choice("far", true, None), choice("closed", false, None), choice("keyless", true, Some("its key is not here"))];
-        Choices { app: at("http://127.0.0.1:1/v1", "glimmer"), name: "local".into(), others }
+        Choices { app: at("http://127.0.0.1:1/v1", "glimmer"), name: "local".into(), others, may_use: Vec::new() }
     }
 
     fn pick(model: &str) -> Pick {
@@ -263,6 +313,18 @@ mod tests {
         let gone = choices.choose(Some("small-4bit"), None);
         assert_eq!((gone.settings.model.as_str(), gone.instead.as_deref()), ("glimmer", Some("small-4bit could not be asked: there is no such model")));
         assert_eq!(choices.to_pick(), ["local", "far"]);
+    }
+
+    #[test]
+    fn what_its_file_does_not_name_is_refused_and_what_it_names_gives_nothing_more() {
+        let within = |names: &[&str]| choices().within(&names.iter().map(|name| name.to_string()).collect::<Vec<_>>());
+        assert_eq!((within(&["far"]).to_pick(), within(&["local", "closed"]).to_pick()), (vec!["far"], vec!["local"]));
+        assert_eq!(within(&["far"]).choose(None, Some(&pick("far"))).name, "far");
+        let refused = within(&["local"]).choose(None, Some(&pick("far")));
+        assert_eq!((refused.name.as_str(), refused.instead.as_deref()), ("local", Some("far could not be asked: its file lets it use only local")));
+        assert!(within(&["closed"]).choose(None, Some(&pick("closed"))).instead.unwrap().contains("you have not let the super agent use it"));
+        // The person's own pin is not a pick.
+        assert_eq!(within(&["local"]).choose(Some("far"), None).name, "far");
     }
 
     #[test]

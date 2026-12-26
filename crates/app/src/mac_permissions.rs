@@ -85,8 +85,8 @@ fn settings_of(permission: Permission) -> Option<&'static str> {
     }
 }
 
-pub fn has_settings_of(permission: Permission) -> bool {
-    settings_of(permission).is_some()
+pub fn settings_button(permission: Permission) -> Option<Word> {
+    settings_of(permission).map(|_| word::PERMISSIONS_OPEN_SETTINGS)
 }
 
 pub fn open_settings_of(permission: Permission) -> Result<(), String> {

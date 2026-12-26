@@ -141,6 +141,7 @@ mod targets;
 mod terminal;
 mod terminals;
 mod text;
+mod took;
 mod tools;
 mod view;
 mod voice;
@@ -332,7 +333,15 @@ fn main() {
             // Once the window is open: `run` does it then (`OnceOpen`).
             cx.set_global(OnceOpen(Box::new(draw_in_every_theme), None));
         } else if let Some((file, width)) = pictured {
-            cx.set_global(OnceOpen(Box::new(move |cx| picture::keep(file, width, cx)), width));
+            // (A paired computer's pages are its own to fill.)
+            connect::begin(cx);
+            let keep = move |cx: &mut App| {
+                if let Err(problem) = reload(cx) {
+                    report(&format!("state not read: {problem}"));
+                }
+                picture::keep(file, width, cx);
+            };
+            cx.set_global(OnceOpen(Box::new(keep), width));
         } else {
             // The connection is held, and a host runs what the state says
             // should run: the server, the instances' steps, the sessions'
@@ -532,6 +541,7 @@ fn draw_in_every_theme(cx: &mut App) {
                     workspace: &panes_read.layout,
                     engines: &crate::instances::engines(None),
                     engine: instances::ENGINE,
+                    own: None,
                     asks: &shown_instances.iter().map(|one| (one.instance.id.clone(), "local".to_string())).collect::<Vec<_>>(),
                     agents_work: &place::Wish::default(),
                     marks: &tools::may::Marks::default(),
@@ -541,6 +551,8 @@ fn draw_in_every_theme(cx: &mut App) {
                     speaks_as_the_app: true,
                     quests: &quests[at / variations % quests.len()],
                     chats: &[],
+                    own_tools: &[tools::own::sample()],
+                    pictures: &instances::pictures::sample(),
                     parts: &parts[at / variations % parts.len()],
                 };
                 let mut data = state::shown_data(store.as_ref(), now, &mut Vec::new());
@@ -874,7 +886,7 @@ impl Global for NoWindow {}
 fn alive(cx: &App) -> usize {
     #[cfg(not(target_family = "wasm"))]
     if let Some(hosted) = cx.try_global::<Hosted>() {
-        return hosted.0.alive() + quests::alive();
+        return hosted.0.alive();
     }
     let _ = cx;
     0
@@ -1057,9 +1069,20 @@ fn make(call: Call, kept: &Typed, back: bool, window: &mut Window, cx: &mut App)
         return refused(&why, &call, kept, back, window, cx);
     }
     let arguments = arguments(&call.with, &|id| typed(id, kept, cx));
+    if let Some(done) = follow::pressed_there(&call.tool, &arguments, cx) {
+        return match done {
+            Ok(()) => sent(&call, kept, window, cx),
+            Err(problem) => refused(&problem, &call, kept, back, window, cx),
+        };
+    }
     #[cfg(not(target_family = "wasm"))]
     if let Some(doing) = connect::press::over_the_network(&call) {
         over_the_network(call, kept, arguments, doing, window, cx);
+        return;
+    }
+    #[cfg(not(target_family = "wasm"))]
+    if &*call.tool == wallpaper::TOOL {
+        wallpaper::wear::press(call, kept, back, arguments, window, cx);
         return;
     }
     #[cfg(not(target_family = "wasm"))]
@@ -1238,7 +1261,6 @@ fn host_here(cx: &mut App, folder: &Path) {
     let host = match hosting::Host::start(folder, hosting::Setup::here(folder, quit)) {
         Ok(host) => host,
         Err(hosting::NotStarted::Held(held)) => {
-            quests::elsewhere();
             report(&format!("{} This window shows the state, and runs nothing.", held.sentence(folder)));
             return;
         }
@@ -1251,7 +1273,6 @@ fn host_here(cx: &mut App, folder: &Path) {
     wake::quit_when_asked(cx, asked);
     cx.set_global(Hosted(host));
     quests::hear(cx);
-    quests::begin(cx);
     if let Err(problem) = look_and_reload(cx) {
         report(&format!("state not read again: {problem}"));
     }
@@ -1343,7 +1364,10 @@ fn reload(cx: &mut App) -> Result<(), String> {
             // documents say (nothing happens until they were begun),
             // before those are read below.
             web::sessions::keep_up(cx, store.as_ref());
-            state::load(store.as_ref(), &fonts::installed())
+            web::connect::keep_up(cx, store.as_ref());
+            let mut shown = network::Network::from_store(store.as_ref());
+            shown.link = web::connect::card(cx);
+            with_steered(cx, store.as_ref(), |steered| state::load_from(store.as_ref(), &fonts::installed(), steered, &shown, &[]))
         }
     };
     // Each note once: a reload (a theme picked, a file changed) reads the
@@ -1369,6 +1393,8 @@ fn reload(cx: &mut App) -> Result<(), String> {
     // app opens on, the dashboard.
     let asked = cx.try_global::<view::Asked>().and_then(|asked| asked.0.clone());
     let source = pages::shown(&loaded.ui, asked, loaded.shown);
+    // What the person keeps, for a chat's replies and for what its model is told.
+    genui::follow(&loaded.ui, &loaded.data, &source.name, cx);
     // Everything that runs, a line each, for the frame to show on every page.
     // (By the page really shown: the one asked for at the start, when one was.)
     cx.set_global(frame::CurrentRunning::of(&loaded.ui, &loaded.data, &source.name));
@@ -1395,10 +1421,10 @@ fn reload(cx: &mut App) -> Result<(), String> {
     // window, and the redraw then shows the new picture too.
     background::apply(cx, loaded.background);
     bridge::apply(cx);
-    alerts::tell(cx, &loaded.cards);
+    alerts::tell(cx, &loaded.cards, loaded.missions);
     // An answer being written is shown as it grows, and the open instance's
     // artifacts as they change, from what was just read.
-    follow::keep_up(cx, loaded.data, &loaded.cards, loaded.looking);
+    follow::keep_up(cx, loaded.data, &loaded.cards, loaded.looking, loaded.pictures, loaded.missions_at);
     // And the list of what runs is read again when a terminal's bell rings
     // or is seen, which changes no document.
     bells::keep_up(cx, loaded.rang);
@@ -1410,8 +1436,8 @@ fn reload(cx: &mut App) -> Result<(), String> {
     // While the server page is shown, the page's kernels are asked for.
     #[cfg(target_family = "wasm")]
     web::kernels::keep_looking(cx);
-    // A quest was given, answered, stopped or let go on.
-    quests::look(cx);
+    #[cfg(target_family = "wasm")]
+    web::connect::tell_the_phone(cx);
     // While the page of the permissions is shown, the system is asked how each stands.
     permissions::keep_looking(cx);
     Ok(())
@@ -1442,6 +1468,15 @@ fn read_and_keep_up(cx: &mut App, folder: &Path) -> Result<state::Loaded, String
 #[cfg(not(target_family = "wasm"))]
 fn with_steered<R>(cx: &App, store: &dyn store::Store, work: impl FnOnce(&dyn instances::steered::Steered) -> R) -> R {
     match cx.try_global::<connect::Showing>().and_then(|showing| showing.far()) {
+        Some(far) => work(far),
+        None => work(&instances::kept::Kept::new(store)),
+    }
+}
+
+/// The same in a browser page: the instances of the computer it is paired with, else its own.
+#[cfg(target_family = "wasm")]
+fn with_steered<R>(cx: &App, store: &dyn store::Store, work: impl FnOnce(&dyn instances::steered::Steered) -> R) -> R {
+    match web::connect::far(cx) {
         Some(far) => work(far),
         None => work(&instances::kept::Kept::new(store)),
     }

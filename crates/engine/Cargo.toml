@@ -8,6 +8,7 @@ edition = "2024"
 
 [dependencies]
 engine-macros = { path = "../engine-macros" }
+calls = { path = "../calls" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # Says which key of a record a wrong value was under, for a file:line error.

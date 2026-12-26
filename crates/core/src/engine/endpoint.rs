@@ -29,6 +29,8 @@
 //!
 //! What its server said of that, the app writes beside it as `says_holds`: it
 //! goes before `holds`, which is what was filled in when nobody had said.
+//! So it does with `takes_tools`, yes or no: whether that server takes tools,
+//! which is asked once the person wants the chat's calls to go so.
 //!
 //! What thinks is written in this one form, whatever it is. A server whose
 //! key the person types into the app says `key: asked`: the key is then with
@@ -39,6 +41,9 @@
 //! line as typed in a terminal, or `program` and `arguments`, which no shell
 //! reads (`Program`). The ones the app offers are such files too
 //! (`models/fm/model.md`).
+//!
+//! `for: steps` says that it is no model for an agent: it is asked one
+//! short question that code can judge, and thinks for nobody.
 //!
 //! Reading has two steps: `read` turns the lines into an `Endpoint` (and
 //! notes each line it cannot use, with its number), then `validate` checks
@@ -86,17 +91,44 @@ pub struct Program {
     /// own session: it then writes what it does, a line of JSON for each.
     /// `{address}` stands for where the engine's tools are, `{instructions}`
     /// for the file of its instructions; the key to the tools is in the
-    /// variable `DRY_TOOLS_KEY` (`wire/session.rs`).
+    /// variable `DRY_TOOLS_KEY` (`wire/session.rs`). `{model}` and `{id}`
+    /// stand in it for the file's `model` and for a session it goes on with;
+    /// one that says `--input-format stream-json` stays open after its reply.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub session: String,
+    /// All it is given instead for a run in which it works with the tools it
+    /// brings itself, as it does in a terminal: it then reads and writes a
+    /// line of JSON for each thing said, and asks there before it does what
+    /// it has to ask about. Beside the two of `session`, `{mode}` stands for
+    /// how it asks, `{model}` for the model picked and `{id}` for the session
+    /// it goes on with; an argument with nothing to stand there is left out.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub own: String,
+    /// The ways of asking it knows, the first where none was picked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<String>,
+    /// How its own screen is opened in a terminal to go on with the session
+    /// `{id}`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub screen: String,
+    /// What it is given to say whether somebody is signed in: it then ends
+    /// with 0. What it writes is not read.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub signed_in: String,
+    /// The command by which it says its version, the first line of its output.
+    pub version: String,
     /// What it is given to count the tokens of what is on its input: it then
     /// writes the number alone.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub count: String,
     /// The variables it does not get of those this app has, split at blanks:
-    /// one may let it do more than its arguments do.
+    /// one may let it do more than its arguments do. `NAME_*` is every one
+    /// that begins so.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub without: String,
+    /// The variables it is given besides, `NAME=value`, split at blanks.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub with: String,
     /// Nothing given to it leaves this computer.
     #[serde(default)]
     pub stays_here: bool,
@@ -118,8 +150,36 @@ impl Program {
         let count = if self.count.is_empty() { String::new() } else { format!("; {} {}", self.file, self.count) };
         let picture = [&self.picture, &self.picture_says].into_iter().filter(|given| !given.is_empty()).map(|given| format!("; with a picture: {given}")).collect::<String>();
         let without = if self.without.is_empty() { String::new() } else { format!(" (without {})", self.without) };
+        let with = if self.with.is_empty() { String::new() } else { format!(" (with {})", self.with) };
         let session = if self.session.is_empty() { String::new() } else { format!("; in a run: {} {}", self.file, self.session) };
-        format!("{}{picture}{count}{session}{without}", format!("{} {}", self.file, self.arguments).trim_end())
+        format!("{}{picture}{count}{session}{without}{with}", format!("{} {}", self.file, self.arguments).trim_end())
+    }
+
+    /// Of these variables, the names of those it does not get.
+    pub fn left_out(&self, there: impl IntoIterator<Item = String>) -> Vec<String> {
+        let is_left = |name: &String| self.without.split_whitespace().any(|one| one.strip_suffix('*').map_or(one == name, |begins| !begins.is_empty() && name.starts_with(begins)));
+        there.into_iter().filter(is_left).collect()
+    }
+
+    /// The variables it is given besides, each with its value.
+    pub fn variables(&self) -> Vec<(String, String)> {
+        self.with.split_whitespace().filter_map(|one| one.split_once('=')).map(|(name, value)| (name.to_string(), value.to_string())).collect()
+    }
+}
+
+/// What switches off every question of a program that works with its own
+/// tools, as such programs spell it: small letters alone are compared.
+const NEVER_ASKS: [&str; 4] = ["bypasspermissions", "dangerouslyskippermissions", "allowdangerouslyskippermissions", "dangerouslybypassapprovalsandsandbox"];
+
+impl Program {
+    /// Why its line for a run with its own tools is not used: it would do
+    /// everything and ask nothing. dry offers no such run.
+    pub fn never_asks(&self) -> Option<String> {
+        let given = split(&self.own);
+        let named = given.iter().flat_map(|one| one.split('=')).chain(self.modes.iter().map(String::as_str));
+        let bare = |text: &str| text.chars().filter(char::is_ascii_alphabetic).collect::<String>().to_ascii_lowercase();
+        let found = named.into_iter().find(|text| NEVER_ASKS.contains(&bare(text).as_str()))?;
+        Some(format!("`{found}` lets the program do everything and ask nothing, which no run here does"))
     }
 }
 
@@ -178,6 +238,10 @@ pub struct Endpoint {
     /// prompt that was too long.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub says_holds: Option<u32>,
+    /// Whether its server takes tools in the chat, as it showed when it was
+    /// asked with one. `None`: it was not asked yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes_tools: Option<bool>,
     /// The program that is the model, for the `command` API: `claude -p`.
     /// It is run on this machine, the prompt on its input. `None` for an
     /// API reached at an address.
@@ -196,6 +260,10 @@ pub struct Endpoint {
     /// How many requests it answers at once, where the file says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_once: Option<u32>,
+    /// It is for one short step that somebody else's work needs, and thinks
+    /// for no agent.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub only_steps: bool,
 }
 
 fn is_no(it: &bool) -> bool {
@@ -255,13 +323,22 @@ impl Endpoint {
                     endpoint.sees_pictures = true;
                 }
                 "session" => endpoint.program.get_or_insert_default().session = value,
+                "own" => endpoint.program.get_or_insert_default().own = value,
+                "modes" => endpoint.program.get_or_insert_default().modes = value.split(',').map(|mode| mode.trim().to_string()).filter(|mode| !mode.is_empty()).collect(),
+                "screen" => endpoint.program.get_or_insert_default().screen = value,
+                "signed_in" => endpoint.program.get_or_insert_default().signed_in = value,
+                "version" => endpoint.program.get_or_insert_default().version = value,
                 "without" => endpoint.program.get_or_insert_default().without = value,
+                "with" if value.split_whitespace().any(|one| !one.split_once('=').is_some_and(|(variable, _)| is_variable_name(variable))) => problems.push(format!("{name}, line {}: `with` is NAME=value, one after the other", line.number)),
+                "with" => endpoint.program.get_or_insert_default().with = value,
                 "leaves" if value == "nothing" => endpoint.program.get_or_insert_default().stays_here = true,
                 "leaves" => problems.push(format!("{name}, line {}: `leaves` is nothing, or is left out: then what is given to it goes to its maker", line.number)),
                 "left" => endpoint.program.get_or_insert_default().left = value,
                 "sees" if value == PICTURES => endpoint.sees_pictures = true,
                 "makes" if value == PICTURES => endpoint.makes_pictures = true,
                 "sees" | "makes" => problems.push(format!("{name}, line {}: `{}` is pictures, or is left out", line.number, line.key)),
+                "for" if value == "steps" => endpoint.only_steps = true,
+                "for" => problems.push(format!("{name}, line {}: `for` is steps, or is left out: then it thinks for agents", line.number)),
                 "at_once" => match value.parse::<u32>() {
                     Ok(most) if (1..=16).contains(&most) => endpoint.at_once = Some(most),
                     _ => problems.push(format!("{name}, line {}: `at_once` is a number from 1 to 16", line.number)),
@@ -301,8 +378,12 @@ impl Endpoint {
                     Ok(holds) if holds > 0 => endpoint.says_holds = Some(holds),
                     _ => problems.push(format!("{name}, line {}: `says_holds` is a number of tokens above 0", line.number)),
                 },
+                "takes_tools" => match value.as_str() {
+                    "yes" | "no" => endpoint.takes_tools = Some(value == "yes"),
+                    _ => problems.push(format!("{name}, line {}: `takes_tools` is yes or no; left out, its server is asked when it matters", line.number)),
+                },
                 other => problems.push(format!(
-                    "{name}, line {}: `{other}` is not something an endpoint has (title, api, address, model, command, program, arguments, check, check_says, picture, picture_says, session, count, without, leaves, left, key, holds, says_holds, sees, makes, at_once, and the answer limit: max_tokens, max_completion_tokens or max_output_tokens)",
+                    "{name}, line {}: `{other}` is not something an endpoint has (title, api, address, model, command, program, arguments, check, check_says, picture, picture_says, session, own, modes, screen, signed_in, version, count, without, with, leaves, left, key, holds, says_holds, takes_tools, sees, makes, at_once, for, and the answer limit: max_tokens, max_completion_tokens or max_output_tokens)",
                     line.number
                 )),
             }
@@ -331,6 +412,9 @@ impl Endpoint {
         }
         // A program has no address, and names its own model in its command.
         if self.api == wire::command::NAME {
+            if let Some(why) = self.program.as_ref().and_then(Program::never_asks) {
+                problems.push(format!("{name}: {why}"));
+            }
             if !self.address.is_empty() {
                 problems.push(format!("{name}: a command has no `address`; the program is in `command`"));
             }
@@ -400,6 +484,13 @@ fn is_variable_name(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_for_short_steps_says_so_and_nothing_else_can_be_said_there() {
+        let read = |line: &str| Endpoint::read("m", &format!("## endpoint\n- api: chat\n- address: http://127.0.0.1:1/v1\n- model: m\n{line}"));
+        assert_eq!((read("").unwrap().only_steps, read("- for: steps\n").unwrap().only_steps), (false, true));
+        assert!(read("- for: ever\n").unwrap_err()[0].contains("`for` is steps"));
+    }
 
     const LOCAL: &str = "The model here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:8873/v1/\n- model: small\n- key: LOCAL_KEY\n- max_tokens: 512\n";
 
@@ -472,6 +563,15 @@ mod tests {
         assert_eq!(line("- picture: --image {file}\n"), "mine -p; with a picture: --image {file}");
         assert!(Endpoint::read("mine", "Mine.\n\n## endpoint\n- api: command\n- program: mine\n- picture: --image\n").unwrap_err()[0].contains("{file}"));
         assert_eq!(line("- count: tokens\n- without: MINE_MAY\n"), "mine -p; mine tokens (without MINE_MAY)");
+        assert_eq!(line("- without: MINE_*\n- with: MINE_WAITS=1 QUIET=1\n"), "mine -p (without MINE_*) (with MINE_WAITS=1 QUIET=1)");
+        assert!(Endpoint::read("mine", "Mine.\n\n## endpoint\n- api: command\n- program: mine\n- with: MINE\n").unwrap_err()[0].contains("NAME=value"));
+    }
+
+    #[test]
+    fn a_variable_is_left_out_by_its_name_or_by_how_it_begins() {
+        let program = Program { without: "ONE TWO_* *".into(), with: "A=1 B=x=y".into(), ..Program::default() };
+        assert_eq!(program.left_out(["ONE", "ONE_MORE", "TWO_A", "TWO", "PATH"].map(String::from)), ["ONE", "TWO_A"]);
+        assert_eq!(program.variables(), [("A".to_string(), "1".to_string()), ("B".to_string(), "x=y".to_string())]);
     }
 
     #[test]

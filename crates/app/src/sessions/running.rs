@@ -50,7 +50,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use dry_agent::{NativeMachine, Stop, ptys};
 use dry_core::machine::{Answer, Ask, Machine, Mode, why_not};
-use dry_core::session_kind::{Program, SessionKind};
+use dry_core::session_kind::Program;
 
 use super::moves::{Move, moves};
 use super::pump::{self, Finished, Pump};
@@ -134,7 +134,7 @@ impl Pumps {
     fn start(&mut self, store: &dyn Store, kept: &[Session], id: &str, wake: Option<&Sender<()>>) -> Result<(), String> {
         let Some(session) = kept.iter().find(|session| session.id == id) else { return Ok(()) };
         let started = match session.mode {
-            Mode::Native => kind(&session.kind).and_then(|kind| start(id, &kind, session.ran, Path::new(&session.folder), wake.cloned())),
+            Mode::Native => program_of(store, session).and_then(|program| start(id, &program, Path::new(&session.folder), wake.cloned())),
             Mode::Embedded | Mode::Connect => Err("Only a session on this computer (the native mode) can be started yet.".to_string()),
         };
         match started {
@@ -183,6 +183,16 @@ fn after(how: Finished) -> State {
     }
 }
 
+/// What runs in a session's terminal: its kind's program, or for a run that
+/// goes on there, that program with the run's own session. The one the run
+/// kept open is ended first.
+fn program_of(store: &dyn Store, session: &Session) -> Result<Program, String> {
+    let Some(run) = &session.run else { return Ok(kind(&session.kind)?.program(session.ran).clone()) };
+    let there = crate::instances::in_a_terminal(store, run)?;
+    dry_agent::session::end(run);
+    Ok(Program::Command(there.line))
+}
+
 /// Change the document of the session `id`, one of `kept`, and keep it.
 fn keep(store: &dyn Store, kept: &[Session], id: &str, change: impl FnOnce(&mut Session)) -> Result<(), String> {
     let Some(mut session) = kept.iter().find(|session| session.id == id).cloned() else { return Ok(()) };
@@ -213,20 +223,20 @@ fn login_shell() -> String {
 }
 
 /// Open a terminal for the session `id` on this computer, in `folder`,
-/// running `kind`'s program (its `resume` when it ran before: `again`),
+/// running `program`,
 /// with a screen under the same id; and start the pump between the two on
 /// a thread of its own. `wake` is told when that thread ends.
 ///
 /// The terminal is as large as the window last had room for, when a
 /// screen of this id was shown before; else 80 by 24, and the element's
 /// first drawing says what fits.
-fn start(id: &str, kind: &SessionKind, again: bool, folder: &Path, wake: Option<Sender<()>>) -> Result<Pumping, String> {
+fn start(id: &str, program: &Program, folder: &Path, wake: Option<Sender<()>>) -> Result<Pumping, String> {
     #[cfg(test)]
     dry_agent::shell::of_a_test();
     let (columns, lines) = terminals::wanted(id).unwrap_or(FIRST_SIZE);
     // The session's id is the key its pty is kept under.
     let mut machine = NativeMachine::open(folder, Stop::new())?.with_terminals_of(id);
-    let command = through_the_login_shell(kind.program(again), &login_shell());
+    let command = through_the_login_shell(program, &login_shell());
     let open = Ask::Open { command, columns: u16::try_from(columns).unwrap_or(u16::MAX), lines: u16::try_from(lines).unwrap_or(u16::MAX), folder: None };
     let terminal = match machine.answer(open) {
         Answer::Opened { terminal } => terminal,
@@ -473,9 +483,9 @@ mod tests {
     #[test]
     fn a_command_that_is_not_there_ends_with_the_shells_own_words_on_the_screen() {
         let scratch = Scratch::new("missing", 500);
-        let ghost = SessionKind::read("ghost", "A program nobody has.\n\n## start\n- command: dry-no-such-program --at-all\n").unwrap();
+        let ghost = dry_core::session_kind::SessionKind::read("ghost", "A program nobody has.\n\n## start\n- command: dry-no-such-program --at-all\n").unwrap();
         let (wake, woken) = channel();
-        let pumping = start("ghost-501", &ghost, false, &scratch.root.join("work"), Some(wake)).unwrap();
+        let pumping = start("ghost-501", ghost.program(false), &scratch.root.join("work"), Some(wake)).unwrap();
         woken.recv_timeout(Duration::from_secs(20)).expect("the pump ended");
         let finished = *pumping.finished.lock().unwrap();
         // The shell's own exit code for a command it did not find.

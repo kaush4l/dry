@@ -190,7 +190,7 @@ fn attach_to(store: &dyn Store, paired: &SavedPairing, far: &FarSessions, id: &s
     // Its id here is this app's own: the kind's name, and a number of ours.
     let kind = Some(plain(&card.kind)).filter(|kind| !kind.is_empty()).unwrap_or_else(|| "session".to_string());
     let number = documents::next_number(store)?;
-    let session = Session { id: format!("{kind}-{number}"), number, kind, mode: Mode::Connect, folder: card.folder.clone(), ran: false, state: State::Asked };
+    let session = Session { id: format!("{kind}-{number}"), number, kind, mode: Mode::Connect, folder: card.folder.clone(), ran: false, run: None, state: State::Asked };
     far::write(store, &session, &names)?;
     Ok(session)
 }

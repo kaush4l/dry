@@ -1150,7 +1150,7 @@ mod tests {
     #[wasm_bindgen_test]
     async fn a_session_of_a_computer_or_of_another_kind_is_not_started_in_a_page() {
         let mut page = Page::new(1900);
-        let kept = |id: &str, number: u32, kind: &str, mode: Mode| Session { id: id.into(), number, kind: kind.into(), mode, folder: "/home/user".into(), ran: false, state: State::Asked };
+        let kept = |id: &str, number: u32, kind: &str, mode: Mode| Session { id: id.into(), number, kind: kind.into(), mode, folder: "/home/user".into(), ran: false, run: None, state: State::Asked };
         documents::write(&page.store, &kept("shell-1901", 1901, "shell", Mode::Native)).unwrap();
         documents::write(&page.store, &kept("claude-1902", 1902, "claude", Mode::Embedded)).unwrap();
         page.keep_up();

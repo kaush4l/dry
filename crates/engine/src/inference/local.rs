@@ -9,7 +9,8 @@
 //! a count         POST {base}/tokenize                  –
 //! ```
 //!
-//! The whole prompt is one user message, with a picture when there is one. Only what the person set is
+//! The whole prompt is one user message, with a picture when there is one; where the server takes tools
+//! (`tools.rs`) they go beside it, and the calls come back as data. Only what the person set is
 //! sent: many servers refuse a request that names a temperature or a template's arguments. The count
 //! is asked of this computer only: it is asked as the person types, and what is typed is not sent over
 //! a network before they press Send.
@@ -19,9 +20,10 @@
 //! Let go of before it has answered, a browser's fetch is ended; a computer's call ends by itself, and
 //! nobody hears it.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use calls::Call;
 use serde_json::{Value, json};
 
 use crate::Error;
@@ -30,8 +32,10 @@ use crate::inference::key::Key;
 use crate::inference::length::{self, Length, Told};
 use crate::inference::line::{Stand, Turn};
 use crate::inference::trouble::{Trouble, refused};
+use crate::inference::tools::{self, Calls};
 use crate::inference::pieces::{Came, Hears, Pieces};
-use crate::inference::{Asked, Comes, Exchange, Inference, Makes, Picture, Reply};
+use crate::inference::took::Took;
+use crate::inference::{Answered, Asked, Comes, Exchange, Gave, Inference, Makes, Offered, Picture, Reply};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::inference::http::exchange;
@@ -108,6 +112,12 @@ pub struct Local {
     pub max_tokens: u32,
     /// What was said of how much it holds. What its server says while it is asked goes before `says`.
     pub told: Told,
+    /// How the person has its calls.
+    pub calls: Calls,
+    /// What the model's file has of whether its server takes tools; what is heard while it is asked goes before.
+    pub takes_tools: Option<bool>,
+    /// The server refused a tool's name for its dots.
+    pub says_no_dot: AtomicBool,
     /// The server asked for `max_completion_tokens` in place of `max_tokens`.
     pub says_completion: AtomicBool,
     /// Its server gives no answer in pieces, and said so.
@@ -128,6 +138,9 @@ impl Default for Local {
             temperature: None,
             max_tokens: 4096,
             told: Told::default(),
+            calls: Calls::default(),
+            takes_tools: None,
+            says_no_dot: AtomicBool::new(false),
             says_completion: AtomicBool::new(false),
             says_no_pieces: AtomicBool::new(false),
             stand: Stand::default(),
@@ -137,13 +150,42 @@ impl Default for Local {
 
 impl Inference for Local {
     fn ask<'a>(&'a self, prompt: &'a str, picture: Option<&'a Picture>) -> Asked<'a, Result<String, Error>> {
+        Box::pin(async move { self.ask_within(prompt, picture, None).await.map(|answered| answered.words) })
+    }
+
+    fn ask_within<'a>(&'a self, prompt: &'a str, picture: Option<&'a Picture>, most: Option<usize>) -> Asked<'a, Result<Answered, Error>> {
+        Box::pin(async move { self.gives(prompt, picture, most, &[]).await.map(|gave| gave.answered).map_err(told) })
+    }
+
+    fn ask_with<'a>(&'a self, prompt: &'a str, picture: Option<&'a Picture>, most: Option<usize>, tools: &'a [Offered]) -> Asked<'a, Result<Gave, Error>> {
         Box::pin(async move {
-            let Some(picture) = picture else { return self.answer(json!(prompt)).await.map_err(told) };
-            match self.answer(self.seen(prompt, picture)).await {
-                // Not every model takes pictures: one that refuses is asked again by words alone.
-                Err(Trouble::Refused { .. } | Trouble::TooLong { .. }) => self.answer(json!(format!("{prompt}\n\n{UNSEEN}"))).await.map_err(told),
-                answered => answered.map_err(told),
+            let gave = self.gives(prompt, picture, most, tools).await;
+            if let Err(Trouble::Refused { words, .. }) = &gave && speaks_of_tools(words) {
+                tools::hear(&self.base, &self.model, false);
             }
+            gave.map_err(told)
+        })
+    }
+
+    fn takes_tools(&self) -> Option<bool> {
+        self.calls.go_as_tools(tools::heard(&self.base, &self.model).or(self.takes_tools))
+    }
+
+    /// A server that takes tools and tells its model nothing of them looks like any other until the model has to
+    /// call one: so it is asked to. One that is not there says so at the question itself.
+    fn learns_tools(&self) -> Asked<'_, bool> {
+        Box::pin(async move {
+            if let Some(takes) = self.takes_tools() {
+                return takes;
+            }
+            let ready = Offered { name: "test.ready".into(), description: "Says that you can call a tool.".into(), takes: json!({"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"]}) };
+            match self.gives("Call the tool test.ready with the word yes. Write nothing else.", None, Some(ENOUGH_TO_CALL), &[ready]).await {
+                Ok(gave) if gave.calls.is_empty() && gave.answered.is_cut => return false,
+                Ok(gave) => tools::hear(&self.base, &self.model, !gave.calls.is_empty()),
+                Err(Trouble::Refused { words, .. }) if speaks_of_tools(&words) => tools::hear(&self.base, &self.model, false),
+                Err(_) => return false,
+            }
+            self.takes_tools().unwrap_or(false)
         })
     }
 
@@ -153,7 +195,7 @@ impl Inference for Local {
                 return None;
             }
             let body = json!({"model": self.model, "prompt": text});
-            let counted = asked(self.api, &self.base, &self.key, "/tokenize", Some(body), None, None).await.ok()?;
+            let counted = asked(self.api, &self.base, &self.key, COUNTS, Some(body), None, None).await.ok()?;
             if let Some(says) = length::listed(&counted) {
                 length::hear(&self.base, &self.model, says);
             }
@@ -162,7 +204,11 @@ impl Inference for Local {
     }
 
     fn window(&self) -> Option<usize> {
-        Some(self.holds().window(self.max_tokens as usize))
+        Some(self.holds().length().tokens)
+    }
+
+    fn longest_answer(&self) -> Option<usize> {
+        Some(self.max_tokens as usize)
     }
 
     fn makes(&self) -> Makes {
@@ -182,6 +228,8 @@ impl Inference for Local {
             max_tokens: self.max_tokens,
             // Nor how much it holds.
             told: if model == self.model { self.told } else { Told::default() },
+            calls: self.calls,
+            takes_tools: self.takes_tools.filter(|_| model == self.model),
             stand: self.stand.clone(),
             ..Local::default()
         }))
@@ -199,6 +247,11 @@ impl Inference for Local {
             ("temperature".into(), or_not_set(&self.temperature.map(|value| value.to_string()).unwrap_or_default())),
             ("most tokens in an answer".into(), self.max_tokens.to_string()),
             ("holds".into(), format!("{} tokens, {}", length.tokens, by(length))),
+            ("its calls".into(), match self.takes_tools() {
+                Some(true) => "as the server's own tools",
+                Some(false) => "in the prompt's words",
+                None => "not known yet: its server is asked at the first message",
+            }.into()),
         ]
     }
 }
@@ -214,6 +267,15 @@ pub(super) fn by(length: Length) -> &'static str {
         length::From::File => "from its file",
         length::From::Nobody => "not told",
     }
+}
+
+/// The tokens a model has to call the one tool of `learns_tools`, with what it thinks before it.
+const ENOUGH_TO_CALL: usize = 2_048;
+
+/// Whether a server refused for the tools it was given, and not for something else.
+fn speaks_of_tools(words: &str) -> bool {
+    let words = words.to_lowercase();
+    ["tool", "function"].iter().any(|word| words.contains(word))
 }
 
 /// Whether a server refused a request because it was to be answered in pieces. One that is busy, or speaks of what
@@ -233,36 +295,105 @@ impl Local {
         Told { says: length::heard(&self.base, &self.model).into_iter().chain(self.told.says).min(), ..self.told }
     }
 
+    /// Of a prompt that was too long the server is believed, and what it names holds from now on.
+    fn believed(&self, trouble: Trouble) -> Trouble {
+        let Trouble::Refused { address, words, .. } = &trouble else { return trouble };
+        if !length::is_too_long(words) {
+            return trouble;
+        }
+        let holds = length::named(words);
+        if let Some(holds) = holds {
+            length::hear(&self.base, &self.model, holds);
+        }
+        Trouble::TooLong { address: address.clone(), holds }
+    }
+
+    async fn gives(&self, prompt: &str, picture: Option<&Picture>, most: Option<usize>, tools: &[Offered]) -> Result<Gave, Trouble> {
+        let most = most.map_or(self.max_tokens, |most| self.max_tokens.min(most as u32));
+        let Some(picture) = picture else { return self.answer(json!(prompt), most, tools).await };
+        let gave = self.answer(self.seen(prompt, picture), most, tools).await;
+        match &gave {
+            Err(Trouble::Refused { words, .. }) if !tools.is_empty() && speaks_of_tools(words) => gave,
+            // Not every model takes pictures: one that refuses is asked again by words alone.
+            Err(Trouble::Refused { .. } | Trouble::TooLong { .. }) => self.answer(json!(format!("{prompt}\n\n{UNSEEN}")), most, tools).await,
+            _ => gave,
+        }
+    }
+
     /// The model's answer to one user message with this content: words, or words and a picture.
-    async fn answer(&self, content: Value) -> Result<String, Trouble> {
+    async fn answer(&self, content: Value, most: u32, tools: &[Offered]) -> Result<Gave, Trouble> {
+        match self.answer_to(&content, most, tools).await {
+            // The hosted ones take no dot in a tool's name, and say so: another mark for it from now on.
+            Err(Trouble::Refused { words, .. }) if speaks_of_tools(&words) && tools.iter().any(|tool| tool.name.contains('.')) && !self.says_no_dot.swap(true, Ordering::Relaxed) => self.answer_to(&content, most, tools).await,
+            gave => gave,
+        }
+    }
+
+    async fn answer_to(&self, content: &Value, most: u32, tools: &[Offered]) -> Result<Gave, Trouble> {
+        let timed = Timed::default();
+        let asked_once = || self.asked_once(content, most, tools, &timed);
+        // Whether the limit's newer name is only tried, since the prompt was said to be too long.
+        let mut tries = false;
+        // (Each is asked anew at most once for each of these.)
         let answer = loop {
-            match self.asked_once(&content).await {
-                // A prompt that was too long: the server is believed, and what it names holds from now on.
-                Err(Trouble::Refused { address, words, .. }) if length::is_too_long(&words) => {
-                    let holds = length::named(&words);
-                    if let Some(holds) = holds {
-                        length::hear(&self.base, &self.model, holds);
-                    }
-                    return Err(Trouble::TooLong { address, holds });
-                }
+            match asked_once().await {
                 // Some servers take the limit only by its newer name, and say so: that name from now on.
                 Err(Trouble::Refused { words, .. }) if words.contains(NEWER_LIMIT) && !self.says_completion.swap(true, Ordering::Relaxed) => {}
-                // Nor does every one give an answer in pieces. (Each is asked anew at most once for either.)
+                // Nor does every one give an answer in pieces.
                 Err(Trouble::Refused { status, words, .. }) if self.hears().is_some() && gives_no_pieces(status, &words) => self.says_no_pieces.store(true, Ordering::Relaxed),
-                answered => break answered?,
+                // One that does not know the older name lets the model write until nothing more fits, and calls that
+                // too long. Where the newer name helps, it stays; else the prompt itself was too long.
+                Err(Trouble::Refused { words, .. }) if self.api == Api::Chat && length::is_too_long(&words) && !self.says_completion.swap(true, Ordering::Relaxed) => tries = true,
+                answered => {
+                    if tries {
+                        self.says_completion.store(answered.is_ok(), Ordering::Relaxed);
+                    }
+                    break answered.map_err(|trouble| self.believed(trouble))?;
+                }
             }
         };
         let words = match self.api {
             Api::Chat => answer["choices"][0]["message"]["content"].as_str().map(str::to_string),
             Api::Messages => answer["content"].as_array().map(|blocks| blocks.iter().filter_map(|block| block["text"].as_str()).collect()),
         };
+        // Some servers say that the model ended by itself also where the limit did; and some do not know the
+        // limit by its older name, and go on past it: by its newer one from now on.
+        let used = answer["usage"]["completion_tokens"].as_u64().or_else(|| answer["usage"]["output_tokens"].as_u64()).unwrap_or(0);
+        if self.api == Api::Chat && used > u64::from(most) {
+            self.says_completion.store(true, Ordering::Relaxed);
+        }
+        let is_cut = answer["choices"][0]["finish_reason"] == "length" || answer["stop_reason"] == "max_tokens" || used == u64::from(most);
+        let (api, written) = match self.api {
+            Api::Chat => (calls::Api::Chat, &answer["choices"][0]["message"]["tool_calls"]),
+            Api::Messages => (calls::Api::Messages, &answer["content"]),
+        };
+        let is_call = |item: &&Value| self.api == Api::Chat || item["type"] == "tool_use";
+        let calls: Vec<Call> = written.as_array().into_iter().flatten().filter(is_call).map(|item| self.meant(api.call(item), tools)).collect();
+        // One that was cut off while the model still thought has no words at all, nor has one that only calls.
+        let words = words.or_else(|| (is_cut || !calls.is_empty()).then(String::new));
         // What the model says is kept in the history: a key that it was somehow told is not.
-        words.map(|words| self.key.hidden_in(&words)).ok_or_else(|| Trouble::NotAnAnswer { address: self.base.clone(), why: "there are no words in it".into() })
+        words.map(|words| Gave { answered: Answered { words: self.key.hidden_in(&words), is_cut }, calls, took: Some(timed.told(Took::of(&answer))), ..Gave::default() }).ok_or_else(|| Trouble::NotAnAnswer { address: self.base.clone(), why: "there are no words in it".into() })
     }
 
-    async fn asked_once(&self, content: &Value) -> Result<Value, Trouble> {
+    /// A tool's name as this server takes it.
+    fn sent(&self, name: &str) -> String {
+        if self.says_no_dot.load(Ordering::Relaxed) { name.replace('.', calls::DOT) } else { name.to_string() }
+    }
+
+    /// The call under the name the engine has for its tool, and without a key that the model was somehow told.
+    fn meant(&self, call: Call, tools: &[Offered]) -> Call {
+        let name = tools.iter().find(|tool| self.sent(&tool.name) == call.name).map_or(call.name, |tool| tool.name.clone());
+        let with = if self.key.is_set() { calls::values(&json!(self.key.hidden_in(&call.with.to_string()))) } else { call.with };
+        Call { name, with, ..call }
+    }
+
+    async fn asked_once(&self, content: &Value, most: u32, tools: &[Offered], timed: &Timed) -> Result<Value, Trouble> {
         let turn = self.stand.turn(&self.base).await;
-        asked(self.api, &self.base, &self.key, self.api.path(), Some(self.body(content)), Some(turn), self.hears()).await
+        timed.begins();
+        let hears = self.hears().map(|hears| timed.hearing(hears));
+        let answer = asked(self.api, &self.base, &self.key, self.api.path(), Some(self.body(content, most, tools)), Some(turn), hears).await;
+        timed.ends();
+        answer
     }
 
     /// Whoever hears the answer while it is made. None where nobody does, or its server gives none in pieces.
@@ -270,18 +401,29 @@ impl Local {
         self.stand.hears.clone().filter(|_| !self.says_no_pieces.load(Ordering::Relaxed))
     }
 
-    fn body(&self, content: &Value) -> Value {
+    fn body(&self, content: &Value, most: u32, tools: &[Offered]) -> Value {
         let mut body = json!({"model": self.model, "messages": [{"role": "user", "content": content}]});
         let limit = if self.says_completion.load(Ordering::Relaxed) { NEWER_LIMIT } else { "max_tokens" };
-        body[limit] = json!(self.max_tokens);
+        body[limit] = json!(most);
+        if self.api == Api::Chat {
+            // Said, since there are servers that give an answer in pieces when nothing is.
+            body["stream"] = json!(self.hears().is_some());
+        }
         if self.hears().is_some() {
             body["stream"] = json!(true);
+            if self.api == Api::Chat {
+                body["stream_options"] = json!({"include_usage": true});
+            }
         }
         if let Some(temperature) = self.temperature {
             body["temperature"] = json!(temperature);
         }
         if !self.reasoning.is_empty() && self.api == Api::Chat {
             body["chat_template_kwargs"] = json!({"reasoning_effort": self.reasoning});
+        }
+        if !tools.is_empty() {
+            let api = if self.api == Api::Chat { calls::Api::Chat } else { calls::Api::Messages };
+            body["tools"] = tools.iter().map(|tool| api.tool(&self.sent(&tool.name), &tool.description, &tool.takes)).collect();
         }
         body
     }
@@ -297,6 +439,52 @@ impl Local {
     }
 }
 
+/// How long one answer took from when its server took the question: until its first piece, where it comes in pieces,
+/// and until it was there.
+#[derive(Default)]
+struct Timed(Arc<Mutex<Times>>);
+
+#[derive(Default)]
+struct Times {
+    /// (By the clock: a page has no other.)
+    began: Option<i64>,
+    first: Option<u64>,
+    all: Option<u64>,
+}
+
+impl Times {
+    fn now(&self) -> Option<u64> {
+        self.began.map(|began| u64::try_from(chrono::Utc::now().timestamp_millis() - began).unwrap_or(0))
+    }
+}
+
+impl Timed {
+    fn begins(&self) {
+        *self.0.lock().unwrap() = Times { began: Some(chrono::Utc::now().timestamp_millis()), ..Times::default() };
+    }
+
+    fn hearing(&self, hears: Hears) -> Hears {
+        let times = self.0.clone();
+        Arc::new(move |heard| {
+            {
+                let mut times = times.lock().unwrap();
+                times.first = times.first.or(times.now());
+            }
+            hears(heard);
+        })
+    }
+
+    fn ends(&self) {
+        let mut times = self.0.lock().unwrap();
+        times.all = times.now();
+    }
+
+    fn told(&self, took: Took) -> Took {
+        let times = self.0.lock().unwrap();
+        Took { first: times.first, all: times.all, ..took }
+    }
+}
+
 const NEWER_LIMIT: &str = "max_completion_tokens";
 
 /// A model as its server lists it.
@@ -308,17 +496,26 @@ pub struct Listed {
     pub holds: Option<usize>,
 }
 
-/// The models a server says it has, in name order.
+/// The models to talk with that a server says it has, in name order.
 pub async fn listed(api: Api, base: &str, key: &Key) -> Result<Vec<Listed>, Trouble> {
     // The messages API gives 20 at a time when it is not told how many.
     let path = if api == Api::Messages { "/models?limit=1000" } else { "/models" };
     let list = asked(api, base, key, path, None, None, None).await?;
     let entries = list["data"].as_array().or_else(|| list["models"].as_array()).ok_or_else(|| Trouble::NotAnAnswer { address: base.to_string(), why: "there is no list of models in it".into() })?;
     let one = |entry: &Value| Some(Listed { name: entry["id"].as_str().or_else(|| entry["name"].as_str())?.to_string(), makes: makes_of(entry), holds: length::listed(entry) });
-    let mut models: Vec<Listed> = entries.iter().filter_map(one).collect();
+    let mut models: Vec<Listed> = entries.iter().filter(|entry| !is_no_chats(entry)).filter_map(one).collect();
     models.sort_by(|a, b| a.name.cmp(&b.name));
     models.dedup_by(|a, b| a.name == b.name);
     if models.is_empty() { Err(Trouble::NoModels(base.to_string())) } else { Ok(models) }
+}
+
+/// Whether a list's entry itself says that it is another thing's than a chat's: what turns documents, text or sound
+/// into something else stands in some lists beside the models that answer. One that says nothing may be asked.
+fn is_no_chats(entry: &Value) -> bool {
+    let Some(kind) = entry["model_type"].as_str().map(str::to_lowercase) else { return false };
+    let is_another = ["embed", "rerank", "stt", "tts"].iter().any(|other| kind.contains(other));
+    let reads_nothing = entry.get("max_model_len").is_some_and(Value::is_null) && !["llm", "vlm"].contains(&kind.as_str());
+    is_another || reads_nothing
 }
 
 /// What a list's entry itself says of pictures, in the two ways servers write it: the kinds that go in
@@ -350,6 +547,9 @@ fn is_an_address(address: &str) -> bool {
     !host.is_empty() && !host.contains(char::is_whitespace) && port.is_none_or(|port| port.parse::<u16>().is_ok())
 }
 
+/// Where a server on this computer counts the tokens of a prompt.
+pub(super) const COUNTS: &str = "/tokenize";
+
 /// One request, and the JSON it is answered with. Every request to a model's server goes through
 /// here, so this is the one place a key is let go of.
 async fn asked(api: Api, base: &str, key: &Key, path: &'static str, body: Option<Value>, turn: Option<Turn>, hears: Option<Hears>) -> Result<Value, Trouble> {
@@ -360,23 +560,23 @@ async fn asked(api: Api, base: &str, key: &Key, path: &'static str, body: Option
         return Err(Trouble::KeyNeedsHttps(base.to_string()));
     }
     let pieces = hears.map(|hears| Arc::new(Mutex::new(Some(Pieces::of(api, hears)))));
-    let comes = pieces.clone().map(|pieces| Box::new(move |bytes: &[u8]| held(&pieces).iter_mut().for_each(|pieces| pieces.take(bytes))) as Comes);
-    let going = Exchange { address: base.to_string(), path, headers: headers(api, key), body, key: key.clone(), _turn: turn, comes };
+    let comes = pieces.clone().map(|pieces| Box::new(move |bytes: &[u8]| pieces.lock().unwrap().iter_mut().for_each(|pieces| pieces.take(bytes))) as Comes);
+    let going = Exchange { address: base.to_string(), path, headers: headers(api, key), body, key: key.clone(), turn, comes };
     let Reply { status, body } = exchange(going).await?;
     if !(200..300).contains(&status) {
         return Err(refused(base, status, &body, key));
     }
     let no_answer = |why: &str| Trouble::NotAnAnswer { address: base.to_string(), why: why.into() };
-    match pieces.and_then(|pieces| held(&pieces).take()).map_or(Came::Nothing, Pieces::end) {
+    match pieces.and_then(|pieces| pieces.lock().unwrap().take()).map_or(Came::Nothing, Pieces::end) {
         Came::Whole(answer) => Ok(answer),
         Came::BrokeOff => Err(no_answer("it broke off in the middle")),
         Came::Wrong(said) => Err(refused(base, status, &said.to_string(), key)),
-        Came::Nothing => serde_json::from_str(&body).map_err(|_| no_answer("it is not JSON")),
+        // (One that had already begun to answer when it went wrong says so in the answer.)
+        Came::Nothing => match serde_json::from_str::<Value>(&body).map_err(|_| no_answer("it is not JSON"))? {
+            answer if answer["error"].is_object() => Err(refused(base, status, &body, key)),
+            answer => Ok(answer),
+        },
     }
-}
-
-fn held(pieces: &Mutex<Option<Pieces>>) -> MutexGuard<'_, Option<Pieces>> {
-    pieces.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn headers(api: Api, key: &Key) -> Vec<(&'static str, String)> {

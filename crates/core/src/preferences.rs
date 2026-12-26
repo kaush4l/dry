@@ -110,9 +110,6 @@ pub struct View {
     /// when none is named.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
-    /// The side a part of a task was open on last: "short" or "details".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub side: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -229,15 +226,6 @@ mod tests {
         assert_eq!(Preferences::from_file("preferences.md", &text).unwrap(), preferences);
         let none = Preferences::default().to_file("preferences.toml").unwrap();
         assert!(!none.contains("engine"), "{none}");
-    }
-
-    #[test]
-    fn the_view_keeps_the_side_that_was_open_last() {
-        let preferences = Preferences::from_file("preferences.md", "## view\n- side: details\n").unwrap();
-        assert_eq!((preferences.view.side.as_deref(), preferences.notes.is_empty()), (Some("details"), true));
-        let text = preferences.to_file("preferences.md").unwrap();
-        assert_eq!(Preferences::from_file("preferences.md", &text).unwrap(), preferences);
-        assert!(!Preferences::default().to_file("preferences.toml").unwrap().contains("side"));
     }
 
     #[test]

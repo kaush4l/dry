@@ -1,6 +1,6 @@
 //! The rows of a chart, written as a table's are, as numbers to draw: what each column is called, what
-//! each cell stands for, and how far the scale goes. The one place they are read: a page
-//! and the drawing go by it.
+//! each cell stands for, and how far the scale goes. The one place they are read: a page, a reply, the
+//! drawing and what is said aloud all go by it.
 //!
 //! ```text
 //!   - chart: Day | Rain | Wind          names: Rain, Wind

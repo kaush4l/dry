@@ -9,8 +9,8 @@
 //! ```text
 //! artifacts/workspace.md      tools: files, terminal   ─► # Tools     files.open(…), terminal.run(…)
 //!                             skills: web-app          ─► # Skills    listed, opened when needed
-//!                             always: brief            ─► # Skills    there in every prompt
-//!                             its text                 ─► # Context   ## workspace
+//!                             always: brief            ─► # Open      there in every prompt
+//!                             its text                 ─► # Open      ## workspace
 //! ```
 
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,7 @@ pub struct ArtifactSpec {
     /// The same, in every prompt of those agents.
     #[serde(default)]
     pub always: Vec<Skill>,
-    /// What is said of it in # Context; its description when there is no text.
+    /// What is said of it in # Open; its description when there is no text.
     #[serde(default)]
     pub text: String,
 }

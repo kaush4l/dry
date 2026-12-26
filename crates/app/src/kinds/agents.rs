@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use chat::quest::{Needs, needs, shape};
+use chat::mission;
 use chat::records::{Table, table};
 use chat::rights::Rights;
 use dry_core::Preferences;
@@ -118,28 +118,18 @@ fn taken_away(store: &dyn Store, kind: &str, name: &str) -> Result<Plan, String>
     Ok(Plan { steps, said, goes_too, ..Plan::default() })
 }
 
-/// Who works now, where it is an agent, and the quests that are not finished and have work for it. A role of the person's over one that ships may be put
-/// back meanwhile: there is one by that name still, as after a change.
+/// Who works now, where it is an agent, and the missions that have one of this role at work. A role of the person's
+/// over one that ships may be put back meanwhile: there is one by that name still, as after a change.
 pub fn used_by(store: &dyn Store, kind: &str, name: &str) -> Vec<String> {
     let Ok(agents) = store.agents() else { return Vec::new() };
     let is_agent = kind == "agent";
     if !is_agent && ships(kind).iter().any(|one| one == name) {
         return Vec::new();
     }
-    let said = |needs: Needs| {
-        let does = if needs.is_at_work { "is worked on by it now" } else { "has work for it" };
-        let items = if needs.items.is_empty() { String::new() } else { format!(" (item {})", needs.items.join(", ")) };
-        format!("{name}: the quest {} {does}{items}; remove it once that quest has ended", needs.quest)
-    };
     let works = (is_agent && crate::agents::is_working(&agents, name)).then(|| format!("{name}: it works now, or for the one that does; it is not removed before that is over"));
-    works.into_iter().chain(needs(&agents, name, is_agent).into_iter().map(said)).collect()
-}
-
-/// The quests that are not finished and go by this shape. Also one that ships is not put back under them: its numbers
-/// are read anew at each turn, and what is at work would go on by others.
-pub fn shape_used_by(store: &dyn Store, name: &str) -> Vec<String> {
-    let needs = store.agents().map(|agents| shape::needs(&agents, name)).unwrap_or_default();
-    needs.into_iter().map(|needs| format!("{name}: the quest {} goes by it (item {}); remove it once that quest has ended", needs.quest, needs.items.join(", "))).collect()
+    // (A role gives way to an agent that may join by its name.)
+    let needs = if chat::roles::may_join(&agents, name) == is_agent { mission::with(&agents, name) } else { Vec::new() };
+    works.into_iter().chain(needs.into_iter().map(|mission| format!("{name}: the mission {mission} has one of it; remove it once that one is done"))).collect()
 }
 
 // ── The engine files of the instances ────────────────────────────────────
@@ -157,30 +147,32 @@ fn engine_file(name: &str) -> Result<String, String> {
 }
 
 pub fn engine(store: &dyn Store, name: &str) -> Result<Thing, String> {
-    let text = match instances::shipped_text(name) {
-        Some(text) => Some(text.to_string()),
-        None => state::read_text(store, &engine_file(name)?)?,
-    };
+    let text = state::read_text(store, &engine_file(name)?)?.or_else(|| instances::shipped_text(name).map(str::to_string));
     Ok(Thing { text: text.ok_or_else(|| format!("{name}: there is no engine by that name"))?, ..Thing::default() })
 }
 
 pub fn engine_plan(store: &dyn Store, name: &str, want: &Want) -> Result<Plan, String> {
     let file = engine_file(name)?;
-    if instances::shipped_text(name).is_some() {
-        return Err(format!("{name}: it is an engine the app ships; it stays as it is. Make one like it under another name"));
-    }
-    let is_there = state::read_text(store, &file)?.is_some();
+    let (is_theirs, is_shipped) = (state::read_text(store, &file)?.is_some(), instances::shipped_text(name).is_some());
     let Want::Text { text, .. } = want else {
-        if !is_there {
-            return Err(format!("{name}: there is no engine by that name"));
-        }
-        return Ok(Plan { steps: vec![Step::Remove(file)], said: format!("{name}: removed"), ..Plan::default() });
+        let said = match (is_theirs, is_shipped) {
+            (true, true) => format!("{name}: as the app ships it again"),
+            (true, false) => format!("{name}: removed"),
+            (false, true) => return Err(format!("{name}: it is as the app ships it; it stays")),
+            (false, false) => return Err(format!("{name}: there is no engine by that name")),
+        };
+        return Ok(Plan { steps: vec![Step::Remove(file)], said, ..Plan::default() });
     };
-    dry_core::engine::Engine::read(name, text).map_err(|problems| problems.join("\n"))?;
+    dry_core::engine::Engine::read(name, &instances::with_their_servers(store, text)).map_err(|problems| problems.join("\n"))?;
+    let is_there = is_theirs || is_shipped;
     Ok(Plan { steps: vec![Step::Write(file, text.clone().into())], said: format!("{name}: {}", if is_there { "changed; an instance that runs keeps the one it began with" } else { "made" }), ..Plan::default() })
 }
 
 pub fn engine_used_by(store: &dyn Store, name: &str) -> Vec<String> {
+    // (The one that ships is there again.)
+    if instances::shipped_text(name).is_some() {
+        return Vec::new();
+    }
     let picked = state::read_or_new::<Preferences>(store, state::PREFERENCES).view.engine;
     let of_home = picked.filter(|picked| picked == name).map(|_| format!("{name}: the home page starts it; pick another there first, then remove it"));
     let instances = instances::all(store, &mut Vec::new());

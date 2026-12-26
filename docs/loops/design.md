@@ -172,8 +172,7 @@ built on it stays ticked. It must be tried again too: not made again, tried.
 
 This is how it was first drawn. Since 2026-12-24 the page is a map ([super-agent.md](../super-agent.md), 8): `map` and
 `place` came for `loops`, `beside` for the open loop in the middle of the page, `super-tile` for the sentence, `loop-line`
-for `loop-item` and `loop-went`. What follows is that first drawing: where the two differ, the map is
-right.
+for `loop-item` and `loop-went`. The rules below hold there too.
 
 Three questions, in this order: does anything need me, what goes on, is it going well.
 

@@ -492,14 +492,17 @@ fn the_home_page_is_its_engines(cx: &gpui::App) {
     let StateSource::Kept(store) = cx.global::<StateSource>();
     let loaded = state::load(store.as_ref(), &[]);
     let ids = |object: &str| loaded.data.records(object).iter().map(|record| record.id.clone()).collect::<Vec<String>>();
-    assert_eq!(ids("engine-tiles"), ["helper", "builder", "designer"]);
+    assert_eq!(ids("engine-tiles"), ["helper", "builder", "designer", "coder"]);
     assert_eq!(&*loaded.data.records("home-engine")[0].words("name"), "helper");
+    // The one whose program has its own tools needs a computer: a page paired with none says so, and starts nothing.
+    let refused = crate::tools::call(store.as_ref(), "start_run", serde_json::json!({ "words": "Hi", "engine": "coder" })).unwrap_err();
+    assert!(refused.contains("only on a computer, and this is a browser page"), "{refused}");
     let (tiles, empty) = tiles_and_empties(cx);
-    assert_eq!(tiles.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["helper", "builder", "designer"]);
+    assert_eq!(tiles.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["helper", "builder", "designer", "coder"]);
     assert_eq!(empty, ["No run yet", "Nothing was changed yet", "No run is open", "No artifact yet"]);
     let presses = loaded.ui.presses(&loaded.data);
     let leads: Vec<String> = presses.iter().filter(|(id, call)| id.starts_with("home/") && &*call.tool == "go_to").map(|(_, call)| format!("{:?}", call.with)).collect();
-    for engine in ["helper", "builder", "designer"] {
+    for engine in ["helper", "builder", "designer", "coder"] {
         assert!(leads.iter().any(|with| with.contains(&format!("engine:{engine}"))), "{engine}: {leads:?}");
     }
     // The box for a run's first words keeps what is typed in `new-run`.

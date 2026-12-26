@@ -46,9 +46,9 @@ person stay in code. There is no limit of steps.
 5. Names and files people have go on working. When one value of a Markdown file
    is changed, the comments and the order of its lines stay. A TOML file is
    written whole: its comments do not stay.
-6. A person is asked for no choice of model, skill or team that has a sensible
+6. A person is asked for no choice of model or skill that has a sensible
    answer. The rest stands behind one place.
-7. The app is one chat request's or one quest item's to change at a time, whichever call the
+7. The app is one request's to change at a time, whichever call the
    change came by. What a call would change is found on the same trial that makes
    the question, so there is no list of calls to keep.
 
@@ -59,8 +59,8 @@ Each fact is known in one place, and whoever needs it asks there.
 | the fact | where it is known | who goes by it |
 |---|---|---|
 | which agent of the chat answers now | `ink::at_work` ([ink.rs](../crates/app/src/chat/ink.rs)), for each store | what may not be removed now, the turn to change the app, the Agents page |
-| whose turn it is in a quest | its record, `Quest::turn` ([quest/mod.rs](../crates/chat/src/quest/mod.rs)); it stays after the app was closed | what may not be removed now (`needs`), the question a yes is for, the turn to change the app, the page |
-| whether a model answers it, or a command runs, at this moment | [moment.rs](../crates/chat/src/quest/moment.rs), and for other windows [now.rs](../crates/app/src/quests/now.rs); never in a record | what the page draws as at work, and nothing else |
+| who works on a mission, and what each waits for | its record, `missions/{name}.md` ([mission/mod.rs](../crates/chat/src/mission/mod.rs)); it stays after the app was closed | who works next, what may not be removed now, the page |
+| whether a model answers it, or a command runs, at this moment | [moment.rs](../crates/chat/src/quest/moment.rs), and for other windows [hosting/missions.rs](../crates/app/src/hosting/missions.rs); never in a record | what the page draws as at work, and nothing else |
 
 ## The order
 
@@ -68,8 +68,8 @@ Each fact is known in one place, and whoever needs it asks there.
 |---|---|---|
 | A | the notice of a waiting change has its two buttons; the engines of the person are listed and copied; comments stay when a value changes; the unused loop is gone | built |
 | B | text styles and icons behind keys | built: a text style is a few values of a theme (`font-scale-title`), named in `crates/app/src/text.rs`; which picture a sign is stands in `ui/icons.md`, which only the app ships |
-| C | the request, and the quest, as files | built: `cycles/request.md` and `cycles/quest.md` of the chat, and `## request` in an engine's file. Every key, with its range, and what stays in code: [lifecycles.md](lifecycles.md), sections 2 and 14 |
-| D | the kinds, `set`, the skill, the test over every kind | built: twenty-one kinds in `crates/app/src/kinds.rs`, what the app keeps and what an agent is made of, with one test that takes each through its whole life; what everyone can do is compared before and after a change; the table in the skill app-change is held to the kinds by a test. The person has all of it on the page Settings, Every part, which names no kind, nor does what `--check` lays out of it. [lifecycles.md](lifecycles.md), section 8 |
+| C | the request, and the quest, as files | built: `cycles/request.md` and `cycles/mission.md` of the chat, and `## request` in an engine's file. Every key, with its range, and what stays in code: [lifecycles.md](lifecycles.md), sections 2 and 14 |
+| D | the kinds, `set`, the skill, the test over every kind | built: twenty kinds in `crates/app/src/kinds.rs`, what the app keeps and what an agent is made of; one of them, `list`, is written by the app as three others (an object, a card and a page), so one call and one question make something the person keeps, with one test that takes each through its whole life; what everyone can do is compared before and after a change; the table in the skill app-change is held to the kinds by a test. The person has all of it on the page Settings, Every part, which names no kind, nor does what `--check` lays out of it. [lifecycles.md](lifecycles.md), section 8 |
 | E | words: the person's own over the shipped, and keys for the words in pages | built: [lifecycles.md](lifecycles.md), section 15. A language's words are a kind of D too, `word`; the names of the signs' pictures are not |
 | F | what a person is asked less | built: below |
 
@@ -87,7 +87,7 @@ What need not be chosen is one press away, never gone.
 | Agents | description, instructions, memory | "More": how it thinks, what it can use, how it works. It opens by itself when something there is wrong |
 
 - **The look** asks `/models` at five ports of this computer, with no key, and only after the press: 1234, 8000, 8080,
-  8873, 11434. A phone does not look, nor does a browser that lets no page reach its own computer: there the form for an
+  8873, 11434. What a list itself says is no model to talk with is not offered. A phone does not look, nor does a browser that lets no page reach its own computer: there the form for an
   address is open at once.
 - **What stands behind a press is checked too:** `dry --check` draws it open.
 - **That the prompt is shown** is not kept: after the app was closed it is put away again.

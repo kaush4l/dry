@@ -1,52 +1,47 @@
-//! map.rs: the elements `map` with its `place`s, and `beside` (`ui/elements/`). What a place says is laid out by
-//! the components in `ui/components/`; here is only where each stands, the lines between them, and the keys.
+//! map.rs: the elements `map` with its `place`s, and `beside` (`ui/elements/`). Here is where each place stands, the
+//! lines between them, and the keys.
 //!
 //! ```text
-//!   ┌ who leads ────────────┐ ┃ head            as wide as there is room: three beside each other
-//!   └┬──────────────────────┘ ┃──────           one that goes in rounds is two wide, one in parts three
-//!    ├──┐      ┌──────┐       ┃ body
-//!    │ ┌┴───┐ ┌┴───┐ ┌┴───┐   ┃                 a row is as high as where something is open beside it,
-//!    │ └────┘ └────┘ └────┘   ┃──────           so nothing goes up or down for that
-//!    └──┐                     ┃ foot
+//!              (o)               ┃ head         a tree, where all fit beside each other
+//!            the shop            ┃──────
+//!          ┌────┴────┐           ┃ body         (o) the shop       else, and on a phone, a line for each
+//!         (o)       (o)          ┃               ├ (o) the cart
+//!       the cart  the till       ┃──────         │  └ (v) its page
+//!      (v) made   ( ) to come    ┃ foot         └ (o) the till
 //! ```
+//!
+//! All is laid out by the width there is with something open beside it, so nothing goes up or down for that.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use dry_core::id as token;
-use dry_core::ui::{Call, Element, FlowLook, Given, LabelLook, Node, Part, PlaceLook, measure, pane};
-use gpui::prelude::FluentBuilder;
+use dry_core::ui::{Call, Element, Given, Node, Part, measure, pane};
 use gpui::{AnyElement, App, AppContext, AvailableSpace, Bounds, ClickEvent, Div, FocusHandle, Global, Hsla, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, PathBuilder, Pixels, Point, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, px, size};
 use gpui_component::resizable::HandleEdge;
 use gpui_component::{ActiveTheme, h_flex, v_flex};
 
-use super::signs::{BARS, step};
+use super::signs;
 use crate::bridge::{CurrentLook, hsla};
 use crate::components::Typed;
-use crate::elements::{gap, measured_px, probe, stack};
+use crate::elements::{body, gap, measured_px, probe, stack, width_of};
 use crate::panes;
 use crate::text::{self, InStyle as _, style};
 use crate::view::{Folded, Probe};
 
-/// How far the places stand in from the line that goes down beside them, and where that is.
-const IN: f32 = 20.;
-const TRUNK: f32 = 9.;
-/// How far above a row its line is, and how much is free there.
-const OVER: f32 = 13.;
-const ABOVE: f32 = 26.;
-/// Where a line meets the top of a place, from its left edge; and how round a corner of it is.
-const MEETS: f32 = 17.;
-const ROUND: f32 = 6.;
-/// The same between the parts of one, and how far their side lines are from its edges.
-const FORK: f32 = 11.;
-const SIDE: f32 = 9.;
-/// How many stand beside each other, and how many parts do.
-const COLUMNS: usize = 3;
-/// A place narrower than this has two lines for what goes on in it.
-const LITTLE: f32 = 230.;
-/// The same for the one on top, which says how all of them stand.
-const SHORT: f32 = 440.;
+/// How much is free between a place and those that come from it, where the lines are; and between two beside each other.
+const DOWN: f32 = 40.;
+const APART: f32 = 12.;
+/// How much is free at each side of the tree, where there is room: a line that goes past all of a row stands there. Where
+/// there is none it goes down the very edge.
+const BESIDE: f32 = APART / 2. + 1.;
+/// How wide a place is at the most, and the one that all come from.
+const WIDEST: f32 = 250.;
+const TOP_WIDEST: f32 = 460.;
+/// In a list: how far further in each stands than the one it came from, and how much is free between two.
+const IN: f32 = 22.;
+const BETWEEN: f32 = 2.;
 
 /// How wide the page beside what is open is, and how wide it is at its narrowest: what the map lays itself out by.
 #[derive(Clone, Copy)]
@@ -56,18 +51,6 @@ struct Across {
 }
 
 impl Global for Across {}
-
-/// How the words of a moment stand where they are drawn (`label.moment`): always as high, whatever they say.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Moment {
-    OneLine,
-    /// Two, and one line of them is the lower: it stands at the foot of a place.
-    TwoAtFoot,
-    /// Two, and one line of them is the upper: other lines stand over it.
-    TwoUnder,
-}
-
-impl Global for Moment {}
 
 // ── What is open, beside its page ────────────────────────────────────────
 
@@ -106,18 +89,24 @@ fn of<'a>(holds: &'a [Part], name: &str) -> &'a [Node] {
     holds.iter().find(|part| &*part.words == name).map_or(&[], |part| &part.holds)
 }
 
-/// The place that is open, with how near it is looked at.
-fn opened(nodes: &[Node]) -> Option<(Call, String)> {
+/// Where one step back from what is open on the page leads.
+fn opened(nodes: &[Node]) -> Option<Call> {
     nodes.iter().find_map(|node| match &node.element {
-        Element::Place { open: Some(open), call: Some(call), .. } => Some((call.clone(), open.to_string())),
-        Element::Map { holds } => opened(holds),
+        Element::Place { open: Some(open), call: Some(call), .. } | Element::Pick { open: Some(open), call: Some(call), .. } => Some(back(call, open)),
+        Element::Map { holds } | Element::Row { holds } => opened(holds),
         _ => None,
     })
 }
 
-/// One step back: from the details to what is short, and from there to the map.
+/// From what lies deeper to the page `open` names, from somebody who works to all of it, and from there to the map.
 fn back(call: &Call, open: &str) -> Call {
-    if open == "details" { with(call, "side", "short") } else { Call { tool: call.tool.clone(), with: Arc::from([]) } }
+    if open != "yes" {
+        return with(call, "page", open);
+    }
+    // (What the place has no value for is there with no words, and the page it opens is no step of its own.)
+    let mut given: Vec<_> = call.with.iter().filter(|(name, given)| &**name != "page" && !matches!(given, Given::Words(words) if words.is_empty())).cloned().collect();
+    given.pop();
+    Call { tool: call.tool.clone(), with: given.into() }
 }
 
 /// The same call with this value too.
@@ -128,11 +117,23 @@ fn with(call: &Call, name: &str, value: &str) -> Call {
 
 /// A column that scrolls by itself, and stays where it was scrolled to.
 fn scrolls(id: String, inside: Div, kept: &mut Typed, cx: &mut App) -> impl IntoElement + use<> {
+    scrolls_with(id, inside, None, kept, cx)
+}
+
+/// `log`: how many lines it has, of one that begins at its end, and stays there while more comes, until it is scrolled away.
+fn scrolls_with(id: String, inside: Div, log: Option<usize>, kept: &mut Typed, cx: &mut App) -> impl IntoElement + use<> {
     let whole = cx.try_global::<Probe>().is_some_and(|probe| probe.whole);
     let own = kept.get_or_make(&id, || cx.new(|_| ScrollHandle::new())).read(cx).clone();
     let handle = if whole { ScrollHandle::new() } else { own };
     if whole {
         cx.global_mut::<Probe>().columns.push(handle.clone());
+    } else if let Some(count) = log {
+        let had = kept.get_or_make(&format!("{id}, its lines"), || cx.new(|_| 0usize));
+        let before = had.update(cx, |had, _| std::mem::replace(had, count));
+        let is_at_end = -handle.offset().y + px(24.) >= handle.max_offset().y;
+        if before == 0 || count > before && is_at_end {
+            handle.scroll_to_bottom();
+        }
     }
     // (In a page that scrolls itself only what is to be seen of it counts: the gallery has one far down.)
     let held = cx.has_global::<Probe>().then(|| {
@@ -198,8 +199,8 @@ fn panes_in(id: &str, holds: &[Part], across: f32, down: Option<Pixels>, kept: &
     drawn
         .track_focus(&focus)
         .on_key_down(move |key: &KeyDownEvent, window, cx| {
-            if let ("escape", Some((call, open))) = (key.keystroke.key.as_str(), &open) {
-                crate::press(back(call, open), &pressed, window, cx);
+            if let ("escape", Some(call)) = (key.keystroke.key.as_str(), &open) {
+                crate::press(call.clone(), &pressed, window, cx);
                 cx.stop_propagation();
             }
         })
@@ -218,9 +219,8 @@ fn pane_of(id: &str, holds: &[Part], down: Option<Pixels>, kept: &mut Typed, win
     // (Each that is opened begins at its own top.)
     let which = of(holds, "head").first().map(|node| node.id.to_string()).unwrap_or_default();
     let head = stack(of(holds, "head"), kept, window, cx);
-    cx.set_global(Moment::TwoUnder);
-    let body = stack(of(holds, "body"), kept, window, cx);
-    cx.set_global(Moment::OneLine);
+    let log = of(holds, "log");
+    let body = stack(if log.is_empty() { of(holds, "body") } else { log }, kept, window, cx);
     let foot = of(holds, "foot");
     let foot = (!foot.is_empty()).then(|| stack(foot, kept, window, cx));
     // (Where all of it scrolls as one its box is over what grows: nothing moves that from under a finger.)
@@ -234,7 +234,7 @@ fn pane_of(id: &str, holds: &[Part], down: Option<Pixels>, kept: &mut Typed, win
         .size_full()
         .min_h_0()
         .child(head.flex_none().px(inset).pt(inset).pb(inset * 0.5).border_b_1().border_color(edge))
-        .child(scrolls(format!("{id}, {which}"), body, kept, cx))
+        .child(scrolls_with(format!("{id}, {which}{}", if log.is_empty() { "" } else { ", its log" }), body, Some(log.len()).filter(|lines| *lines > 0), kept, cx))
         .children(foot.map(|foot| foot.flex_none().px(inset).py(inset * 0.75).border_t_1().border_color(edge)))
 }
 
@@ -244,26 +244,45 @@ fn pane_of(id: &str, holds: &[Part], down: Option<Pixels>, kept: &mut Typed, win
 struct Place<'a> {
     node: &'a Node,
     spoken: &'a str,
-    key: Option<&'a str>,
+    name: &'a str,
+    about: Option<&'a str>,
+    foot: Option<&'a str>,
+    sign: &'a str,
+    key: &'a str,
     within: Option<&'a str>,
-    joins: bool,
+    after: Vec<&'a str>,
     state: &'a str,
-    open: Option<&'a str>,
+    is_open: bool,
     call: Option<&'a Call>,
-    is_top: bool,
-    holds: &'a [Node],
 }
 
 fn place(node: &Node) -> Option<Place<'_>> {
-    let Element::Place { spoken, key, within, joins, state, open, call, look, holds } = &node.element else { return None };
-    Some(Place { node, spoken, key: key.as_deref(), within: within.as_deref(), joins: joins.is_some(), state: state.as_deref().unwrap_or_default(), open: open.as_deref(), call: call.as_ref(), is_top: *look == PlaceLook::Top, holds })
+    let Element::Place { spoken, name, about, foot, sign, key, within, after, state, open, call } = &node.element else { return None };
+    Some(Place {
+        node,
+        spoken,
+        name,
+        about: about.as_deref(),
+        foot: foot.as_deref(),
+        sign: sign.as_deref().unwrap_or("next"),
+        key: key.as_deref().unwrap_or_default(),
+        within: within.as_deref(),
+        after: after.as_deref().unwrap_or_default().split_whitespace().collect(),
+        state: state.as_deref().unwrap_or_default(),
+        is_open: open.is_some(),
+        call: call.as_ref(),
+    })
 }
 
-impl Place<'_> {
-    /// It goes round by round.
-    fn has_bars(&self) -> bool {
-        self.holds.iter().any(|node| matches!(&node.element, Element::Flow { steps, look: FlowLook::Down, .. } if steps.lines().any(|line| BARS.contains(&step(line).0))))
-    }
+/// How one is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Form {
+    /// The one that all come from, in the middle of the tree.
+    Top,
+    /// In the tree, with its sign over its name.
+    Tree,
+    /// With its sign before its name: under the tree, and in a list.
+    Line,
 }
 
 /// Where one stands on the map, in px from its top left corner.
@@ -281,11 +300,15 @@ impl Rect {
     }
 }
 
-/// A line on the map: down, across and down again, with round corners.
+/// A line on the map. In a tree it goes down in soft bends, in a list down and then across.
+#[derive(Debug, PartialEq)]
 struct Line {
-    points: Vec<(f32, f32)>,
-    colour: Hsla,
-    thick: f32,
+    from: (f32, f32),
+    to: (f32, f32),
+    /// Where it goes straight down past a row of others: across, from, to.
+    past: Vec<(f32, f32, f32)>,
+    is_bent: bool,
+    state: String,
 }
 
 /// Which of `rects` is nearest to the one at `from` in this direction, by where they stand: what is off to the side
@@ -302,227 +325,312 @@ fn nearest(from: usize, way: (f32, f32), rects: &[Rect]) -> Option<usize> {
     found.min_by(|one, other| one.1.total_cmp(&other.1)).map(|(at, _)| at)
 }
 
-/// Which stand in each row: in the order they come, each in the first row with as many columns free as it takes. So one
-/// that comes last moves none that was there.
-fn rows(spans: &[usize], columns: usize) -> Vec<Vec<usize>> {
-    let mut rows: Vec<(usize, Vec<usize>)> = Vec::new();
-    for (at, span) in spans.iter().enumerate() {
-        match rows.iter_mut().find(|(taken, _)| taken + span <= columns) {
-            Some((taken, row)) => {
-                *taken += span;
-                row.push(at);
+/// Who comes from whom, by their places in the order they were given.
+struct Tree {
+    /// Of each, those that come from it, in rows: whoever waits for another of them stands in a row under that one's.
+    rows: Vec<Vec<Vec<usize>>>,
+    /// The first that comes from nobody.
+    top: usize,
+}
+
+impl Tree {
+    fn of(places: &[Place]) -> Tree {
+        let top = places.iter().position(|one| one.within.is_none()).unwrap_or_default();
+        let rows = places.iter().enumerate().map(|(at, one)| {
+            // (One that names nobody who is there comes from the top.)
+            let is_its = |other: &Place| match other.within {
+                Some(within) if places.iter().any(|one| one.key == within) => within == one.key,
+                _ => at == top,
+            };
+            let mut left: Vec<usize> = (0..places.len()).filter(|other| *other != at && *other != top && !one.key.is_empty() && is_its(&places[*other])).collect();
+            let mut rows: Vec<Vec<usize>> = Vec::new();
+            while !left.is_empty() {
+                let waits = |other: &usize| left.iter().any(|before| before != other && places[*other].after.contains(&places[*before].key));
+                let (later, now): (Vec<usize>, Vec<usize>) = left.iter().partition(|other| waits(other));
+                // (Two that wait for each other go at once.)
+                let (now, later) = if now.is_empty() { (later, now) } else { (now, later) };
+                rows.push(now);
+                left = later;
             }
-            None => rows.push((*span, vec![at])),
-        }
+            rows
+        }).collect();
+        Tree { rows, top }
     }
-    rows.into_iter().map(|(_, row)| row).collect()
+
+    /// How wide it is with all that comes from it, where a place is so wide.
+    fn wide(&self, at: usize, place: f32) -> f32 {
+        let row = |row: &Vec<usize>| row.iter().map(|one| self.wide(*one, place)).sum::<f32>() + APART * (row.len() as f32 - 1.);
+        self.rows[at].iter().map(row).fold(place, f32::max)
+    }
+
+    /// Those from the top that nothing comes from, and that nobody is at: they can stand under the tree.
+    fn apart(&self, places: &[Place]) -> Vec<usize> {
+        self.rows[self.top].iter().flatten().copied().filter(|at| self.rows[*at].is_empty() && places[*at].state.is_empty()).collect()
+    }
+
+    /// Whether this one waits for that one, or for one that does.
+    fn waits(places: &[Place], one: usize, before: usize, seen: &mut Vec<usize>) -> bool {
+        if seen.contains(&one) {
+            return false; // two that wait for each other
+        }
+        seen.push(one);
+        let of = |key: &&str| places.iter().position(|place| place.key == *key);
+        places[one].after.iter().filter_map(of).any(|other| other == before || Tree::waits(places, other, before, seen))
+    }
+
+    /// Without these.
+    fn without(mut self, gone: &[usize]) -> Tree {
+        self.rows.iter_mut().for_each(|rows| {
+            rows.iter_mut().for_each(|row| row.retain(|at| !gone.contains(at)));
+            rows.retain(|row| !row.is_empty());
+        });
+        self
+    }
+
+    /// Each with how deep it stands, one after the other as they are read.
+    fn read(&self, at: usize, deep: usize, into: &mut Vec<(usize, usize)>) {
+        into.push((at, deep));
+        self.rows[at].iter().flatten().for_each(|one| self.read(*one, deep + 1, into));
+    }
 }
 
-/// Where each of a row stands, from `left`, over `wide`: a column of `columns`, or all of it where it is the only row.
-fn columns(row: &[usize], spans: &[usize], columns: usize, is_only: bool, (left, wide, between): (f32, f32, f32)) -> Vec<(f32, f32)> {
-    let count = if is_only { row.iter().map(|at| spans[*at]).sum() } else { columns };
-    let one = (wide - between * (count as f32 - 1.)) / count as f32;
-    let mut taken = 0.;
-    row.iter().map(|at| {
-        let span = spans[*at] as f32;
-        let from = left + taken * (one + between);
-        taken += span;
-        (from, one * span + between * (span - 1.))
-    }).collect()
-}
-
-/// The box of a place, and what is in it: the last line, of the moment, stands at its foot.
-fn inside(one: &Place, high: Option<f32>, is_narrow: bool, kept: &mut Typed, window: &mut Window, cx: &mut App) -> Div {
-    cx.set_global(match (is_narrow, one.is_top) {
-        (false, _) => Moment::OneLine,
-        (true, true) => Moment::TwoUnder,
-        (true, false) => Moment::TwoAtFoot,
-    });
-    let inset = px(cx.global::<CurrentLook>().0.size(token::SPACE_INSET_MD));
-    let within = gap(cx);
-    let ends = one.holds.last().is_some_and(|last| matches!(&last.element, Element::Label { look: LabelLook::Moment, .. }));
-    let (above, foot) = one.holds.split_at(one.holds.len() - usize::from(ends));
-    let above = stack(above, kept, window, cx).gap(within * 0.75);
-    let foot = (!foot.is_empty()).then(|| stack(foot, kept, window, cx).mt_auto());
-    cx.set_global(Moment::OneLine);
-    v_flex().w_full().p(inset).gap(within * 0.75).when_some(high, |all, high| all.h(px(high))).child(above).children(foot)
+/// What is in a place.
+fn inside(one: &Place, form: Form, cx: &App) -> Div {
+    let look = &cx.global::<CurrentLook>().0;
+    let quiet = hsla(look.color(token::COLOR_TEXT_SECONDARY));
+    let now = match one.state {
+        "working" => hsla(look.color(token::COLOR_GLOW)),
+        "needs-you" => hsla(look.color(token::COLOR_WARNING)),
+        _ => quiet,
+    };
+    let (name, note) = (style(text::LABEL, cx), style(text::NOTE, cx));
+    let mark = signs::sign(one.sign, cx);
+    // (What goes on is as high whatever it says, and is there as long as somebody is at it.)
+    let about = one.about.map(|about| div().w_full().min_w_0().truncate().in_style(&style(text::NOTE_CODE, cx)).text_color(now).child(about.to_string()));
+    let foot = |of: Div| one.foot.map(|foot| of.min_w_0().truncate().in_style(&note).text_color(quiet).child(foot.to_string()));
+    if form == Form::Line {
+        let is_quiet = one.about.is_none() && one.state.is_empty();
+        let named = div().flex_1().min_w(px(signs::LEAST)).line_clamp(2).text_ellipsis().in_style(&if is_quiet { style(text::SMALL, cx) } else { name }).child(one.name.to_string());
+        let foot = foot(div().flex_none().max_w_full());
+        let words = v_flex().flex_1().min_w_0().child(h_flex().w_full().min_w_0().flex_wrap().items_baseline().gap_x(px(10.)).child(named).children(foot)).children(about);
+        return h_flex().w_full().items_start().gap(px(9.)).px(px(6.)).py(px(4.)).child(div().pt(px(3.)).child(mark)).child(words);
+    }
+    let named = div().max_w_full().text_center().line_clamp(2).text_ellipsis().in_style(&if form == Form::Top { style(text::HEADING, cx) } else { name }).child(one.name.to_string());
+    v_flex().w_full().items_center().gap(px(3.)).px(px(8.)).py(px(7.)).child(mark).child(named.pt(px(3.))).children(about.map(|about| about.text_center())).children(foot(div().w_full().text_center()))
 }
 
 /// How high a place is where it is this wide.
-fn high(one: &Place, wide: f32, is_narrow: bool, kept: &mut Typed, window: &mut Window, cx: &mut App) -> f32 {
-    let drawn = inside(one, None, is_narrow, kept, window, cx).in_style(&style(text::BODY, cx));
+fn high(one: &Place, form: Form, wide: f32, window: &mut Window, cx: &mut App) -> f32 {
+    let drawn = inside(one, form, cx).in_style(&style(text::BODY, cx));
     let mut drawn = div().w(px(wide)).child(drawn).into_any_element();
     let took = drawn.layout_as_root(size(AvailableSpace::Definite(px(wide)), AvailableSpace::MinContent), window, cx);
     f32::from(took.height).ceil() + 2.
 }
 
-/// How wide a place is that is only as wide as what is in it.
-fn long(one: &Place, kept: &mut Typed, window: &mut Window, cx: &mut App) -> f32 {
-    let inset = px(cx.global::<CurrentLook>().0.size(token::SPACE_INSET_MD));
-    let drawn = crate::elements::inside(one.holds, kept, window, cx);
-    let mut drawn = h_flex().px(inset).in_style(&style(text::BODY, cx)).children(drawn).into_any_element();
-    f32::from(drawn.layout_as_root(size(AvailableSpace::MaxContent, AvailableSpace::MinContent), window, cx).width).ceil() + 4.
-}
-
-/// Every place with where it stands and whether it is narrow, and the lines of the map.
-struct Laid<'a> {
-    places: Vec<(Place<'a>, Rect, bool)>,
+/// Every place with where it stands, and the lines of the map.
+struct Laid {
+    rects: Vec<(usize, Form, Rect)>,
     lines: Vec<Line>,
-    dots: Vec<(f32, f32, Hsla)>,
     high: f32,
 }
 
-/// The colours of the lines.
-struct Colours {
-    line: Hsla,
-    now: Hsla,
-    you: Hsla,
+/// The tree, as it is laid out.
+struct Lays<'a, 'b> {
+    places: &'b [Place<'a>],
+    tree: &'b Tree,
+    /// How wide a place is at the least, and how high one is that is so wide.
+    place: f32,
+    high: &'b mut dyn FnMut(&Place, Form, f32) -> f32,
+    /// How wide all of it is.
+    wide: f32,
+    laid: Laid,
 }
 
-impl Colours {
-    fn of(&self, state: &str) -> Option<Hsla> {
-        match state {
-            "working" => Some(self.now),
-            "needs-you" => Some(self.you),
-            _ => None,
-        }
+/// A row, as it was laid out: from where to where each in it stands across with all that comes from it, and down.
+struct Row {
+    ones: Vec<(usize, f32, f32)>,
+    top: f32,
+    end: f32,
+}
+
+impl Row {
+    /// Where a line goes down past it without going through anything, nearest to `x`, on a map so wide.
+    fn free(&self, x: f32, wide: f32) -> f32 {
+        let is_free = |x: f32| self.ones.iter().all(|(_, from, to)| x <= *from + 1. || x >= *to - 1.);
+        let (first, last) = (self.ones.iter().map(|one| one.1).fold(f32::MAX, f32::min), self.ones.iter().map(|one| one.2).fold(f32::MIN, f32::max));
+        let between = self.ones.windows(2).map(|two| (two[0].2 + two[1].1) / 2.);
+        let ways = between.chain([x, (first - APART / 2.).max(1.), (last + APART / 2.).min(wide - 1.)]).filter(|x| is_free(*x));
+        ways.min_by(|one, other| (one - x).abs().total_cmp(&(other - x).abs())).unwrap_or(x)
     }
 }
 
-fn lay<'a>(holds: &'a [Node], across: Across, kept: &mut Typed, window: &mut Window, cx: &mut App) -> Laid<'a> {
-    let (tops, all): (Vec<Place>, Vec<Place>) = holds.iter().filter_map(place).partition(|one| one.is_top);
-    let (parts, ones): (Vec<Place>, Vec<Place>) = all.into_iter().partition(|one| one.within.is_some());
-    let look = &cx.global::<CurrentLook>().0;
-    let inset = look.size(token::SPACE_INSET_MD);
-    let line = hsla(look.color(token::COLOR_TEXT_SECONDARY)).opacity(0.75);
-    let colours = Colours { line, now: hsla(look.color(token::COLOR_GLOW)), you: hsla(look.color(token::COLOR_WARNING)) };
-    let between = f32::from(gap(cx)) * 1.5;
-    let count = if across.least < f32::from(measured_px(measure::MAP_FOLDS, cx)) { 1 } else { COLUMNS };
-    let mut laid = Laid { places: Vec::new(), lines: Vec::new(), dots: Vec::new(), high: 0. };
-    let mut top = 0.;
-    for one in tops {
-        let is_narrow = across.least < SHORT;
-        let tall = high(&one, across.now, is_narrow, kept, window, cx).max(high(&one, across.least, is_narrow, kept, window, cx));
-        laid.places.push((one, Rect { left: 0., top, wide: across.now, high: tall }, is_narrow));
-        top += tall;
+fn lay(places: &[Place], across: Across, window: &mut Window, cx: &mut App) -> Laid {
+    let place = f32::from(measured_px(measure::MAP_PLACE, cx));
+    let laid = Laid { rects: Vec::new(), lines: Vec::new(), high: 0. };
+    if places.is_empty() {
+        return laid;
     }
-    let trunk = top - 4.;
-    let of = |key: Option<&str>| parts.iter().filter(|part| key.is_some() && part.within == key && !part.joins).count();
-    let spans: Vec<usize> = ones.iter().map(|one| if of(one.key) > 0 { COLUMNS } else { 1 + usize::from(one.has_bars()) }.min(count)).collect();
-    let rows = rows(&spans, count);
-    let is_only = rows.len() == 1;
-    let mut ones: Vec<Option<Place>> = ones.into_iter().map(Some).collect();
-    let mut parts: Vec<Option<Place>> = parts.into_iter().map(Some).collect();
-    for row in &rows {
-        top += ABOVE;
-        let at = |wide: f32| columns(row, &spans, count, is_only, (IN, wide - IN, between));
-        let (now, least) = (at(across.now), at(across.least));
-        let first = laid.places.len();
-        let mut tall: f32 = 0.;
-        for (index, ((left, wide), (_, narrow))) in row.iter().zip(now.into_iter().zip(least)) {
-            let one = ones[*index].take().expect("each is in one row");
-            let is_narrow = narrow < LITTLE;
-            let own = high(&one, narrow, is_narrow, kept, window, cx);
-            let key = one.key.map(str::to_string);
-            let state = one.state.to_string();
-            laid.places.push((one, Rect { left, top, wide, high: own }, is_narrow));
-            let its: Vec<Place> = parts.iter_mut().filter(|part| key.is_some() && part.as_ref().is_some_and(|part| part.within == key.as_deref())).filter_map(Option::take).collect();
-            let own = if its.is_empty() { own } else { laid.parts(its, (left, top + own - inset * 0.5, wide, narrow, inset), &colours, between, kept, window, cx) - top };
-            tall = tall.max(own);
-            // Down beside them all, and to this one.
-            let (over, x) = (top - OVER, left + MEETS);
-            let way = vec![(TRUNK, trunk), (TRUNK, over), (x, over), (x, top)];
-            // (The one to who needs the person is over the others, all the way.)
-            match (colours.of(&state), state == "needs-you") {
-                (Some(colour), true) => laid.lines.push(Line { points: way, colour, thick: 2. }),
-                (colour, _) => {
-                    laid.lines.insert(0, Line { points: way, colour: colours.line, thick: 1.3 });
-                    laid.lines.extend(colour.map(|colour| Line { points: vec![(x, over + ROUND), (x, top)], colour, thick: 2. }));
-                }
-            }
-            laid.dots.extend(colours.of(&state).map(|colour| (x, top, colour)));
+    let tree = Tree::of(places);
+    let is_folded = across.least < f32::from(measured_px(measure::MAP_FOLDS, cx));
+    let fits = |tree: &Tree| !is_folded && tree.wide(tree.top, place) <= across.least;
+    let (tree, apart) = if fits(&tree) {
+        (tree, Vec::new())
+    } else {
+        let apart = tree.apart(places);
+        let less = Tree::of(places).without(&apart);
+        // (With nothing left in it, the tree would say nothing.)
+        if !fits(&less) || less.rows[less.top].is_empty() {
+            return list(places, &tree, across, window, cx);
         }
-        // Each of a row is as high as the highest.
-        laid.places[first..].iter_mut().filter(|(one, ..)| one.within.is_none()).for_each(|(_, rect, _)| rect.high = tall);
-        top += tall;
-    }
-    laid.high = top + 4.;
+        (less, apart)
+    };
+    let mut measured = |one: &Place, form: Form, wide: f32| high(one, form, wide, window, cx);
+    let mut lays = Lays { places, tree: &tree, place, high: &mut measured, wide: across.now, laid };
+    let bottom = lays.all(across);
+    let mut laid = lays.laid;
+    laid.high = rows_under(places, &apart, bottom, across, &mut laid.rects, window, cx) + 6.;
     laid
 }
 
-impl<'a> Laid<'a> {
-    /// The parts of one, under its own words, which end at `top`; and where all of it ends.
-    #[allow(clippy::too_many_arguments)]
-    fn parts(&mut self, its: Vec<Place<'a>>, (left, top, wide, narrow, inset): (f32, f32, f32, f32, f32), colours: &Colours, between: f32, kept: &mut Typed, window: &mut Window, cx: &mut App) -> f32 {
-        let (joins, its): (Vec<Place>, Vec<Place>) = its.into_iter().partition(|one| one.joins);
-        let across = if narrow < f32::from(measured_px(measure::MAP_PARTS, cx)) { 1 } else { COLUMNS };
-        let many = its.len() > across;
-        let sides = if many { SIDE + 2. * ROUND } else { inset };
-        let spans = vec![1; its.len()];
-        let rows = rows(&spans, across);
-        let (from, title) = (left + MEETS, top);
-        let mut y = top;
-        let mut its: Vec<Option<Place>> = its.into_iter().map(Some).collect();
-        let line = |points: Vec<(f32, f32)>| Line { points, colour: colours.line, thick: 1.3 };
-        let (mut over, mut under, mut first_under) = (0., 0., 0.);
-        for (number, row) in rows.iter().enumerate() {
-            y += FORK * 2.;
-            let at = |wide: f32| columns(row, &spans, across, !many, (left + sides, wide - sides * 2., between));
-            let (now, least) = (at(wide), at(narrow));
-            let first = self.places.len();
-            let mut tall: f32 = 0.;
-            for (index, ((x, wide), (_, narrow))) in row.iter().zip(now.into_iter().zip(least)) {
-                let one = its[*index].take().expect("each is in one row");
-                let is_narrow = narrow < LITTLE;
-                tall = tall.max(high(&one, narrow, is_narrow, kept, window, cx));
-                self.places.push((one, Rect { left: x, top: y, wide, high: 0. }, is_narrow));
-            }
-            let above = y - FORK;
-            under = y + tall + FORK;
-            if number == 0 {
-                (over, first_under) = (above, under);
-                self.lines.push(line(vec![(from, title), (from, above)]));
-            }
-            let middles: Vec<(f32, String)> = self.places[first..].iter_mut().map(|(one, rect, _)| {
-                rect.high = tall;
-                (rect.left + rect.wide / 2., one.state.to_string())
-            }).collect();
-            let (begins, ends) = (middles[0].0, middles[middles.len() - 1].0);
-            let left_end = if many { left + SIDE } else { from.min(begins) };
-            self.lines.push(line(vec![(left_end, above), (ends.max(from), above)]));
-            self.lines.push(line(vec![(begins, under), (if many { left + wide - SIDE } else { ends }, under)]));
-            for (x, state) in middles {
-                self.lines.push(line(vec![(x, above), (x, y)]));
-                self.lines.push(line(vec![(x, y + tall), (x, under)]));
-                if let Some(colour) = colours.of(&state) {
-                    self.lines.push(Line { points: vec![(x, above), (x, y)], colour, thick: 2. });
-                    self.dots.push((x, y, colour));
-                }
-            }
-            y += tall + FORK;
-        }
-        if many {
-            let last_over = self.places.last().map_or(over, |(_, rect, _)| rect.top - FORK);
-            self.lines.push(line(vec![(left + SIDE, over), (left + SIDE, last_over)]));
-            self.lines.push(line(vec![(left + wide - SIDE, first_under), (left + wide - SIDE, under)]));
-        }
-        for one in joins {
-            y += FORK;
-            let least = narrow - sides * 2.;
-            let tall = high(&one, least, false, kept, window, cx);
-            let now = long(&one, kept, window, cx).min(least);
-            let x = left + wide / 2.;
-            self.lines.push(line(vec![(x, under), (x, y)]));
-            let state = one.state.to_string();
-            self.places.push((one, Rect { left: x - now / 2., top: y, wide: now, high: tall }, false));
-            if let Some(colour) = colours.of(&state) {
-                self.lines.push(Line { points: vec![(x, under), (x, y)], colour, thick: 2. });
-                self.dots.push((x, y, colour));
-            }
-            y += tall;
-        }
-        y + inset
+impl Lays<'_, '_> {
+    fn all(&mut self, across: Across) -> f32 {
+        let beside = ((across.least - self.tree.wide(self.tree.top, self.place)) / 2.).clamp(0., BESIDE);
+        self.one(self.tree.top, (beside, across.now - 2. * beside), across.least - 2. * beside, 0.)
     }
+
+    /// One with all that comes from it, over `wide` from `left`: where all of it ends. `least` is how wide it has it at the narrowest.
+    fn one(&mut self, at: usize, (left, wide): (f32, f32), least: f32, top: f32) -> f32 {
+        let one = &self.places[at];
+        let (form, widest) = if at == self.tree.top { (Form::Top, TOP_WIDEST) } else { (Form::Tree, WIDEST) };
+        let own = wide.min(widest);
+        let tall = (self.high)(one, form, least.min(widest));
+        let rect = Rect { left: left + (wide - own) / 2., top, wide: own, high: tall };
+        self.laid.rects.push((at, form, rect));
+        // (It has the room it needs at the narrowest; a line goes on from where its words end now.)
+        let drawn = if own > least.min(widest) { (self.high)(one, form, own).min(tall) } else { tall };
+        let foot = (rect.middle().0, top + drawn);
+        let mut end = top + tall;
+        let (mut rows, mut feet): (Vec<Row>, Vec<(usize, usize, (f32, f32))>) = (Vec::new(), Vec::new());
+        for row in &self.tree.rows[at] {
+            let from = end + DOWN;
+            // What is left over goes to each alike.
+            let widths: Vec<f32> = row.iter().map(|one| self.tree.wide(*one, self.place)).collect();
+            let taken = widths.iter().sum::<f32>() + APART * (row.len() as f32 - 1.);
+            let more = |all: f32| (all - taken).max(0.) / row.len() as f32;
+            let (more, more_at_least) = (more(wide), more(least));
+            let mut x = left;
+            let mut ones = Vec::new();
+            for (one, width) in row.iter().zip(&widths) {
+                let first = self.laid.rects.len();
+                end = end.max(self.one(*one, (x, width + more), width + more_at_least, from));
+                let its = &self.laid.rects[first..];
+                let (its_left, its_right) = its.iter().fold((f32::MAX, f32::MIN), |(left, right), (.., rect)| (left.min(rect.left), right.max(rect.left + rect.wide)));
+                let own = its[0].2;
+                let to = (own.middle().0, from);
+                let state = self.places[*one].state.to_string();
+                // From each it waits for, but where another it waits for says so already; and past all that stands between.
+                let before: Vec<Line> = feet.iter().filter_map(|(other, at_row, foot)| {
+                    let is_after = self.places[*one].after.contains(&self.places[*other].key);
+                    let is_said = || feet.iter().any(|(between, ..)| between != other && self.places[*one].after.contains(&self.places[*between].key) && Tree::waits(self.places, *between, *other, &mut Vec::new()));
+                    if !is_after || is_said() {
+                        return None;
+                    }
+                    let has_some = !self.tree.rows[*other].is_empty();
+                    let mut past = Vec::new();
+                    let mut x = foot.0;
+                    for (n, row) in rows.iter().enumerate().skip(*at_row) {
+                        let top = match n == *at_row {
+                            true if !has_some => foot.1,
+                            true => foot.1 + DOWN,
+                            false => row.top,
+                        };
+                        x = if n == *at_row && !has_some { x } else { row.free(x, self.wide) };
+                        past.push((x, top, row.end));
+                    }
+                    Some(Line { from: *foot, to, past, is_bent: true, state: state.clone() })
+                }).collect();
+                let is_first = before.is_empty();
+                self.laid.lines.extend(before);
+                if is_first {
+                    // (One of a later row waits for somebody, but for two that wait for each other.)
+                    let past = rows.iter().map(|row| (row.free(foot.0, self.wide), row.top, row.end)).collect();
+                    self.laid.lines.push(Line { from: foot, to, past, is_bent: true, state });
+                }
+                ones.push((*one, its_left, its_right));
+                x += width + more + APART;
+            }
+            for one in row {
+                let (_, form, rect) = self.laid.rects.iter().rfind(|(at, ..)| at == one).copied().expect("it was laid just now");
+                let words = (self.high)(&self.places[*one], form, rect.wide).min(rect.high);
+                feet.push((*one, rows.len(), (rect.middle().0, rect.top + words)));
+            }
+            rows.push(Row { ones, top: from, end });
+        }
+        end
+    }
+}
+
+/// Those that stand under the tree, as many in a row as there is room for, each row in the middle: where they end.
+fn rows_under(places: &[Place], apart: &[usize], top: f32, across: Across, rects: &mut Vec<(usize, Form, Rect)>, window: &mut Window, cx: &mut App) -> f32 {
+    if apart.is_empty() {
+        return top;
+    }
+    let small = style(text::SMALL, cx).size.unwrap_or(body(cx));
+    let sign = f32::from(signs::across(cx));
+    let mut rows: Vec<(f32, Vec<(usize, f32)>)> = Vec::new();
+    for at in apart {
+        let one = &places[*at];
+        let wide = width_of(one.name, small, window, cx) + one.foot.map_or(0., |foot| width_of(foot, small, window, cx) + 10.) + sign + 26.;
+        let wide = wide.ceil().min(WIDEST);
+        match rows.last_mut() {
+            Some((taken, row)) if *taken + APART + wide <= across.least => {
+                *taken += APART + wide;
+                row.push((*at, wide));
+            }
+            _ => rows.push((wide, vec![(*at, wide)])),
+        }
+    }
+    let mut y = top + DOWN * 0.7;
+    for (taken, row) in rows {
+        let mut x = (across.now - taken) / 2.;
+        let mut tall: f32 = 0.;
+        for (at, wide) in &row {
+            tall = tall.max(high(&places[*at], Form::Line, *wide, window, cx));
+        }
+        for (at, wide) in row {
+            rects.push((at, Form::Line, Rect { left: x, top: y, wide, high: tall }));
+            x += wide + APART;
+        }
+        y += tall + BETWEEN;
+    }
+    y
+}
+
+/// A line for each, one under the other.
+fn list(places: &[Place], tree: &Tree, across: Across, window: &mut Window, cx: &mut App) -> Laid {
+    let mut read = Vec::new();
+    tree.read(tree.top, 0, &mut read);
+    let mut laid = Laid { rects: Vec::new(), lines: Vec::new(), high: 0. };
+    let sign = f32::from(signs::across(cx));
+    // Where the sign is of the last one at each depth.
+    let mut last: Vec<(f32, f32)> = Vec::new();
+    let mut top = 0.;
+    for (at, deep) in read {
+        let left = deep as f32 * IN;
+        let tall = high(&places[at], Form::Line, (across.least - left).max(80.), window, cx);
+        let (x, y) = (left + 6. + sign / 2., top + 8. + sign / 2.);
+        while last.len() > deep {
+            last.pop();
+        }
+        if let Some((from, down)) = last.last() {
+            laid.lines.push(Line { from: (*from, down + sign / 2. + 2.), to: (x - sign / 2. - 3., y), past: Vec::new(), is_bent: false, state: places[at].state.to_string() });
+        }
+        last.push((x, y));
+        laid.rects.push((at, Form::Line, Rect { left, top, wide: across.now - left, high: tall }));
+        top += tall + BETWEEN;
+    }
+    laid.high = top + 4.;
+    laid
 }
 
 pub fn map(id: &str, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -531,53 +639,44 @@ pub fn map(id: &str, holds: &[Node], kept: &mut Typed, window: &mut Window, cx: 
         let across = (alone(window, cx) - 48.).min(if is_folded(cx) { 480. } else { 260. });
         Across { now: across, least: across }
     });
-    let laid = lay(holds, across, kept, window, cx);
+    let places: Vec<Place> = holds.iter().filter_map(place).collect();
+    let laid = lay(&places, across, window, cx);
     // Who can be gone to by the arrows: all but one that opens nothing.
-    let goes: Vec<(FocusHandle, Rect, Call)> = laid.places.iter().filter_map(|(one, rect, _)| {
+    let goes: Vec<(FocusHandle, Rect, Call)> = laid.rects.iter().filter_map(|(at, _, rect)| {
+        let one = &places[*at];
         let focus = kept.get_or_make(&format!("{}, its keys", one.node.id), || cx.new(|cx| cx.focus_handle())).read(cx).clone();
         Some((focus, *rect, one.call?.clone()))
     }).collect();
     let goes = Rc::new(goes);
-    let is_open = laid.places.iter().any(|(one, ..)| one.open.is_some());
+    let is_open = places.iter().any(|one| one.is_open);
     let mut drawn: Vec<AnyElement> = Vec::new();
-    for (one, rect, is_narrow) in &laid.places {
-        drawn.push(boxed(one, *rect, *is_narrow, &goes, is_open, kept, window, cx));
+    for (at, form, rect) in &laid.rects {
+        drawn.push(boxed(&places[*at], *form, *rect, &goes, is_open, kept, cx));
     }
-    let Laid { lines, dots, high, .. } = laid;
-    let under = canvas(|_, _, _| (), move |bounds, _, window, _| lines.iter().for_each(|line| paint(line, bounds.origin, window)));
-    let over = canvas(|_, _, _| (), move |bounds, _, window, _| {
-        for (x, y, colour) in &dots {
-            let dot = Bounds::new(bounds.origin + point(px(x - 3.2), px(y - 3.2)), size(px(6.4), px(6.4)));
-            window.paint_quad(gpui::fill(dot, *colour).corner_radii(px(3.2)));
+    let look = &cx.global::<CurrentLook>().0;
+    let (quiet, now, you) = (hsla(look.color(token::COLOR_TEXT_SECONDARY)).opacity(0.45), hsla(look.color(token::COLOR_GLOW)), hsla(look.color(token::COLOR_WARNING)));
+    let Laid { mut lines, high, .. } = laid;
+    // (Those with a colour are drawn over the others.)
+    lines.sort_by_key(|line| !line.state.is_empty());
+    let under = canvas(|_, _, _| (), move |bounds, _, window, _| {
+        for line in &lines {
+            let colour = match line.state.as_str() {
+                "working" => now,
+                "needs-you" => you,
+                _ => quiet,
+            };
+            paint(line, colour, bounds.origin, window);
         }
     });
-    div()
-        .id(SharedString::from(id.to_string()))
-        .relative()
-        .w(px(across.now))
-        .h(px(high))
-        .flex_none()
-        .child(under.absolute().inset_0())
-        .children(drawn)
-        .child(over.absolute().inset_0())
-        .into_any_element()
+    div().id(SharedString::from(id.to_string())).relative().w(px(across.now)).h(px(high)).flex_none().child(under.absolute().inset_0()).children(drawn).into_any_element()
 }
 
-/// The box of a place where it stands. A press opens it, and so does Enter; pressed again, it is gone nearer to.
-#[allow(clippy::too_many_arguments)]
-fn boxed(one: &Place, rect: Rect, is_narrow: bool, goes: &Rc<Vec<(FocusHandle, Rect, Call)>>, is_open: bool, kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
+/// A place where it stands. A press opens it, and so does Enter.
+fn boxed(one: &Place, form: Form, rect: Rect, goes: &Rc<Vec<(FocusHandle, Rect, Call)>>, is_open: bool, kept: &mut Typed, cx: &mut App) -> AnyElement {
     let look = &cx.global::<CurrentLook>().0;
     let radius = px(look.size(token::RADIUS_MD));
-    let quiet = hsla(look.color(token::COLOR_TEXT_SECONDARY));
-    let (edge, is_thick) = match (one.open.is_some(), one.state) {
-        (true, _) => (hsla(look.color(token::COLOR_TEXT_PRIMARY)), true),
-        (_, "needs-you") => (hsla(look.color(token::COLOR_WARNING)), true),
-        _ if one.within.is_some() => (quiet.opacity(0.5), false),
-        _ => (cx.theme().border, false),
-    };
-    let (fill, ring, hover) = (cx.theme().group_box, hsla(look.color(token::COLOR_ACCENT)), cx.theme().muted);
-    let is_part = one.within.is_some();
-    let content = inside(one, Some(rect.high - 2.), is_narrow, kept, window, cx);
+    let (ring, hover) = (hsla(look.color(token::COLOR_ACCENT)), cx.theme().muted);
+    let (fill, edge) = if one.is_open { (cx.theme().group_box, cx.theme().border) } else { (gpui::transparent_black(), gpui::transparent_black()) };
     let place = div()
         .id(SharedString::from(one.node.id.to_string()))
         .absolute()
@@ -590,29 +689,23 @@ fn boxed(one: &Place, rect: Rect, is_narrow: bool, goes: &Rc<Vec<(FocusHandle, R
         .bg(fill)
         .border_1()
         .border_color(edge)
-        .when(is_part && !is_thick, |place| place.border_dashed())
-        .child(content)
-        // (Drawn inside the first line, so that nothing in it moves for it.)
-        .when(is_thick, |place| place.child(div().absolute().inset_0().rounded(radius - px(1.)).border_1().border_color(edge)))
+        .child(inside(one, form, cx))
         .children(probe(format!("{} (place)", one.node.id), cx))
         .aria_label(one.spoken.to_string());
     let Some(call) = one.call.cloned() else { return place.role(Role::Group).into_any_element() };
     let at = goes.iter().position(|(_, known, _)| *known == rect).unwrap_or_default();
     let focus = goes[at].0.clone();
-    // Pressed once more, the one that is open is gone nearer to.
-    let nearer = if one.open == Some("short") { with(&call, "side", "details") } else { call };
-    let (goes, own, press) = (goes.clone(), focus.clone(), Rc::new(RefCell::new(kept.clone())));
-    let (by_key, pressed) = (nearer.clone(), press.clone());
+    let (goes, press) = (goes.clone(), Rc::new(RefCell::new(kept.clone())));
+    let (by_key, pressed) = (call.clone(), press.clone());
     place
         .role(Role::Button)
         .track_focus(&focus)
         .tab_index(0)
         .cursor_pointer()
-        .hover(|place| place.bg(hover.opacity(0.6)))
+        .hover(move |place| place.bg(hover.opacity(0.6)))
         .focus_visible(move |place| place.border_color(ring))
         .on_key_down(move |key: &KeyDownEvent, window, cx| {
-            // (A button in it has its own keys.)
-            if !own.is_focused(window) || key.keystroke.modifiers.modified() {
+            if key.keystroke.modifiers.modified() {
                 return;
             }
             let way = match key.keystroke.key.as_str() {
@@ -639,30 +732,35 @@ fn boxed(one: &Place, rect: Rect, is_narrow: bool, goes: &Rc<Vec<(FocusHandle, R
         .on_click(move |click: &ClickEvent, window, cx| {
             // (By the keys it is pressed above.)
             if matches!(click, ClickEvent::Mouse(_)) {
-                crate::press(nearer.clone(), &press.borrow(), window, cx);
+                crate::press(call.clone(), &press.borrow(), window, cx);
             }
         })
         .into_any_element()
 }
 
-fn paint(line: &Line, from: Point<Pixels>, window: &mut Window) {
-    let at = |(x, y): (f32, f32)| from + point(px(x), px(y));
-    let mut path = PathBuilder::stroke(px(line.thick));
-    path.move_to(at(line.points[0]));
-    for corner in line.points.windows(3) {
-        let [before, here, after] = [corner[0], corner[1], corner[2]];
-        let towards = |to: (f32, f32)| {
-            let (x, y) = (to.0 - here.0, to.1 - here.1);
-            let far = x.hypot(y).max(f32::EPSILON);
-            let by = ROUND.min(far / 2.) / far;
-            (here.0 + x * by, here.1 + y * by)
-        };
-        path.line_to(at(towards(before)));
-        path.curve_to(at(towards(after)), at(here));
+fn paint(line: &Line, colour: Hsla, from: Point<Pixels>, window: &mut Window) {
+    const ROUND: f32 = 7.;
+    let at = |x: f32, y: f32| from + point(px(x), px(y));
+    let ((x, y), (to_x, to_y)) = (line.from, line.to);
+    let mut path = PathBuilder::stroke(px(if line.state.is_empty() { 1.2 } else { 1.6 }));
+    path.move_to(at(x, y));
+    if line.is_bent {
+        // (Bent only between the rows, and straight past what stands in one.)
+        let (mut x, mut y) = (x, y);
+        for (past_x, past_y, end) in line.past.iter().copied().chain([(to_x, to_y, to_y)]) {
+            let half = (past_y - y) / 2.;
+            path.cubic_bezier_to(at(past_x, past_y), at(x, y + half), at(past_x, past_y - half));
+            path.line_to(at(past_x, end));
+            (x, y) = (past_x, end);
+        }
+    } else {
+        let round = ROUND.min((to_x - x).abs()).min((to_y - y).abs());
+        path.line_to(at(x, to_y - round));
+        path.curve_to(at(x + round, to_y), at(x, to_y));
+        path.line_to(at(to_x, to_y));
     }
-    path.line_to(at(line.points[line.points.len() - 1]));
     if let Ok(path) = path.build() {
-        window.paint_path(path, line.colour);
+        window.paint_path(path, colour);
     }
 }
 
@@ -670,15 +768,102 @@ fn paint(line: &Line, from: Point<Pixels>, window: &mut Window) {
 mod tests {
     use super::*;
 
+    /// Who is there, by key, each with whom it comes from and what it waits for.
+    fn tree<'a>(node: &'a Node, of: &[(&'a str, &'a str, &'a str)]) -> (Vec<Place<'a>>, Tree) {
+        let one = |(key, within, after): &(&'a str, &'a str, &'a str)| Place { node, spoken: "", name: key, about: None, foot: None, sign: "now", key, within: Some(*within).filter(|within| !within.is_empty()), after: after.split_whitespace().collect(), state: "", is_open: false, call: None };
+        let places: Vec<Place> = of.iter().map(one).collect();
+        let tree = Tree::of(&places);
+        (places, tree)
+    }
+
+    fn node() -> Node {
+        Node { id: "a".into(), region: dry_core::Region::Content, element: Element::Separator }
+    }
+
     #[test]
-    fn each_stands_in_the_first_row_with_room_for_it_and_an_only_row_takes_all_the_room() {
-        assert_eq!(rows(&[1, 2, 3, 1, 1, 1, 1], 3), vec![vec![0, 1], vec![2], vec![3, 4, 5], vec![6]]);
-        // What is free in a row is taken by the next that fits, and those before stay where they are.
-        assert_eq!(rows(&[1, 3, 2, 1], 3), vec![vec![0, 2], vec![1], vec![3]]);
-        assert_eq!(rows(&[1, 3, 2, 1, 2], 3), vec![vec![0, 2], vec![1], vec![3, 4]]);
-        assert_eq!(columns(&[0, 1], &[1, 2], 3, false, (0., 320., 10.)), vec![(0., 100.), (110., 210.)]);
-        assert_eq!(columns(&[0, 1], &[1, 1], 3, true, (0., 210., 10.)), vec![(0., 100.), (110., 100.)]);
-        assert_eq!(columns(&[0, 1], &[1, 1], 3, false, (0., 320., 10.)), vec![(0., 100.), (110., 100.)]);
+    fn who_waits_for_another_stands_under_it_and_those_at_once_beside_each_other() {
+        let node = node();
+        let (_, one) = tree(&node, &[("m", "", ""), ("cart", "m", ""), ("page", "cart", ""), ("till", "cart", ""), ("test", "cart", "page till"), ("pay", "m", "cart")]);
+        assert_eq!(one.rows[0], [vec![1], vec![5]]);
+        assert_eq!(one.rows[1], [vec![2, 3], vec![4]]);
+        assert_eq!((one.wide(0, 100.), one.wide(1, 100.)), (212., 212.));
+        let mut read = Vec::new();
+        one.read(0, 0, &mut read);
+        assert_eq!(read, [(0, 0), (1, 1), (2, 2), (3, 2), (4, 2), (5, 1)]);
+    }
+
+    /// The points of a line, as it is painted.
+    fn points(line: &Line) -> Vec<(f32, f32)> {
+        let (mut at, mut points) = (line.from, Vec::new());
+        for (x, y, end) in line.past.iter().copied().chain([(line.to.0, line.to.1, line.to.1)]) {
+            let half = (y - at.1) / 2.;
+            points.extend((0..=40).map(|n| {
+                let (t, u) = (n as f32 / 40., 1. - n as f32 / 40.);
+                let of = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3. * u * u * t * b + 3. * u * t * t * c + t * t * t * d;
+                (of(at.0, at.0, x, x), of(at.1, at.1 + half, y - half, y))
+            }));
+            points.extend((0..=40).map(|n| (x, y + (end - y) * n as f32 / 40.)));
+            at = (x, end);
+        }
+        points
+    }
+
+    fn laid(of: &[(&str, &str, &str)], wide: f32) -> Laid {
+        let node = node();
+        let (places, tree) = tree(&node, of);
+        // (Of heights of their own, as names on one line or two give them.)
+        let mut high = |one: &Place, _: Form, _: f32| 60. + 17. * (one.key.len() % 3) as f32;
+        let mut lays = Lays { places: &places, tree: &tree, place: 120., high: &mut high, wide, laid: Laid { rects: Vec::new(), lines: Vec::new(), high: 0. } };
+        lays.all(Across { now: wide, least: wide });
+        lays.laid
+    }
+
+    /// The case that was seen: the third waits for the first and for the second, which waits for the first.
+    #[test]
+    fn no_line_goes_through_the_words_of_another_and_none_says_twice_who_waits() {
+        let chain = [("m", "", ""), ("a", "m", ""), ("bb", "m", "a"), ("ccc", "m", "a bb")];
+        assert_eq!(laid(&chain, 900.).lines.len(), 3);
+        let many: [&[(&str, &str, &str)]; 6] = [
+            &[("m", "", ""), ("a", "m", ""), ("a1", "a", ""), ("a22", "a", "a1"), ("a3", "a", "a1"), ("a4", "a", "a1"), ("bb", "m", "a")],
+            &chain,
+            &[("m", "", ""), ("a", "m", ""), ("bb", "m", ""), ("ccc", "m", "bb"), ("d", "m", "a ccc"), ("ee", "m", "d a")],
+            &[("m", "", ""), ("a", "m", ""), ("a1", "a", ""), ("a22", "a", ""), ("a3", "a", "a1 a22"), ("a4", "a", "a1 a3"), ("bb", "m", "a"), ("b1", "bb", ""), ("ccc", "m", "a"), ("d", "m", "a ccc bb")],
+            &[("m", "", ""), ("a", "m", "bb"), ("bb", "m", "a"), ("ccc", "m", "a"), ("d", "m", "ccc")],
+            &[("m", "", ""), ("a", "m", ""), ("a1", "a", ""), ("bb", "m", ""), ("b1", "bb", ""), ("b22", "bb", "b1"), ("ccc", "m", "a"), ("d", "m", "bb ccc")],
+        ];
+        for of in many {
+            // (The first is as narrow as the tree may be: narrower, it is a list.)
+            let node = node();
+            let narrowest = tree(&node, of).1;
+            for wide in [narrowest.wide(narrowest.top, 120.), 620., 900., 1500.] {
+                let laid = laid(of, wide);
+                for line in &laid.lines {
+                    let through = |(x, y): (f32, f32)| laid.rects.iter().find(|(.., rect)| x > rect.left + 1. && x < rect.left + rect.wide - 1. && y > rect.top + 1. && y < rect.top + rect.high - 1. && line.from.1 < rect.top + rect.high - 20. && !(rect.top < line.from.1 && line.from.1 <= rect.top + rect.high)).map(|(at, ..)| of[*at].0);
+                    let met: Vec<&str> = points(line).into_iter().filter_map(through).collect();
+                    assert!(met.is_empty(), "{line:?} goes through {met:?} at {wide}");
+                    assert!(points(line).iter().all(|(x, _)| (0. ..=wide).contains(x)), "{line:?} leaves the map at {wide}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_that_wait_for_each_other_and_one_from_nobody_who_is_there_have_a_place() {
+        let node = node();
+        let (places, one) = tree(&node, &[("m", "", ""), ("a", "m", "b"), ("b", "m", "a"), ("c", "gone", "")]);
+        assert_eq!(one.rows[0].iter().flatten().count(), 3);
+        assert_eq!(one.apart(&places).len(), 3);
+        assert!(one.without(&[1, 2, 3]).rows[0].is_empty());
+    }
+
+    #[test]
+    fn one_step_back_leads_from_somebody_to_all_of_it_and_from_there_to_the_map() {
+        let press = |of: &[(&str, &str)]| Call { tool: "open-quest".into(), with: of.iter().map(|(name, words)| ((*name).into(), Given::Words((*words).into()))).collect() };
+        let somebody = press(&[("quest", "a-shop"), ("item", "cart"), ("page", "")]);
+        assert_eq!(back(&somebody, "yes"), press(&[("quest", "a-shop")]));
+        assert_eq!(back(&press(&[("quest", "a-shop"), ("item", ""), ("page", "")]), "yes"), press(&[]));
+        assert_eq!(back(&press(&[("quest", "a-shop"), ("item", ""), ("page", "goal")]), "yes"), press(&[]));
+        assert_eq!(back(&press(&[("quest", "a-shop"), ("item", "cart")]), "log"), press(&[("quest", "a-shop"), ("item", "cart"), ("page", "log")]));
     }
 
     #[test]

@@ -24,7 +24,11 @@ struct Keys {
 impl Global for Keys {}
 
 /// The key held for this address; none is held for any other.
+/// (That of the computer this page is paired with is what it is paired by.)
 pub fn held(address: &str, cx: &App) -> Key {
+    if let Some(key) = super::paired::key(address, cx) {
+        return key;
+    }
     cx.try_global::<Keys>().and_then(|keys| keys.held.get(address)).cloned().unwrap_or_default()
 }
 

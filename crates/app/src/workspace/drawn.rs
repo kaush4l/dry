@@ -118,13 +118,17 @@ pub struct CurrentWorkspace(pub Rc<Drawn>);
 impl Global for CurrentWorkspace {}
 
 /// What a pane shows of the instance `thing`, from its records: its run
-/// a line each and its question when it has one; and its panel.
+/// a line each, what it keeps in front of itself (its plan), the picture it
+/// drew last, and its question when it has one; and its panel. The run is
+/// kept at its end, so what is new stands there.
 fn run_of(ui: &Ui, scratch: &mut Data, thing: &Thing, records: &[(&'static str, Vec<Record>)]) -> Content {
     for (object, held) in records {
         scratch.replace(object, held.clone());
     }
     let under = format!("panes/{}", thing.written());
     let mut run = ui.listed(&format!("{under}/turns"), "turn-line", "turns", scratch);
+    run.extend(ui.listed(&format!("{under}/artifacts"), "artifact-card", "artifacts", scratch));
+    run.extend(ui.listed(&format!("{under}/picture"), "newest-picture-card", "newest-picture", scratch));
     run.extend(ui.listed(&format!("{under}/question"), "question-card", "question", scratch));
     Content::Run { key: thing.written(), run, foot: ui.listed(&format!("{under}/panel"), "instance-panel", "instance", scratch) }
 }
@@ -188,18 +192,19 @@ impl Drawn {
     }
 }
 
-/// The run of the instance `id` grew between two reloads (`follow.rs`):
-/// when a pane shows it, its lines are `turns` from now, and the window
-/// is drawn again. The rest of the workspace stays as the reload read it.
-pub fn grew(cx: &mut App, id: &str, turns: &[Record]) {
+/// The run of the instance `id` grew between two reloads, or it drew
+/// something (`follow.rs`): when a pane shows it, its records of `object`
+/// are these from now, and the window is drawn again. The rest of the
+/// workspace stays as the reload read it.
+pub fn grew(cx: &mut App, id: &str, object: &str, now: &[Record]) {
     let thing = Thing::new(Kind::Instance, id);
     let Some(current) = cx.try_global::<CurrentWorkspace>().map(|current| current.0.clone()) else { return };
     let Some(at) = current.layout.panes().iter().position(|pane| pane.showing() == Some(&thing)) else { return };
     let Some(ui) = cx.try_global::<crate::view::CurrentUi>().map(|current| current.ui.clone()) else { return };
     let mut drawn = (*current).clone();
     let Some((_, records)) = drawn.held.iter_mut().find(|(held, _)| *held == thing) else { return };
-    if let Some((_, held)) = records.iter_mut().find(|(object, _)| *object == "turns") {
-        *held = turns.to_vec();
+    if let Some((_, held)) = records.iter_mut().find(|(of, _)| *of == object) {
+        *held = now.to_vec();
     }
     drawn.panes[at].content = run_of(&ui, &mut Data::new(&ui, |_| Vec::new()), &thing, records);
     if drawn != *current {
@@ -807,9 +812,13 @@ mod tests {
         assert!(matches!(nodes.as_slice(), [Node { element: Element::Card { .. }, .. }]), "{nodes:?}");
         // An instance: its run a line each and its question; under them its panel.
         let Content::Run { key, run, foot } = &drawn.panes[2].content else { panic!("{:?}", drawn.panes[2].content) };
-        assert_eq!((key.as_str(), run.len(), foot.len()), ("instance:helper-1", 5, 1));
+        assert_eq!((key.as_str(), run.len(), foot.len()), ("instance:helper-1", 7, 1));
         assert!(run.iter().chain(foot).all(|node| node.id.starts_with("panes/instance:helper-1/")));
         assert!(run.last().is_some_and(|node| node.id.starts_with("panes/instance:helper-1/question/")), "{:?}", run.last());
+        // Its plan and the picture it drew last stand before that, each as on its own page.
+        for what in ["artifacts", "picture"] {
+            assert!(run.iter().any(|node| node.id.starts_with(&format!("panes/instance:helper-1/{what}/"))), "{what}");
+        }
         // An empty pane: its words, and a button for each kind to start.
         let Content::Empty { says, starts } = &drawn.panes[3].content else { panic!("{:?}", drawn.panes[3].content) };
         assert!(matches!(&says[0].element, Element::Empty { title, .. } if &**title == "Nothing is open here"));

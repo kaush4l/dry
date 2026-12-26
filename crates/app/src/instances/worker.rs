@@ -42,8 +42,9 @@
 
 use std::path::PathBuf;
 
-use dry_agent::{Http, NativeMachine, Stop, Transport, toolbox};
-use dry_core::engine::{Agent, Call, Card, Heard, RememberingMachine, Request, Want};
+use dry_agent::{Http, NativeMachine, Stop, Transport, session, toolbox};
+use dry_core::engine::wire::Growing;
+use dry_core::engine::{Agent, Call, Card, Heard, MOST_ORIGINAL, Original, Originals, RememberingMachine, Request, Want};
 
 use super::before::InState;
 use super::{Job, folders, growing, read, sealed, seeing, serving};
@@ -83,7 +84,7 @@ impl Worker for OnThisMachine {
                 // The store is let go before the wait: the answer may take minutes.
                 drop(store);
                 if job.agent.endpoint.api == dry_core::engine::wire::session::NAME {
-                    return in_a_session(job, &request, stop);
+                    return self.in_a_session(job, &request, stop);
                 }
                 // No time limit on the answer, by the owner's rule: a model may
                 // think as long as it needs. Only the person's stop, or a run
@@ -101,8 +102,13 @@ impl Worker for OnThisMachine {
                 // tool's mark, asking the person first where it asks
                 // (`tools/model.rs`). Looked at before anything else, so
                 // such a call is never given to a server or to the folder.
-                if let Some(heard) = crate::tools::model::work(store.as_ref(), &job.agent, &job.run, call) {
+                if let Some(heard) = crate::tools::model::work(store.as_ref(), &job.agent, &job.run, call, &job.id, &stop.flag()) {
                     return Ok(heard);
+                }
+                // One of the program's own: it does it, and says what came of it.
+                if job.agent.engine.has_its_own() && !job.agent.cards.iter().any(|card| card.name == call.name) {
+                    drop(store);
+                    return self.done_by_the_program(job, call, stop);
                 }
                 let instance = read(store.as_ref(), &job.id)?.instance;
                 let files = folders::open(store.as_ref(), &instance)?;
@@ -125,13 +131,47 @@ impl Worker for OnThisMachine {
     }
 }
 
-/// Ask a program inside its own session, which goes on from call to call.
-fn in_a_session(job: &Job, request: &Request, stop: &Stop) -> Result<Heard, String> {
-    let endpoint = &job.agent.endpoint;
-    let file = endpoint.program.as_ref().map(|program| program.file.as_str()).unwrap_or_default();
-    let found = crate::models::programs::find(file).ok_or_else(|| format!("{file}: not found on this computer. Try again once it is there."))?;
-    let reply = dry_agent::session::ask(&job.id, &found, endpoint, request, stop, &mut |so_far| growing::keep(&job.id, so_far))?;
-    Ok(Heard::Replied { status: reply.status, body: reply.body })
+impl OnThisMachine {
+    /// Ask a program inside its own session, which goes on from call to call.
+    fn in_a_session(&self, job: &Job, request: &Request, stop: &Stop) -> Result<Heard, String> {
+        let endpoint = &job.agent.endpoint;
+        let file = endpoint.program.as_ref().map(|program| program.file.as_str()).unwrap_or_default();
+        let found = crate::models::programs::find(file).ok_or_else(|| format!("{file}: not found on this computer. Try again once it is there."))?;
+        let grows = &mut |so_far: &Growing| growing::keep(&job.id, so_far);
+        let reply = match job.agent.engine.has_its_own() {
+            true => session::ask_its_own(&job.id, &found, endpoint, request, &session::Own { folder: &self.folder_of(job)?, run: &job.run }, stop, grows)?,
+            false => session::ask(&job.id, &found, endpoint, &serving::with_pictures(&job.id, request), stop, grows)?,
+        };
+        Ok(Heard::Replied { status: reply.status, body: reply.body })
+    }
+
+    /// Wait for a call the program does with its own tools. What it says a
+    /// file was before is kept, as for dry's own.
+    fn done_by_the_program(&self, job: &Job, call: &Call, stop: &Stop) -> Result<Heard, String> {
+        let done = session::call(&job.id, call, &job.run, stop)?;
+        if let Some((path, before)) = done.wrote
+            && let Ok(inside) = std::path::Path::new(&path).strip_prefix(self.folder_of(job)?)
+        {
+            let (mut originals, inside) = (InState { root: &self.root, id: &job.id }, inside.to_string_lossy());
+            if !originals.holds(&inside)? {
+                let original = match before {
+                    Some(text) if text.len() > MOST_ORIGINAL => Original::NotKept(format!("It was larger than {} KB, so it was not kept.", MOST_ORIGINAL / 1024)),
+                    Some(text) => Original::Text(text),
+                    None => Original::Nothing,
+                };
+                originals.keep(&inside, &original)?;
+            }
+        }
+        Ok(done.heard)
+    }
+
+    /// The folder its run works in, by its real path.
+    fn folder_of(&self, job: &Job) -> Result<PathBuf, String> {
+        let store = crate::state::open(&self.root)?;
+        let instance = read(store.as_ref(), &job.id)?.instance;
+        let top = folders::open(store.as_ref(), &instance)?.top().to_path_buf();
+        Ok(std::fs::canonicalize(&top).unwrap_or(top))
+    }
 }
 
 /// The job and its plain request with the tools of its MCP servers added,
@@ -218,7 +258,7 @@ mod tests {
     use super::*;
     use crate::store::{Files, Store};
     use dry_core::engine::{Call, Endpoint, KeyAs, Request};
-    use dry_core::instances::Who;
+    use dry_core::instances::{Begin, Who};
     use serde_json::json;
     use std::path::Path;
 
@@ -479,7 +519,7 @@ mod tests {
         let state = project.join("state");
         let store = Files::new(&state);
         let chosen = project.to_str().unwrap();
-        start_in(&store, ENGINE, None, Some(chosen), &host::offered()).unwrap();
+        start_in(&store, ENGINE, None, &Begin::in_folder(chosen), &host::offered()).unwrap();
         (std::fs::canonicalize(project).unwrap(), state, store)
     }
 
@@ -551,7 +591,7 @@ mod tests {
         std::fs::create_dir_all(&chosen).unwrap();
         std::fs::create_dir_all(&other).unwrap();
         let store = Files::new(&state);
-        start_in(&store, ENGINE, None, chosen.to_str(), &host::offered()).unwrap();
+        start_in(&store, ENGINE, None, &Begin::in_folder(chosen.to_str().unwrap()), &host::offered()).unwrap();
         std::fs::remove_dir(&chosen).unwrap();
         std::os::unix::fs::symlink(&other, &chosen).unwrap();
         let call = Call { id: "a".into(), name: "write".into(), with: json!({ "path": "a.txt", "text": "x" }) };
@@ -670,7 +710,7 @@ mod tests {
         std::fs::create_dir_all(state.join("models")).unwrap();
         std::fs::write(state.join("models/local.md"), LOCAL).unwrap();
         std::fs::create_dir_all(&chosen).unwrap();
-        start_in(&Files::new(&state), ENGINE, None, chosen.to_str(), &host::offered()).unwrap();
+        start_in(&Files::new(&state), ENGINE, None, &Begin::in_folder(chosen.to_str().unwrap()), &host::offered()).unwrap();
         // Into the folder, its old name a link to it.
         let inside = chosen.join("kept");
         std::fs::rename(&state, &inside).unwrap();
@@ -868,18 +908,20 @@ mod tests {
         assert!(listed.contains("  the person: said no to starting it") && listed.contains("  runs: no") && listed.contains("  tools: not listed yet"), "{listed}");
     }
 
-    /// An engine the app carries names no server, and an engine file of
-    /// the person's own cannot take a carried engine's name.
+    /// An engine file of the person's by the name of one the app carries
+    /// stands in its place until it is taken away.
     #[test]
-    fn an_engine_file_in_the_state_starts_an_instance_and_never_stands_in_for_a_carried_engine() {
+    fn an_engine_file_in_the_state_starts_an_instance_and_stands_in_for_a_carried_engine_until_it_is_removed() {
         let scratch = Scratch::new("mcp-engines");
         std::fs::create_dir_all(scratch.0.join("engines")).unwrap();
         std::fs::write(scratch.0.join("engines/helper.md"), adder()).unwrap();
         std::fs::write(scratch.0.join("engines/broken.md"), "Adds.\n\n## mcp\n- calc\n\n## instructions\nYou add.\n").unwrap();
         let store = Files::new(&scratch.0);
         let helper = start(&store, "helper", None, &host::offered()).unwrap();
-        assert!(helper.instance.agent.unwrap().engine.mcp.is_empty(), "the carried helper, not the file");
-        assert_eq!(crate::tools::call(&store, "list_mcp", json!({ "id": "helper-1" })).unwrap(), "helper-1: its engine, helper, names no MCP server.");
+        assert_eq!(helper.instance.agent.unwrap().engine.mcp.len(), 1, "the file, not the carried helper");
+        assert_eq!(crate::tools::call(&store, "remove", json!({ "kind": "engine", "name": "helper" })), Ok("helper: as the app ships it again".into()));
+        assert!(crate::instances::engine_named(&store, "helper").unwrap().mcp.is_empty());
+        assert_eq!(crate::tools::call(&store, "remove", json!({ "kind": "engine", "name": "helper" })), Err("helper: it is as the app ships it; it stays".into()));
         // A file with a mistake is refused with it, and nothing is kept.
         assert_eq!(start(&store, "broken", None, &host::offered()).unwrap_err(), "broken, line 4: `calc` needs the command that starts it: `- calc: python3 server.py`");
         assert_eq!(all(&store, &mut Vec::new()).len(), 1);

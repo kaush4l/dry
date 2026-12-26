@@ -287,8 +287,13 @@ fn a_command_after_the_wake_word_is_said_to_the_agent_and_the_box_is_left_alone(
     wait(1_800, cx);
     act(&page, cx, |page, _, _| assert_eq!(page.files.messages("ada").unwrap()[0].words, "Open the door"));
     assert_eq!(holds(&page, cx), "Half a thought");
-    // Another while it works cannot be said now: it is not lost.
-    act(&page, cx, |page, _, _| page.running = Some(Running { agent: "ada".into(), stop: Stop::default(), number: 0, said: String::new(), kept_before: 0 }));
+    // Another while it works goes along with it; while another agent works it cannot, and is not lost.
+    let works = |page: &mut Page, agent: &str| page.running = Some(Running { agent: agent.into(), stop: Stop::default(), number: 0, said: String::new(), kept_before: 0 });
+    act(&page, cx, |page, _, _| works(page, "ada"));
+    script.hears("hey dry close it again", true);
+    wait(1_800, cx);
+    act(&page, cx, |page, _, _| assert_eq!(page.files.messages("ada").unwrap().last().unwrap().words, "close it again"));
+    act(&page, cx, |page, _, _| works(page, "bo"));
     script.hears("hey dry close it again", true);
     wait(1_800, cx);
     assert_eq!(holds(&page, cx), "Half a thought close it again");

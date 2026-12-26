@@ -12,7 +12,7 @@
 //! | the artifacts | an item with role `user`, last |
 //! | a call required | `tool_choice: "required"` |
 
-use super::{Piece, Prompt, Wire, came_back_marked, cut_off, limit_key, list, missing, names, shown, text, used, values};
+use super::{Piece, Prompt, Wire, came_back_marked, cut_off, limit_key, list, missing, names, shown, text, used};
 use crate::engine::card::Card;
 use crate::engine::endpoint::Endpoint;
 use crate::engine::run::{Answer, Call, KeyAs, Raw, Request, Turn};
@@ -102,7 +102,7 @@ impl Wire for Responses {
 
 /// One tool's card, as this API lists it.
 fn tool(card: &Card) -> Value {
-    json!({ "type": "function", "name": names::sent(&card.name), "description": card.about, "parameters": card.takes })
+    calls::Api::Responses.tool(&names::sent(&card.name), &card.about, &card.takes)
 }
 
 /// The input items one turn becomes: most turns are one, an answer is its
@@ -163,7 +163,7 @@ fn texts(parts: &Value) -> String {
 
 /// One call the model asks for, as this API words it.
 fn call(item: &Value) -> Call {
-    Call { id: text(&item["call_id"]), name: names::heard(&text(&item["name"])), with: values(&item["arguments"]) }
+    names::call(calls::Api::Responses, item)
 }
 
 #[cfg(test)]

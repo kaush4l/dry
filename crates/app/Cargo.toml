@@ -95,6 +95,9 @@ wasm-bindgen-futures.workspace = true
 # Only the browser APIs the app calls, each a feature.
 web-sys = { workspace = true, features = [
     "Window",
+    "Location",
+    "History",
+    "EventTarget",
     "Document",
     "Navigator",
     "StorageManager",
@@ -148,6 +151,17 @@ web-sys = { workspace = true, features = [
     "AudioContext",
     "AudioNode",
     "AnalyserNode",
+    # The same as sound alone, and the loudspeaker (web/microphone.rs).
+    "BaseAudioContext",
+    "AudioContextState",
+    "AudioWorklet",
+    "AudioWorkletNode",
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioDestinationNode",
+    "AudioScheduledSourceNode",
+    "MessageEvent",
+    "MessagePort",
     "SpeechSynthesis",
     "SpeechSynthesisEvent",
     "SpeechSynthesisUtterance",

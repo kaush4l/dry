@@ -111,22 +111,24 @@ pub fn forget_remembered(store: &dyn Store) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Why the pinned page `name` cannot be taken away, in the words a tool
+/// Why the shipped page `name` cannot be taken away, in the words a tool
 /// answers with.
 pub fn stays(name: &str) -> String {
-    format!("{name}: a pinned page ({}), so it is never taken away or renamed, and stays in the page list. What it shows can be changed; remove puts it back as shipped, which only the person does.", PINNED.join(", "))
+    format!("{name}: a page the app ships, so it is never taken away or renamed, and stays in the page list. What it shows can be changed; remove puts it back as shipped, which only the person does.")
 }
 
-/// The text of the pinned page `name` as the app ships it.
+/// The text of the page `name` as the app ships it, where the person may
+/// have their own over it: those under another page (`settings/permissions`)
+/// stay as they are, since a page of the person's has no folder.
 pub fn shipped(name: &str) -> Option<&'static str> {
-    pinned(name).then(|| dry_core::ui::shipped_text("pages", name)).flatten()
+    dry_core::ui::shipped_text("pages", name).filter(|_| !name.contains('/'))
 }
 
 /// Whether `page` is one with a shipped page under the person's own, or why not.
 pub fn has_a_shipped_one(page: &str) -> Result<(), String> {
-    match pinned(page) {
-        true => Ok(()),
-        false => Err(format!("{page}: not a pinned page ({}). Only those have a shipped page to go back to; one you saved is changed with save, or taken away with remove.", PINNED.join(", "))),
+    match shipped(page) {
+        Some(_) => Ok(()),
+        None => Err(format!("{page}: the app ships no page by that name that can be changed, so there is none to go back to; one you saved is changed with save, or taken away with remove.")),
     }
 }
 

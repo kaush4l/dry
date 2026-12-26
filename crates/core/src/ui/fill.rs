@@ -123,11 +123,15 @@ impl Scope<'_> {
     }
 }
 
-/// The elements `placed` makes where there are no records: a chat's reply,
-/// shown at `at`, which their ids start with.
-pub(super) fn reply(placed: &[Placed], at: &str) -> Vec<Node> {
-    list(placed, Scope { at, ..Scope::bare() })
+/// The elements one line of a chat's reply makes, shown at `at`, which their
+/// ids start with: one, or as many as there are records of what it shows.
+pub(super) fn reply(placed: &Placed, at: &str, data: &Data) -> Vec<Node> {
+    list(std::slice::from_ref(placed), Scope { at, data, ..Scope::bare() })
 }
+
+/// In the id of every element a reply shows of what the person keeps: made by
+/// a component of theirs, so it acts as it does on a page.
+pub(crate) const KEPT: &str = "/kept:";
 
 /// The elements `placed` makes, with `data` in them: a page's.
 pub(super) fn page(placed: &[Placed], data: &Data) -> Vec<Node> {
@@ -147,7 +151,8 @@ fn add(placed: &Placed, scope: Scope, held: &mut Vec<Node>) {
     if let Some(shows) = &placed.shows {
         let records = shown(shows, scope.data);
         for record in &records {
-            let at = format!("{}/{}", placed.id, record.id);
+            let around = id(placed, scope);
+            let at = if scope.at.is_empty() { format!("{around}/{}", record.id) } else { format!("{around}{KEPT}{}", record.id) };
             let inside = Scope { record: Some(record), values: &shows.values, at: &at, region: region(&placed.region, scope.region), ..scope };
             held.extend(list(&shows.layout, inside));
         }

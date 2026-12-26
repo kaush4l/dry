@@ -8,9 +8,10 @@
 //! takes only grows its version.
 
 use dry_client::{Greeted, KEY_DIFFERS, LocalHost, SavedPairing, Remote, look, pair, pair_typed};
+use dry_core::engine::Seen;
 use dry_core::engine::wire::Growing;
 use dry_core::instances::fixture::{Still, asking};
-use dry_core::instances::{Action, Doing, Instances, Link};
+use dry_core::instances::{Action, Doing, Drawn, Instances, Link};
 use dry_core::remote::{Code, Invite};
 use dry_server::{Devices, Fixed, Identity, Local, MemoryDevices, Listening, Owner, Setup, start};
 use std::net::{IpAddr, Ipv4Addr};
@@ -183,6 +184,16 @@ fn a_remote_mirrors_the_server_and_its_actions_reach_it() {
     assert_eq!(listed[0].id, "i1");
     assert_eq!(listed[0].doing, Doing::Asking);
     assert_eq!(remote.open("i1").map(|shown| shown.run), Some(asking().run));
+
+    // What its run drew is asked for by itself: first which there are, then each.
+    let drawn: Vec<Drawn> = remote.line().read("/v1/instances/i1/pictures").unwrap();
+    assert_eq!((drawn.len(), drawn[0].name.as_str(), drawn[0].bytes.is_empty()), (1, "look-1.png", true));
+    let whole: Drawn = remote.line().read("/v1/instances/i1/pictures/k1").unwrap();
+    assert_eq!(whole.bytes, [0x89, b'P', b'N', b'G', 0xFF]);
+    assert_eq!(remote.line().read::<Drawn>("/v1/instances/i1/pictures/k9"), Err("That picture is not there.".to_string()));
+
+    let seen: Seen = remote.line().read("/v1/instances/i1/artifacts").unwrap();
+    assert_eq!(seen.artifacts[0].name, "plan");
 
     let before = remote.version();
     let allow = Action::Allow { id: "i1".into(), call: "call-1".into(), yes: true };

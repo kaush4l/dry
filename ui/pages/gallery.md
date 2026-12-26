@@ -75,24 +75,26 @@ a person at work: the page list leaves it out, and it is opened by its name
   - status-line: claude 5
     - about: Ended with exit code 1
     - state: ended
-- card: flow
-  - flow: good: made
-  - flow.down: now: builder
-  - flow.wide: next: somebody makes it
-  - flow.loose: waits: its turn
 - card: map
   - map
-    - place.top: The one who leads
-      - label.name: The one who leads
-    - place: One, at work
+    - place: The one who leads
+      - name: The one who leads
+      - sign: now
+      - key: all
+      - about: looks at what was made
+      - foot: 12 calls
       - state: working
-      - label.name: One
-      - flow.down: now: builder
-      - label.moment: being made
-    - place: Another
-      - label.name: Another
-      - flow.down: next: builder
-      - label.moment: its turn comes
+    - place: One, at work
+      - name: One
+      - sign: now
+      - key: one
+      - within: all
+      - state: working
+      - about: writes the page
+    - place: Another, to come
+      - name: Another
+      - within: all
+      - after: one
 - card.asking
   - label: One that asks.
 - card: pick
@@ -103,8 +105,10 @@ a person at work: the page list leaves it out, and it is opened by its name
     - pick.tab: Steps
   - pick.line: wrote notes.txt
     - sign: did
-    - place: 1
+    - deep: 1
     - about: 11:35
+  - pick.code: files.open(notes.txt)
+    - about: 41 lines
 - card: amount
   - amount: History
     - about: what it said before
@@ -318,6 +322,7 @@ a person at work: the page list leaves it out, and it is opened by its name
   - model-chip
 - card: changed-lines
   - changed-lines: + One line added
+    - numbers: . 12
 - card: terminal
   - terminal: sample
   - terminal.fill: sample-fill

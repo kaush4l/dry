@@ -1,43 +1,35 @@
 The super agent's page (docs/super-agent.md): one box to say what you want
-done (while it is empty, with a few things to say under it), and below a map of what became of all
-that was said there. On top of the map is the super agent, with one counted sentence and what only you can
-answer; a line goes from it to each task, which says who works on it, in the order it passes, and how
-it stands; under that is what is done. A press on a task opens it beside the map: in short, or in
-its details, with a box of its own for what you have to say to it. On a phone it stands in the
+done (while it is empty and nothing is there yet, with a few things to say under it), and below it one counted sentence, what only you can
+answer, and who works: the mission on top, what it is to have, who leads each of those and who works for them.
+The other missions are lines under that, and those that are done with them; a press puts one on the map. A press on somebody opens beside the map
+what they said and did, with a box of its own for what you have to say. On a phone that stands in the
 place of the map.
 
 The box and its button stand above all that grows, so they stay where they are while
-the work goes on. The sentences are values of the one record `loops-said`, so that
-they are in the app's language.
+the work goes on.
 
 ## content
 - beside
   - pane: trail
-    - loop-trail: loop-opened
+    - quest-question: loop-asks
   - pane: page
-    - page-title.hero: {quests.hero}
-    - model-chip
     - add-model
     - quest-box
     - loops-note: loops-said
+    - quest-question: loops-asks
     - map
-      - super-tile: loops-said
-      - loop-tile: loops-going
-    - quests-empty: loops-said
-    - loops-heading: loops-said
-    - loop-done: loops-done
+      - loop-place: loop-places
+    - loops-others: loops-said
+    - loop-row: loops-going
+    - loop-row: loops-done
     - quests-more: loops-said
   - pane: head
     - loop-head: loop-opened
     - row
-      - loop-pick: loop-tries
-    - row
-      - loop-pick: loop-who
-      - loop-pick: loop-sides
-    - row
       - loop-tab: loop-tabs
+  - pane: log
+    - loop-line: loop-log
   - pane: body
-    - quest-question: loop-asks
     - loop-line: loop-lines
   - pane: foot
     - loop-say: loop-opened

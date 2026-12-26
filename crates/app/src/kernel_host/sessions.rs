@@ -523,7 +523,7 @@ mod tests {
         }
 
         fn kept(&self, id: &str, number: u32, kind: &str, mode: Mode) {
-            let session = Session { id: id.into(), number, kind: kind.into(), mode, folder: embedded::HOME.into(), ran: false, state: State::Asked };
+            let session = Session { id: id.into(), number, kind: kind.into(), mode, folder: embedded::HOME.into(), ran: false, run: None, state: State::Asked };
             documents::write(&self.store, &session).unwrap();
         }
 

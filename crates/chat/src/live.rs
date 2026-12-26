@@ -5,7 +5,7 @@
 //! live.show(game, elements) ─► kept as text ─► drawn once, after the message that showed it
 //! live.set(game, Score, 4)  ─► one value of that text      │
 //!                                                          ▼ the person moves a slider
-//! # Context  ◄─ the text, with what they set in it ◄── Pieces::hold
+//! # Open  ◄─ the text, with what they set in it ◄── Pieces::hold
 //! ```
 //!
 //! The pieces are kept nowhere: they are read back from the history's `live.…` lines. What the
@@ -189,9 +189,9 @@ impl Shown {
 
     fn artifact(&self) -> Artifact {
         let parts = vec![
-            self.tool("show", &["name", "elements"], "Puts a piece in the chat, under a name you give it: show(game, the elements as a block)."),
+            self.tool("show", &["name", "elements"], "Puts a piece in the chat, under a name you give it: live.show(game, the elements as a block)."),
             self.tool("update", &["name", "elements"], "Gives a piece other elements, in the same place. What the person set stays where a control keeps its name."),
-            self.tool("set", &["name", "element", "value"], "Changes one value and nothing else, by the element's words, or by what it is when there is one of it: set(game, progress, 40), set(game, Volume, 7), or a table's row by its first cell, set(game, Ada, 12)."),
+            self.tool("set", &["name", "element", "value"], "Changes one value and nothing else, by the element's words, or by what it is when there is one of it: live.set(game, progress, 40), live.set(game, Volume, 7), or a table's row by its first cell, live.set(game, Ada, 12)."),
             self.tool("remove", &["name"], "Takes a piece away."),
         ];
         let description = "Pieces of UI that stay in the chat and change in place: a score, a quiz, a timer, a mixer. Each holds what a reply may. You see each one here as it is now, with what the person has set in it.";
@@ -201,7 +201,7 @@ impl Shown {
     fn tool(&self, name: &'static str, args: &[&str], description: &str) -> Part {
         let shown = self.clone();
         let call = at_once(move |input| shown.does(name, input, NOW));
-        Part::Tool(Tool { name: name.into(), description: description.into(), args: args.iter().map(|arg| arg.to_string()).collect(), call })
+        Part::Tool(Tool::new(name, description, args, call))
     }
 
     /// What a call does, now or when the history is read again. `at`: its message's place.
@@ -283,6 +283,10 @@ impl Shown {
 }
 
 impl Live for Shown {
+    fn stands(&self) -> bool {
+        !self.list.lock().unwrap().is_empty()
+    }
+
     fn context(&self) -> String {
         self.list.lock().unwrap().iter().map(|piece| self.said(piece)).collect::<Vec<_>>().join("\n")
     }

@@ -44,6 +44,7 @@
 //! | `sessions.rs` | `ForSessions`: the sessions' terminals as clients reach them, behind the person's switches |
 //! | `devices.rs`  | `KeptDevices`: the devices allowed in, kept in the store |
 //! | `identity.rs` | the server's certificate and key, made once and kept |
+//! | `push.rs`     | notices sent to a paired device whose page is closed |
 //! | `web.rs`      | where the app's page for phones is: the folder the server answers it from, and the ones that are never it |
 //! | `web_fetch.rs` | that page fetched once from the published site, checked file by file, and kept |
 //!
@@ -60,7 +61,10 @@
 pub mod clients;
 pub mod devices;
 pub mod identity;
+pub mod push;
 pub mod sessions;
+pub mod thinks;
+pub mod voice;
 pub mod web;
 pub mod web_fetch;
 
@@ -105,6 +109,7 @@ pub struct Serving {
     running: Option<Listening>,
     /// What the host last made the server: see `Held`.
     held: Held,
+    pushes: push::Pushes,
 }
 
 /// What a server card shows of the server a host holds, as plain data: the
@@ -196,13 +201,14 @@ impl Serving {
     /// program holding that token asks the host to stop. `looks`: how its
     /// thread has the host look.
     pub fn new(folder: PathBuf, listen: IpAddr, local: Option<Local>, quit: Sender<()>, looks: Looks) -> Serving {
-        Serving { shelf: Arc::new(StateFolder { folder: folder.clone() }), state: folder, listen, local, quit, looks, running: None, held: Held::default() }
+        Serving { shelf: Arc::new(StateFolder { folder: folder.clone() }), state: folder, listen, local, quit, looks, running: None, held: Held::default(), pushes: Default::default() }
     }
 
     /// The host has looked at its documents: the server's open streams
     /// look again, at once, at what each device may see and at what
     /// changed (a session started or ended, a switch moved).
-    pub fn looked(&self) {
+    pub fn looked(&mut self, store: &dyn Store) {
+        self.pushes.look(store, &self.shelf);
         if let Some(running) = &self.running {
             running.looked();
         }
@@ -305,7 +311,7 @@ impl Serving {
         // (`instances.clone()`: one more handle to the same `ForClients`, which
         // is also the server's owner: it reads the start switch, wakes the
         // host when the code changes, and passes on a local program's quit.)
-        dry_server::start_with_sessions(setup, instances.clone(), devices, instances, sessions)
+        dry_server::start_with_sessions(setup, instances.clone(), devices, instances, sessions, Arc::new(thinks::ForPages { shelf: self.shelf.clone() }), Arc::new(voice::ForPages::new(self.shelf.clone())))
     }
 
     /// Stop the server, if one listens, and wait for its thread to end.
@@ -466,7 +472,7 @@ mod tests {
     fn a_paired_client_sees_an_instance_and_its_words_reach_the_kept_run() {
         use crate::instances::kept::Kept as KeptHere;
         use crate::instances::steered::Steered as _;
-        use dry_core::instances::{Action, Instances as _, Link};
+        use dry_core::instances::{Action, Begin, Instances as _, Link};
         use std::sync::mpsc::channel;
         use std::time::{Duration, Instant};
 
@@ -474,7 +480,7 @@ mod tests {
         let shelf: Arc<dyn Shelf> = Arc::new(StateFolder { folder: folder.clone() });
         let store = shelf.open().unwrap();
         store.write_bytes("models/local.md", b"Here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:8873/v1\n- model: small\n").unwrap();
-        assert_eq!(KeptHere::new(store.as_ref()).start(crate::instances::ENGINE, None, None), Ok("helper-1: started".into()));
+        assert_eq!(KeptHere::new(store.as_ref()).start(crate::instances::ENGINE, None, None, &Begin::default()), Ok("helper-1: started".into()));
 
         let (wake, woken) = channel();
         let identity = dry_server::Identity::make(&[]).unwrap();

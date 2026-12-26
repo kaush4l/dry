@@ -579,7 +579,7 @@ impl Page {
         if project.shown.as_deref() == Some(path) {
             project.shown = project.open.iter().rev().find(|open| open.editor.is_some()).map(|open| open.path.clone());
             if project.shown.is_none() && self.tab == Tab::File {
-                self.tab = Tab::Work;
+                self.tab = Tab::Files;
             }
         }
         cx.notify();

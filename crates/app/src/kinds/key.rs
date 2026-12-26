@@ -57,7 +57,7 @@ pub fn plan(store: &dyn Store, chord: &str, want: &Want) -> Result<Plan, String>
     let count = if bindings.len() == 1 { "1 chord".to_string() } else { format!("{} chords", bindings.len()) };
     Ok(Plan {
         said: format!("{file}: kept, {count} of your own; they are in force from the next refresh"),
-        file: file.to_string(),
+        files: vec![file.to_string()],
         presses: bindings.iter().filter_map(press).collect(),
         steps: vec![Step::Write(file.to_string(), text.into_bytes())],
         ..Plan::default()

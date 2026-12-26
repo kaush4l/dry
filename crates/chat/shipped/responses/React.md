@@ -1,2 +1,2 @@
-- think: one short sentence on what you do in this answer
-- act: the tools to call, in order, each written name(input); call reply(words) to answer the person and end the task, in an answer of its own once you have read what the other tools gave
+- think: one short sentence
+- act: your calls in their order, with commas between

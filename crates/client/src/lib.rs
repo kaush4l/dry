@@ -24,7 +24,7 @@
 //! | `pinned.rs`   | the check of who the server is: its key's pin |
 //! | `connect.rs`  | an HTTP agent whose TLS uses that check |
 //! | `calls.rs`    | one call: send, get the status and the body |
-//! | `actions.rs`  | what an action becomes on the wire, and what an answer means |
+//! | `remote/actions.rs` of the core | what an action becomes on the wire, and what an answer means |
 //! | `pairing.rs`  | trading the code for a token, once |
 //! | `remote.rs`   | `Remote`: the server's instances behind the `Instances` seam |
 //! | `threads.rs`  | the two loops that do the network for a `Remote` |
@@ -38,7 +38,6 @@
 //! Native only (computers and phones): it needs sockets, so a browser page
 //! uses its own client instead.
 
-mod actions;
 mod calls;
 mod connect;
 mod following;
@@ -57,8 +56,8 @@ pub use calls::Reply;
 pub use local::{Greeted, LocalHost, MOST_WAIT_SECONDS, answered};
 pub use pairing::{Confirmed, SavedPairing, Looked, look, pair, pair_typed};
 pub use pinned::{Learn, Pinned};
-pub use remote::Remote;
+pub use remote::{Line, Remote};
 pub use sessions::FarSessions;
 pub use standing::{Link, Linked, MOST_BUFFERED, Over, Standing};
 pub use terminal::{ONLY_A_TERMINAL, RemoteMachine, TERMINAL};
-pub use threads::{MOST_WAIT, wait_before};
+pub use dry_core::remote::{MOST_WAIT, wait_before};

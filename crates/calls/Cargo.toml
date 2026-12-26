@@ -1,0 +1,9 @@
+# Tools as a model's server takes them, and its calls as data: one way for the chat's engine (crates/engine) and
+# for an instance's (crates/core). It asks nobody. Versions are written here, so lanes/chat builds it too.
+[package]
+name = "calls"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

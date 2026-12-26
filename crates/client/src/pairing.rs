@@ -20,7 +20,7 @@
 //! which only `Looked::confirmed` makes, so the code cannot be sent without
 //! that step being written.
 
-use crate::actions::problem_in;
+use dry_core::remote::problem_in;
 use crate::calls::{Reply, get, post};
 use crate::connect::{learning_agent, pinned_agent};
 use dry_core::remote::{Hello, Invite, PROTOCOL, PairAsk, Paired, Pin, address_checked, other_protocol};

@@ -39,13 +39,18 @@ mod drawn;
 mod voice_tests;
 #[cfg(test)]
 mod permissions_tests;
+#[cfg(test)]
+mod phone_tests;
 pub mod battery;
 pub mod canvas;
+pub mod connect;
 mod fetch;
 pub use fetch::picture;
 pub mod kernel;
 pub mod kernels;
+pub mod lent;
 pub mod listener;
+pub mod microphone;
 mod opfs;
 pub mod permissions;
 pub mod picked;
@@ -120,9 +125,11 @@ pub async fn start(page: Option<String>) -> Result<Dry, JsValue> {
         // written as closed before the reload below starts anything.
         sessions::begin(cx);
         running::begin(cx);
+        connect::begin(cx);
         crate::voice::begin(cx);
+        lent::begin(cx);
         hear_the_other_tabs(cx);
-        work_on_the_quests(cx);
+        crate::quests::hear(cx);
         let dry = Dry { app: cx.to_async() };
         if let Err(problem) = resolve.call1(&JsValue::UNDEFINED, &JsValue::from(dry)) {
             console::error_2(&JsValue::from_str("the page was not given dry:"), &problem);
@@ -130,17 +137,6 @@ pub async fn start(page: Option<String>) -> Result<Dry, JsValue> {
     });
     let dry = JsFuture::from(ready.promise()).await?;
     Dry::try_from_js_value(dry)
-}
-
-/// One tab does the super agent's work, for as long as it is open; then the next one does.
-fn work_on_the_quests(cx: &mut App) {
-    crate::quests::elsewhere();
-    crate::quests::hear(cx);
-    let app = cx.to_async();
-    spawn_local(engine::store::sqlite::shared::in_turn("quests", async move {
-        app.update(crate::quests::begin);
-        std::future::pending::<()>().await;
-    }));
 }
 
 /// Another tab wrote to the chats' database: whoever shows an agent reads
@@ -208,7 +204,12 @@ impl Dry {
             Ok(arguments) => arguments,
             Err(e) => return Promise::reject(&JsValue::from_str(&format!("{tool}: the arguments are not JSON: {e}"))),
         };
-        self.app.update(|cx| queue(tool, arguments, cx))
+        self.app.update(|cx| match crate::follow::pressed_there(tool, &arguments, cx) {
+            // (Another computer's to do, whose missions are shown: `phone.js` opens one of them.)
+            Some(Ok(())) => Promise::resolve(&JsValue::from_str("asked of the computer that works on it")),
+            Some(Err(why)) => Promise::reject(&JsValue::from_str(&why)),
+            None => queue(tool, arguments, cx),
+        })
     }
 
     /// Types `text` into the terminal of the session `id`, as its keyboard
@@ -223,6 +224,12 @@ impl Dry {
     pub fn type_into(&self, id: &str, text: &str) -> bool {
         crate::terminals::send(id, text.as_bytes())
     }
+}
+
+/// A function that a script beside the app put on the page (`phone.js`).
+pub fn of_the_page(name: &str) -> Option<wasm_bindgen_futures::js_sys::Function> {
+    use wasm_bindgen::JsCast as _;
+    wasm_bindgen_futures::js_sys::Reflect::get(web_sys::window()?.as_ref(), &JsValue::from_str(name)).ok()?.dyn_into().ok()
 }
 
 /// A press's call. Its answer comes later, so this asks for the window again
@@ -280,7 +287,7 @@ fn change(cx: &mut App, tool: &str, arguments: Value) -> Result<(String, Rc<Save
     let StateSource::Kept(store) = cx.try_global::<StateSource>().ok_or("the app runs with no state")?;
     let store = store.clone();
     let picks = picks_page(tool, &arguments);
-    let said = tools::call(store.as_ref(), tool, arguments)?;
+    let said = crate::with_steered(cx, store.as_ref(), |steered| tools::call_on(store.as_ref(), steered, tool, arguments))?;
     if picks {
         cx.set_global(view::Asked(None));
     }

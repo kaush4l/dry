@@ -105,9 +105,10 @@ fn host(hangup: Hangup) -> i32 {
     println!("dry serve: stopping.");
     host.stop();
     // Whatever terminal this program still has open is closed with it,
-    // and every MCP server an instance started is ended.
+    // every program an agent left running here, and every MCP server an instance started is ended.
     dry_agent::ptys::close_all();
     dry_agent::piped::kill_all();
+    crate::host::end_computers_programs();
     dry_agent::session::end_all();
     println!("dry serve: stopped.");
     DONE

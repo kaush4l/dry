@@ -5,6 +5,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>dry</title>
+  <!-- On a phone's home screen the page is an app of its own, and takes notices while it is closed (phone.js, sw.js). -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="dry">
+  <meta name="theme-color" content="#F1F4F7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#14181d" media="(prefers-color-scheme: dark)">
   <!-- The default theme's light body colour, shown while the .wasm loads. -->
   <link rel="license" href="licences.txt">
   <!-- Its sign on the tab, written here so that nothing more is fetched: a browser asks for /favicon.ico else. -->
@@ -37,6 +45,23 @@
        unasked, and "z" sent 0.1% less). loading.js says how much of it
        has come. -->
   <link data-trunk rel="rust" data-bin="dry" data-wasm-opt="s" data-initializer="loading.js">
+  <!-- The part of the microphone that a browser runs beside the page (src/web/microphone.rs). -->
+  <link data-trunk rel="copy-file" href="microphone.js">
+  <!-- The page as an app on a phone: its name and signs, its strip for the link and the notices, and what shows a notice. -->
+  <link data-trunk rel="copy-file" href="manifest.json">
+  <link data-trunk rel="copy-file" href="icon-180.png">
+  <link data-trunk rel="copy-file" href="icon-512.png">
+  <link data-trunk rel="copy-file" href="phone.js">
+  <link data-trunk rel="copy-file" href="sw.js">
+  <style>
+    #phone { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; display: none; gap: 0.6em; align-items: center; flex-wrap: wrap; padding: 0.8em 1em calc(0.8em + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid #c9d1db; font: 16px/1.4 system-ui, sans-serif; color: #1c2430; }
+    #phone label { flex: 1 1 14em; }
+    #phone input { box-sizing: border-box; width: 100%; min-height: 44px; margin-top: 0.3em; padding: 0 0.7em; font: inherit; color: inherit; background: transparent; border: 1px solid #8a95a3; border-radius: 8px; }
+    #phone strong { display: block; margin-top: 0.3em; }
+    #phone button { min-height: 44px; padding: 0 1.1em; font: inherit; border: 0; border-radius: 8px; background: #2f6fed; color: #fff; }
+    #phone button.quiet { background: none; color: #2f6fed; }
+    @media (prefers-color-scheme: dark) { #phone { background: #1d232a; border-color: #38414c; color: #e3e8ee; } #phone button.quiet { color: #8ab0ff; } }
+  </style>
   <!-- The kernel an instance's commands and a session's shell run in
        (Linux, compiled to wasm), with its tools: copied beside the app as
        dist/unkernel/. Only the files a browser needs, which
@@ -52,6 +77,9 @@
     <p class="soft" id="loading-lacks"></p>
     <noscript>It needs JavaScript, which is off in this browser.</noscript>
   </div></div>
+  <!-- What a phone is asked, over the app: see phone.js. -->
+  <div id="phone" role="region" aria-label="This device"></div>
+  <script src="phone.js"></script>
   <!-- Shown when the app has stopped: see the script below. -->
   <div id="stopped" role="alert"><div>
     <h1>dry stopped on this page</h1>

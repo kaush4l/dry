@@ -22,3 +22,6 @@ next, and the buttons that stop it or try again.
     - button.quiet.small: {shorten}
       - call: shorten-instance
         - id: {id}
+    - button.quiet.small: {terminal}
+      - call: open-in-terminal
+        - id: {id}

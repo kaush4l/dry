@@ -76,10 +76,12 @@ const MARKS: &[(&str, May)] = &[
     ("allow_starting", Person),
     ("allow_typing", Person),
     ("answer_instance", Person),
-    // The yes to what a quest does: whoever could give it would answer itself.
-    ("answer_quest", Person),
+    // What a mission says to and hears from the person is theirs alone: an agent that could begin, answer or
+    // widen one would give itself a yes.
+    ("answer_mission", Person),
     // A terminal on another machine, typed into from here.
     ("attach_session", Person),
+    ("begin_mission", Person),
     ("change_model", Person),
     ("close_tab", Open),
     // Keeps the change `save_ui` left waiting: it writes the file.
@@ -94,17 +96,18 @@ const MARKS: &[(&str, May)] = &[
     ("fetch_web_client", Person),
     ("focus_pane", Open),
     ("forget_device", Person),
-    ("forget_quest", Person),
-    // A quest starts models and commands: who works on one could give another.
-    ("give_quest", Person),
-    ("go_on_with_quest", Person),
+    ("forget_mission", Person),
+    ("go_on_with_mission", Person),
     ("go_to", Open),
     ("grant_device", Person),
     ("list_mcp", Open),
     ("look_at_models", Person),
     ("look_at_server", Person),
+    ("missions", Asks),
     ("move_tab", Open),
     ("only_this_pane", Open),
+    // A program in a terminal has all of the person's rights.
+    ("open_in_terminal", Person),
     ("open_in_workspace", Open),
     // "The next thing that needs you": the person's own way round, and
     // what it opens is not known before it runs.
@@ -127,7 +130,11 @@ const MARKS: &[(&str, May)] = &[
     ("resize_pane", Open),
     ("retry_instance", Asks),
     // Telling an instance is typing into one: its file tools ask nobody.
+    ("run_made", Person),
+    // A tool of the person's own, a program of theirs: asked about until they let its file run (`own.rs`).
+    ("run_tool", Asks),
     ("say_to_instance", Asks),
+    ("say_to_mission", Person),
     ("serve", Person),
     // Where the agents run commands, and whether they ask first: a model
     // that could set it would take its own guard away.
@@ -141,13 +148,16 @@ const MARKS: &[(&str, May)] = &[
     ("shorten_instance", Asks),
     ("show_done_quests", Open),
     ("show_tab", Open),
+    // A press on the dashboard: it lets the tool run from then on.
+    ("show_tool", Person),
     ("split_pane", Open),
     ("start_instance", Asks),
     ("start_run", Asks),
     ("start_session", Asks),
     ("stop_instance", Asks),
     ("stop_kernel", Asks),
-    ("stop_quest", Person),
+    ("stop_mission", Person),
+    ("stop_run", Person),
     ("stop_session", Asks),
     ("web_client", Open),
 ];
@@ -508,9 +518,9 @@ mod tests {
     /// here, no tool did.
     fn as_it_was(does: &str, kind: &str) -> &'static [&'static str] {
         match (does, kind) {
-            ("save" | "remove", "page" | "component" | "object" | "pet") => &["save_ui"],
-            ("read", "page" | "component" | "object" | "pet") => &["share_ui"],
-            ("list", "page" | "component" | "object" | "element") | ("read", "element") => &["list_components"],
+            ("save" | "remove", "page" | "component" | "object" | "pet" | "list") => &["save_ui"],
+            ("read", "page" | "component" | "object" | "pet" | "list") => &["share_ui"],
+            ("list", "page" | "component" | "object" | "element" | "list") | ("read", "element") => &["list_components"],
             ("save" | "set", "theme") => &["save_theme"],
             ("remove", "theme") => &["remove_theme"],
             ("read", "theme") => &["share_theme"],
@@ -587,7 +597,8 @@ mod tests {
                             let about = || format!("{one}: {words}, {other}: {more}; {does} {kind} by {tool}: was {was:?}, is {judged:?}");
                             match was {
                                 // (To see a kind has one mark for its names and its texts: the stricter of the two there were.)
-                                Some(was) if ["list", "read"].contains(does) => assert!(judged >= was, "{}", about()),
+                                // (And a list has a mark of its own beside those of the page, the card and the object it is made of.)
+                                Some(was) if ["list", "read"].contains(does) || *kind == "list" => assert!(judged >= was, "{}", about()),
                                 Some(was) => assert_eq!(judged, was, "{}", about()),
                                 None if *does == "list" => assert!(judged >= ships.judge(tool, with).may, "{}", about()),
                                 None => assert_eq!(judged, ships.judge(tool, with).may, "{}", about()),

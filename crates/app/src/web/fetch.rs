@@ -99,7 +99,7 @@ async fn exchange(endpoint: &Endpoint, request: &Request, stop: &AbortSignal, gr
 async fn read_body(response: &Response, endpoint: &Endpoint, grows: &mut dyn FnMut(&Growing)) -> Result<Vec<u8>, String> {
     let mut listener = Listener::new(&endpoint.api)?;
     let from = format!("The model server at {}", endpoint.address);
-    read_chunks(response, &from, MOST_OF_A_REPLY, &mut |chunk| {
+    read_chunks(response, &from, Some(MOST_OF_A_REPLY), &mut |chunk| {
         if listener.feed(chunk) {
             grows(listener.growing());
         }
@@ -108,8 +108,9 @@ async fn read_body(response: &Response, endpoint: &Endpoint, grows: &mut dyn FnM
 }
 
 /// A response's bytes, at most `most`, each chunk given to `heard` as it
-/// comes. `from`: who sends them, as a sentence begins.
-async fn read_chunks(response: &Response, from: &str, most: usize, heard: &mut dyn FnMut(&[u8])) -> Result<Vec<u8>, String> {
+/// comes. `from`: who sends them, as a sentence begins. With no `most` they
+/// are only given to `heard`, for as long as they come: a stream.
+pub async fn read_chunks(response: &Response, from: &str, most: Option<usize>, heard: &mut dyn FnMut(&[u8])) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     // A reply with no body at all (a 204) has no stream.
     let Some(stream) = response.body() else { return Ok(body) };
@@ -126,6 +127,10 @@ async fn read_chunks(response: &Response, from: &str, most: usize, heard: &mut d
             return Ok(body);
         }
         let chunk = Uint8Array::new(&read.get_value()).to_vec();
+        let Some(most) = most else {
+            heard(&chunk);
+            continue;
+        };
         body.extend_from_slice(&chunk);
         if body.len() > most {
             // (`cancel`: the page reads no more, and the connection is closed.)
@@ -153,7 +158,7 @@ pub async fn picture(address: &str, most: usize) -> Result<Vec<u8>, String> {
     if !response.ok() {
         return Err(format!("The picture could not be loaded: its server answered {}.", response.status()));
     }
-    read_chunks(&response, "The picture's server", most, &mut |_| {}).await
+    read_chunks(&response, "The picture's server", Some(most), &mut |_| {}).await
 }
 
 /// The sentence for a request that never got an answer the page may read.

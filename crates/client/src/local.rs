@@ -22,7 +22,7 @@
 //! The pin matters here too: another program may have taken the port after
 //! the host that wrote the file ended, and the token must not be sent to it.
 
-use crate::actions::problem_in;
+use dry_core::remote::problem_in;
 use crate::calls::{self, Reply};
 use crate::connect::pinned_agent;
 use dry_core::remote::{CallAsk, Done, Hello, Pin, Until, WaitAsk, Waited};

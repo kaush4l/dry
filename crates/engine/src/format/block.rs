@@ -13,10 +13,10 @@
 //! such a closing mark of its own is written between longer ones, `<<<<` and `>>>>`.
 
 use crate::Error;
-use crate::format::toon::after_quoted;
+use crate::format::toon::{after_quoted, is_call};
 
 /// How a model is told to write one.
-pub const HOW: &str = "Text with quotes, brackets or several lines, as a program has, is written as a block: <<< at the end of the line, the text as it is, then >>> at the start of a line of its own:\nact [name(first, <<<\nprint(\"any text\")\n>>>)]";
+pub const HOW: &str = "A text of several lines, or with commas or quotes, stands between <<< and >>>.";
 
 const SHORTEST: usize = 3;
 
@@ -42,8 +42,8 @@ pub fn read(text: &str) -> Result<Option<Block<'_>>, Error> {
         _ => marks,
     };
     let close = ">".repeat(marks);
-    let end = text[start..].match_indices(&close).map(|(at, _)| start + at).find(|at| closes(text, *at, marks));
-    let Some((end, marks)) = end.map(|end| (end, marks)).or_else(|| one_mark_short(text, start, marks)) else {
+    let end = text[start..].match_indices(&close).map(|(at, _)| start + at).find(|at| closes(text, *at, marks, start == marks));
+    let Some((end, marks)) = end.map(|end| (end, marks)).or_else(|| one_mark_short(text, start, marks)).or_else(|| before_a_call(text, start, marks)) else {
         return Err(Error::Parse(format!("a block that opens with {} is never closed: write {close} at the start of a line of its own after the text", "<".repeat(marks))));
     };
     let inside = &text[start..end];
@@ -71,14 +71,23 @@ fn one_mark_short(text: &str, start: usize, marks: usize) -> Option<(usize, usiz
     found.find(ends).map(|at| (at, marks - 1))
 }
 
+/// Where a block ends that nothing closes, but for a line `>>> terminal.run(ls)`, the last of the answer: the `)`
+/// and the comma before the next call were left out. (`>>> add(1)` in the middle of a text is a line of Python's own.)
+fn before_a_call(text: &str, start: usize, marks: usize) -> Option<(usize, usize)> {
+    let at = start + text[start..].rfind(&format!("\n{} ", ">".repeat(marks)))? + 1;
+    let call = text[at + marks..].trim();
+    let is_last = !call.contains('\n') && call.trim_end_matches(']').trim_end().ends_with(')');
+    (is_last && is_call(call) && call.split('(').next()?.contains('.')).then_some((at, marks))
+}
+
 /// Whether the mark at `at` ends the block: only what may come after a part comes after it. So
-/// `>>> add(1)`, a line of Python's own, does not.
-fn closes(text: &str, at: usize, marks: usize) -> bool {
+/// `>>> add(1)`, a line of Python's own, does not. One that began on the mark's own line may end so too.
+fn closes(text: &str, at: usize, marks: usize, is_in_line: bool) -> bool {
     let after = &text[at + marks..];
     let begins_line = text[..at].rsplit('\n').next().is_some_and(|before| before.trim().is_empty());
     let ends_line = after.lines().next().is_none_or(|line| line.trim().is_empty());
     let is_longer = after.starts_with('>') || text[..at].ends_with('>');
-    !is_longer && (begins_line && ends_line || matches!(after.trim_start().chars().next(), None | Some(',' | ')' | ']')))
+    !is_longer && ((begins_line || is_in_line) && ends_line || matches!(after.trim_start().chars().next(), None | Some(',' | ')' | ']')))
 }
 
 /// A text as a block, between marks that nothing in it closes.
@@ -100,6 +109,8 @@ pub struct Part {
     /// The text is what was meant, to the letter: it came as a block, or as JSON writes a text. In
     /// any other, a model may have written `\n` for a new line.
     pub exact: bool,
+    /// Marks stood round it: what it is ends there.
+    pub is_marked: bool,
 }
 
 impl Part {
@@ -110,18 +121,32 @@ impl Part {
 
     fn of(written: &str) -> Result<Self, Error> {
         let written = written.trim();
+        if is_stand_in(written) {
+            return Err(Error::Parse(format!("{written} only says that a text was not told again: write the text itself")));
+        }
         if let Some(block) = read(written)? {
             if !written[block.length..].trim().is_empty() {
                 return Err(Error::Parse("after a block's >>> comes a comma and the next part, or the call's )".into()));
             }
-            return Ok(Part { text: block.text.to_string(), exact: true });
+            return Ok(Part { text: block.text.to_string(), exact: true, is_marked: true });
         }
         let quoted = written.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
+        let single = in_single_quotes(written);
         match quoted.map(|_| serde_json::from_str::<String>(written)) {
-            Some(Ok(text)) => Ok(Part { text, exact: true }),
-            _ => Ok(Part { text: quoted.unwrap_or(written).to_string(), exact: false }),
+            Some(Ok(text)) => Ok(Part { text, exact: true, is_marked: true }),
+            _ => Ok(Part { text: quoted.or(single).unwrap_or(written).to_string(), exact: false, is_marked: single.is_some() }),
         }
     }
+}
+
+/// `'one, two'`, as a shell or Python writes a text: with no such quote inside, they are its marks.
+fn in_single_quotes(written: &str) -> Option<&str> {
+    written.strip_prefix('\'')?.strip_suffix('\'').filter(|text| !text.contains('\''))
+}
+
+/// The place after the text in single quotes that `text` begins with: they end where a comma or nothing follows.
+fn after_single_quotes(text: &str) -> Option<usize> {
+    text.match_indices('\'').skip(1).map(|(at, _)| at + 1).find(|past| matches!(text[*past..].trim_start().chars().next(), None | Some(',')))
 }
 
 /// An input's parts, split at its commas into `most` at the most: the last keeps the commas after it.
@@ -132,8 +157,19 @@ pub fn parts(input: &str, most: usize) -> Result<Vec<Part>, Error> {
         parts.push(Part::of(&rest[..comma])?);
         rest = rest[comma + 1..].trim_start();
     }
+    if most > 1 && most < usize::MAX && are_several(rest)? {
+        return Err(Error::Parse(format!("there is more in it than {most} parts: {rest}. A text that has commas and quotes of its own goes in a block")));
+    }
     parts.push(Part::of(rest)?);
     Ok(parts)
+}
+
+/// Whether it is several texts, each in quotes of its own: `"one", "two"`.
+fn are_several(rest: &str) -> Result<bool, Error> {
+    let is_quoted = |text: &str| text.starts_with('"') && after_quoted(text, 0) == Some(text.len());
+    let Some(comma) = first_comma(rest)?.filter(|comma| is_quoted(rest[..*comma].trim())) else { return Ok(false) };
+    let next = rest[comma + 1..].trim();
+    Ok(is_quoted(next[..first_comma(next)?.unwrap_or(next.len())].trim()))
 }
 
 /// The comma after the first part, which may be a block, or in quotes.
@@ -141,6 +177,7 @@ fn first_comma(text: &str) -> Result<Option<usize>, Error> {
     let past = match read(text)? {
         Some(block) => block.length,
         None if text.starts_with('"') => after_quoted(text, 0).unwrap_or(0),
+        None if text.starts_with('\'') => after_single_quotes(text).unwrap_or(0),
         None => 0,
     };
     Ok(text[past..].find(',').map(|comma| past + comma))
@@ -195,19 +232,40 @@ pub fn unwrapped(input: &str) -> String {
     match read(written) {
         Ok(Some(block)) if block.length == written.len() => block.text.to_string(),
         Err(_) => written.trim_start_matches('<').trim_end_matches('>').trim_matches('\n').to_string(),
-        _ => input.to_string(),
+        _ => in_single_quotes(written).unwrap_or(input).to_string(),
     }
 }
 
+/// What stands for a long text where it is not told again.
+fn stand_in(lines: usize) -> String {
+    format!("(all {lines} lines)")
+}
+
+/// Whether a model gave that in place of a text, as it read it: written, it would be all that a file holds.
+/// (Until 2026-12-25 it was `<<<12 lines>>>`.)
+fn is_stand_in(written: &str) -> bool {
+    let inside = written.strip_prefix("(all ").and_then(|rest| rest.strip_suffix(')')).or_else(|| written.strip_prefix("<<<")?.strip_suffix(">>>"));
+    inside.and_then(|inside| inside.strip_suffix(" lines")).is_some_and(|count| count.parse::<usize>().is_ok())
+}
+
 /// An input for a list of what was done: each long text in it only counted, since it is in the
-/// model's own message too. `app.py, <<<12 lines>>>`.
+/// model's own message too. `app.py, (all 12 lines)`.
 pub fn brief(input: &str) -> String {
+    briefer(input, 0)
+}
+
+/// The same, with the texts that have no more than `short` characters as they are.
+pub fn briefer(input: &str, short: usize) -> String {
     let Ok(parts) = parts(input, usize::MAX) else { return input.to_string() };
-    let is_long = |part: &Part| part.exact && part.text.contains('\n');
+    let is_long = |part: &Part| part.exact && part.text.contains('\n') && part.text.chars().count() > short;
     if !parts.iter().any(is_long) {
         return input.to_string();
     }
-    let brief = |part: &Part| if is_long(part) { format!("<<<{} lines>>>", part.text.lines().count()) } else { part.text.clone() };
+    let brief = |part: &Part| match part {
+        long if is_long(long) => stand_in(long.text.lines().count()),
+        lines if lines.exact && lines.text.contains('\n') => write(&lines.text),
+        words => words.text.clone(),
+    };
     parts.iter().map(brief).collect::<Vec<_>>().join(", ")
 }
 
@@ -225,6 +283,28 @@ mod tests {
         assert_eq!(texts(&format!("a.py, <<<\n{python}\n>>>"), 2), ["a.py", python]);
         assert_eq!(texts("a.py, <<<\nold\n>>>, <<<\n>>>", 3), ["a.py", "old", ""]);
         assert_eq!(texts("a.py, <<<one\n  two>>>, <<< three >>>", 3), ["a.py", "one\n  two", " three "]);
+    }
+
+    #[test]
+    fn a_text_that_begins_on_its_marks_line_may_end_on_its_last_one_before_the_next_argument() {
+        let args = ["text".to_string(), "skills".to_string()];
+        let read = named("text: <<<A page,\nin two files.>>>\nskills: [web-app, brief]", &args).unwrap();
+        assert_eq!(read, [("text".into(), "A page,\nin two files.".into()), ("skills".into(), "[web-app, brief]".into())]);
+        assert_eq!(texts("<<<\na >>>\nb\n>>>", 1), ["a >>>\nb"]);
+    }
+
+    #[test]
+    fn two_texts_in_quotes_are_not_written_as_one() {
+        let texts = |input: &str| parts(input, 2).map(|parts| parts.into_iter().map(|part| part.text).collect::<Vec<_>>());
+        assert!(texts("a.txt, \"ines: 1\", \"ines: 21\"").unwrap_err().to_string().contains("more in it than 2 parts"));
+        assert_eq!(texts("a.csv, <<<\n\"a\",\"b\"\n>>>").unwrap(), ["a.csv", "\"a\",\"b\""]);
+        assert_eq!(texts("a.txt, \"one\", he said").unwrap(), ["a.txt", "\"one\", he said"]);
+    }
+
+    #[test]
+    fn a_text_in_single_quotes_is_what_stands_between_them() {
+        assert_eq!(texts("a.txt, 'ines: 21'", 2), ["a.txt", "ines: 21"]);
+        assert_eq!(texts("a.txt, 'one' and 'two'", 2), ["a.txt", "'one' and 'two'"]);
     }
 
     #[test]
@@ -272,6 +352,7 @@ mod tests {
     fn what_comes_after_a_block_is_never_taken_for_its_text() {
         assert!(parts("a.py, <<<\nx\n>>>, more", 2).unwrap_err().to_string().contains("after a block"));
         assert_eq!(unwrapped("<<<\nAll 7 pass.\n>>"), "All 7 pass.");
-        assert_eq!(brief("a.py, <<<\nx\ny\n>>>"), "a.py, <<<2 lines>>>");
+        assert_eq!(brief("a.py, <<<\nx\ny\n>>>"), "a.py, (all 2 lines)");
+        assert!(["a.py, (all 2 lines)", "a.py, <<<2 lines>>>"].iter().all(|given| parts(given, 2).unwrap_err().to_string().contains("write the text itself")));
     }
 }

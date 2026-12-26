@@ -214,7 +214,7 @@ mod tests {
     }
 
     fn session(id: &str, number: u32) -> Session {
-        Session { id: id.into(), number, kind: "shell".into(), mode: Mode::Connect, folder: "notes".into(), ran: false, state: State::Asked }
+        Session { id: id.into(), number, kind: "shell".into(), mode: Mode::Connect, folder: "notes".into(), ran: false, run: None, state: State::Asked }
     }
 
     fn record(id: &str, values: &[(&str, &str)]) -> Record {

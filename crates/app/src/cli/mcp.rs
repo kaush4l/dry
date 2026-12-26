@@ -560,7 +560,7 @@ mod tests {
         assert_eq!(command("wait", json!({ "id": "shell-1", "until": "ended" })), wait(Until::Ended, 30.0));
         assert_eq!(command("wait", json!({ "id": "shell-1", "until": "reply", "seconds": 86400 })), wait(Until::Reply, MOST_WAIT), "no longer than the most");
         assert_eq!(command("stop", json!({ "id": "helper-1" })), Command::Stop { id: "helper-1".into(), json: false });
-        let instance = |engine: &str, say: Option<&str>, folder: Option<&str>| Command::New { what: What::Instance { engine: engine.into(), say: say.map(str::to_string), folder: folder.map(str::to_string) }, json: false };
+        let instance = |engine: &str, say: Option<&str>, folder: Option<&str>| Command::New { what: What::Instance { engine: engine.into(), say: say.map(str::to_string), folder: folder.map(str::to_string), mode: None }, json: false };
         assert_eq!(command("start_instance", json!({})), instance("helper", None, None));
         assert_eq!(command("start_instance", json!({ "engine": "builder", "say": "--help me", "folder": "/tmp/w" })), instance("builder", Some("--help me"), Some("/tmp/w")));
     }

@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! canvas.show(screens, mockup, text) ─► the file read again ─► changed ─► written: DESIGN.canvas.md, in the agent's folder
-//! before each prompt                 ─► the file read again ─► Canvases ─► # Context, and the page
+//! before each prompt                 ─► the file read again ─► Canvases ─► # Open, and the page
 //! ```
 //!
 //! The file is what the canvas is: a later chat, or the person in an editor, changes the same one.
@@ -109,7 +109,7 @@ pub fn shown(engine: &ReactEngine) -> Vec<Part> {
 
 /// Tells the model of the kinds it can make, and of no other.
 pub(crate) fn tell(engine: &mut ReactEngine, makes: Makes) {
-    for part in engine.tools.parts.iter_mut().chain(engine.context.parts.iter_mut()) {
+    for part in &mut engine.tools.parts {
         let Some(description) = canvas_in(part).map(|canvas| canvas.description(makes)) else { continue };
         if let ToolPart::Artifact(artifact) = part {
             artifact.description = description;
@@ -150,6 +150,8 @@ struct Change {
 struct Canvas {
     canvases: Arc<Canvases>,
     home: Home,
+    /// Its agent's file names the folder: what is on its canvas is looked for before any call.
+    is_named: bool,
 }
 
 /// Where the agent of this canvas works, when this is one.
@@ -159,7 +161,7 @@ pub(crate) fn home(context: &dyn Any) -> Option<Home> {
 
 impl Canvas {
     fn of(canvases: &Arc<Canvases>, desk: &Desk, spec: &EngineSpec) -> Canvas {
-        Canvas { canvases: canvases.clone(), home: Home::of(desk, spec) }
+        Canvas { canvases: canvases.clone(), home: Home::of(desk, spec), is_named: spec.folder.is_some() }
     }
 
     fn parts(&self) -> Vec<Part> {
@@ -181,9 +183,10 @@ impl Canvas {
     }
 
     fn artifact(&self) -> Artifact {
+        let kinds = format!("kind: {}", self.canvases.kinds.kinds().iter().map(|kind| kind.name.as_ref()).collect::<Vec<&str>>().join(" | "));
         let parts = vec![
-            self.tool("show", &["part", "kind", "text"], "Puts a part on the canvas under a short name, or gives the part of that name another text in the same place: show(screens, mockup, the text as a block).", Canvas::shows),
-            self.tool("step", &["part", "step"], "Marks what happens now: a flow's step by its number, step(life, 3), or the screen a mockup opens at, step(screens, add).", Canvas::steps),
+            self.tool("show", &["part", &kinds, "text"], "Puts a part on the canvas under a short name, or gives the part of that name another text in the same place: canvas.show(screens, mockup, the text as a block).", Canvas::shows),
+            self.tool("step", &["part", "step"], "Marks what happens now: a flow's step by its number, canvas.step(life, 3), or the screen a mockup opens at, canvas.step(screens, add).", Canvas::steps),
             self.tool("remove", &["part"], "Takes a part off the canvas.", Canvas::removes),
         ];
         Artifact { name: CANVAS.into(), description: self.description(Makes::default()), parts, context: Some(Arc::new(self.clone())) }
@@ -226,7 +229,7 @@ impl Canvas {
                 }))
             })
         });
-        ToolPart::Tool(Tool { name: name.into(), description: description.into(), args: args.iter().map(|arg| arg.to_string()).collect(), call })
+        ToolPart::Tool(Tool::new(name, description, args, call))
     }
 
     fn shows(&self, input: &str) -> Result<Change, String> {
@@ -380,6 +383,10 @@ impl Live for Canvas {
         self.home.refused().err()
     }
 
+    fn stands(&self) -> bool {
+        !self.parts().is_empty()
+    }
+
     fn context(&self) -> String {
         let said = |part: &Part| {
             let step = part.step.as_ref().map(|step| format!(", at {step}")).unwrap_or_default();
@@ -409,8 +416,8 @@ impl Live for Canvas {
     }
 
     fn refresh(&self) -> Asked<'static, Result<(), String>> {
-        // A new agent has put nothing there: no machine is started to find that out.
-        if self.home.is_new() {
+        // One that has put nothing there is not looked for: no machine is asked to find that out.
+        if self.home.is_new() || !self.is_named && self.parts().is_empty() {
             return Box::pin(async { Ok(()) });
         }
         let canvas = self.clone();

@@ -17,7 +17,8 @@ pub fn ships() -> Vec<String> {
 
 pub fn theirs(store: &dyn Store) -> Vec<String> {
     let ships = ships();
-    state::read_themes(store).0.themes.into_iter().map(|theme| theme.name).filter(|name| !ships.contains(name)).collect()
+    let is_theirs = |name: &String| !ships.contains(name) || over_a_shipped_one(store, name).is_some();
+    state::read_themes(store).0.themes.into_iter().map(|theme| theme.name).filter(is_theirs).collect()
 }
 
 pub fn list(store: &dyn Store) -> Result<Vec<(String, String)>, String> {
@@ -30,12 +31,21 @@ pub fn read(store: &dyn Store, name: &str) -> Result<Thing, String> {
     Ok(Thing { text: lines_of(&theme), files, note, ..Thing::default() })
 }
 
+/// The person's own in the folder of a theme the app ships, which stands in its place, and that folder.
+fn over_a_shipped_one(store: &dyn Store, name: &str) -> Option<(String, Theme, Option<String>)> {
+    let shipped = ships().into_iter().find(|shipped| plain(shipped) == plain(name))?;
+    let (mut theme, format) = state::read_theme(store, &plain(name))?;
+    theme.name = shipped;
+    Some((plain(name), theme, format))
+}
+
 /// A theme, the format its file has, and its pictures.
 type Found = (Theme, Option<String>, Vec<(String, Vec<u8>)>);
 
 fn found(store: &dyn Store, name: &str) -> Result<Found, String> {
     let wanted = plain(name);
-    if let Some((at, shipped)) = Theme::built_in().into_iter().enumerate().find(|(_, shipped)| plain(&shipped.name) == wanted) {
+    let theirs = over_a_shipped_one(store, name);
+    if theirs.is_none() && let Some((at, shipped)) = Theme::built_in().into_iter().enumerate().find(|(_, shipped)| plain(&shipped.name) == wanted) {
         // The default theme is built, not a file: no format, no pictures.
         if at == 0 {
             return Ok((shipped, None, Vec::new()));
@@ -45,8 +55,14 @@ fn found(store: &dyn Store, name: &str) -> Result<Found, String> {
         let pictures = dry_core::shipped_pictures(&shipped.name).iter().map(|&(file, bytes)| (file.to_string(), bytes.to_vec())).collect();
         return Ok((shipped, file.map(|(_, extension)| extension.to_string()), pictures));
     }
-    let folder = folder_for(name)?;
-    let (kept, format) = state::read_theme(store, &folder).ok_or_else(|| format!("{name}: no theme by that name"))?;
+    let (folder, kept, format) = match theirs {
+        Some(theirs) => theirs,
+        None => {
+            let folder = folder_for(name)?;
+            let (kept, format) = state::read_theme(store, &folder).ok_or_else(|| format!("{name}: no theme by that name"))?;
+            (folder, kept, format)
+        }
+    };
     let kept = state::changeable(kept)?;
     let (named, within) = (kept.pictures(), format!("{}/{folder}", state::THEMES));
     let mut pictures = Vec::new();
@@ -123,6 +139,10 @@ fn set_lines(theme: &mut Theme, text: &str) -> Result<(), Vec<String>> {
 }
 
 pub fn used_by(store: &dyn Store, name: &str) -> Vec<String> {
+    // (The one that ships is there again.)
+    if ships().iter().any(|shipped| plain(shipped) == plain(name)) {
+        return Vec::new();
+    }
     let preferences: Preferences = state::read_or_new(store, state::PREFERENCES);
     let is_shown = preferences.look.theme.as_ref().is_some_and(|shown| plain(shown) == plain(name));
     preferences.look.theme.filter(|_| is_shown).map(|shown| format!("{shown}: the theme shown now; show another first, then remove it")).into_iter().collect()
@@ -252,18 +272,23 @@ fn saved(store: &dyn Store, name: &str, format: Option<&str>, files: &BTreeMap<S
 }
 
 fn removed(store: &dyn Store, name: &str) -> Result<Plan, String> {
-    if Theme::built_in().iter().any(|shipped| plain(&shipped.name) == plain(name)) {
-        return Err(format!("{name}: a theme the app ships; it stays"));
-    }
-    let folder = folder_for(name)?;
-    let Some((kept, _)) = state::read_theme(store, &folder) else {
-        return Err(format!("{name}: no theme by that name"));
+    let is_shipped = Theme::built_in().iter().any(|shipped| plain(&shipped.name) == plain(name));
+    let (folder, said) = match over_a_shipped_one(store, name) {
+        Some((folder, theme, _)) => (folder, format!("{}: as the app ships it again", theme.name)),
+        None if is_shipped => return Err(format!("{name}: a theme the app ships; it stays")),
+        None => {
+            let folder = folder_for(name)?;
+            let Some((kept, _)) = state::read_theme(store, &folder) else {
+                return Err(format!("{name}: no theme by that name"));
+            };
+            (folder, format!("{}: removed", kept.name))
+        }
     };
     // The values first: a failure part-way leaves pictures no theme
     // names, never a theme that names a picture that is gone.
     let within = format!("{}/{folder}", state::THEMES);
     let pictures = store.files(&within).into_iter().map(|file| Step::Remove(format!("{within}/{file}")));
-    Ok(Plan { steps: std::iter::once(Step::RemoveDocument(state::theme_name(&folder))).chain(pictures).collect(), said: format!("{}: removed", kept.name), ..Plan::default() })
+    Ok(Plan { steps: std::iter::once(Step::RemoveDocument(state::theme_name(&folder))).chain(pictures).collect(), said, ..Plan::default() })
 }
 
 /// The folder a theme's name gives: its letters a-z and digits in lower

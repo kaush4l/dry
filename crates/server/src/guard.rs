@@ -49,7 +49,7 @@
 
 use crate::devices::{Device, Devices};
 use crate::hosts::host_of;
-use crate::local::Asked;
+use crate::local::{Asked, PASSED_ON};
 use crate::pairing::hash;
 use crate::shared::Shared;
 use actix_web::HttpRequest;
@@ -73,7 +73,7 @@ impl Caller {
     }
 }
 
-/// Who a request comes from: a local program (the four rules of
+/// Who a request comes from: a local program (the rules of
 /// `local.rs`), else a paired device (both checks of `device`), else refused.
 pub fn caller(request: &HttpRequest, shared: &Shared) -> Result<Caller, Problem> {
     if is_local(request, shared) {
@@ -101,11 +101,12 @@ pub fn known(request: &HttpRequest, devices: &dyn Devices) -> Option<Device> {
 }
 
 /// Whether a request comes from a program on this machine that holds the
-/// host's own token: the four rules of `local.rs`, on this request's parts.
+/// host's own token: the rules of `local.rs`, on this request's parts.
 pub fn is_local(request: &HttpRequest, shared: &Shared) -> bool {
     let asked = Asked {
         // (The address the connection itself came from, never one a header claims.)
         peer: request.peer_addr().map(|peer| peer.ip()),
+        is_passed_on: PASSED_ON.iter().any(|name| request.headers().contains_key(*name)),
         host: host_of(request),
         origin: header(request, ORIGIN.as_str()),
         token: bearer(header(request, AUTHORIZATION.as_str())),
@@ -248,6 +249,17 @@ mod tests {
             let refused = local(&page, &shared).unwrap_err();
             assert_eq!(refused.code, Code::OriginRefused, "{own}");
             assert!(refused.error.ends_with("may not ask this of the server: no page may."), "{}", refused.error);
+        }
+    }
+
+    /// Behind a proxy on this machine every request comes from 127.0.0.1, and may name any host.
+    #[test]
+    fn what_a_proxy_passes_on_is_never_local() {
+        let shared = server().behind(Some("den.example.ts.net".into()));
+        assert!(is_local(&from_here(LOCAL).to_http_request(), &shared));
+        for (name, said) in [("X-Forwarded-For", "100.64.0.9"), ("Forwarded", "for=100.64.0.9"), ("X-Forwarded-Host", "127.0.0.1:8443"), ("X-Real-IP", "127.0.0.1")] {
+            let passed_on = from_here(LOCAL).insert_header((name, said)).to_http_request();
+            assert_eq!(caller(&passed_on, &shared).unwrap_err().code, Code::NotPaired, "{name}");
         }
     }
 

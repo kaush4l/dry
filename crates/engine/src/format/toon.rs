@@ -5,23 +5,22 @@
 //! act [count_down(17)]
 //! ```
 //!
+//! Brackets that were left out are no reason to ask again: `think 17 given, so step down once` and
+//! `act count_down(17)` are read as what they are.
+//!
 //! A comma outside quotes and outside ( ) separates values, so `reply(16, then 15)` stays one value.
 //! A value with quotes only inside it is kept whole. Text with quotes, brackets and lines of its own,
 //! as a program has, is written as a block (`format/block.rs`): nothing in it is read.
 
 use crate::Error;
-use crate::format::{Format, Values, block, key_lines};
+use crate::format::{Format, Values, block};
 
 pub struct Toon;
 
 impl Format for Toon {
     fn instructions(&self, keys: &[(String, String)]) -> String {
-        let like = keys.iter().map(|(key, _)| format!("{key} []")).collect::<Vec<_>>().join("\n");
-        format!(
-            "Answer with every key, in this order, each on a line of its own, written key [] with its values inside the brackets, separated by commas. A value that holds a comma goes in quotes. One value or many. Nothing else. The keys:\n{}\nLike this:\n{like}\n{}",
-            key_lines(keys),
-            block::HOW
-        )
+        let lines: Vec<String> = keys.iter().map(|(key, about)| format!("{key} [{about}]")).collect();
+        format!("{}, and nothing else:\n{}\n{}", in_words(keys.len()), lines.join("\n"), block::HOW)
     }
 
     fn parse(&self, keys: &[String], words: &str) -> Result<Values, Error> {
@@ -38,16 +37,58 @@ impl Format for Toon {
     }
 }
 
+/// `Two lines`.
+fn in_words(lines: usize) -> String {
+    match lines {
+        1 => "One line".to_string(),
+        2 => "Two lines".to_string(),
+        3 => "Three lines".to_string(),
+        more => format!("{more} lines"),
+    }
+}
+
 /// One key's values. Only the last key's calls may hold a line that looks like a key: what stands
 /// before the next key is all an earlier one can be.
 fn value_of(words: &str, key: &str, next: Option<&String>) -> Result<Vec<String>, Error> {
-    let at = opening(words, key).ok_or_else(|| Error::Parse(format!("missing key: {key} []")))?;
+    let Some(at) = opening(words, key) else {
+        let bare = match next {
+            Some(next) => bare(words, key, next).map(|value| vec![value]),
+            None => bare_calls(words, key),
+        };
+        return bare.ok_or_else(|| Error::Parse(format!("missing key: {key} []")));
+    };
     let end = next.and_then(|next| opening(&words[at..], next)).map(|after| line_start(words, at + after));
     let own = &words[..end.unwrap_or(words.len())];
     // Words with a quote or a bracket of their own never close: they are one value, when they end as
     // a value does. Of the last key only a reply is words; any other call is to be written again.
     let whole = || own[at..].trim_end().strip_suffix(']').filter(|value| end.is_some() || value.starts_with("reply(") && value.ends_with(')'));
     split_list(own, at).or_else(|problem| whole().map(|value| vec![value.trim().to_string()]).ok_or(problem))
+}
+
+/// What stands after a key with no `[`, up to the line of the next key: words, with nothing in them to part.
+fn bare(words: &str, key: &str, next: &str) -> Option<String> {
+    let ends = opening(words, next).or_else(|| after_key(words, next).filter(|at| is_call(&words[*at..])))?;
+    let own = &words[..line_start(words, ends)];
+    Some(own[after_key(own, key)?..].trim().to_string()).filter(|value| !value.is_empty())
+}
+
+/// The calls that stand after the last key with no `[`: `act files.open(a.py), reply(ok)`.
+fn bare_calls(words: &str, key: &str) -> Option<Vec<String>> {
+    let calls = words[after_key(words, key)?..].trim();
+    is_call(calls).then(|| split_list(&format!("{calls}]"), 0).ok())?
+}
+
+/// Just after the first line's key that no `[` follows: `think: One`, `act reply(ok)`.
+fn after_key(words: &str, key: &str) -> Option<usize> {
+    let rest = words.lines().find_map(|line| line.trim_start().strip_prefix(key)?.strip_prefix([' ', ':']))?;
+    Some(rest.as_ptr() as usize - words.as_ptr() as usize)
+}
+
+/// Whether a call begins here: `files.open(…`.
+pub fn is_call(text: &str) -> bool {
+    let text = text.trim_start();
+    let name = text.len() - text.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '.').len();
+    name > 0 && text[name..].starts_with('(')
 }
 
 /// Where the line that holds `at` begins.
@@ -73,13 +114,19 @@ fn opening(words: &str, key: &str) -> Option<usize> {
 
 /// The values from `at`, just after a `[`, to its `]`.
 pub fn split_list(text: &str, at: usize) -> Result<Vec<String>, Error> {
-    let (mut items, mut start, mut here, mut depth) = (Vec::new(), at, at, 0i32);
+    let (mut items, mut start, mut here, mut depth) = (Vec::<String>::new(), at, at, 0i32);
+    let closed = |call: &str, depth: i32| format!("{call}{}", ")".repeat(depth.max(0) as usize));
     // A block is one only where a part begins, or its value after `text:`; `cat <<< words` is a command.
     let mut begins = true;
     while let Some(ch) = text[here..].chars().next() {
         if begins && let Some(block) = block::read(&text[here..])? {
             here += block.length;
             begins = false;
+            // The next call, with nothing between it and the block of the last.
+            if is_call(&text[here..]) {
+                items.push(closed(&text[start..here], depth));
+                (start, depth) = (here, 0);
+            }
             continue;
         }
         match ch {
@@ -92,18 +139,24 @@ pub fn split_list(text: &str, at: usize) -> Result<Vec<String>, Error> {
             ')' => {
                 depth -= 1;
                 if depth == 0 && begins_call_below(&text[here + 1..]) {
-                    items.push(&text[start..=here]);
+                    items.push(text[start..=here].to_string());
                     start = here + 1;
                 }
             }
             ',' if depth == 0 => {
-                items.push(&text[start..here]);
+                items.push(text[start..here].to_string());
+                start = here + 1;
+            }
+            // More calls after the bracket that was to end them: `act [a(1)], b(2)]`.
+            ']' if depth == 0 && text[here + 1..].trim_start().strip_prefix(',').is_some_and(is_call) => {
+                items.push(text[start..here].to_string());
+                here += text[here..].find(',').unwrap_or(0);
                 start = here + 1;
             }
             ']' if depth == 0 || is_all_after_a_block(text, here) => {
                 // The last call may have a `)` too few after its block.
-                let last = format!("{}{}", &text[start..here], ")".repeat(depth.max(0) as usize));
-                return Ok(items.into_iter().chain([last.as_str()]).filter(|item| !item.trim().is_empty()).map(unquote).collect());
+                items.push(closed(&text[start..here], depth));
+                return Ok(read(&items));
             }
             _ => {}
         }
@@ -112,16 +165,20 @@ pub fn split_list(text: &str, at: usize) -> Result<Vec<String>, Error> {
     }
     // Every call is closed, and only the `]` after the last was left out.
     if depth == 0 && text.trim_end().ends_with(')') {
-        return Ok(items.into_iter().chain([&text[start..]]).filter(|item| !item.trim().is_empty()).map(unquote).collect());
+        items.push(text[start..].to_string());
+        return Ok(read(&items));
     }
     Err(unclosed())
 }
 
+/// Each value without its quotes, and none that is empty.
+fn read(items: &[String]) -> Vec<String> {
+    items.iter().filter(|item| !item.trim().is_empty()).map(|item| unquote(item)).collect()
+}
+
 /// Whether another call begins on a line below, with no comma before it: a model may leave it out.
 fn begins_call_below(rest: &str) -> bool {
-    let next = rest.trim_start();
-    let name = next.len() - next.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '.').len();
-    rest[..rest.len() - next.len()].contains('\n') && name > 0 && next[name..].starts_with('(')
+    rest[..rest.len() - rest.trim_start().len()].contains('\n') && is_call(rest)
 }
 
 /// Whether the `]` at `at` ends the text, with nothing but brackets between it and a block.
@@ -189,6 +246,22 @@ mod tests {
     }
 
     #[test]
+    fn calls_after_the_bracket_that_was_to_end_them_are_made_too() {
+        assert_eq!(acts("think [x]\nact [files.edit(a.py, x, y)], terminal.run(ls)]\n>>> done"), ["files.edit(a.py, x, y)", "terminal.run(ls)"]);
+        assert_eq!(acts("think [x]\nact [files.open(a.py)], and then we see"), ["files.open(a.py)"]);
+    }
+
+    #[test]
+    fn a_call_right_after_the_mark_that_ends_a_text_is_the_next_one() {
+        let write = "files.write(a.py, <<<\nprint(1)\n>>>";
+        assert_eq!(acts(&format!("think [x]\nact [{write} terminal.run(python3 a.py)]")), [format!("{write})"), "terminal.run(python3 a.py)".to_string()]);
+        assert_eq!(acts(&format!("think [x]\nact [{write} terminal.run(python3 a.py)")), [format!("{write})"), "terminal.run(python3 a.py)".to_string()]);
+        // A text with an example of its own that was cut off is still not whole.
+        let keys = ["think".to_string(), "act".to_string()];
+        assert!(Toon.parse(&keys, "think [x]\nact [files.write(a.py, <<<\n>>> a.add(1)\n2").is_err());
+    }
+
+    #[test]
     fn a_bracket_too_few_after_the_last_call_is_put_there() {
         assert_eq!(acts("think [x]\nact [skills.open(a), files.write(b.py, <<<\nadd (one\n>>>)\n"), ["skills.open(a)", "files.write(b.py, <<<\nadd (one\n>>>)"]);
         assert_eq!(acts("think [x]\nact [skills.open(a), plan(add(check, <<<\nadd (one\n>>>)]\n"), ["skills.open(a)", "plan(add(check, <<<\nadd (one\n>>>))"]);
@@ -207,6 +280,15 @@ act ["terminal.run(echo \"a, b\")"]"#), [r#"terminal.run(echo "a, b")"#]);
         for thought in ["1) look first", "it's 3\" wide", "a (b"] {
             assert_eq!(acts(&format!("think [{thought}]\nact [files.open(a.py)]")), ["files.open(a.py)"]);
         }
+    }
+
+    #[test]
+    fn brackets_that_were_left_out_are_put_there() {
+        assert_eq!(acts("think There is a file, so I open it (first).  \nact [files.open(a.py)]"), ["files.open(a.py)"]);
+        assert_eq!(acts("think: two\nlines\nact [reply(ok)]"), ["reply(ok)"]);
+        assert_eq!(acts("think There is a file.\nact files.open(a.py)\nfiles.write(b.py, <<<\nx, (\n>>>)"), ["files.open(a.py)", "files.write(b.py, <<<\nx, (\n>>>)"]);
+        let keys = ["think".to_string(), "act".to_string()];
+        assert!(["I think so\nact [reply(ok)]", "think [x]\nact as before (soon)", "think One thing."].iter().all(|words| Toon.parse(&keys, words).is_err()));
     }
 
     #[test]

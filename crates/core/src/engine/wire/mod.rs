@@ -24,12 +24,13 @@ mod pieces;
 mod responses;
 pub mod session;
 
+pub(crate) use calls::values;
 pub use pieces::{Growing, Listener, Piece, whole_body};
 
 use super::card::Card;
 use super::endpoint::Endpoint;
 use super::run::{Answer, Request, Step, Turn, Used};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::borrow::Cow;
 
 /// Everything a model is sent for one step, in the order it is sent:
@@ -226,18 +227,6 @@ pub(crate) fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_string()
 }
 
-/// A tool call's values, however the API sent them: a JSON object, or JSON
-/// text holding one. Anything else is kept as it is, so the engine can
-/// tell the model what was wrong instead of failing.
-pub(crate) fn values(given: &Value) -> Value {
-    match given {
-        Value::Null => json!({}),
-        Value::String(words) if words.trim().is_empty() => json!({}),
-        Value::String(words) => serde_json::from_str(words).unwrap_or_else(|_| given.clone()),
-        other => other.clone(),
-    }
-}
-
 /// What a step gave back, as the model is told it. (A step always has a
 /// result by the time a request is built; the words here cover a run that
 /// was edited by hand.)
@@ -311,6 +300,8 @@ pub(crate) mod fixture {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]

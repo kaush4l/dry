@@ -55,7 +55,7 @@ impl ResponseSpec {
         if let Some(values) = whole {
             return Some(Answer { values });
         }
-        let calls: Vec<String> = calls.split(OWN_CALL).filter_map(own_call).collect();
+        let calls: Vec<String> = calls.split(OWN_CALL).flat_map(own_calls).collect();
         if calls.is_empty() {
             return None;
         }
@@ -102,7 +102,20 @@ const OWN_CALL: &str = "<|start|>assistant to=";
 /// What comes before its input.
 const MESSAGE: &str = "<|message|>";
 
-/// `app.list<|message|>page` → `app.list(page)`; one written with its brackets stays as it is.
+/// The calls after one of the model's own marks: one, or several of that tool with a `;` between them.
+fn own_calls(written: &str) -> Vec<String> {
+    let Some(call) = own_call(written) else { return Vec::new() };
+    let Some((name, given)) = crate::tool::split_call(&call).filter(|(_, given)| given.contains(");") && !given.contains("<<<")) else { return vec![call] };
+    let each: Option<Vec<String>> = given.trim().trim_end_matches(';').split_inclusive(");").map(|one| {
+        let one = one.trim().trim_end_matches(';').trim_end();
+        let one = if one.starts_with('.') { format!("{name}{one}") } else { one.to_string() };
+        crate::tool::split_call(&one).filter(|(path, _)| path.starts_with(&format!("{name}."))).map(|_| one)
+    }).collect();
+    each.unwrap_or(vec![call])
+}
+
+/// `app.list<|message|>page` → `app.list(page)`, `files<|message|>.open(a)` → `files.open(a)`; one written with its
+/// brackets stays as it is.
 fn own_call(written: &str) -> Option<String> {
     let (to, given) = written.split_once(MESSAGE).unwrap_or((written, ""));
     let to = to.split("<|").next()?.trim();
@@ -111,9 +124,34 @@ fn own_call(written: &str) -> Option<String> {
     }
     let name = to.split_whitespace().next()?;
     let given = given[..own_mark(given).unwrap_or(given.len())].trim();
+    // The rest of its name stands in the input.
+    let is_call = |rest: &str| crate::tool::split_call(rest).is_some_and(|(path, _)| !path.starts_with('.')) && !rest.contains(");");
+    if given.strip_prefix('.').is_some_and(is_call) {
+        return Some(format!("{name}{given}"));
+    }
     // No input is written `[]` or `{}` there.
     let given = if ["[]", "{}"].contains(&given) { "" } else { given };
-    Some(format!("{name}({given})"))
+    // Written with our own marks inside its own: `[terminal.run(ls)]`, `(ls)`.
+    let whole = given.strip_prefix('[').and_then(|call| call.strip_suffix(']')).filter(|call| call.starts_with(&format!("{name}(")) && call.ends_with(')'));
+    if let Some(call) = whole {
+        return Some(call.to_string());
+    }
+    let given = given.strip_prefix('(').and_then(|input| input.strip_suffix(')')).filter(|input| !input.contains(['(', ')'])).unwrap_or(given);
+    Some(format!("{name}({})", only_parameters(name, given).unwrap_or_else(|| given.to_string())))
+}
+
+/// `<x:parameter name="name">skeleton</x:parameter>`, with no call written around it: the text of the only
+/// one, whatever it is called there; of several, the call around them that was left out.
+fn only_parameters(name: &str, given: &str) -> Option<String> {
+    let (space, rest) = given.strip_prefix('<')?.split_once(":parameter name=\"")?;
+    let end = format!("</{space}:parameter>");
+    if space.contains(['<', '>', ' ']) || !given.ends_with(&end) {
+        return None;
+    }
+    if given.matches(&end).count() == 1 {
+        return rest.split_once("\">").map(|(_, text)| text[..text.len() - end.len()].to_string());
+    }
+    Some(format!("<{space}:function_calls>\n<{space}:invoke name=\"{name}\">\n{given}\n</{space}:invoke>\n</{space}:function_calls>"))
 }
 
 /// Where the first of the model's own marks is, `<|end|>`. A program may have a `<|` that is none.
@@ -185,6 +223,19 @@ mod tests {
         assert!(read("I will look at the pages.").is_err());
         let both = "Go.<|start|>assistant to=skills.open<|message|><x:function_calls>\n<x:invoke name=\"skills.open\">\n<x:parameter name=\"name\">skeleton</x:parameter>\n</x:invoke>\n</x:function_calls>";
         assert_eq!(read(both).unwrap(), "think [Go.]\nact [skills.open(name: skeleton)]");
+        let bare = |given: &str| read(&format!("Go.<|start|>assistant to=files.write<|message|>{given}")).unwrap();
+        assert_eq!(bare("<x:parameter name=\"open\">skeleton</x:parameter>"), "think [Go.]\nact [files.write(skeleton)]");
+        assert_eq!(bare("<x:parameter name=\"path\">a.py</x:parameter>\n<x:parameter name=\"text\">one</x:parameter>"), "think [Go.]\nact [files.write(path: a.py, text: one)]");
+        assert_eq!(bare("[files.write(a.py, one)]"), "think [Go.]\nact [files.write(a.py, one)]");
+        assert_eq!(bare("(a.py, one)"), "think [Go.]\nact [files.write(a.py, one)]");
+        assert_eq!(bare("(a) and (b)"), "think [Go.]\nact [files.write((a) and (b))]");
+        // The rest of the name in the input, and several calls in one.
+        assert_eq!(read("Go.<|start|>assistant to=files<|message|>.open(path=\"a.md\")").unwrap(), "think [Go.]\nact [files.open(path=\"a.md\")]");
+        for each in ["files.open(\"a.py\"); files.open(\"b.py\")", ".open(\"a.py\"); .open(\"b.py\");"] {
+            let calls = spec.parse(&Toon, &format!("Go.<|start|>assistant to=files<|message|>{each}")).unwrap().get("act").to_vec();
+            assert_eq!(calls, ["files.open(\"a.py\")", "files.open(\"b.py\")"], "{each}");
+        }
+        assert_eq!(read("Go.<|start|>assistant to=terminal.run<|message|>(cd a); (ls)").unwrap(), "think [Go.]\nact [terminal.run((cd a); (ls))]");
         let quoted = r#"act ["skills.open(<x:function_calls>\n<x:invoke name=\"skills.open\">\n<x:parameter name=\"name\">skeleton</x:parameter>\n</x:invoke>\n</x:function_calls>)", reply(ok)]"#;
         assert_eq!(read(&format!("think [Go]\n{quoted}")).unwrap(), "think [Go]\nact [skills.open(name: skeleton), reply(ok)]");
     }

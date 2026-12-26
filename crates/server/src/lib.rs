@@ -2,7 +2,7 @@
 //! second copy of the app can see the Mac's instances and steer them.
 //!
 //! ```text
-//!   app ── start_with_sessions(setup, instances, devices, owner, sessions) ──► Listening
+//!   app ── start_with_sessions(setup, instances, devices, owner, sessions, …) ──► Listening
 //!                                                 │  its own thread, its own actix system
 //!   phone ── TLS ── /v1/... ──► routes ──► guard ──► instances / devices / door
 //!                                │
@@ -29,6 +29,7 @@
 //! | `calls.rs`    | what only a local program asks: call a tool, wait for a session, read the open pairing code and the paired devices |
 //! | `wake.rs`     | how another thread wakes a stream                   |
 //! | `identity.rs` | the Mac's certificate, key and pin; its home-network address |
+//! | `push.rs`     | the routes by which a page asks for notices while it is closed |
 //! | `qr.rs`       | the squares of the pairing QR picture              |
 //! | `static_files.rs` | the app's page for a phone's browser: files from one folder, to anyone who names the server by its own name; the path rule |
 //! | `web_build.rs` | a build of that page as it is listed, checked and kept: `web.json`, sizes, SHA-256, packed files |
@@ -49,15 +50,19 @@ mod guard;
 mod hosts;
 mod identity;
 mod local;
+mod missions;
 mod names;
 mod output;
 mod pairing;
+mod push;
 pub mod qr;
 #[cfg(test)]
 mod remote_control;
 mod routes;
 mod sessions;
 mod shared;
+mod thinks;
+mod voice;
 mod signals;
 pub mod static_files;
 mod wake;
@@ -69,6 +74,8 @@ pub use names::local_name;
 pub use local::Local;
 pub use sessions::{Followed, NoSessions, Sessions, Waiting};
 pub use shared::{Fixed, Owner};
+pub use thinks::{NoThinks, Thinks};
+pub use voice::{NoVoices, Piece, Voices};
 pub use signals::{Hangup, on_stop_signal};
 
 use actix_web::dev::ServerHandle;
@@ -137,20 +144,22 @@ pub struct Listening {
 /// pairing code changes by itself. The app has no terminals: every route
 /// of a session is refused (`start_with_sessions` is for an app that has).
 pub fn start(setup: Setup, instances: Arc<dyn Instances + Send + Sync>, devices: Arc<dyn Devices>, owner: Arc<dyn Owner>) -> Result<Listening, String> {
-    start_with_sessions(setup, instances, devices, owner, Arc::new(NoSessions))
+    start_with_sessions(setup, instances, devices, owner, Arc::new(NoSessions), Arc::new(NoThinks), Arc::new(NoVoices))
 }
 
 /// As `start`, for an app that runs sessions: `sessions` are its
 /// terminals, as the server's clients see them, type into them and open
-/// them, each while the person's switch for it is on.
-pub fn start_with_sessions(setup: Setup, instances: Arc<dyn Instances + Send + Sync>, devices: Arc<dyn Devices>, owner: Arc<dyn Owner>, sessions: Arc<dyn Sessions>) -> Result<Listening, String> {
+/// them, each while the person's switch for it is on. `thinks` is what
+/// thinks on this machine for its paired devices, and `voices` what listens
+/// and speaks.
+pub fn start_with_sessions(setup: Setup, instances: Arc<dyn Instances + Send + Sync>, devices: Arc<dyn Devices>, owner: Arc<dyn Owner>, sessions: Arc<dyn Sessions>, thinks: Arc<dyn Thinks>, voices: Arc<dyn Voices>) -> Result<Listening, String> {
     let pin = setup.identity.pin()?;
     let tls = setup.identity.tls()?;
     let address = reached_at(setup.listen);
     // Only a server the home network reaches has a name there: one that
     // listens for this Mac alone is not reached by it.
     let name = if setup.listen.is_unspecified() { local_name() } else { None };
-    let shared = Arc::new(Shared::new(&setup.name, instances, devices, owner).reached_locally(setup.local).with_sessions(sessions).shown_at(&address, pin).known_as(name.clone()).serving(setup.web));
+    let shared = Arc::new(Shared::new(&setup.name, instances, devices, owner).reached_locally(setup.local).with_sessions(sessions).with_thinks(thinks).with_voices(voices).shown_at(&address, pin).known_as(name.clone()).behind(names::in_front()).serving(setup.web));
     let place = SocketAddr::new(setup.listen, setup.port);
     // The server's thread tells this one how listening went, through a channel.
     let (told, heard) = channel();

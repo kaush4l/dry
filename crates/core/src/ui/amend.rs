@@ -12,7 +12,7 @@
 //!                                 └──► read again as a reply: a wrong value is said, nothing is changed
 //! ```
 
-use super::reply::{IN_A_REPLY, Mark, Reply, cells, indent, is_a_control, item, marked, named, unescaped};
+use super::reply::{IN_A_REPLY, Mark, Reply, cells, indent, is_a_control, item, kept, marked, named, unescaped};
 
 /// A line of an element, and what is around it.
 struct Written<'a> {
@@ -74,7 +74,7 @@ fn changed(text: &str, value: &str, which: impl FnOnce(&[Written]) -> Result<usi
 /// Every element's lines, in the order written.
 fn written<'a>(lines: &[&'a str]) -> Vec<Written<'a>> {
     let mut written: Vec<Written> = Vec::new();
-    for (at, mark) in marked(lines).into_iter().enumerate() {
+    for (at, mark) in marked(lines, &kept()).into_iter().enumerate() {
         let (Mark::Element(depth), Some((path, value))) = (mark, item(lines[at])) else { continue };
         let around = written.iter().rposition(|before| before.depth < depth).filter(|_| depth > 0);
         written.push(Written { at, depth, key: path.split('.').next().unwrap_or(path), value: value.unwrap_or_default(), around });

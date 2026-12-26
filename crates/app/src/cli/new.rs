@@ -33,7 +33,7 @@ use super::{Failed, Says, reach};
 pub fn new(host: &LocalHost, folder: &Path, what: &What, as_json: bool, says: &mut Says) -> Result<(), Failed> {
     let (tool, mut arguments, given_folder, say) = match what {
         What::Session { kind, folder } => ("start_session", json!({ "kind": kind }), folder, &None),
-        What::Instance { engine, say, folder } => ("start_instance", json!({ "engine": engine }), folder, say),
+        What::Instance { engine, say, folder, mode } => ("start_instance", json!({ "engine": engine, "mode": mode }), folder, say),
     };
     if let Some(given) = given_folder {
         arguments["folder"] = json!(given);

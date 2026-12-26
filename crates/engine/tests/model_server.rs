@@ -9,7 +9,8 @@ use engine::inference::key::Key;
 use engine::inference::length::Told;
 use engine::inference::local::{Api, listed};
 use engine::inference::trouble::Trouble;
-use engine::inference::Makes;
+use engine::inference::tools::{self, Calls};
+use engine::inference::{Makes, Offered};
 use engine::{Error, Inference, Local};
 use serde_json::{Value, json};
 
@@ -139,12 +140,32 @@ fn only_what_the_person_set_is_sent() {
     });
     assert_eq!(ask(&server.model()).unwrap(), "hello");
     let body = server.came()[0].body.clone();
-    assert_eq!(body, json!({"model": "small", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4096}));
+    assert_eq!(body, json!({"model": "small", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4096, "stream": false}));
 
     let set = Local { temperature: Some(0.2), reasoning: "high".into(), ..server.model() };
     assert!(ask(&set).unwrap_err().to_string().ends_with("answered 400. It said: Unsupported parameter: temperature"));
     let body = server.came()[1].body.clone();
     assert_eq!((&body["temperature"], &body["chat_template_kwargs"]), (&json!(0.2), &json!({"reasoning_effort": "high"})));
+}
+
+/// The model wrote on until its window was full, since the server does not know the older name.
+#[test]
+fn an_answer_that_ran_past_its_window_is_asked_for_once_more_with_the_newer_name_of_the_limit() {
+    let server = Server::answering(|came| match came.body.get("max_tokens") {
+        Some(_) => (500, String::new(), json!({"error": {"message": "The session's transcript exceeded the model's context size."}}).to_string()),
+        None => hello(),
+    });
+    assert_eq!(ask(&server.model()).unwrap(), "hello");
+    // A prompt that is too long by itself is asked for no more than twice.
+    let full = Server::answering(|_| (400, String::new(), json!({"error": {"message": "This is more than the context length."}}).to_string()));
+    assert!(ask(&full.model()).is_err());
+    assert_eq!((server.came().len(), full.came().len()), (2, 2));
+    // Where the newer name was no help, the older one stays: a server that knows no other would be sent no limit.
+    let short = Server::answering(|came| if came.body.to_string().contains("too much") { (400, String::new(), json!({"error": {"message": "This is more than the context length."}}).to_string()) } else { hello() });
+    let model = short.model();
+    assert!(pollster::block_on(model.ask("too much", None)).is_err());
+    ask(&model).unwrap();
+    assert_eq!(short.came()[2].body["max_tokens"], 4096);
 }
 
 #[test]
@@ -204,10 +225,19 @@ fn what_is_typed_is_counted_only_by_a_server_on_this_computer() {
     let server = Server::answering(|_| ok(json!({"count": 3, "max_model_len": 100})));
     let here = server.model();
     assert_eq!(pollster::block_on(here.count("a b c")), Some(3));
-    // What its tokenizer says of the model is believed: half of it is the answer's at most.
-    assert_eq!(here.window(), Some(50));
+    // What its tokenizer says of the model is believed.
+    assert_eq!(here.window(), Some(100));
     let hosted = Local { base: "https://models.invalid/v1".into(), ..server.model() };
     assert_eq!(pollster::block_on(hosted.count("a b c")), None);
+}
+
+/// What a server lists beside its models and says itself is another thing is not offered to talk with.
+#[test]
+fn what_a_list_says_is_no_chats_model_is_left_out() {
+    let list = json!([{"id": "talks", "model_type": "vlm", "max_model_len": 4096}, {"id": "not told", "model_type": "llm", "max_model_len": null}, {"id": "says nothing"}, {"id": "odd kind", "model_type": "llama", "max_model_len": 4096}, {"id": "papers", "model_type": "markitdown", "max_model_len": null}, {"id": "numbers", "model_type": "embedding", "max_model_len": 512}, {"id": "ears", "model_type": "audio_stt"}]);
+    let server = Server::answering(move |_| ok(json!({"data": list})));
+    let names: Vec<String> = pollster::block_on(listed(Api::Chat, &server.base, &Key::default())).unwrap().into_iter().map(|model| model.name).collect();
+    assert_eq!(names, ["not told", "odd kind", "says nothing", "talks"]);
 }
 
 #[test]
@@ -222,14 +252,14 @@ fn a_server_that_refuses_a_prompt_as_too_long_is_believed_from_then_on() {
     let refusing = |words: &'static str| Server::answering(move |_| (400, String::new(), json!({"error": {"message": words}}).to_string()));
     let naming = refusing("This model's maximum context length is 8192 tokens. However, you requested 9000 tokens.");
     let model = Local { told: Told { set: Some(65_536), ..Told::default() }, max_tokens: 2_048, ..naming.model() };
-    assert_eq!(model.window(), Some(63_488));
+    assert_eq!((model.window(), model.longest_answer()), (Some(65_536), Some(2_048)), "the answer's place is taken off once, by the engine");
     assert!(ask(&model).unwrap_err().to_string().contains("it holds 8192 tokens"));
     // Also for the next request, which is made anew.
-    assert_eq!(Local { told: model.told, max_tokens: 2_048, ..naming.model() }.window(), Some(6_144));
+    assert_eq!(Local { told: model.told, max_tokens: 2_048, ..naming.model() }.window(), Some(8_192));
     let silent = refusing("The session's transcript exceeded the model's context size.");
     let model = Local { max_tokens: 2_048, ..silent.model() };
     assert!(ask(&model).unwrap_err().to_string().contains("The length filled in for it is too high"));
-    assert_eq!(model.window(), Some(30_720), "no length is made up");
+    assert_eq!(model.window(), Some(32_768), "no length is made up");
 }
 
 #[test]
@@ -239,6 +269,73 @@ fn a_server_that_is_not_there_is_a_sentence() {
     assert!(problem.starts_with("Nothing answers at http://127.0.0.1:1/v1: "), "{problem}");
     let nowhere = ask(&Local::default()).unwrap_err().to_string();
     assert_eq!(nowhere, r#""" is not the address of a server: one begins with https:// or http://."#);
+}
+
+fn offered() -> Vec<Offered> {
+    vec![Offered { name: "files.write".into(), description: "Writes.".into(), takes: json!({"type": "object", "properties": {"path": {"type": "string"}, "text": {"type": "string"}}}) }]
+}
+
+fn a_call(name: &str, with: Value) -> Value {
+    json!({"id": "1", "type": "function", "function": {"name": name, "arguments": with.to_string()}})
+}
+
+/// The one tool of the small question is called, so tools are sent from then on, and the calls are data.
+#[test]
+fn a_server_that_takes_tools_is_known_by_one_small_question_and_its_calls_come_as_data() {
+    let with = json!({"path": "a.py", "text": "print(\"one, two\")\n)]"});
+    let gives = with.clone();
+    let server = Server::answering(move |came| match came.body["tools"][0]["function"]["name"].as_str() {
+        Some(name) if name == "files.write" => ok(json!({"choices": [{"finish_reason": "tool_calls", "message": {"content": "I write it.", "tool_calls": [a_call(name, gives.clone())]}}]})),
+        Some(name) => ok(json!({"choices": [{"message": {"content": null, "tool_calls": [a_call(name, json!({"word": "yes"}))]}}]})),
+        None => hello(),
+    });
+    let model = Local { calls: Calls::Tools, ..server.model() };
+    assert_eq!(model.takes_tools(), None);
+    assert!(pollster::block_on(model.learns_tools()) && pollster::block_on(model.learns_tools()));
+    assert_eq!((server.came().len(), tools::heard(&server.base, "small")), (1, Some(true)), "it is asked once");
+    let gave = pollster::block_on(model.ask_with("go", None, None, &offered())).unwrap();
+    assert_eq!((gave.answered.words.as_str(), gave.calls[0].name.as_str(), &gave.calls[0].with), ("I write it.", "files.write", &with));
+    assert_eq!(server.came()[1].body["messages"], json!([{"role": "user", "content": "go"}]), "the prompt stays one, and ours");
+    // Where nobody chose tools, words it is, and nothing is asked.
+    assert_eq!((server.model().takes_tools(), pollster::block_on(server.model().learns_tools()), server.came().len()), (Some(false), false, 2));
+}
+
+#[test]
+fn a_server_that_refuses_tools_or_whose_model_calls_none_is_told_of_them_in_words() {
+    let refusing = Server::answering(|came| if came.body["tools"].is_null() { hello() } else { (400, String::new(), json!({"error": {"message": "tools are not supported by this model"}}).to_string()) });
+    let silent = Server::answering(|_| hello());
+    for server in [&refusing, &silent] {
+        let model = Local { calls: Calls::Tools, ..server.model() };
+        assert!(!pollster::block_on(model.learns_tools()));
+        assert_eq!(tools::heard(&server.base, "small"), Some(false));
+    }
+    // One that is not there now has said nothing of tools.
+    let nowhere = Local { base: "http://127.0.0.1:1/v1".into(), model: "small".into(), calls: Calls::Tools, ..Local::default() };
+    assert!(!pollster::block_on(nowhere.learns_tools()));
+    assert_eq!(nowhere.takes_tools(), None);
+}
+
+#[test]
+fn a_server_that_takes_no_dot_in_a_name_gets_another_mark_and_the_call_has_its_own_name_again() {
+    let server = Server::answering(|came| match came.body["tools"][0]["function"]["name"].as_str().unwrap_or_default() {
+        name if name.contains('.') => (400, String::new(), json!({"error": {"message": "Invalid 'tools[0].function.name': string does not match pattern"}}).to_string()),
+        name => ok(json!({"choices": [{"message": {"tool_calls": [a_call(name, json!({"path": "dummy-key-1"}))]}}]})),
+    });
+    let model = server.model();
+    let gave = pollster::block_on(model.ask_with("go", None, None, &offered())).unwrap();
+    assert_eq!(gave.calls[0].name, "files.write");
+    assert!(!gave.calls[0].with.to_string().contains(KEY), "a key is not kept in a call either");
+    pollster::block_on(model.ask_with("go", None, None, &offered())).unwrap();
+    assert_eq!(server.came().len(), 3, "it is refused once");
+}
+
+#[test]
+fn the_messages_api_takes_tools_and_gives_calls_in_its_own_shape() {
+    let server = Server::answering(|came| ok(json!({"content": [{"type": "text", "text": "Now."}, {"type": "tool_use", "id": "1", "name": came.body["tools"][0]["name"], "input": {"path": "a"}}], "stop_reason": "tool_use"})));
+    let model = Local { api: Api::Messages, calls: Calls::Tools, ..server.model() };
+    let gave = pollster::block_on(model.ask_with("go", None, None, &offered())).unwrap();
+    assert_eq!((gave.answered.words.as_str(), gave.calls.len(), &gave.calls[0].with), ("Now.", 1, &json!({"path": "a"})));
+    assert!(server.came()[0].body["tools"][0]["input_schema"].is_object());
 }
 
 /// Whoever hears it is told the words while they are made, and the answer is the same as one that came whole. A server
@@ -251,6 +348,7 @@ fn an_answer_in_pieces_is_heard_as_it_comes_and_a_server_that_gives_none_is_aske
         let hears: engine::inference::Hears = Arc::new(move |heard| match heard {
             engine::inference::Heard::Thinks(words) => kept.lock().unwrap().push_str(&format!("({words})")),
             engine::inference::Heard::Writes(words) => kept.lock().unwrap().push_str(words),
+            engine::inference::Heard::WaitsForPlan(_) => {}
         });
         Local { base: base.to_string(), model: "small".into(), stand: engine::inference::line::Stand { hears: Some(hears), ..Default::default() }, ..Local::default() }
     };
@@ -280,7 +378,7 @@ fn a_server_is_asked_again_for_each_thing_it_refuses_and_never_because_it_is_bus
         Local { base: base.to_string(), model: "small".into(), stand: engine::inference::line::Stand { hears: Some(hears), ..Default::default() }, ..Local::default() }
     };
     let refused = |words: &str| (400, String::new(), json!({"error": {"message": words}}).to_string());
-    let picky = Server::answering(move |came| match (came.body["max_tokens"].is_null(), came.body["stream"].is_null()) {
+    let picky = Server::answering(move |came| match (came.body["max_tokens"].is_null(), came.body["stream"] != true) {
         (false, _) => refused("Use 'max_completion_tokens' instead."),
         (_, false) => refused("You must be verified to stream this model."),
         _ => hello(),
@@ -294,10 +392,10 @@ fn a_server_is_asked_again_for_each_thing_it_refuses_and_never_because_it_is_bus
     assert_eq!((busy.came().len(), limited.came().len()), (1, 1));
 }
 
-/// It thought until no room was left for an answer: that is one of no words, as from a server that answers whole.
+/// It thought, and wrote nothing: that is one of no words, as from a server that answers whole.
 #[test]
 fn an_answer_in_pieces_that_was_only_thought_is_one_of_no_words() {
-    let server = Server::answering(|_| (200, "Content-Type: text/event-stream\r\n".into(), "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n".into()));
+    let server = Server::answering(|_| (200, "Content-Type: text/event-stream\r\n".into(), "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into()));
     let hears: engine::inference::Hears = Arc::new(|_| {});
     let model = Local { base: server.base.clone(), model: "small".into(), stand: engine::inference::line::Stand { hears: Some(hears), ..Default::default() }, ..Local::default() };
     assert_eq!(pollster::block_on(model.ask("hi", None)).unwrap(), "");

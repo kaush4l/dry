@@ -42,7 +42,7 @@ pub(crate) trait DrawsBox: HasBox {
 
     /// The box and what is done with it, in one frame: the words on top, and under them `at_left`,
     /// the voice's buttons and `sends`. The frame lights up while the box is typed in.
-    fn composer(&self, at_left: AnyElement, sends: Button, ink: &Ink, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn composer(&self, at_left: AnyElement, sends: impl IntoElement, ink: &Ink, window: &Window, cx: &mut Context<Self>) -> Div {
         let is_typed_in = self.said().read(cx).focus_handle(cx).is_focused(window);
         let row = h_flex().w_full().min_w_0().gap(ink.gap[1]).pl(ink.inset[0]).child(div().flex_1().min_w_0().child(at_left)).child(self.voice_buttons(ink, cx)).child(sends);
         v_flex()

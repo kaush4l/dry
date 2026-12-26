@@ -13,11 +13,11 @@
 //! | `Allow { id, call, yes }` | `steer(Allow)`, only while `call` names the question that waits; who answered is kept | `not_found`, `stale`, `not_now` |
 //! | `Again { id }`            | `steer(Again)`                           | `not_found`, `not_now` |
 //! | `Shorten { id }`          | `steer(Shorten)`                         | `not_found`, `not_now` |
-//! | `Start { engine, words }` | `start`, then `steer(Say)` with the words | `bad_request`, `not_now` |
+//! | `Start { engine, words, begin }` | `start_in`, then `steer(Say)` with the words | `bad_request`, `not_now` |
 //!
-//! Three things are done only at this machine, so they are no action, and no
-//! paired device can ask for them: start in a folder of the person's, name
-//! the model at the start, and change the model after (`Steered`).
+//! Two things are done only at this machine, so they are no action, and no
+//! paired device can ask for them: name the model's file at the start, and
+//! change the model after (`Steered`).
 //!
 //! `version` is the highest version any instance was given
 //! (`documents::highest_version`): every write gives a new highest one, so
@@ -27,13 +27,13 @@
 use std::collections::BTreeMap;
 
 use dry_core::engine::wire::Growing;
-use dry_core::instances::{Action, Instances, Link, Shown, Status, Summary, Who};
+use dry_core::instances::{Action, Begin, Instances, Link, Shown, Status, Summary, Who};
 use dry_core::remote::{Code, Problem};
 
 use super::documents::highest_version;
 use super::growing;
 use super::steered::{KnownHere, Steered};
-use super::{NO_LONGER_WAITING, Steer, Whole, all, before, read, start, start_in, steer};
+use super::{NO_LONGER_WAITING, Steer, Whole, all, before, read, start_in, steer};
 use crate::host;
 use crate::store::Store;
 
@@ -58,7 +58,7 @@ impl Kept<'_> {
             Action::Allow { id, call, yes } => self.allowed(&id, &call, yes, by),
             Action::Again { id } => self.steered(&id, Steer::Again),
             Action::Shorten { id } => self.steered(&id, Steer::Shorten),
-            Action::Start { engine, words } => self.started(&engine, words),
+            Action::Start { engine, words, begin } => self.started(&engine, words, &begin),
         }
     }
 
@@ -81,10 +81,10 @@ impl Kept<'_> {
         })
     }
 
-    /// Start a new instance of the engine named, in a folder of its own, and
-    /// tell it the words when there are any.
-    fn started(&self, engine: &str, words: Option<String>) -> Result<String, Problem> {
-        let whole = start(self.store, engine, None, &host::offered()).map_err(|why| Problem::new(Code::BadRequest, &why))?;
+    /// Start a new instance of the engine named, and tell it the words when
+    /// there are any.
+    fn started(&self, engine: &str, words: Option<String>, begin: &Begin) -> Result<String, Problem> {
+        let whole = start_in(self.store, engine, None, begin, &host::offered()).map_err(|why| Problem::new(Code::BadRequest, &why))?;
         let done = started_words(&whole);
         let Some(words) = words.filter(|words| !words.trim().is_empty()) else {
             return Ok(done);
@@ -142,9 +142,12 @@ impl Steered for Kept<'_> {
         true
     }
 
-    fn start(&self, engine: &str, model: Option<&str>, folder: Option<&str>) -> Result<String, String> {
-        let whole = start_in(self.store, engine, model, folder, &host::offered())?;
-        Ok(started_words(&whole))
+    fn start(&self, engine: &str, model: Option<&str>, words: Option<&str>, begin: &Begin) -> Result<String, String> {
+        let whole = start_in(self.store, engine, model, begin, &host::offered())?;
+        let started = started_words(&whole);
+        let Some(words) = words else { return Ok(started) };
+        self.steered(&whole.instance.id, Steer::Say(words.to_string())).map_err(|problem| format!("{started}, but its first words were not told: {}", problem.error))?;
+        Ok(format!("{started}, and told its first words"))
     }
 
     fn change_model(&self, id: &str, model: &str) -> Result<String, String> {
@@ -152,9 +155,11 @@ impl Steered for Kept<'_> {
     }
 
     fn known_here(&self, id: &str) -> Option<KnownHere> {
-        let instance = read(self.store, id).ok()?.instance;
+        let whole = read(self.store, id).ok()?;
+        let has_a_terminal = super::goes_on_in_a_terminal(&whole);
+        let instance = whole.instance;
         let changed = before::changed(self.store, id, || host::files_of(self.store, &instance));
-        Some(KnownHere { works_in: instance.works_in, model: instance.model, mode: instance.mode, changed })
+        Some(KnownHere { works_in: instance.works_in, model: instance.model, mode: instance.mode, has_a_terminal, changed })
     }
 
     fn answered_by(&self, id: &str) -> BTreeMap<String, Who> {
@@ -195,7 +200,7 @@ mod tests {
     fn asking(kept: &Kept, store: &dyn Store) -> String {
         // (`Steered::start(kept, …)`: the interface's `start`, named in full,
         // since this module also has the function `start`.)
-        Steered::start(kept, ENGINE, None, None).unwrap();
+        Steered::start(kept, ENGINE, None, None, &Begin::default()).unwrap();
         kept.act(Action::Say { id: "helper-1".into(), words: "Count the lines".into() }).unwrap();
         let asked = read(store, "helper-1").unwrap().want().unwrap();
         let count = json!({ "id": "call-7", "type": "function", "function": { "name": "terminal", "arguments": "{\"command\":\"wc -l notes.txt\"}" } });
@@ -219,7 +224,7 @@ mod tests {
         let store = store();
         let kept = Kept::new(&store);
         assert!(kept.list().is_empty());
-        assert_eq!(Steered::start(&kept, ENGINE, None, None), Ok("helper-1: started".into()));
+        assert_eq!(Steered::start(&kept, ENGINE, None, None, &Begin::default()), Ok("helper-1: started".into()));
         let listed = kept.list();
         assert_eq!(listed.len(), 1);
         assert_eq!((listed[0].id.as_str(), listed[0].doing.clone()), ("helper-1", Doing::Waiting));
@@ -234,7 +239,7 @@ mod tests {
     fn words_said_through_the_seam_are_kept_in_the_run() {
         let store = store();
         let kept = Kept::new(&store);
-        Steered::start(&kept, ENGINE, None, None).unwrap();
+        Steered::start(&kept, ENGINE, None, None, &Begin::default()).unwrap();
         let said = kept.act(Action::Say { id: "helper-1".into(), words: "List the folder".into() });
         assert_eq!(said, Ok("helper-1: said".into()));
         assert_eq!(words_of(&read(&store, "helper-1").unwrap().run), ["List the folder"]);
@@ -247,7 +252,7 @@ mod tests {
     fn a_stop_through_the_seam_stops_the_run() {
         let store = store();
         let kept = Kept::new(&store);
-        Steered::start(&kept, ENGINE, None, None).unwrap();
+        Steered::start(&kept, ENGINE, None, None, &Begin::default()).unwrap();
         kept.act(Action::Say { id: "helper-1".into(), words: "List the folder".into() }).unwrap();
         assert_eq!(kept.act(Action::Stop { id: "helper-1".into() }), Ok("helper-1: stopped".into()));
         assert_eq!(kept.open("helper-1").map(|shown| shown.instance.doing), Some(Doing::Stopped));
@@ -270,12 +275,12 @@ mod tests {
     fn a_start_through_the_seam_says_the_first_words() {
         let store = store();
         let kept = Kept::new(&store);
-        let started = kept.act(Action::Start { engine: ENGINE.into(), words: Some("Hello".into()) });
+        let started = kept.act(Action::Start { engine: ENGINE.into(), words: Some("Hello".into()), begin: Default::default() });
         assert_eq!(started, Ok("helper-1: started; helper-1: said".into()));
         assert_eq!(words_of(&read(&store, "helper-1").unwrap().run), ["Hello"]);
         // A paired device starts one this way: it can name no folder.
         assert_eq!(read(&store, "helper-1").unwrap().instance.works_in, None);
-        let unknown = kept.act(Action::Start { engine: "pilot".into(), words: None }).unwrap_err();
+        let unknown = kept.act(Action::Start { engine: "pilot".into(), words: None, begin: Default::default() }).unwrap_err();
         assert_eq!(unknown.code, Code::BadRequest);
     }
 
@@ -284,11 +289,11 @@ mod tests {
         let store = store();
         let kept = Kept::new(&store);
         let empty = kept.version();
-        Steered::start(&kept, ENGINE, None, None).unwrap();
+        Steered::start(&kept, ENGINE, None, None, &Begin::default()).unwrap();
         let started = kept.version();
         kept.act(Action::Say { id: "helper-1".into(), words: "Hi".into() }).unwrap();
         let said = kept.version();
-        Steered::start(&kept, ENGINE, None, None).unwrap();
+        Steered::start(&kept, ENGINE, None, None, &Begin::default()).unwrap();
         let second = kept.version();
         assert!(empty < started && started < said && said < second, "{empty} {started} {said} {second}");
         assert_eq!(kept.version(), second, "reading changes nothing");
@@ -308,7 +313,7 @@ mod tests {
     fn an_id_given_again_after_its_instance_was_removed_never_has_a_lower_version() {
         let store = store();
         let kept = Kept::new(&store);
-        Steered::start(&kept, ENGINE, None, None).unwrap();
+        Steered::start(&kept, ENGINE, None, None, &Begin::default()).unwrap();
         for words in ["one", "two", "three"] {
             kept.act(Action::Say { id: "helper-1".into(), words: words.into() }).unwrap();
             kept.act(Action::Stop { id: "helper-1".into() }).unwrap();
@@ -318,7 +323,7 @@ mod tests {
         store.remove_bytes("instances/helper-1/instance.json").unwrap();
         store.remove_bytes("instances/helper-1/run.json").unwrap();
         assert!(kept.list().is_empty());
-        assert_eq!(Steered::start(&kept, ENGINE, None, None), Ok("helper-1: started".into()));
+        assert_eq!(Steered::start(&kept, ENGINE, None, None, &Begin::default()), Ok("helper-1: started".into()));
         let new = kept.open("helper-1").unwrap().instance.version;
         assert!(new > old, "{new} after {old}");
     }
@@ -359,7 +364,7 @@ mod tests {
     fn again_through_the_seam_tries_a_failed_instance_again() {
         let store = Database::in_memory();
         let kept = Kept::new(&store);
-        Steered::start(&kept, ENGINE, None, None).unwrap();
+        Steered::start(&kept, ENGINE, None, None, &Begin::default()).unwrap();
         let still = kept.act(Action::Again { id: "helper-1".into() }).unwrap_err();
         assert_eq!(still.code, Code::NotNow);
         assert!(still.error.starts_with("helper-1 still cannot start"), "{}", still.error);

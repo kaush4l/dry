@@ -100,8 +100,25 @@ Anything that fails is answered with `{"is":"failed","why":"…"}`. When its inp
 
 ## Where it runs
 
-On a Mac today: a plug needs the app's own microphone and loudspeaker, which are not built yet for Linux, Windows and the
-iPhone. A page in a browser starts no program.
+On a computer: on a Mac with the app's own microphone and loudspeaker. Those are not built yet for Linux, Windows and the
+iPhone, so there a plug is heard and spoken to from a browser's page alone.
+
+A page in a browser starts no program. One that is paired with a computer has that computer's ears and voice:
+
+```text
+  the page                                                    the computer (src/serve/voice.rs)
+  GET  /v1/voice        ─────────────────────────────────►    who is picked there to listen, and to speak
+  POST /v1/voice/ready  ─────────────────────────────────►    both are read into memory, before the first word
+  microphone ─► POST /v1/voice/hear, 8 times a second ──►     Listens ─► the words so far, in each answer
+  a reply's sentence ─► POST /v1/voice/say ─────────────►     Speaks  ─► sound, heard from its first piece on
+  Stop, or the page goes away: the request is ended ────►     nothing more of it is made
+```
+
+- Pick the plug on the computer itself (the page Models, or `dry call set_voice '{"listen": "my-ears", "speak": "my-voice"}'`).
+  That is your yes to its line. A page names no program and picks none there.
+- Only a page with the remote control may use them (`dry pair --control`): a plug is a program that runs as you.
+- One page at a time is listened to.
+- Where the computer has none, or none for the language, the page uses the browser's own, as before.
 
 ## What this was learned from
 

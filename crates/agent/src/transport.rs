@@ -355,6 +355,7 @@ impl Hidden<'_> {
             words: self.in_text(&growing.words),
             thought: self.in_text(&growing.thought),
             calls: growing.calls.iter().map(|name| self.in_text(name)).collect(),
+            waits: growing.waits.clone(),
         }
     }
 

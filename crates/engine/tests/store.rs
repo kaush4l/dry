@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use engine::store::trial::Trial;
 use engine::store::{Key, Shape, Written, carry, checked_name, cleaned, cleaned_text};
-use engine::{ArtifactSpec, Disk, EngineSpec, Error, Files, Kind, Layered, Markdown, Memory, Message, Note, Record, Role, Skill, Sqlite, Store, read};
+use engine::{ArtifactSpec, Disk, EngineSpec, Error, Files, Kind, Layered, Markdown, Memory, Message, Note, Owned, Record, Role, Skill, Sqlite, Store, read};
 
 const AGENTS: Kind = EngineSpec::KIND;
 const SKILLS: Kind = Skill::KIND;
@@ -41,7 +41,37 @@ fn places(scratch: &Scratch) -> Vec<(&'static str, Arc<dyn Store>)> {
         ("SQLite in a file", Arc::new(Sqlite::open(scratch.0.join("agents.db")).unwrap())),
         ("Held", Arc::new(Held::default())),
         ("Layered", Arc::new(Layered { kept: Arc::new(Held::default()), shipped: Arc::new(Held::default()) })),
+        ("Owned", Arc::new(owned(&(Arc::new(Held::default()) as Arc<dyn Store>), &(Arc::new(Held::default()) as Arc<dyn Store>)))),
     ]
+}
+
+/// Agents and skills in a place of their own, the rest in another.
+fn owned(own: &Arc<dyn Store>, rest: &Arc<dyn Store>) -> Owned {
+    let own = own.clone();
+    Owned { own: Box::new(move || Some(own.clone())), kinds: &[EngineSpec::KIND, Skill::KIND], rest: rest.clone() }
+}
+
+#[test]
+fn what_a_person_writes_goes_to_their_folder_and_all_else_stays_with_the_rest() {
+    let place = || Arc::new(Held::default()) as Arc<dyn Store>;
+    let (own, rest) = (place(), place());
+    rest.write(Skill::KIND, "tea", &values(&[("description", "Before.")])).unwrap();
+    let store = owned(&own, &rest);
+    assert_eq!(kept(&store, Skill::KIND, "tea"), map(&[("description", "Before.")]), "one from before is still read");
+    store.write(Skill::KIND, "tea", &values(&[("description", "After.")])).unwrap();
+    store.write(EngineSpec::KIND, "ada", &values(&[("instructions", "Hi.")])).unwrap();
+    store.write(ArtifactSpec::KIND, "desk", &values(&[("description", "A desk.")])).unwrap();
+    store.append("ada", &[message(Role::Person, "hello")]).unwrap();
+    store.set_note("ada", Note::Work, "It is warm.").unwrap();
+    assert_eq!((own.names(Skill::KIND).unwrap(), own.names(EngineSpec::KIND).unwrap()), (vec!["tea".to_string()], vec!["ada".to_string()]));
+    assert_eq!(kept(&store, Skill::KIND, "tea"), map(&[("description", "After.")]), "theirs is the one");
+    assert!(own.names(ArtifactSpec::KIND).unwrap().is_empty() && own.messages("ada").unwrap().is_empty() && own.note("ada", Note::Work).unwrap().is_empty());
+    assert_eq!((store.messages("ada").unwrap().len(), store.note("ada", Note::Work).unwrap().as_str()), (1, "It is warm."));
+    // Gone in both, or the one before would be there again.
+    store.remove(Skill::KIND, "tea").unwrap();
+    assert_eq!(kept(&store, Skill::KIND, "tea"), None);
+    store.remove(EngineSpec::KIND, "ada").unwrap();
+    assert!(own.names(EngineSpec::KIND).unwrap().is_empty() && rest.messages("ada").unwrap().is_empty());
 }
 
 fn values(pairs: &[(&str, &str)]) -> Vec<(String, String)> {

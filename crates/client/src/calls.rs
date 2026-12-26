@@ -1,6 +1,6 @@
 //! One call to the server: send a request, get back its status and its
 //! body as text. What the answer means is decided elsewhere
-//! (`actions.rs`); a call only says, in a sentence, why it could not be
+//! (`remote/actions.rs` of the core); a call only says, in a sentence, why it could not be
 //! made at all.
 //!
 //! | function | sends                                   |
@@ -13,12 +13,7 @@
 use serde_json::Value;
 use ureq::Agent;
 
-/// A server's answer: its HTTP status and its body as text.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Reply {
-    pub status: u16,
-    pub body: String,
-}
+pub use dry_core::remote::Reply;
 
 /// `GET` an address, with the token when given.
 pub fn get(agent: &Agent, to: &str, path: &str, token: Option<&str>) -> Result<Reply, String> {

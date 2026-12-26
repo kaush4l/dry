@@ -19,7 +19,6 @@ use std::sync::{Arc, Mutex};
 
 use chat::agents::{FIRST, Given, Gone, with_team};
 use chat::env::ENV;
-use chat::quest::tool::QUEST;
 use chat::{Desk, Note, Settings, Themes};
 use dry_core::ui::measure;
 use engine::tool::{Artifact, Part, Tool, Toolbox, flatten};
@@ -58,6 +57,7 @@ enum Row {
     Always,
     Tools,
     Artifacts,
+    /// Phases that its file still names, from when work went in those.
     Phases,
     Retries,
     Folder,
@@ -128,7 +128,7 @@ struct Page {
     shown: Result<Shown, String>,
     given: Given,
     /// The quest that is not finished and needs the open agent.
-    in_quest: Option<String>,
+    in_mission: Option<String>,
     settings: Settings,
     /// The models there are, each by the name of its file: one can be pinned here.
     models: Vec<String>,
@@ -181,7 +181,7 @@ impl Page {
                 }
                 // The app read its state again: a quest may have ended, or begun.
                 (true, true) => {
-                    page.look_for_quests();
+                    page.look_for_missions();
                     cx.notify();
                 }
                 (false, false) => {}
@@ -194,7 +194,7 @@ impl Page {
             open: cx.try_global::<ChatWith>().map_or(FIRST.to_string(), |asked| asked.0.clone()),
             shown: Err(String::new()),
             given: Given::default(),
-            in_quest: None,
+            in_mission: None,
             settings: Settings::default(),
             models: Vec::new(),
             row: None,
@@ -229,7 +229,7 @@ impl Page {
         // (One that cannot be asked now is left out, unless it is this agent's already.)
         self.models = choices.others.into_iter().filter(|other| other.why_not.is_none()).map(|other| other.name).collect();
         self.given = chat::agents::given(&self.files);
-        self.look_for_quests();
+        self.look_for_missions();
         cx.notify();
     }
 
@@ -388,7 +388,7 @@ impl Page {
     /// Do what was asked about.
     fn do_asked(&mut self, cx: &mut Context<Self>) {
         // It may have begun after the question was put: its work would go on with nothing under it.
-        self.look_for_quests();
+        self.look_for_missions();
         if self.asking == Some(Asking::Delete) && self.is_needed() {
             return cx.notify();
         }
@@ -413,14 +413,14 @@ impl Page {
         }
     }
 
-    /// Whether it cannot be deleted now: it works, or a quest that is not finished needs it.
+    /// Whether it cannot be deleted now: it works, or one of it works for a mission.
     fn is_needed(&self) -> bool {
-        self.in_quest.is_some() || is_working(&self.files, &self.open)
+        self.in_mission.is_some() || is_working(&self.files, &self.open)
     }
 
-    /// The first quest that needs it, read anew.
-    fn look_for_quests(&mut self) {
-        self.in_quest = chat::quest::needs(&self.files, &self.open, true).into_iter().next().map(|needs| needs.quest);
+    /// The first mission that has one of it at work, read anew.
+    fn look_for_missions(&mut self) {
+        self.in_mission = Some(&self.open).filter(|name| chat::roles::may_join(&self.files, name)).and_then(|name| chat::mission::with(&self.files, name).into_iter().next());
     }
 
     /// Go to the chat page, with this agent open there.
@@ -449,8 +449,8 @@ fn toolbox() -> Toolbox {
 
 /// Each part this agent may be given, and each single call its own line names (`files.open`): its name,
 /// and what it does. Reply is left out: it is always
-/// there; and `env`, which comes with the terminal.
-fn tools_for(agent: &EngineSpec, toolbox: &Toolbox) -> Vec<(String, String)> {
+/// there; and `env`, which comes with the terminal, and what only who works for a mission has.
+fn tools_for(store: &dyn Store, agent: &EngineSpec, toolbox: &Toolbox) -> Vec<(String, String)> {
     // Its first line is what it is; a list for the model alone may come after.
     let about = |part: &Part| {
         let (Part::Tool(Tool { description, .. }) | Part::Artifact(Artifact { description, .. })) = part;
@@ -459,12 +459,14 @@ fn tools_for(agent: &EngineSpec, toolbox: &Toolbox) -> Vec<(String, String)> {
     };
     let mut names: Vec<&str> = Vec::new();
     for name in toolbox.parts.iter().map(Part::name).chain(toolbox.made.iter().map(|made| made.name.as_str())) {
-        if name != "reply" && name != ENV && name != QUEST && !names.contains(&name) {
+        if name != "reply" && name != ENV && !chat::mission::tools::GROUPS.contains(&name) && !names.contains(&name) {
             names.push(name);
         }
     }
-    let single = |name: &String| flatten(&toolbox.part(name.split_once('.')?.0, agent)?, "").into_iter().find(|tool| tool.name == *name);
-    let whole = names.into_iter().filter_map(|name| Some((name.to_string(), about(&toolbox.part(name, agent)?))));
+    let own: Vec<String> = chat::own::every(store).into_iter().filter(|(_, read)| read.is_ok()).map(|(name, _)| name).collect();
+    names.extend(own.iter().map(String::as_str));
+    let single = |name: &String| flatten(&toolbox.part(name.split_once('.')?.0, agent, store)?, "").into_iter().find(|tool| tool.name == *name);
+    let whole = names.into_iter().filter_map(|name| Some((name.to_string(), about(&toolbox.part(name, agent, store)?))));
     whole.chain(agent.tools.iter().filter_map(single).map(|tool| (tool.name, tool.description))).collect()
 }
 
@@ -483,11 +485,15 @@ fn free_name(name: &str, listed: &[Listed]) -> String {
 mod tests {
     use super::*;
 
+    fn files() -> Arc<dyn Store> {
+        chat::over_shipped(Arc::new(engine::Markdown::new(Arc::new(engine::Memory::default()))))
+    }
+
     #[test]
     fn the_tools_are_the_toolboxs_own_and_each_says_what_it_does() {
         let agent: EngineSpec = serde_json::from_value(serde_json::json!({ "name": "ada", "response": { "name": "React", "keys": [["act", "what to do"]] }, "instructions": "" })).unwrap();
-        let tools = tools_for(&agent, &toolbox());
-        // Those made for one agent alone are among them, each once; a quest's record is nothing an agent has.
+        let tools = tools_for(files().as_ref(), &agent, &toolbox());
+        // Those made for one agent alone are among them, each once; what a mission's agents have is nothing an agent of a chat has.
         assert_eq!(tools.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["theme", "app", "screen", "canvas", "live", "files", "terminal", "preview"]);
         assert!(tools.iter().all(|(_, about)| !about.is_empty()));
     }
@@ -495,7 +501,7 @@ mod tests {
     #[test]
     fn a_single_call_that_an_agents_line_names_is_there_to_be_switched_off_and_one_misspelt_is_not() {
         let agent: EngineSpec = serde_json::from_value(serde_json::json!({ "name": "ada", "tools": ["files.open", "files.wirte"], "response": { "name": "React", "keys": [["act", "what to do"]] }, "instructions": "" })).unwrap();
-        let names: Vec<String> = tools_for(&agent, &toolbox()).into_iter().map(|(name, _)| name).collect();
+        let names: Vec<String> = tools_for(files().as_ref(), &agent, &toolbox()).into_iter().map(|(name, _)| name).collect();
         assert!(names.contains(&"files.open".to_string()) && !names.contains(&"files.wirte".to_string()), "{names:?}");
     }
 
@@ -604,32 +610,55 @@ mod tests {
         assert!(!chat::agents(&store).contains(&"ada".to_string()));
     }
 
-    /// Nor while a quest has work for it; once that has ended, it goes.
+    /// A file from when work went in phases opens. Where it waited for the person it does not start, the page says so,
+    /// and a press takes the lines out.
     #[cfg(not(target_family = "wasm"))]
     #[gpui::test]
-    fn an_agent_a_quest_needs_is_not_deleted_before_that_has_ended(cx: &mut gpui::TestAppContext) {
-        use chat::job::Item;
-        use chat::quest;
+    fn an_agent_with_phases_opens_and_one_that_waited_after_one_starts_once_the_person_takes_that_out(cx: &mut gpui::TestAppContext) {
         crate::chat::tests::ready(cx);
-        let store = state_of("in-a-quest", cx);
+        let store = state_of("phases", cx);
+        chat::agents::make(&store, "ada", "Writes.", "").unwrap();
+        chat::agents::set(&store, "ada", "phases", "design, build").unwrap();
+        chat::agents::set(&store, "ada", "ask", "design").unwrap();
+        let starts = || {
+            let themes = Arc::new(std::sync::Mutex::new(chat::Themes::of(Vec::new())));
+            chat::engine(&store, &chat::toolbox(themes, &chat::Desk::closed()), "ada", Arc::new(engine::Scripted::new([""; 0]))).map(|_| ()).map_err(|problem| problem.to_string())
+        };
+        assert!(starts().unwrap_err().contains("would not wait for your word"));
+        let page = cx.add_window(|window, cx| Page::new(store.clone(), window, cx));
+        page.update(cx, |page, _, cx| {
+            page.open_agent("ada".into(), cx);
+            assert!(page.shown.as_ref().is_ok_and(|shown| shown.agent.ask == ["design"]));
+            page.change(Row::Phases, Change::NoPhases, cx);
+        })
+        .unwrap();
+        assert_eq!((starts(), chat::agents::named(&store, "ada", "phases").unwrap()), (Ok(()), Vec::new()));
+    }
+
+    /// Nor while one of it works for a mission; once that one is done, it goes.
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui::test]
+    fn an_agent_that_works_for_a_mission_is_not_deleted_before_it_is_done(cx: &mut gpui::TestAppContext) {
+        use chat::mission::{self, Agent, May, Stands};
+        crate::chat::tests::ready(cx);
+        let store = state_of("in-a-mission", cx);
         chat::agents::make(&store, "ada", "Writes.", "").unwrap();
         chat::agents::set(&store, "ada", "team", "may join").unwrap();
-        let name = quest::give(&store, "Write a poem.", &[]).unwrap().name;
-        let roles = chat::roles::roles(&store, &toolbox());
-        chat::job::start(&store, &name, "Write a poem.", vec![Item::new("The poem", &[1], "ada", &[], "it rhymes")], &[], &roles).unwrap();
+        let name = mission::begin(&store, "Write a poem.", None, May::default(), Vec::new(), None).unwrap().name;
+        mission::change(&store, &name, |mission| Ok(mission.crew.push(Agent { name: "poet".into(), role: "ada".into(), ..Agent::default() }))).unwrap();
         let page = cx.add_window(|window, cx| Page::new(store.clone(), window, cx));
         let delete = |cx: &mut gpui::TestAppContext| {
             page.update(cx, |page, window, cx| {
                 page.open_agent("ada".into(), cx);
                 page.ask(Asking::Delete, window, cx);
                 page.do_asked(cx);
-                page.in_quest.clone()
+                page.in_mission.clone()
             })
             .unwrap()
         };
         assert_eq!(delete(cx), Some(name.clone()));
         assert!(chat::agents(&store).contains(&"ada".to_string()));
-        quest::end(&store, &name).unwrap();
+        mission::change(&store, &name, |mission| Ok(mission.crew.iter_mut().for_each(|one| one.stands = Stands::Done))).unwrap();
         delete(cx);
         assert!(!chat::agents(&store).contains(&"ada".to_string()));
     }

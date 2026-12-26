@@ -22,20 +22,16 @@
 //! Every change either loop makes to the mirror goes through
 //! `Mirrored::change`, which tells the window, when it asked to be told.
 
-use crate::actions::{answered, not_sent, post_for, problem_in};
 use crate::calls::{Reply, post, sentence_for};
 use crate::remote::Mirrored;
 use dry_core::instances::{Action, Link};
-use dry_core::remote::{Code, Event, Problem, Reader};
+use dry_core::remote::{Problem, Reader, answered, not_sent, post_for, problem_in, wait_before};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::Duration;
 use ureq::Agent;
-
-/// The longest wait between two tries to connect.
-pub const MOST_WAIT: Duration = Duration::from_secs(15);
 
 /// How often a wait looks whether the `Remote` was stopped.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
@@ -60,16 +56,6 @@ enum Ended {
     /// The connection failed or ended: connect again. `heard` says whether
     /// it brought any event, which means the server was reached.
     Lost { why: String, heard: bool },
-}
-
-/// How long to wait before the next try to connect, after `tries` tries
-/// in a row that failed: 1, 2, 4, 8, then 15 seconds.
-pub fn wait_before(tries: u32) -> Duration {
-    if tries >= 4 {
-        return MOST_WAIT;
-    }
-    // (`1 << tries`: 2 to the power `tries`: 1, 2, 4, 8.)
-    Duration::from_secs(1 << tries)
 }
 
 /// The stream reader's loop: connect, feed the mirror, and on a failure
@@ -166,15 +152,7 @@ enum AfterEvent {
 /// skipped; one that does not read, or that the reader dropped as too
 /// long, becomes a note, and the stream goes on.
 fn give_to_mirror(mirrored: &Mirrored, name: &str, data: &str) -> AfterEvent {
-    let event = Event::read(name, data);
-    mirrored.change(|mirror| {
-        match event {
-            Ok(Some(event)) => mirror.heard(event),
-            Ok(None) => {}
-            Err(why) => mirror.refused(Problem::new(Code::Unknown, why)),
-        }
-        after_event(&mirror.link)
-    })
+    mirrored.change(|mirror| if mirror.took(name, data) { AfterEvent::Removed } else { AfterEvent::Going })
 }
 
 /// What a link means for the stream: a removed device's ends it.
@@ -216,14 +194,7 @@ fn pause(wait: Duration, stopping: &AtomicBool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dry_core::remote::Mirror;
-
-    #[test]
-    fn the_wait_doubles_from_one_second_up_to_fifteen() {
-        let waits: Vec<u64> = (0..7).map(|tries| wait_before(tries).as_secs()).collect();
-        assert_eq!(waits, [1, 2, 4, 8, 15, 15, 15]);
-        assert_eq!(wait_before(u32::MAX), MOST_WAIT);
-    }
+    use dry_core::remote::{Code, MOST_WAIT, Mirror};
 
     #[test]
     fn an_event_that_does_not_read_is_a_note_and_the_stream_goes_on() {

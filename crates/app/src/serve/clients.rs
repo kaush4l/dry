@@ -46,14 +46,18 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
+use dry_core::engine::Seen;
+use dry_core::engine::artifact::Kind;
 use dry_core::engine::wire::Growing;
-use dry_core::instances::{Action, Instances, Link, Shown, Status, Summary, Who};
-use dry_core::remote::{Code, Grant, Problem};
+use dry_core::instances::{Action, Drawn, Instances, Link, Shown, Status, Summary, Who};
+use dry_core::remote::{Code, Grant, Problem, PushTo};
 use dry_server::Owner;
-use dry_server::grants::{self, Global};
+use dry_server::grants::{self, Global, Wants};
 
-use crate::instances::growing;
+use crate::instances::{self, growing};
 use crate::instances::kept::Kept;
+use crate::instances::pictures::{self, Place};
+use crate::instances::seeing::{self, Looking};
 use crate::network;
 use crate::store::shelf::Shelf;
 
@@ -88,6 +92,14 @@ impl ForClients {
         Ok(work(&Kept::new(store.as_ref())))
     }
 
+    fn look_at_pictures(&self, id: &str) {
+        let Ok(store) = self.shelf.open() else { return };
+        let place = instances::read(store.as_ref(), id).ok().and_then(|one| Place::of(store.as_ref(), &one.instance));
+        if let Some(place) = place {
+            place.look_here();
+        }
+    }
+
     /// The wish as it is now. One that cannot be read allows nothing.
     fn wish(&self) -> Option<network::Wish> {
         let store = self.shelf.open().ok()?;
@@ -103,7 +115,36 @@ impl ForClients {
             Who::Device { id, .. } => self.grant_of(id),
             Who::Here => None,
         };
-        grants::asks(grant, || self.global(), grants::wanted_by(action)).err()
+        // A device names a folder only for a program with its own tools: dry's own agents ask nobody before they
+        // write in the folder they have, so theirs is picked on this machine.
+        if let (Who::Device { .. }, Action::Start { begin, .. }) = (who, action)
+            && !begin.is_empty()
+            && !self.is_as_the_person(action)
+        {
+            return Some(Problem::new(Code::BadRequest, "Another device picks a folder, a way of asking or a model only for a program with its own tools."));
+        }
+        let mut wants = grants::wanted_by(action);
+        if matches!(who, Who::Device { .. }) && self.is_as_the_person(action) {
+            wants = Wants::WorkAsYou;
+        }
+        // (With no device named it is the person at this machine, who works as themselves.)
+        if matches!(who, Who::Here) && wants == Wants::WorkAsYou {
+            wants = Wants::StartInstances;
+        }
+        grants::asks(grant, || self.global(), wants).err()
+    }
+
+    /// Whether this starts, or moves on, a run whose program works with its
+    /// own tools: that can do here what the person can in a terminal. A stop
+    /// is anybody's who may steer. One that cannot be read is taken for one.
+    fn is_as_the_person(&self, action: &Action) -> bool {
+        let Ok(store) = self.shelf.open() else { return true };
+        let id = match action {
+            Action::Start { engine, .. } => return instances::engine_named(store.as_ref(), engine).is_ok_and(|engine| engine.has_its_own()),
+            Action::Say { id, .. } | Action::Allow { id, .. } | Action::Again { id } => id,
+            Action::Stop { .. } | Action::Shorten { .. } => return false,
+        };
+        instances::read(store.as_ref(), id).is_ok_and(|one| one.has_its_own(store.as_ref()))
     }
 
     /// The grant of the paired device with this id, as the list keeps it
@@ -120,6 +161,13 @@ impl ForClients {
         let wish = self.wish();
         Global { may: Default::default(), may_start: wish.as_ref().is_some_and(|wish| wish.may_start), may_answer: wish.as_ref().is_some_and(|wish| wish.may_answer) }
     }
+}
+
+/// What a run keeps in front of itself, without what a device may be refused otherwise: a terminal's screen, and what
+/// else runs.
+fn for_a_device(mut seen: Seen) -> Seen {
+    seen.artifacts.retain(|one| !matches!(one.kind, Some(Kind::Terminal | Kind::Sessions)));
+    seen
 }
 
 impl Instances for ForClients {
@@ -151,6 +199,25 @@ impl Instances for ForClients {
         done
     }
 
+    /// A device that may read the run may see what it drew: here one asks for it.
+    fn drawn(&self, id: &str) -> Vec<Drawn> {
+        self.look_at_pictures(id);
+        pictures::drawn(id)
+    }
+
+    fn artifacts(&self, id: &str) -> Seen {
+        let Ok(store) = self.shelf.open() else { return Seen::default() };
+        let looking = instances::read(store.as_ref(), id).ok().and_then(|one| Looking::at(store.as_ref(), &one.instance, &[]).ok().flatten());
+        for_a_device(looking.map(|looking| looking.seen(seeing::now())).unwrap_or_default())
+    }
+
+    fn drawn_one(&self, id: &str, key: &str) -> Option<Drawn> {
+        if pictures::drawn_one(id, key).is_none() {
+            self.look_at_pictures(id);
+        }
+        pictures::drawn_one(id, key)
+    }
+
     fn version(&self) -> u64 {
         self.with_kept(|kept| kept.version()).unwrap_or_default()
     }
@@ -173,6 +240,17 @@ impl Instances for ForClients {
 /// it is asked; a code changed by itself wakes the window; a local
 /// program's quit is passed on to whoever started the host.
 impl Owner for ForClients {
+    fn push_key(&self) -> Result<String, Problem> {
+        self.shelf.open().and_then(|store| super::push::key(store.as_ref())).map_err(|why| Problem::new(Code::Internal, why))
+    }
+
+    fn push_to(&self, device: &str, to: Option<PushTo>) -> Result<(), Problem> {
+        self.shelf.open().and_then(|store| super::push::keep(store.as_ref(), device, to)).map_err(|why| Problem::new(Code::BadRequest, why))?;
+        // The host looks now, so that the next thing that happens is news to this device.
+        let _ = self.wake.send(());
+        Ok(())
+    }
+
     fn may_start(&self) -> bool {
         self.wish().is_some_and(|wish| wish.may_start)
     }
@@ -210,11 +288,31 @@ mod tests {
     }
 
     #[test]
+    fn a_device_is_sent_the_plan_and_no_terminals_screen() {
+        let one = |kind| dry_core::engine::artifact::Artifact { name: "a".into(), kind, about: String::new(), body: "words".into() };
+        let all = Seen { artifacts: [None, Some(Kind::File), Some(Kind::Terminal), Some(Kind::Sessions), Some(Kind::Clock)].map(one).to_vec() };
+        let sent: Vec<_> = for_a_device(all).artifacts.into_iter().map(|one| one.kind).collect();
+        assert_eq!(sent, [None, Some(Kind::File), Some(Kind::Clock)]);
+    }
+
+    /// The next thing that happens is news to it only where the host has a stand to hold it against.
+    #[test]
+    fn a_device_that_wants_notices_makes_the_host_look() {
+        let (wake, woken) = channel();
+        let clients = ForClients::new(shelf(), wake);
+        let to = |endpoint: &str| Some(PushTo { endpoint: endpoint.into(), p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4".into(), auth: "BTBZMqHH6r4Tts7J_aSIgg".into() });
+        assert!(Owner::push_to(&clients, "d1", to("http://nowhere")).is_err());
+        assert_eq!(woken.try_iter().count(), 0);
+        Owner::push_to(&clients, "d1", to("https://web.push.apple.com/one")).unwrap();
+        assert_eq!(woken.try_iter().count(), 1);
+    }
+
+    #[test]
     fn a_client_may_start_an_instance_only_while_the_person_allows_it() {
         let shelf = shelf();
         let (wake, woken) = channel();
         let clients = ForClients::new(shelf.clone(), wake);
-        let start = || Action::Start { engine: ENGINE.into(), words: None };
+        let start = || Action::Start { engine: ENGINE.into(), words: None, begin: Default::default() };
         assert_eq!(clients.act(start()).unwrap_err().code, Code::StartOff);
         assert!(clients.list().is_empty());
         network::allow_starting(shelf.open().unwrap().as_ref(), true).unwrap();
@@ -254,7 +352,7 @@ mod tests {
         let (wake, woken) = channel();
         let clients = ForClients::new(shelf.clone(), wake);
         network::allow_starting(shelf.open().unwrap().as_ref(), true).unwrap();
-        clients.act(Action::Start { engine: ENGINE.into(), words: None }).unwrap();
+        clients.act(Action::Start { engine: ENGINE.into(), words: None, begin: Default::default() }).unwrap();
         let before = clients.version();
         assert_eq!(clients.act(Action::Say { id: "helper-1".into(), words: "Hi".into() }), Ok("helper-1: said".into()));
         assert!(clients.version() > before);
@@ -317,7 +415,7 @@ mod tests {
         let who = |id: &str| Who::Device { id: id.into(), name: format!("phone {id}") };
         let every = || {
             vec![
-                Action::Start { engine: ENGINE.into(), words: None },
+                Action::Start { engine: ENGINE.into(), words: None, begin: Default::default() },
                 Action::Say { id: "helper-1".into(), words: "hi".into() },
                 Action::Stop { id: "helper-1".into() },
                 Action::Again { id: "helper-1".into() },
@@ -347,10 +445,41 @@ mod tests {
         assert_eq!(ordinary, [Some(Code::StartOff), None, None, None, None, Some(Code::AnswerOff)]);
         // A device that is not in the list (removed a moment ago) has no
         // grant to be asked of: the switches decide, as for an ordinary one.
-        assert_eq!(refused_for_who_asks("d9", Action::Start { engine: ENGINE.into(), words: None }), Some(Code::StartOff));
+        assert_eq!(refused_for_who_asks("d9", Action::Start { engine: ENGINE.into(), words: None, begin: Default::default() }), Some(Code::StartOff));
         // The server asks the same switch of the same wish, for a device with no grant.
         assert!(!Owner::may_answer(&clients));
         switch(false, true);
         assert!(Owner::may_answer(&clients), "at once, with no reload between");
+    }
+
+    /// A program with its own tools can do what the person can in a
+    /// terminal: only the remote control starts one or moves one on, and
+    /// whoever may steer may still stop it.
+    #[test]
+    fn only_the_remote_control_starts_or_moves_on_a_program_with_its_own_tools() {
+        use dry_server::{Device, Devices as _};
+        let shelf = shelf();
+        let (wake, _woken) = channel();
+        let clients = ForClients::new(shelf.clone(), wake.clone());
+        network::allow_starting(shelf.open().unwrap().as_ref(), true).unwrap();
+        network::allow_answering(shelf.open().unwrap().as_ref(), true).unwrap();
+        let devices = super::super::devices::KeptDevices::new(shelf.clone(), wake);
+        for (id, grant) in [("control", Some(Grant::Control)), ("plain", None)] {
+            devices.add(Device { id: id.into(), name: id.into(), hash: format!("hash-{id}"), paired: 1, seen: 1, remote: grant.is_some(), grant }).unwrap();
+        }
+        let by = |id: &str, action: Action| clients.act_from(action, &Who::Device { id: id.into(), name: id.into() }).map_err(|why| why.code);
+        let start = || Action::Start { engine: "coder".into(), words: None, begin: Default::default() };
+        assert_eq!(by("plain", start()), Err(Code::ControlOnly), "though anyone may start an instance");
+        assert_eq!(by("control", start()), Ok("coder-1: started".into()));
+        let id = || "coder-1".to_string();
+        for action in [Action::Say { id: id(), words: "hi".into() }, Action::Allow { id: id(), call: "c".into(), yes: true }, Action::Again { id: id() }] {
+            assert_eq!(by("plain", action.clone()), Err(Code::ControlOnly), "{action:?}");
+        }
+        assert_ne!(by("plain", Action::Stop { id: id() }), Err(Code::ControlOnly));
+        assert!(by("control", Action::Say { id: id(), words: "hi".into() }).is_ok());
+        // A plain engine is started as before, and in a folder of the person's by no device.
+        assert_eq!(by("plain", Action::Start { engine: ENGINE.into(), words: None, begin: Default::default() }), Ok("helper-2: started".into()));
+        let theirs = || Action::Start { engine: ENGINE.into(), words: None, begin: dry_core::instances::Begin::in_folder(&std::env::temp_dir().to_string_lossy()) };
+        assert_eq!([by("plain", theirs()), by("control", theirs())], [Err(Code::BadRequest), Err(Code::BadRequest)]);
     }
 }

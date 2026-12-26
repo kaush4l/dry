@@ -16,8 +16,9 @@
 //! neither (`served.rs` refuses one that has), so the first `__` of a name
 //! that comes back can only be the one written here.
 
-/// What stands for the dot of `server.tool` in a name an API is sent.
-const DOT: &str = "__";
+use crate::engine::run::Call;
+use calls::DOT;
+use serde_json::Value;
 
 /// The name to send an API for the tool dry calls `name`.
 pub(crate) fn sent(name: &str) -> String {
@@ -27,6 +28,12 @@ pub(crate) fn sent(name: &str) -> String {
 /// The name dry has for the tool an API calls `name`.
 pub(crate) fn heard(name: &str) -> String {
     name.replacen(DOT, ".", 1)
+}
+
+/// One call the model asks for, as this API words it, under the name dry has for its tool.
+pub(crate) fn call(api: calls::Api, item: &Value) -> Call {
+    let calls::Call { id, name, with } = api.call(item);
+    Call { id, name: heard(&name), with }
 }
 
 #[cfg(test)]

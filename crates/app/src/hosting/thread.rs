@@ -160,6 +160,8 @@ struct Turns {
     folder: PathBuf,
     jobs: Jobs,
     computer: Computer,
+    #[cfg(all(unix, not(target_os = "ios")))]
+    missions: super::missions::Missions,
     /// Handed to each job's thread, to send what came back.
     words: Sender<Word>,
     shared: Arc<Shared>,
@@ -185,6 +187,8 @@ pub fn start(folder: PathBuf, setup: Setup, lock: File) -> Result<Started, Strin
     let passed_on = words.clone();
     // (`move`: the thread takes its two ends with it. `recv` fails once
     // every sender is dropped, and the thread ends.)
+    #[cfg(all(unix, not(target_os = "ios")))]
+    let missions = super::missions::Missions::new(&folder, wake.clone());
     let ears = std::thread::Builder::new().name("host ears".into()).spawn(move || {
         while woken.recv().is_ok() {
             // Several said at once need one look.
@@ -195,7 +199,10 @@ pub fn start(folder: PathBuf, setup: Setup, lock: File) -> Result<Started, Strin
         }
     });
     let ears = ears.map_err(no_thread)?;
-    let turns = Turns { computer: Computer::new(&folder, setup.lan, wake, setup.quit, Looks(words.clone())), folder, jobs: Jobs::new(setup.worker), words: words.clone(), shared: Arc::clone(&shared), _lock: lock };
+    let turns = Turns {
+        #[cfg(all(unix, not(target_os = "ios")))]
+        missions,
+        computer: Computer::new(&folder, setup.lan, wake, setup.quit, Looks(words.clone())), folder, jobs: Jobs::new(setup.worker), words: words.clone(), shared: Arc::clone(&shared), _lock: lock };
     let thread = std::thread::Builder::new().name("host".into()).spawn(move || turns.run(said, ears)).map_err(no_thread)?;
     Ok(Started { words, shared, thread })
 }
@@ -253,6 +260,11 @@ impl Turns {
         if let Err(problem) = reopen_all(store.as_ref()) {
             say(&format!("instances not reopened: {problem}"));
         }
+        #[cfg(all(unix, not(target_os = "ios")))]
+        match crate::host::note_programs_in(&self.folder.join("running")) {
+            0 => {}
+            n => say(&format!("{n} programs that agents had left running when the app was cut off are ended")),
+        }
         if let Err(problem) = self.computer.begin(store.as_ref()) {
             say(&problem);
         }
@@ -267,6 +279,15 @@ impl Turns {
         };
         for problem in self.computer.keep_up(store.as_ref()) {
             say(&problem);
+        }
+        #[cfg(all(unix, not(target_os = "ios")))]
+        for problem in self.missions.keep_up(store.as_ref()) {
+            say(&problem);
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let words = Mutex::new(self.words.clone());
+            crate::tools::own::keep_up(store.as_ref(), Arc::new(move || drop(held(&words).send(Word::Heard))));
         }
         // One that cannot be read is said where the state is shown; here it is passed by.
         let wholes = all(store.as_ref(), &mut Vec::new());
@@ -284,8 +305,19 @@ impl Turns {
 
     /// Put what runs now where the host's users read it.
     fn publish(&self) {
-        let seen = Seen { alive: self.jobs.busy() + self.computer.running(), not_kept: self.jobs.not_kept(), server: self.computer.shown() };
+        let seen = Seen { alive: self.jobs.busy() + self.computer.running() + self.missions(), not_kept: self.jobs.not_kept(), server: self.computer.shown() };
         *held(&self.shared.seen) = seen;
+    }
+
+    #[cfg(all(unix, not(target_os = "ios")))]
+    fn missions(&self) -> usize {
+        self.missions.running()
+    }
+
+    /// A phone has nothing for them to work on.
+    #[cfg(not(all(unix, not(target_os = "ios"))))]
+    fn missions(&self) -> usize {
+        0
     }
 
     /// A word to each subscriber; one that went away is told no more.
@@ -299,6 +331,8 @@ impl Turns {
     /// command that was cut off.
     fn end(mut self, said: &Receiver<Word>, ears: JoinHandle<()>) {
         self.jobs.stop_all();
+        #[cfg(all(unix, not(target_os = "ios")))]
+        self.missions.stop_all();
         let store = state::open(&self.folder);
         let opened = store.as_ref().map(|store| &**store).map_err(String::clone);
         if let Err(problem) = self.computer.stop(opened) {
@@ -317,6 +351,9 @@ impl Turns {
         }
         // The subscribers' channels close: whoever waits on one stops waiting.
         held(&self.shared.subscribers).clear();
+        // (The missions hold one too.)
+        #[cfg(all(unix, not(target_os = "ios")))]
+        drop(self.missions);
         // With the computer goes the last end of the channel the ears wait
         // on that is this thread's own; the pumps' threads hold the others
         // until they end.

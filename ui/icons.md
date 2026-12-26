@@ -19,6 +19,7 @@ app: a test says when one is not.
 - new: plus
 - warning: triangle-alert
 - file: file
+- seen: eye
 - step-back: chevron-left
 - step-on: chevron-right
 - show-files: panel-left-open

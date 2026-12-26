@@ -25,6 +25,7 @@ pub mod kept;
 pub mod keys;
 pub mod look;
 pub mod page;
+pub mod paired;
 pub mod programs;
 pub mod run;
 pub mod sources;
@@ -34,6 +35,8 @@ pub mod think;
 // What reaches the network from here: only a computer does (`host.rs` picks).
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 pub mod fetch;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub mod held;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 pub mod plug;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
@@ -110,7 +113,7 @@ impl Current {
         let mut now = Current { models: core::shipped().iter().filter(|model| core::shipped_endpoint(&model.id).is_none()).cloned().collect(), picks: preferences.models.clone(), voice: preferences.voice.clone(), parameters: preferences.parameters.clone(), language: language.to_string(), folder: host::state_folder(store), ..Current::default() };
         let theirs = names_of_files(store);
         // A program the app knows is a model once the person uses it, unless a file of theirs has its name.
-        let used = core::presets().iter().filter(|preset| programs::CAN_BE_RUN && !theirs.contains(&preset.name) && now.agreed(preset));
+        let used = core::presets().iter().filter(|preset| programs::CAN_BE_RUN && !preset.only_steps && !theirs.contains(&preset.name) && now.agreed(preset));
         used.cloned().collect::<Vec<_>>().into_iter().for_each(|preset| now.add(preset));
         for name in theirs {
             match own(store, &name) {
@@ -234,7 +237,7 @@ impl Current {
             Runs::System => None,
             Runs::Here => host::cannot_run(model),
             Runs::Plug if host::IS_A_PAGE => Some(Why::NotInAPage("It is a program, and a page starts none.".into())),
-            Runs::Plug => host::cannot_run(model),
+            Runs::Plug => host::CANNOT_START_A_PLUG.clone(),
             Runs::Server if hears_or_speaks => host::CANNOT_ASK_TO_SPEAK.clone().or_else(|| no_key(model)),
             Runs::Server | Runs::Command => no_key(model),
         }

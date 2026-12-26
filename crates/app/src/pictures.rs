@@ -2,7 +2,7 @@
 //! its element between frames.
 //!
 //! ```text
-//!   source ──► Shown::of ─┬─ one a theme ships, or carried by its address ──► Here: drawn
+//!   source ──► Shown::of ─┬─ one a theme ships, one a run made, or carried by its address ──► Here: drawn
 //!                         ├─ on the web ──► Waits: a box ── press ──► load ─┬─► Here
 //!                         │                      ▲                          │
 //!                         │                      └── why it did not come ◄──┘
@@ -48,6 +48,9 @@ pub enum Shown {
 impl Shown {
     /// What a source shows before anybody presses anything.
     fn of(source: &str) -> Shown {
+        if let Some(picture) = crate::instances::pictures::named(source) {
+            return Shown::Here(picture);
+        }
         let came = match Picture::of(source) {
             Ok(Picture::Web { .. }) => return Shown::Waits { problem: None, loading: false },
             Ok(Picture::Shipped(bytes)) => read(bytes.to_vec()),
@@ -151,7 +154,7 @@ fn unescaped(text: &str) -> Vec<u8> {
 }
 
 /// Bytes as a picture GPUI can draw, or why they are none.
-fn read(bytes: Vec<u8>) -> Result<Arc<Image>, String> {
+pub(crate) fn read(bytes: Vec<u8>) -> Result<Arc<Image>, String> {
     let unreadable = "This is not a picture the app can read (PNG, JPEG, GIF, WebP or SVG).";
     let format = match &bytes[..] {
         [0x89, b'P', b'N', b'G', ..] => ImageFormat::Png,

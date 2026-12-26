@@ -17,10 +17,12 @@
 //! number of spaces in); what is on a line is checked as a page's is.
 
 use std::fmt::Write as _;
+use std::sync::{Arc, PoisonError, RwLock};
 
 pub use super::chart::cells;
-use super::check::{self, Contract, Holds, Inside, Kind, Placed, SAY};
-use super::{Call, Node, Words, fill, outline};
+use super::chart::{self, Chart};
+use super::check::{self, Contract, FORM, Holds, Inside, Kind, Own, Placed, SAY, Value, ValueKind};
+use super::{Call, Data, Node, Ui, Words, fill, outline};
 
 /// What a reply may show, in the order a model is told of it. The one
 /// place that says so: an element not named here is in no reply, so one
@@ -30,8 +32,8 @@ use super::{Call, Node, Words, fill, outline};
 /// chat (a dialog), what turns pages a reply has none of (pagination),
 /// what only a pointer finds (a tooltip), and what is another way to do
 /// one of these.
-pub const IN_A_REPLY: [&str; 26] = [
-    "label", "image", "link", "tag", "table", "description-list", "alert", "progress", "separator", "clipboard", "card", "row", "grid", "tab", "accordion",
+pub const IN_A_REPLY: [&str; 27] = [
+    "label", "image", "link", "tag", "table", "chart", "description-list", "alert", "progress", "separator", "clipboard", "card", "row", "grid", "tab", "accordion",
     "collapsible", "slider", "input", "radio", "select", "switch", "checkbox", "stepper", "rating", "color-picker", "button",
 ];
 
@@ -39,6 +41,48 @@ pub const IN_A_REPLY: [&str; 26] = [
 /// says so to whoever draws it.
 const SHOWS: &str = "shows";
 pub const GOES: &str = "→ ";
+
+/// What the person keeps, as the app read it last: a reply may show it and add
+/// to it, wherever it is read. Nothing, until the app says so.
+static KEPT: RwLock<Option<Arc<Own>>> = RwLock::new(None);
+
+/// Every time the app reads its state.
+pub fn keep(ui: &Ui) {
+    *KEPT.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Own::of(&ui.read, &fill::SHIPPED)));
+}
+
+pub(super) fn kept() -> Arc<Own> {
+    KEPT.read().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
+}
+
+/// Whether the element with this id shows what the person keeps, by a component
+/// of theirs: it acts as on a page, and is not the model's.
+pub fn is_kept(id: &str) -> bool {
+    id.contains(fill::KEPT)
+}
+
+/// What the person keeps, a line for a model: each object with how many there are,
+/// what shows it and its values. Empty when they keep nothing.
+pub fn told_of(ui: &Ui, data: &Data) -> String {
+    let own = Own::of(&ui.read, &fill::SHIPPED);
+    let each = own.objects.iter().take(MOST_TOLD).map(|object| {
+        let shown = own.that_show(&object.name, &ui.read).first().map(|component| format!(", shown by {component}")).unwrap_or_default();
+        let of_a_kind = |value: &Value| if value.kind == ValueKind::Text { value.name.clone() } else { format!("{} ({})", value.name, value.kind.written()) };
+        let values: Vec<String> = object.values.iter().map(of_a_kind).collect();
+        format!("{}: {}{shown}, with {}", object.name, data.records(&object.name).len(), values.join(", "))
+    });
+    let mut told: Vec<String> = each.collect();
+    let left = own.objects.len().saturating_sub(MOST_TOLD);
+    told.extend((left > 0).then(|| format!("and {left} more")));
+    if let Some(object) = own.objects.first() {
+        let shows = own.that_show(&object.name, &ui.read).first().map(|component| format!("`- {component}: {0}` shows them (`- only:` and `- order:` inside, as on a page) and ", object.name)).unwrap_or_default();
+        told.push(format!("In a reply {shows}`- {FORM}: {0}` lets the person add one; `{{count {0}}}` in its words counts them. app.create({0}, a-name, text) keeps one, its text a line for each value: `{1}: ...`", object.name, object.values[0].name));
+    }
+    told.join("; ")
+}
+
+/// The most objects a model is told of by name in every prompt.
+const MOST_TOLD: usize = 12;
 
 /// A reply, read and checked. `fill` makes what is drawn.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,7 +122,17 @@ impl Reply {
     /// Read what a model wrote. `Err`: it shows elements, and has mistakes,
     /// each a sentence the model can act on.
     pub fn read(text: &str) -> Result<Reply, Vec<String>> {
-        Reply::read_as(text, false)
+        Reply::read_with(text, &kept())
+    }
+
+    /// The same, by what this state keeps, whichever the program read since: in
+    /// one program several may be read, each test its own.
+    pub fn read_of(text: &str, ui: &Ui) -> Result<Reply, Vec<String>> {
+        Reply::read_with(text, &Own::of(&ui.read, &fill::SHIPPED))
+    }
+
+    fn read_with(text: &str, own: &Own) -> Result<Reply, Vec<String>> {
+        Reply::read_as(text, false, own)
     }
 
     /// Read a screen of an app that is only drawn yet (a mockup): the same
@@ -90,14 +144,14 @@ impl Reply {
             Some((SHOWS, Some(screen))) => format!("{}- {SAY}: {GOES}{screen}", " ".repeat(indent(line))),
             _ => line.to_string(),
         };
-        Reply::read_as(&dashed(text).lines().map(line).collect::<Vec<_>>().join("\n"), true)
+        Reply::read_as(&dashed(text).lines().map(line).collect::<Vec<_>>().join("\n"), true, &Own::default())
     }
 
-    fn read_as(text: &str, is_a_screen: bool) -> Result<Reply, Vec<String>> {
+    fn read_as(text: &str, is_a_screen: bool, own: &Own) -> Result<Reply, Vec<String>> {
         let written = unescaped(text);
         let lines: Vec<&str> = written.lines().collect();
-        let marks = marked(&lines);
-        let mut placed = elements(&lines, &marks)?;
+        let marks = marked(&lines, own);
+        let mut placed = elements(&lines, &marks, own)?;
         placed.iter_mut().for_each(select_its_label);
         let controls = controls(&placed);
         if !is_a_screen && !controls.is_empty() && speaking(&placed) == 0 {
@@ -155,16 +209,26 @@ impl Reply {
         fill::own_calls(&self.placed)
     }
 
+    /// Whether it shows, adds to or counts what the person keeps: what is drawn is
+    /// then another when that is.
+    pub fn is_of_kept(&self) -> bool {
+        check::everything(&self.placed).iter().any(|one| one.shows.is_some() || one.fills.is_some() || !one.counts.is_empty())
+    }
+
     /// What is drawn, for a reply shown at `at`: every id starts with it,
     /// so two replies keep what is set in each apart.
     pub fn fill(&self, at: &str) -> Filled {
-        let nodes = fill::reply(&self.placed, at);
-        let shown = self.pieces.iter().map(|piece| match piece {
-            Piece::Words(words) => Shown::Words(words.as_str().into()),
-            Piece::Element(place) => Shown::Element(nodes[*place].clone()),
+        self.fill_with(at, &Data::default())
+    }
+
+    /// The same, with what the person keeps now in it.
+    pub fn fill_with(&self, at: &str, data: &Data) -> Filled {
+        let shown = self.pieces.iter().flat_map(|piece| match piece {
+            Piece::Words(words) => vec![Shown::Words(words.as_str().into())],
+            Piece::Element(place) => fill::reply(&self.placed[*place], at, data).into_iter().map(Shown::Element).collect(),
         });
         let controls = self.controls.iter().flat_map(|(name, placed)| {
-            let made = fill::reply(std::slice::from_ref(placed), at);
+            let made = fill::reply(placed, at, data);
             made.into_iter().map(|node| (Words::from(name.as_str()), node))
         });
         Filled { shown: shown.collect(), controls: controls.collect() }
@@ -173,9 +237,32 @@ impl Reply {
 
 /// What an element, and those inside it, tell in words.
 fn words_in(placed: &Placed) -> Vec<String> {
+    // (What the person keeps is theirs to read: how many there are, only the app knows.)
+    if placed.shows.is_some() || placed.fills.is_some() {
+        return Vec::new();
+    }
+    let rows = || placed.parts.iter().map(|row| row.words.as_str());
+    let columns = || given(placed, "columns").unwrap_or_default();
+    match placed.element.as_str() {
+        "chart" => return Chart::read(columns(), rows()).map(|chart| vec![chart.said().join("\n")]).unwrap_or_default(),
+        "table" => return vec![table_said(columns(), rows())],
+        _ => {}
+    }
     let is_words = ["label", "alert", "card"].contains(&placed.element.as_str()) && placed.look.as_deref() != Some("code");
     let own = placed.data.iter().filter(|_| is_words).map(|(_, words)| words.clone());
     own.chain(placed.elements.iter().flat_map(words_in)).chain(placed.parts.iter().flat_map(|part| &part.elements).flat_map(words_in)).collect()
+}
+
+/// A table in words, a line for each row.
+fn table_said<'a>(columns: &str, rows: impl Iterator<Item = &'a str>) -> String {
+    let head = cells(columns);
+    let names: Vec<String> = head.iter().skip(1).map(|name| name.to_string()).collect();
+    let title = (head.len() == 1).then(|| head[0].to_string());
+    let row = |row: &str| {
+        let cells = cells(row);
+        chart::said(cells[0], &names, cells[1..].iter().copied())
+    };
+    title.into_iter().chain(rows.map(row)).collect::<Vec<_>>().join("\n")
 }
 
 /// What a line of a reply is.
@@ -195,7 +282,7 @@ pub(super) fn unescaped(text: &str) -> String {
 }
 
 /// What each line is.
-pub(super) fn marked(lines: &[&str]) -> Vec<Mark> {
+pub(super) fn marked(lines: &[&str], own: &Own) -> Vec<Mark> {
     let mut marks = vec![Mark::Words; lines.len()];
     let mut at = 0;
     while at < lines.len() {
@@ -203,7 +290,7 @@ pub(super) fn marked(lines: &[&str]) -> Vec<Mark> {
             let end = (at + 1..lines.len()).find(|&line| lines[line].trim() == "```").unwrap_or(lines.len());
             // A fence of another language is code to read, whatever is in it.
             let ours = ["", "md", "markdown"].contains(&language.trim());
-            if !ours || !next(lines, at).is_some_and(|line| opens(lines, line) || heads(lines, line)) {
+            if !ours || !next(lines, at).is_some_and(|line| opens(lines, line, own) || heads(lines, line, own)) {
                 at = end + 1;
                 continue;
             }
@@ -212,10 +299,10 @@ pub(super) fn marked(lines: &[&str]) -> Vec<Mark> {
                 marks[end] = Mark::Around;
             }
             at += 1;
-        } else if heads(lines, at) {
+        } else if heads(lines, at, own) {
             marks[at] = Mark::Around;
             at += 1;
-        } else if opens(lines, at) {
+        } else if opens(lines, at, own) {
             at = block(lines, at, &mut marks);
         } else {
             at += 1;
@@ -253,8 +340,8 @@ fn block(lines: &[&str], from: usize, marks: &mut [Mark]) -> usize {
 
 /// Whether the line is `## content` over elements: a page's heading, which
 /// a reply needs not.
-fn heads(lines: &[&str], at: usize) -> bool {
-    lines[at].trim() == "## content" && next(lines, at).is_some_and(|line| opens(lines, line))
+fn heads(lines: &[&str], at: usize, own: &Own) -> bool {
+    lines[at].trim() == "## content" && next(lines, at).is_some_and(|line| opens(lines, line, own))
 }
 
 /// Whether elements start at this line: it names one that may be in a
@@ -262,7 +349,7 @@ fn heads(lines: &[&str], at: usize) -> bool {
 /// do, something there is none of, with an element inside (so the model
 /// hears that there is none). A line inside a list of the reply's own
 /// words opens nothing.
-fn opens(lines: &[&str], at: usize) -> bool {
+fn opens(lines: &[&str], at: usize, own: &Own) -> bool {
     let Some((key, value)) = item(lines[at]) else { return false };
     if !is_path(key) {
         return false;
@@ -274,9 +361,11 @@ fn opens(lines: &[&str], at: usize) -> bool {
     }
     let inside = next(lines, at).filter(|&line| indent(lines[line]) > indent(lines[at]) && item(lines[line]).is_some());
     let element = key.split('.').next().unwrap_or_default();
-    match IN_A_REPLY.contains(&element) {
+    // (`- form: tax` may be a line of a list for the person.)
+    let is_theirs = own.components.iter().any(|component| component.name == key) || (key == FORM && own.objects.iter().any(|object| Some(object.name.as_str()) == value));
+    match is_theirs || IN_A_REPLY.contains(&element) {
         true => value.is_some() || inside.is_some(),
-        false => inside.is_some_and(|line| opens(lines, line)),
+        false => inside.is_some_and(|line| opens(lines, line, own)),
     }
 }
 
@@ -306,7 +395,7 @@ pub(super) fn indent(line: &str) -> usize {
 
 /// The elements on the lines marked so, checked as a page's are. The
 /// numbers in a problem are the reply's own lines.
-fn elements(lines: &[&str], marks: &[Mark]) -> Result<Vec<Placed>, Vec<String>> {
+fn elements(lines: &[&str], marks: &[Mark], own: &Own) -> Result<Vec<Placed>, Vec<String>> {
     // The lines between are blank, so every line keeps its number: one
     // more, for the heading an outline starts with.
     let mut text = String::from("## content\n");
@@ -322,7 +411,7 @@ fn elements(lines: &[&str], marks: &[Mark]) -> Result<Vec<Placed>, Vec<String>> 
     }
     let mut found = read.sections.remove(0).lines;
     found.iter_mut().for_each(tidied);
-    check::reply(&found, &IN_A_REPLY, &fill::SHIPPED)
+    check::reply(&found, &IN_A_REPLY, &fill::SHIPPED, own)
 }
 
 /// Take the heading's line off a line's number, and leave out a key with
@@ -660,15 +749,12 @@ pub fn guide() -> String {
     out
 }
 
-/// Looks that are for the app's own pages: the guide does not tell of them.
-const OF_PAGES: [&str; 5] = ["label.name", "label.moment", "label.under", "input.number", "input.date"];
-
 /// One element in the guide, written as it is in a reply: its line and
 /// what it is, its looks, then its keys.
 fn told(contract: &Contract) -> String {
     let about = contract.about.split_once(". ").map_or(contract.about.as_str(), |(first, _)| first).trim_end_matches('.');
     let first = contract.data.first().map(|datum| format!(": {}", datum.name)).unwrap_or_default();
-    let looks: Vec<String> = contract.looks.iter().skip(1).map(|look| format!("{}.{look}", contract.name)).filter(|look| !OF_PAGES.contains(&look.as_str())).collect();
+    let looks: Vec<String> = contract.looks.iter().skip(1).map(|look| format!("{}.{look}", contract.name)).collect();
     let looks = if looks.is_empty() { String::new() } else { format!(" (or {})", looks.join(", ")) };
     let mut told = format!("- {}{first}   # {about}{looks}\n", contract.name);
     for datum in contract.data.iter().skip(1) {
@@ -766,7 +852,7 @@ mod tests {
     fn a_mistake_is_said_with_the_replys_own_line() {
         let wrong = |text: &str| Reply::read(text).unwrap_err().join("\n");
         assert!(wrong("Hi.\n- slider: Volume\n  - colour: red").starts_with("the reply, line 3: slider takes no `colour` inside it (min, max, step, value)"));
-        assert!(wrong("- chart: Sales\n  - label: Jan").starts_with("the reply, line 1: `chart`: not an element (label, image,"));
+        assert!(wrong("- graph: Sales\n  - label: Jan").starts_with("the reply, line 1: `graph`: not an element (label, image,"));
         assert!(wrong("- card: A\n  - terminal: sample").contains("line 2: `terminal`: not an element"));
         assert_eq!(wrong("- slider: Volume\n  - max: loud"), "the reply, line 2: `loud`: max is a number");
         assert_eq!(wrong("- slider: Volume\n  - max: 5\n  - value: 9"), "the reply, line 1: slider: value is 9, which is not from 0 to 5");
@@ -891,13 +977,85 @@ mod tests {
     fn the_guide_is_short_names_every_element_and_its_example_reads() {
         let guide = guide();
         // About four letters to a token.
-        assert!(guide.len() < 2800, "{} letters:\n{guide}", guide.len());
+        assert!(guide.len() < 3100, "{} letters:\n{guide}", guide.len());
         let brief = brief();
         assert!(brief.len() < 700 && brief.contains(EXAMPLE), "{} letters:\n{brief}", brief.len());
         for name in IN_A_REPLY {
             assert!(guide.contains(&format!("\n- {name}")), "{name}: no such element in ui/elements/");
         }
         assert_eq!(words(&read(EXAMPLE)), ["How loud should it be?", "Slider", "Table", "Button"]);
+    }
+
+    #[test]
+    fn a_chart_is_read_as_a_table_is_and_said_aloud_as_one() {
+        let reply = read("- chart.lines: Month | Income | Costs\n  - row: January | $1,200 | $900\n  - row: February | $1,450 |");
+        assert_eq!(words(&reply), ["Chart"]);
+        assert_eq!(reply.spoken(), "January: Income $1,200, Costs $900\nFebruary: Income $1,450");
+        let wrong = |text: &str| Reply::read(text).unwrap_err().join("\n");
+        assert!(wrong("- chart: Month | Income\n  - row: January | high").contains("line 1: "), "{}", wrong("- chart: Month | Income\n  - row: January | high"));
+    }
+
+    /// What a person keeps: films, the card that shows them, and two records.
+    fn films() -> (Ui, Data) {
+        let file = |folder: &str, name: &str, text: &str| crate::ui::File { folder: folder.into(), name: name.into(), text: text.into() };
+        let files = [
+            file("objects", "films", "Films.\n## data\n- title: text\n- seen: yes or no\n"),
+            file("components", "films-card", "One film.\n## layout\n- card: {title}\n  - setting: Seen\n    - change: films.seen\n  - dialog: Remove\n    - button: Remove\n      - call: remove\n"),
+        ];
+        let (ui, problems) = Ui::with(&files, &crate::ui::LANGUAGES[0]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let record = |id: &str, title: &str, seen: &str| crate::Record { id: id.into(), values: vec![("title".into(), title.into()), ("seen".into(), seen.into())] };
+        let data = Data::new(&ui, |place| if place.name == "films" { vec![record("films-1", "Heat", "yes"), record("films-2", "Alien", "no")] } else { Vec::new() });
+        (ui, data)
+    }
+
+    #[test]
+    fn a_reply_shows_what_the_person_keeps_and_a_form_that_adds_to_it() {
+        let (ui, data) = films();
+        let own = Own::of(&ui.read, &fill::SHIPPED);
+        let read = |text: &str| Reply::read_with(text, &own);
+        let reply = read("You have {these}:\n- grid\n  - films-card: films\n    - only: seen = no\n- label: {count films, seen = yes} seen\n- form: films\n  - button: Add").unwrap();
+        assert!(reply.is_of_kept() && reply.calls().is_empty() && reply.controls().is_empty());
+        let filled = reply.fill_with("chat/7", &data);
+        let [Shown::Words(said), Shown::Element(grid), Shown::Element(count), Shown::Element(form)] = &filled.shown[..] else { panic!("{filled:?}") };
+        assert_eq!(&**said, "You have {these}:");
+        let Element::Grid { holds, .. } = &grid.element else { panic!("{grid:?}") };
+        let [Node { id, element: Element::Card { title: Some(title), .. }, .. }] = &holds[..] else { panic!("{holds:?}") };
+        assert!(&**title == "Alien" && id.starts_with("chat/7/1/1/1/kept:films-2/") && is_kept(id) && !is_kept(&form.id), "{id}");
+        assert!(matches!(&count.element, Element::Label { text, .. } if &**text == "1 seen"), "{count:?}");
+        let Element::Form { object: Some(keeps), .. } = &form.element else { panic!("{form:?}") };
+        assert!(keeps.written().starts_with("save_data (place: films, values: title: chat/7/"), "{}", keeps.written());
+        // Straight in the reply, there are as many as there are records.
+        assert_eq!(read("- films-card: films").unwrap().fill_with("chat/7", &data).shown.len(), 2);
+        assert_eq!(read("Look.\n- films-card: films").unwrap().spoken().trim(), "Look.");
+    }
+
+    #[test]
+    fn a_reply_shows_nothing_that_the_person_does_not_keep() {
+        let (ui, _) = films();
+        let own = Own::of(&ui.read, &fill::SHIPPED);
+        let wrong = |text: &str| Reply::read_with(text, &own).unwrap_err().join("\n");
+        assert_eq!(wrong("- films-card: preferences"), "the reply, line 1: `preferences` is not an object: say what it shows, `- films-card: ...` (films)");
+        assert!(wrong("- card: A\n  - form: preferences").contains("`preferences` is not an object (films)"));
+        assert!(wrong("- card: A\n  - form\n    - field: Name\n      - input: Name").contains("a form adds to what the person keeps: `- form: films`"));
+        // What an element of the page is, is still no element of a reply.
+        assert!(wrong("- card: A\n  - dialog: B\n    - label: C").contains("`dialog`: not an element"));
+        // A list for the person stays one, and where nothing is kept a form is none.
+        assert!(Reply::read_with("- form: tax", &own).unwrap().is_plain());
+        assert!(Reply::read_with("- card: A\n  - form: films", &Own::default()).unwrap_err()[0].contains("`form`: not an element"));
+        // A screen that is only drawn keeps nothing.
+        assert!(Reply::screen("- card: A\n  - films-card: films").is_err());
+    }
+
+    #[test]
+    fn a_model_is_told_what_the_person_keeps_in_one_line() {
+        let (ui, data) = films();
+        assert_eq!(
+            told_of(&ui, &data),
+            "films: 2, shown by films-card, with title, seen (yes or no); In a reply `- films-card: films` shows them (`- only:` and `- order:` inside, as on a page) and `- form: films` lets the person add one; `{count films}` in its words counts them. app.create(films, a-name, text) keeps one, its text a line for each value: `title: ...`"
+        );
+        let (ui, _) = Ui::with(&[], &crate::ui::LANGUAGES[0]);
+        assert_eq!(told_of(&ui, &Data::default()), "");
     }
 
     /// What a real model answered with this guide, each answer a file in

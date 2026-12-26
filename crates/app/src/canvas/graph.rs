@@ -6,20 +6,27 @@ use std::rc::Rc;
 
 use dry_core::ui::word;
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, App, AppContext as _, Bounds, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px};
+use gpui::{AnyElement, App, AppContext as _, Bounds, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 
 use super::layout::{Arrow, Spot, Way, lay};
 use crate::chat::ink::Ink;
 use crate::components::Typed;
-use crate::elements::width_of;
+use crate::elements::{image, width_of};
 use crate::text::{InStyle as _, TextStyle};
 
+#[derive(Default)]
 pub struct Card {
     pub title: String,
     /// Under the title: a field and what it is, or a step and what happens.
     pub lines: Vec<(String, String)>,
+    /// A drawing over the title, an SVG.
+    pub picture: Option<String>,
+    /// Its lines change while it is looked at: each stays one line, and the card as large as it is.
+    pub is_live: bool,
+    /// It does something now, whatever the arrows say.
+    pub is_awake: bool,
 }
 
 pub struct Line {
@@ -42,6 +49,8 @@ const INSET: (f32, f32) = (12., 8.);
 /// Words are broken past this.
 const WIDEST_CARD: f32 = 190.;
 const WIDEST_WORDS: f32 = 92.;
+/// How high a card's drawing is.
+const PICTURE: f32 = 64.;
 const SMALLEST: f32 = 0.8;
 const LARGEST: f32 = 1.8;
 
@@ -50,6 +59,19 @@ const LARGEST: f32 = 1.8;
 struct Sight {
     width: f32,
     zoom: Option<f32>,
+    across: ScrollHandle,
+    /// What it was moved to last, so that the person can move it on from there.
+    led_to: Option<Led>,
+}
+
+/// What is happening, and how large and in how wide a place it is drawn.
+type Led = (Option<usize>, Vec<bool>, [i32; 2]);
+
+/// How far a drawing wider than its place is moved for what is happening to stand in the middle of it.
+fn led(spots: &[(f32, f32)], whole: f32, place: f32) -> f32 {
+    let from = spots.iter().map(|(left, _)| *left).fold(f32::MAX, f32::min);
+    let to = spots.iter().map(|(left, wide)| left + wide).fold(0., f32::max);
+    ((from + to - place) / 2.).clamp(0., (whole - place).max(0.))
 }
 
 /// How large a card's title and the words are, at no zoom, in px.
@@ -95,10 +117,14 @@ pub fn draw(id: &str, drawing: &Drawing, kept: &mut Typed, ink: &Ink, window: &m
             }
         }
     });
+    let pictures: Vec<Option<AnyElement>> = drawing.cards.iter().map(|card| {
+        let drawn = super::fitted(card.picture.as_deref()?, (WIDEST_CARD * zoom, PICTURE * zoom));
+        Some(image(format!("{id}, the picture of {}", card.title).into(), &drawn, None, kept, window, cx))
+    }).collect();
     let (title, note) = (ink.label.times(zoom, HIGH), ink.note.times(zoom, HIGH));
-    let boxes = cards.iter().zip(&laid.boxes).enumerate().map(|(at, (card, spot))| {
-        let is_at_an_end = ends.contains(&at) || (marked.is_some() && drawing.cards[at].lines.iter().any(|(number, _)| Some(number.as_str()) == marked.map(|marked| marked.to_string()).as_deref()));
-        at_its_spot(spot, zoom).rounded(px(8. * zoom)).border_1().border_color(if is_at_an_end { ink.accent } else { ink.line }).bg(if is_at_an_end { ink.picked } else { ink.surface }).justify_center().when(card.lines.is_empty(), |one| one.items_center()).px(px(INSET.0 * zoom)).children(card.title.iter().map(|line| words_line(line, &title))).children(card.lines.iter().map(|(name, what)| h_flex().child(words_line(name, &note)).child(words_line(what, &note).text_color(ink.soft))))
+    let boxes = cards.iter().zip(&laid.boxes).zip(pictures).enumerate().map(|(at, ((card, spot), picture))| {
+        let is_at_an_end = drawing.cards[at].is_awake || ends.contains(&at) || (marked.is_some() && drawing.cards[at].lines.iter().any(|(number, _)| Some(number.as_str()) == marked.map(|marked| marked.to_string()).as_deref()));
+        at_its_spot(spot, zoom).rounded(px(8. * zoom)).border_1().border_color(if is_at_an_end { ink.accent } else { ink.line }).bg(if is_at_an_end { ink.picked } else { ink.surface }).justify_center().when(card.lines.is_empty(), |one| one.items_center()).px(px(INSET.0 * zoom)).children(picture.map(|picture| h_flex().flex_none().h(px(PICTURE * zoom)).w_full().justify_center().overflow_hidden().child(picture))).children(card.title.iter().map(|line| words_line(line, &title))).children(card.lines.iter().map(|(name, what)| h_flex().child(words_line(name, &note)).child(words_line(what, &note).text_color(ink.soft))))
     });
     let told = words.iter().zip(&laid.arrows).zip(&drawing.lines).filter(|((words, _), _)| !words.title.is_empty()).map(|((words, way), line)| {
         at_its_spot(&way.words, zoom).items_center().bg(ink.back).text_color(if is_marked(line) { ink.accent } else { ink.ink }).children(words.title.iter().map(|line| words_line(line, &note)))
@@ -117,7 +143,16 @@ pub fn draw(id: &str, drawing: &Drawing, kept: &mut Typed, ink: &Ink, window: &m
         |_, _, _, _| {},
     );
     let is_wider = place > 0. && width * zoom > place + 1.;
-    let scrolled = h_flex().id(SharedString::from(format!("{id}, across"))).w_full().overflow_x_scroll().when(!is_wider, |row| row.justify_center()).child(page);
+    // Who is awake; else the ends of the arrow that is marked.
+    let awake: Vec<bool> = drawing.cards.iter().map(|card| card.is_awake).collect();
+    let happens: Vec<(f32, f32)> = laid.boxes.iter().enumerate().filter(|(at, _)| if awake.contains(&true) { awake[*at] } else { ends.contains(at) }).map(|(_, spot)| ((spot.x + 2.) * zoom, spot.width * zoom)).collect();
+    let across = sight.read(cx).across.clone();
+    let leads = Some((marked, awake, [place, zoom * 100.].map(|number| number as i32)));
+    if is_wider && !happens.is_empty() && sight.read(cx).led_to != leads {
+        across.set_offset(point(px(-led(&happens, width * zoom, place)), px(0.)));
+        sight.update(cx, |sight, _| sight.led_to = leads);
+    }
+    let scrolled = h_flex().id(SharedString::from(format!("{id}, across"))).w_full().overflow_x_scroll().track_scroll(&across).when(!is_wider, |row| row.justify_center()).child(page);
     let closer = |name: &'static str, label: &'static str, says, to: Option<f32>| {
         let sight = sight.clone();
         Button::new(SharedString::from(format!("{id}, {name}"))).label(label).accessibility_label(ink.say.say(says)).xsmall().ghost().on_click(move |_, window, cx| {
@@ -141,6 +176,13 @@ fn set_card(card: &Card, sizes: Sizes, window: &Window, cx: &App) -> Set {
     let (title, mut wide) = broken(&card.title, WIDEST_CARD, sizes.title * 1.06, window, cx);
     let mut lines = Vec::new();
     for (name, what) in &card.lines {
+        if card.is_live {
+            let name = cut(name, WIDEST_CARD, sizes.words, window, cx);
+            let left = WIDEST_CARD - width_of(&name, px(sizes.words), window, cx);
+            let what = if what.is_empty() { String::new() } else { cut(&format!("\u{a0}\u{a0}{}", what.replace(' ', "\u{a0}")), left, sizes.words, window, cx) };
+            lines.push((name, what));
+            continue;
+        }
         let whole = if what.is_empty() { name.clone() } else { format!("{name}  {what}") };
         let (broken, this) = broken(&whole, WIDEST_CARD, sizes.words, window, cx);
         wide = wide.max(this);
@@ -150,7 +192,11 @@ fn set_card(card: &Card, sizes: Sizes, window: &Window, cx: &App) -> Set {
             None => (String::new(), line),
         }));
     }
-    let high = (title.len() as f32 * sizes.title + lines.len() as f32 * sizes.words) * HIGH;
+    if card.is_live {
+        wide = WIDEST_CARD;
+    }
+    let picture = if card.picture.is_some() { PICTURE } else { 0. };
+    let high = (title.len() as f32 * sizes.title + lines.len() as f32 * sizes.words) * HIGH + picture;
     Set { title, lines, size: ((wide + 2. * INSET.0 + 4.).max(84.), high + 2. * INSET.1) }
 }
 
@@ -174,6 +220,20 @@ fn broken(words: &str, most: f32, size: f32, window: &Window, cx: &App) -> (Vec<
     }
     let widest = lines.iter().map(|line| wide(line)).fold(0., f32::max);
     (lines, widest.ceil())
+}
+
+/// As much of the words as one line has room for.
+fn cut(words: &str, most: f32, size: f32, window: &Window, cx: &App) -> String {
+    let wide = |words: &str| width_of(words, px(size), window, cx);
+    // (Counted first: to measure a line of thousands takes long, and none has room for them.)
+    let mut kept: Vec<char> = words.chars().take(120).collect();
+    if kept.len() == words.chars().count() && wide(words) <= most {
+        return words.to_string();
+    }
+    while !kept.is_empty() && wide(&(kept.iter().collect::<String>() + "…")) > most {
+        kept.pop();
+    }
+    kept.into_iter().collect::<String>() + "…"
 }
 
 /// The line from point to point, bent only between rows, and the head at its end.
@@ -204,5 +264,20 @@ fn paint(way: &Way, bounds: Bounds<Pixels>, zoom: f32, colour: gpui::Hsla, thick
     // (One with no length has no path, and nothing to show.)
     for path in [line.build(), head.build()].into_iter().flatten() {
         window.paint_path(path, colour);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(target_family = "wasm")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    #[test]
+    fn a_drawing_wider_than_its_place_is_moved_to_what_happens_and_never_past_its_ends() {
+        assert_eq!(led(&[(400., 200.)], 1000., 300.), 350.);
+        assert_eq!((led(&[(0., 100.)], 1000., 300.), led(&[(900., 100.)], 1000., 300.)), (0., 700.));
+        assert_eq!(led(&[(100., 100.), (500., 100.)], 1000., 300.), 200., "between the two ends of an arrow");
+        assert_eq!(led(&[(100., 100.)], 200., 300.), 0.);
     }
 }

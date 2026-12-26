@@ -242,20 +242,23 @@ fn no_file_of_the_persons_takes_the_name_of_a_model_the_app_knows() {
     assert_eq!(times(&store), 1, "it is listed once");
 }
 
-/// A program runs as the person: it thinks only once they said yes to its line, whoever asks for it.
+/// A program runs as the person: it thinks only once they said yes to its line, whoever asks for it, and one that is
+/// for a short step at a time never does.
 #[cfg(not(target_os = "ios"))]
 #[test]
-fn no_program_thinks_without_the_persons_yes() {
+fn no_program_thinks_without_the_persons_yes_and_a_small_one_not_even_with_it() {
     let store = Database::in_memory();
     let refused = |name: &str| tools::call(&store, "change_model", json!({ "model": name })).unwrap_err();
-    assert!(["claude", "fm"].iter().all(|name| refused(name).contains("say yes to its line")));
-    for (own, preset) in [("mine", "claude"), ("small", "fm")] {
-        let text = core::shipped_text(preset).unwrap();
+    assert!(refused("claude").contains("say yes to its line"));
+    let text = core::shipped_text("claude").unwrap().to_string();
+    let small = "Here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:9/v1\n- model: m\n- for: steps\n".to_string();
+    for (own, text) in [("mine", text), ("small", small)] {
         tools::call(&store, "save_model", json!({ "name": own, "text": text })).unwrap();
     }
-    assert!(["mine", "small"].iter().all(|name| refused(name).contains("say yes to its line")));
+    assert!(refused("mine").contains("say yes to its line"));
+    assert!(refused("small").contains("one short step at a time"));
     let current = now(&store);
-    assert_eq!((current.picks.think.as_deref(), current.wants_yes("mine"), current.wants_yes("small")), (None, true, true));
+    assert_eq!((current.picks.think.as_deref(), current.wants_yes("mine"), current.wants_yes("small")), (None, true, false));
     assert_eq!(current.stands(current.model("mine").unwrap()), Stand::WantsYes);
     let line = current.endpoint("mine").unwrap().line().unwrap();
     tools::call(&store, "change_model", json!({ "model": "mine", "option": super::AGREED, "value": line })).unwrap_err();

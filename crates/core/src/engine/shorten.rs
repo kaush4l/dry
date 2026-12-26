@@ -107,7 +107,7 @@ impl Agent {
 
     /// Whether the run is shortened before the model is asked again.
     pub(super) fn too_long(&self, run: &Run) -> bool {
-        let Some(holds) = self.endpoint.holds else { return false };
+        let Some(holds) = self.endpoint.holds.filter(|_| !self.engine.has_its_own()) else { return false };
         // The engine's share of what it holds, and always room for one answer.
         let share = u64::from(holds) * u64::from(self.engine.request.shorten_at) / 100;
         let limit = share.min(u64::from(holds.saturating_sub(self.endpoint.limit)));

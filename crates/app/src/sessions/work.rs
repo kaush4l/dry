@@ -29,7 +29,9 @@ use serde_json::{Value, json};
 
 use crate::desk::Question;
 use computer::ThisComputer;
-pub use computer::{terminal_in_folder, told_whole};
+pub use computer::terminal_in_folder;
+#[cfg(all(unix, not(target_os = "ios")))]
+pub use computer::told_whole;
 use sandbox::Sandbox;
 pub(super) use sandbox::picked;
 
@@ -226,7 +228,7 @@ async fn does_in(place: &mut impl Place, work: &Work, whose: Whose, answer: &mut
 }
 
 /// The work as `act` in `unkernel/tools.js` takes it; none when there is nothing to do once it is ready.
-fn asked(work: &Work) -> Result<Option<(&'static str, Value)>, String> {
+pub(crate) fn asked(work: &Work) -> Result<Option<(&'static str, Value)>, String> {
     Ok(Some(match work {
         Work::Wake { .. } => return Ok(None),
         // (A command of the code's own, which each machine has a shell for.)

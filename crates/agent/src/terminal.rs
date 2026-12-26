@@ -130,13 +130,31 @@ impl Tool for Terminal {
 /// its output and errors as one text (ending in a line break, only its last
 /// part kept), and how it ended. `Err` when it could not be run at all.
 pub fn run_in(folder: &Path, command: &str, stop: &Stop) -> Result<(String, Ended), String> {
+    let mut shell = shell(command)?;
+    pass_on_only_the_plain_variables(&mut shell);
+    waited_for(shell, folder, false, stop)
+}
+
+/// The same for a command of the person's own that is given values: each is a variable of it, so none of them is ever
+/// read as a part of the command. `passes`: the names of more of this program's variables that it gets. It has a group
+/// of its own, so that a stop ends whatever it began, however deep.
+pub fn run_with(folder: &Path, command: &str, given: &[(String, String)], passes: &[String], stop: &Stop) -> Result<(String, Ended), String> {
+    let mut shell = shell(command)?;
+    pass_on_only_the_plain_variables(&mut shell);
+    shell.envs(passes.iter().filter_map(|name| Some((name, std::env::var_os(name)?))));
+    shell.envs(given.iter().map(|(name, value)| (name, value)));
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut shell, 0);
+    waited_for(shell, folder, cfg!(unix), stop)
+}
+
+/// Starts the shell in the folder and waits for it. `leads`: it has a process group of its own.
+fn waited_for(mut shell: Command, folder: &Path, leads: bool, stop: &Stop) -> Result<(String, Ended), String> {
     // One pipe for both output and errors, so they read in the order the
     // command wrote them, as in a terminal.
     let (reading, writing) = std::io::pipe().map_err(|problem| format!("no pipe for the output: {problem}."))?;
     let for_errors = writing.try_clone().map_err(|problem| format!("no pipe for the errors: {problem}."))?;
-    let mut shell = shell(command)?;
     shell.current_dir(folder).stdin(Stdio::null()).stdout(writing).stderr(for_errors);
-    pass_on_only_the_plain_variables(&mut shell);
     let child = shell.spawn().map_err(|problem| format!("the shell did not start: {problem}."))?;
     // The `Command` still holds the pipe's writing ends; until it is gone,
     // reading would wait forever for an end that never comes.
@@ -146,7 +164,7 @@ pub fn run_in(folder: &Path, command: &str, stop: &Stop) -> Result<(String, Ende
     // even when a background program keeps the pipe open.
     let kept = Arc::new(Mutex::new(Kept::default()));
     let reader = start_reading(reading, Arc::clone(&kept));
-    let mut running = Running { child };
+    let mut running = Running { child, leads };
     let ended = running.wait_or_stop(stop)?;
     let still_running = !wait_a_little_for(&reader);
 
@@ -172,6 +190,8 @@ pub(crate) fn pass_on_only_the_plain_variables(shell: &mut Command) {
 // (Java: like a resource in try-with-resources; `Drop` below is its `close()`.)
 struct Running {
     child: Child,
+    /// It has a process group of its own, with all it started.
+    leads: bool,
 }
 
 impl Running {
@@ -207,6 +227,9 @@ impl Running {
     /// a program that already ended cannot be killed, and that is no problem.
     fn kill(&mut self) {
         let shell = self.child.id().to_string();
+        if self.leads {
+            let _ = Command::new("kill").args(["-KILL", "--", &format!("-{shell}")]).stderr(Stdio::null()).status();
+        }
         // Paused first, so the shell cannot start the next program of its
         // list while its children are being ended.
         let _ = Command::new("kill").args(["-STOP", &shell]).status();

@@ -79,6 +79,8 @@ pub struct Now<'a> {
     pub engines: &'a [crate::instances::There],
     /// The engine the home page shows (`board::home_engine`).
     pub engine: &'a str,
+    /// How a run of it is begun, when it is a program with its own tools.
+    pub own: Option<&'a crate::instances::models::ItsOwn>,
     /// The model each instance kept here asks: its id, then the model's
     /// name. The dashboard says which model is in use from it.
     pub asks: &'a [(String, String)],
@@ -97,6 +99,10 @@ pub struct Now<'a> {
     pub quests: &'a crate::tasks::Shown,
     /// The chats that answer now.
     pub chats: &'a [crate::running::Running],
+    /// The pictures of the open instance: the newest, and those before it (`instances/pictures.rs`).
+    pub pictures: &'a (Vec<Record>, Vec<Record>),
+    /// What the person's own tools say, a record each (`tools/own.rs`).
+    pub own_tools: &'a [Record],
     /// What the page Every part has open.
     pub parts: &'a crate::parts::Shown,
 }
@@ -137,7 +143,7 @@ fn open_one<'a>(instances: &'a [Shown], id: Option<&str>) -> Option<&'a Shown> {
 /// What the app's own object `place` holds now, from what the app holds and
 /// the rest of `data`.
 pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
-    let Now { ui, look, page, opens, pet, pets, reactions, low_power, pending, notes, instances, opened, answered_by, known_here, models, new_asks, may_start, network, kept, artifacts, sessions, keys, workspace, engines, engine, asks, agents_work, marks, voice, voices, who, speaks_as_the_app, quests, chats, parts } = now;
+    let Now { ui, look, page, opens, pet, pets, reactions, low_power, pending, notes, instances, opened, answered_by, known_here, models, new_asks, may_start, network, kept, artifacts, sessions, keys, workspace, engines, engine, own, asks, agents_work, marks, voice, voices, who, speaks_as_the_app, quests, chats, parts, own_tools, pictures } = now;
     // Where the instances shown run: here, or on the server connected to.
     let on = match &network.link.link {
         dry_core::instances::Link::Here => shown::On::ThisMachine,
@@ -268,6 +274,9 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
                 }
             })
             .collect(),
+        "newest-picture" => pictures.0.clone(),
+        "earlier-pictures" => pictures.1.clone(),
+        "own-tools" => own_tools.to_vec(),
         "instances" => instances.iter().map(|one| shown::card(one, language)).collect(),
         // The open instance's panel, its run and its question: none while
         // no instance is open, so the page shows what it says when empty.
@@ -346,7 +355,7 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
         // The workspace: every tab of every pane, every pane, and what an
         // empty one says. A tab is named and marked as its thing is in
         // the list of what runs.
-        name if name.starts_with("loop") || name == "quest-questions" => quests.objects().into_iter().find(|(object, _)| *object == name).map(|(_, records)| records).unwrap_or_default(),
+        name if name.starts_with("loop") => quests.objects().into_iter().find(|(object, _)| *object == name).map(|(_, records)| records).unwrap_or_default(),
         "part-open" => vec![Record { id: "part-open".to_string(), values: parts.open.clone() }],
         "part-lines" => parts.lines.clone(),
         "part-text" => parts.text.clone(),
@@ -367,6 +376,7 @@ pub fn records(place: &Place, now: Now, data: &Data) -> Vec<Record> {
                 asks,
                 engines,
                 engine,
+                own,
                 may_start,
                 server: &network.server,
                 look: [&look.current().name, look.variation_name(), &look.font(), pet],
@@ -393,7 +403,7 @@ pub fn tool_behind(place: &str) -> Option<&'static str> {
         "instance" => "say_to_instance",
         "asked-model" => "change_model",
         "new-instance" => "start_instance",
-        "new-run" => "start_run",
+        "new-run" | "own-run" => "start_run",
         "connect" => "connect_by_link",
         "looked" => "pair_with_server",
         "part-text" => "save",
@@ -442,6 +452,11 @@ pub fn save(store: &dyn Store, instances: &dyn Steered, place: &Place, id: Optio
         }
         // The home page's box: a run of its engine, started by its first words.
         ("new-run", _, Some(_)) => tools::call_on(store, instances, "start_run", json!({ "words": given("words").unwrap_or_default(), "open": crate::pages::HOME })),
+        // The same for a program with its own tools: where, how it asks, and which of its models.
+        ("own-run", _, Some(_)) => {
+            let given = |name: &str| given(name).filter(|value| !value.trim().is_empty());
+            tools::call_on(store, instances, "start_run", json!({ "words": given("words").unwrap_or_default(), "folder": given("folder"), "mode": given("mode"), "its_model": given("its-model"), "open": crate::pages::HOME }))
+        }
         // The two boxes to connect with, each a form of its own: the link,
         // or the address to look at first.
         ("connect", _, Some(_)) => match (given("link"), given("address")) {
@@ -514,6 +529,7 @@ mod tests {
                 workspace: &crate::workspace::sample(2),
                 engines: &crate::instances::engines(None),
                 engine: "helper",
+                own: Some(&crate::instances::models::ItsOwn { program: "claude".into(), modes: vec!["manual".into(), "plan".into()], line: "claude -p".into() }),
                 asks: &[("helper-1".to_string(), "local".to_string())],
                 agents_work: &crate::place::Wish::default(),
                 marks: &crate::tools::may::Marks::default(),
@@ -523,6 +539,8 @@ mod tests {
                 speaks_as_the_app: true,
                 quests: &quests[2],
                 chats: &[],
+                own_tools: &[crate::tools::own::sample()],
+                pictures: &crate::instances::pictures::sample(),
                 parts: &parts[0],
             };
             let mut records = super::records(place, now, &Data::default());
@@ -540,7 +558,8 @@ mod tests {
                 for remote in &network::samples_of_the_remote() {
                     records.extend(super::records(place, Now { network: remote, ..now }, &Data::default()));
                 }
-                // And what shows only while no model is kept.
+                // And what shows only while no model is kept, or no program with tools of its own is picked.
+                records.extend(super::records(place, Now { own: None, ..now }, &Data::default()));
                 records.extend(super::records(place, Now { network: &alone, models: &[], ..now }, &Data::default()));
             }
             assert!(!records.is_empty(), "{}: the app's own, and nothing fills it (live.rs)", place.name);
@@ -588,6 +607,7 @@ mod tests {
             workspace: &crate::workspace::sample(2),
             engines: &crate::instances::engines(None),
             engine: "helper",
+            own: None,
             asks: &[("helper-1".to_string(), "local".to_string())],
             agents_work: &crate::place::Wish::default(),
             marks: &crate::tools::may::Marks::default(),
@@ -597,6 +617,8 @@ mod tests {
             speaks_as_the_app: true,
             quests: &quests,
             chats: &[],
+            own_tools: &[],
+            pictures: &Default::default(),
             parts: &crate::parts::Shown::default(),
         };
         super::records(ui.place(place).unwrap(), now, &Data::default())
@@ -608,7 +630,7 @@ mod tests {
     fn the_engines_are_listed_while_an_instance_may_be_started_and_not_otherwise() {
         let listed = records_of("engines", &shown::sample_here(), true);
         let ids: Vec<&str> = listed.iter().map(|engine| engine.id.as_str()).collect();
-        assert_eq!(ids, ["helper", "builder", "designer"]);
+        assert_eq!(ids, ["helper", "builder", "designer", "coder"]);
         assert!(listed.iter().all(|engine| !engine.words("about").is_empty() && *engine.words("name") == *engine.id));
         assert!(records_of("engines", &shown::sample_here(), false).is_empty());
     }

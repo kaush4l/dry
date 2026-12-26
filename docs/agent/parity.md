@@ -134,7 +134,7 @@ So some rows below are not gaps to close but a different shape. Those are marked
 | Phone: watch, type, stop, retry, say yes/no | yes | yes | yes (simulator only) |
 | Switches for what a phone may do | ? | yes (scopes) | yes (starting, answering) |
 | Reach from outside the home network | yes (relay, sign-in) | yes (T3 Connect, Tailscale) | no |
-| Push notice when an agent needs you | yes | yes | no |
+| Push notice when an agent needs you | yes | yes | yes (a paired page, at an address with a known certificate) |
 | Phone app in a store, Android | yes | yes | no (iPhone simulator build only) |
 | Browser as a client of a far server | yes | yes | no |
 | Several machines, work placed across them | yes | yes | no |
@@ -193,7 +193,7 @@ So some rows below are not gaps to close but a different shape. Those are marked
 
 | feature | Orca | T3 Code | dry |
 |---|---|---|---|
-| System notices, dock badge, sound | yes | yes | part (notices on a computer, from the built app; a count in a browser tab's title; no badge, no phone) |
+| System notices, dock badge, sound | yes | yes | part (notices on a computer, from the built app; to a paired page, also closed; a count in a browser tab's title; no badge) |
 | Token use and cost | part (use and limits) | yes (tokens, cost, 90 days) | part (tokens per instance; no cost) |
 | Context-window meter | ? | yes | part (how full, in percent, when the model's file says what it `holds`) |
 | Run kept and resumed after restart | yes | yes | yes |
@@ -223,7 +223,7 @@ Every item dry lacks, numbered. Size is a guess at the work: S = a day, M = some
 | A3 | Shorten a long run | `crates/core/src/engine/shorten.rs`, `engines/parts/` |
 | A4 | Start an instance in an existing folder | `crates/app/src/instances/folders.rs`, `crates/agent/src/disk.rs` |
 | A5 | See what the instance changed | `crates/core/src/engine/remembering.rs`, `crates/core/src/diff.rs`. Only what the file tools changed: a command run in the terminal is not recorded |
-| A6 | Notice outside the window when an instance asks, fails or ends | `crates/app/src/alerts.rs`. On macOS from the built app only (`crates/app/mac/build-app.sh`); the phone stays open as F5 |
+| A6 | Notice outside the window when an instance asks, fails or ends | `crates/app/src/alerts.rs`. On macOS from the built app only (`crates/app/mac/build-app.sh`) |
 | A7 | Token use per run | `Used` in `crates/core/src/engine/run.rs` |
 | A8 | Model changed after start | `change_model` in `crates/app/src/tools.rs` |
 
@@ -289,7 +289,7 @@ Every item dry lacks, numbered. Size is a guess at the work: S = a day, M = some
 | F2 | Android | L | later |
 | F3 | Browser page as client of a far server | M | yes; named as not built |
 | F4 | Reach from outside the home network | L | a relay is someone's service; a tunnel you own fits better |
-| F5 | Push notices | M | needs F1 and a push service |
+| F5 | Push notices | done | `serve/push.rs`, `phone.js`: to the page of a paired device, by its browser's own push service |
 | F6 | Shipped headless server program | S | yes (an example exists) |
 | F7 | Per-address limit against a reconnect flood | S | yes; known open hole |
 | F8 | Several machines, work placed across them | L | later |

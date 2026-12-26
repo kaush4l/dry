@@ -179,6 +179,7 @@ pub fn fetch(state: &Path, from: Option<&str>, said: &mut dyn FnMut(&str)) -> Re
 /// What is served after a fetch that changed nothing.
 fn what_stays(state: &Path) -> &'static str {
     match super::web::from(state, None) {
+        super::web::From::Beside { .. } => "the build made with this program is still the one served",
         super::web::From::Fetched { .. } => "the build kept before is still the one served",
         _ => "no build is kept",
     }

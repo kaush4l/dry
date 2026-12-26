@@ -138,7 +138,7 @@ mod tests {
     use dry_core::machine::Mode;
 
     fn session(id: &str, number: u32) -> Session {
-        Session { id: id.to_string(), number, kind: "shell".to_string(), mode: Mode::Native, folder: "/tmp".to_string(), ran: false, state: State::Asked }
+        Session { id: id.to_string(), number, kind: "shell".to_string(), mode: Mode::Native, folder: "/tmp".to_string(), ran: false, run: None, state: State::Asked }
     }
 
     #[test]

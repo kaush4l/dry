@@ -5,6 +5,7 @@
 //! Markdown   files a person reads and edits       (markdown.rs)
 //! Sqlite     tables in one database file          (sqlite.rs)
 //! Layered    one place over another, read first   (layered.rs)
+//! Owned      some kinds in a folder of the person's, the rest in another place   (owned.rs)
 //! Trial      over another, and never writes to it  (trial.rs)
 //! ```
 //!
@@ -20,6 +21,7 @@
 
 pub mod layered;
 pub mod markdown;
+pub mod owned;
 pub mod sqlite;
 pub mod trial;
 

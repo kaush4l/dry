@@ -47,11 +47,12 @@ use dry_core::ui::{Word, word};
 use std::sync::mpsc::channel;
 
 use dry_client::{Remote, SavedPairing};
-use dry_core::instances::{Action, Instances, Link};
+use dry_core::instances::{Action, Begin, Instances, Link};
 use dry_core::remote::Invite;
 use gpui::{App, Global};
 
 use crate::host;
+use crate::instances::pictures::{At, Place};
 use crate::instances::steered::Steered;
 use crate::network::{LinkCard, LookedAt, PORT};
 use crate::report;
@@ -105,14 +106,15 @@ impl Steered for Remote {
         self.snapshot().may_start
     }
 
-    fn start(&self, engine: &str, model: Option<&str>, folder: Option<&str>) -> Result<String, String> {
+    fn pictures_of(&self, id: &str) -> Option<Place> {
+        Some(Place { id: id.to_string(), at: At::There(self.line()) })
+    }
+
+    fn start(&self, engine: &str, model: Option<&str>, words: Option<&str>, begin: &Begin) -> Result<String, String> {
         if model.is_some() {
             return Err("The server picks the model its instances ask: start it without naming one.".to_string());
         }
-        if folder.is_some() {
-            return Err("A folder to work in is chosen on the server itself: start it without naming one.".to_string());
-        }
-        self.act(Action::Start { engine: engine.to_string(), words: None }).map_err(|problem| problem.error)
+        self.act(Action::Start { engine: engine.to_string(), words: words.map(str::to_string), begin: begin.clone() }).map_err(|problem| problem.error)
     }
 }
 

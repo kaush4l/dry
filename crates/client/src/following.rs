@@ -31,12 +31,11 @@
 //! is read right after, and for a short while again, since the server's
 //! host writes the card a moment after the terminal's last byte.
 
-use crate::actions::problem_in;
+use dry_core::remote::problem_in;
 use crate::calls::{Reply, sentence_for};
 use crate::sessions::{FarSessions, path};
 use crate::standing::{Chunk, Over, Shared};
-use crate::threads::wait_before;
-use dry_core::remote::{Code, Output, Problem, Reader, SessionState};
+use dry_core::remote::{wait_before, Code, Output, Problem, Reader, SessionState};
 use std::io::Read;
 use std::thread;
 use std::time::{Duration, Instant};

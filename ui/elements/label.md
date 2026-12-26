@@ -8,8 +8,7 @@ said softer than the words around it. As code, it is text shown as it was writte
 and indents line up, every line break kept, a line too long for its place
 wrapped, in a quiet box of its own; its quieter words go under the box. As a line, the same is
 one line high whatever it says, cut at its end. As a name, it names what stands under it,
-in two lines at the most. As a moment, it says what goes on just now, small, and is as high whatever it says: one line, or two
-where there is little room; `needs-you` gives it that colour. Under, its quieter words stand over it: what it is about. `state` puts the mark a
+in two lines at the most. Under, its quieter words stand over it: what it is about. `state` puts the mark a
 `status-line` has for it before a figure.
 
 ## data
@@ -25,5 +24,4 @@ where there is little room; `needs-you` gives it that colour. Under, its quieter
 - code
 - line
 - name
-- moment
 - under

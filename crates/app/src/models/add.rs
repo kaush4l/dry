@@ -12,6 +12,7 @@
 
 use dry_core::engine::Endpoint;
 use dry_core::models::{Role, kept_as};
+use dry_core::remote::{Thinker, Thinkers};
 use dry_core::ui::{Word, word};
 use engine::inference::key::Key;
 use engine::inference::address::is_here;
@@ -27,7 +28,7 @@ use serde_json::json;
 
 use super::file::{Offer, free_name};
 use super::look::{self, Answered, Away, at, can_look_here, explained, has_no_list, looked_here, why_none};
-use super::{CurrentModels, about, called, current, keys, programs, swap, think};
+use super::{CurrentModels, about, called, current, keys, paired, programs, swap, think};
 use crate::chat::ink::{self, Changed, Ink, language, work};
 use crate::components::Typed;
 use crate::view::CurrentSource;
@@ -105,6 +106,11 @@ pub struct Add {
     answered: Vec<Answered>,
     /// The app's programs that are here and ready.
     programs: Vec<&'static Endpoint>,
+    /// The programs of the computer this page is paired with, and the models of servers beside it.
+    computer: Option<Thinkers>,
+    beside: Vec<Thinker>,
+    /// The program there that the person is asked about.
+    asks_there: Option<Thinker>,
     /// What else the servers of the person's models have.
     more: Vec<Offer>,
     there: There,
@@ -137,8 +143,9 @@ impl Add {
         if can_look_here() {
             add.look_here(cx);
         }
+        add.look_there(cx);
         add.look_at_theirs(cx);
-        if !can_look_here() && !programs::CAN_BE_RUN {
+        if !finds_any(cx) {
             add.go(Way::Address, cx);
         }
         add
@@ -157,6 +164,12 @@ impl Add {
                 add.asks = Some(program.clone());
                 add.go(Way::YesFor(id.to_string()), cx);
             }
+            // (What this page is paired by is typed nowhere: it is paired again, or another is used.)
+            None if current(cx).endpoint(id).is_some_and(|endpoint| paired::is_there(&endpoint.address)) => {
+                add.others(cx);
+                let name = current(cx).model(id).map(|model| called(model, language(cx))).unwrap_or_default();
+                add.problem = Some(language(cx).fill(word::MODELS_PAIR_FIRST, &[("model", &name)]));
+            }
             None => add.go(Way::KeyFor(id.to_string()), cx),
         }
         add
@@ -164,7 +177,7 @@ impl Add {
 
     /// The question is answered with no: the other ways are there, or it closes where it was only for that.
     fn refuse(&mut self, cx: &mut Context<Self>) {
-        self.asks = None;
+        (self.asks, self.asks_there) = (None, None);
         if let Way::YesFor(_) = self.way {
             if self.can_close {
                 return cx.emit(Closed);
@@ -180,6 +193,7 @@ impl Add {
         if can_look_here() {
             self.look_here(cx);
         }
+        self.look_there(cx);
         self.look_at_theirs(cx);
     }
 
@@ -204,6 +218,9 @@ impl Add {
             here: Look::NotYet,
             answered: Vec::new(),
             programs: Vec::new(),
+            computer: None,
+            beside: Vec::new(),
+            asks_there: None,
             more: Vec::new(),
             there: There::NotYet,
             base: input(window, cx),
@@ -296,6 +313,39 @@ impl Add {
         }
     }
 
+    /// What thinks on the computer this page is paired with.
+    fn look_there(&mut self, cx: &mut Context<Self>) {
+        let Some((_, token)) = paired::computer(cx) else { return };
+        for are_servers in [false, true] {
+            let token = token.clone();
+            work(cx, move || paired::thinkers(token, are_servers), move |add, found, _| match found {
+                Ok(found) if are_servers => add.beside = found.thinkers,
+                Ok(found) => add.computer = Some(found),
+                Err(problem) => add.problem = Some(problem),
+            });
+        }
+    }
+
+    /// One of that computer's, once the person said yes to its line there.
+    fn use_there_too(&mut self, one: &Thinker, cx: &mut Context<Self>) {
+        if !one.agreed {
+            self.asks_there = Some(one.clone());
+            return cx.notify();
+        }
+        self.use_it(&paired::offer(one), cx);
+    }
+
+    fn agree_there(&mut self, one: &Thinker, cx: &mut Context<Self>) {
+        self.asks_there = None;
+        let Some((_, token)) = paired::computer(cx) else { return };
+        let (asked, kept) = (one.clone(), one.clone());
+        work(cx, move || paired::allow(token, asked), move |add, allowed, cx| match allowed {
+            Ok(()) => add.use_it(&paired::offer(&kept), cx),
+            Err(problem) => add.problem = Some(problem),
+        });
+        cx.notify();
+    }
+
     /// What else the servers of the person's own models have, asked with the key that is held.
     fn look_at_theirs(&mut self, cx: &mut Context<Self>) {
         let now = current(cx);
@@ -303,7 +353,7 @@ impl Add {
         for (name, endpoint) in now.endpoints.iter().filter(|(_, endpoint)| endpoint.program.is_none() && endpoint.command.is_none()) {
             let Some(settings) = think::of(name, &now, cx).filter(|settings| settings.is_connected() && !asked.contains(&settings.base)) else { continue };
             // (Another server on this computer is found with the rest.)
-            if cx.has_global::<crate::view::Probe>() || look::here().contains(&settings.base) {
+            if cx.has_global::<crate::view::Probe>() || look::here().contains(&settings.base) || paired::is_there(&settings.base) {
                 continue;
             }
             asked.push(settings.base.clone());
@@ -424,10 +474,9 @@ impl Add {
         self.is_used(&id, cx);
     }
 
-    /// A program, once the person said yes to its line: at once for one of the app's from which nothing goes away.
+    /// A program, once the person said yes to its line.
     fn use_program(&mut self, program: &Endpoint, cx: &mut Context<Self>) {
-        let is_shipped = dry_core::models::shipped_endpoint(&program.name) == Some(program);
-        if !(is_shipped && stays(program)) && !current(cx).agreed(program) {
+        if !current(cx).agreed(program) {
             self.asks = Some(program.clone());
             return cx.notify();
         }
@@ -536,20 +585,16 @@ impl Add {
             }
         }
         // Below what costs nothing and stays here.
-        let (here, away): (Vec<&Endpoint>, Vec<&Endpoint>) = programs.into_iter().partition(|program| stays(program));
-        let mut is_told = false;
-        for program in here.into_iter().chain(away) {
-            if !stays(program) && !std::mem::replace(&mut is_told, true) {
-                lines.push(ink.hint(word::MODELS_PROGRAMS_HERE).into_any_element());
-            }
-            let about = stays(program).then(|| ink.say.say(word::MODELS_ABOUT_FM).to_string());
+        lines.extend((!programs.is_empty()).then(|| ink.hint(word::MODELS_PROGRAMS_HERE).into_any_element()));
+        for program in programs {
             let kept = program.clone();
             let words = ink.say.say(word::MODELS_USE);
             let name = called(&dry_core::models::of_endpoint(program), ink.say);
             let id = SharedString::from(format!("use {}", program.name));
             let button = Button::new(id.clone()).debug_selector(move || id.to_string()).small().label(words).accessibility_label(format!("{words}: {name}")).on_click(cx.listener(move |add, _, _, cx| add.use_program(&kept, cx)));
-            lines.push(row(name, about, button.into_any_element(), ink));
+            lines.push(row(name, None, button.into_any_element(), ink));
         }
+        lines.extend(self.on_the_computer(ink, cx));
         let mut ways: Vec<AnyElement> = Vec::new();
         let button = |id: &'static str, says: Word| Button::new(id).debug_selector(move || id.into()).small().label(ink.say.say(says));
         let can_look = can_look_here() && !matches!(self.here, Look::None(Away::Never));
@@ -563,6 +608,33 @@ impl Add {
             ways.push(button("type-program", word::MODELS_OTHER_PROGRAM).on_click(cx.listener(|add, _, _, cx| add.go(Way::Program, cx))).into_any_element());
         }
         lines.push(h_flex().flex_wrap().gap(ink.gap[0]).children(ways).into_any_element());
+        lines
+    }
+
+    /// The same rows for the computer this page is paired with: it runs them, not the browser.
+    fn on_the_computer(&self, ink: &Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(computer) = &self.computer else {
+            return paired::why_none(cx).map(|why| ink.note(ink.say.say(why)).into_any_element()).into_iter().collect();
+        };
+        let named = [("computer", computer.computer.as_str())];
+        let now = current(cx);
+        let mut lines: Vec<AnyElement> = Vec::new();
+        for (says, thinkers) in [(word::MODELS_FOUND_THERE, &self.beside), (word::MODELS_PROGRAMS_THERE, &computer.thinkers)] {
+            let new: Vec<&Thinker> = thinkers.iter().filter(|one| paired::offer(one).yours(&now).is_none()).collect();
+            lines.extend((!new.is_empty()).then(|| ink.note(ink.say.fill(says, &named)).into_any_element()));
+            for one in new {
+                let words = ink.say.say(word::MODELS_USE);
+                let name = dry_core::models::shipped_endpoint(&one.name).map_or(one.name.clone(), |preset| called(&dry_core::models::of_endpoint(preset), ink.say));
+                let id = SharedString::from(format!("use there {}", one.name));
+                let kept = one.clone();
+                let button = Button::new(id.clone()).debug_selector(move || id.to_string()).small().label(words).accessibility_label(format!("{words}: {name}")).disabled(!one.there || !computer.may_use);
+                let about = Some(paired::about(one, &computer.computer, ink.say)).filter(|about| !about.is_empty());
+                lines.push(row(name, about, button.on_click(cx.listener(move |add, _, _, cx| add.use_there_too(&kept, cx))).into_any_element(), ink));
+            }
+        }
+        if !computer.may_use {
+            lines.push(ink.note(ink.say.fill(word::MODELS_ONLY_WATCHES, &named)).text_color(ink.warn).into_any_element());
+        }
         lines
     }
 
@@ -627,7 +699,7 @@ impl Add {
     }
 
     fn back(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<Button> {
-        (can_look_here() || programs::CAN_BE_RUN).then(|| Button::new("add-back").small().ghost().label(ink.say.say(word::MODELS_BACK)).on_click(cx.listener(|add, _, _, cx| add.go(Way::Found, cx))))
+        finds_any(cx).then(|| Button::new("add-back").small().ghost().label(ink.say.say(word::MODELS_BACK)).on_click(cx.listener(|add, _, _, cx| add.go(Way::Found, cx))))
     }
 
     fn program(&self, ink: &Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -658,23 +730,37 @@ impl Add {
 
     /// What a program may do, and what is left of its own, before it is started the first time.
     fn question(&self, program: &Endpoint, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let agreed = program.clone();
+        self.asked_of(program, None, move |add, cx| add.agree(&agreed, cx), ink, cx)
+    }
+
+    /// The question about `program`, that the computer named runs, if it is not this one.
+    fn asked_of(&self, program: &Endpoint, there: Option<(&str, String)>, on_yes: impl Fn(&mut Self, &mut Context<Self>) + 'static, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
         let model = dry_core::models::of_endpoint(program);
         // Whose account pays and where the words go stands in the question itself, not only on the row before it.
         let (name, is) = (called(&model, ink.say), about(&model, ink.say));
         let left = program.program.as_ref().map(|one| one.left.clone()).filter(|left| !left.is_empty());
         let left = left.map_or(ink.say.say(word::MODELS_LEFT_OWN).to_string(), |left| ink.say.of(&left).map(str::to_string).unwrap_or(left));
-        let line = program.program.as_ref().map(|one| one.line()).unwrap_or_default();
-        let agreed = program.clone();
-        let yes = Button::new("program-yes").small().primary().label(ink.say.fill(word::MODELS_USE_NAMED, &[("name", &name)])).on_click(cx.listener(move |add, _, _, cx| add.agree(&agreed, cx)));
+        let (computer, line) = match there {
+            Some((computer, line)) => (Some(computer), line),
+            None => (None, program.program.as_ref().map(|one| one.line()).unwrap_or_default()),
+        };
+        let title = match computer {
+            Some(computer) => ink.say.fill(word::MODELS_ASK_THERE, &[("name", &name), ("computer", computer)]),
+            None => ink.say.fill(word::MODELS_ASK_PROGRAM, &[("name", &name)]),
+        };
+        let there = computer.map(|computer| ink.note(ink.say.fill(word::MODELS_RUNS_THERE, &[("computer", computer)])).text_color(ink.ink));
+        let yes = Button::new("program-yes").small().primary().label(ink.say.fill(word::MODELS_USE_NAMED, &[("name", &name)])).on_click(cx.listener(move |add, _, _, cx| on_yes(add, cx)));
         let no = Button::new("program-no").small().label(ink.say.say(word::MODELS_NO)).on_click(cx.listener(|add, _, _, cx| {
             add.refuse(cx);
         }));
         ink.panel()
             .id("program-asks")
             .role(gpui::Role::Alert)
-            .child(ink.heading(ink.say.fill(word::MODELS_ASK_PROGRAM, &[("name", &name)])))
+            .child(ink.heading(title))
             .child(ink.note(is).text_color(ink.ink))
             .child(ink.note(left).text_color(ink.ink))
+            .children(there)
             .child(ink.note(line).in_style(&ink.note_code))
             .child(h_flex().flex_wrap().gap(ink.gap[0]).child(yes).child(no))
             .into_any_element()
@@ -685,11 +771,6 @@ impl Add {
 fn row(name: String, about: Option<String>, press: AnyElement, ink: &Ink) -> AnyElement {
     let words = v_flex().flex_1().min_w(gpui::rems(10.)).child(div().w_full().child(SharedString::from(name))).children(about.map(|about| ink.note(about)));
     h_flex().w_full().gap(ink.gap[1]).justify_between().child(words).child(div().flex_none().child(press)).into_any_element()
-}
-
-/// Nothing that this program is given leaves the computer.
-fn stays(program: &Endpoint) -> bool {
-    program.program.as_ref().is_some_and(|program| program.stays_here)
 }
 
 /// A program of the person's own as its file.
@@ -707,6 +788,11 @@ fn keep_yes(program: &Endpoint, cx: &mut App) -> Result<(), String> {
         crate::state::write(store, crate::state::PREFERENCES, None, &preferences)
     })??;
     crate::reload(cx)
+}
+
+/// Whether there is a place where models are found: this computer, or the one this page is paired with.
+fn finds_any(cx: &App) -> bool {
+    can_look_here() || programs::CAN_BE_RUN || paired::computer(cx).is_some()
 }
 
 /// The site the app's page is from; nothing in a window.
@@ -741,7 +827,7 @@ impl Render for Add {
         let way = self.way.clone();
         let lines = match &way {
             // The one question alone.
-            _ if self.asks.is_some() => Vec::new(),
+            _ if self.asks.is_some() || self.asks_there.is_some() => Vec::new(),
             Way::Found | Way::YesFor(_) => self.found(&ink, cx),
             Way::Address => self.address(&ink, cx),
             Way::Program => self.program(&ink, cx),
@@ -750,11 +836,18 @@ impl Render for Add {
         let title = ink.say.say(if matches!(way, Way::KeyFor(_)) { word::MODELS_ITS_KEY } else { word::MODELS_ADD });
         let close = self.can_close.then(|| Button::new("add-close").debug_selector(|| "add-close".into()).small().ghost().label(ink.say.say(word::MODELS_CLOSE)).on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))));
         let asks = self.asks.clone().map(|program| self.question(&program, &ink, cx));
+        let asks_there = self.asks_there.clone().and_then(|one| {
+            // (The line shown is the one that computer would start: its yes is to that.)
+            let program = dry_core::models::shipped_endpoint(&one.name)?;
+            let computer = self.computer.as_ref().map(|there| there.computer.clone()).unwrap_or_default();
+            Some(self.asked_of(program, Some((&computer, one.line.clone())), move |add, cx| add.agree_there(&one, cx), &ink, cx))
+        });
         let problem = self.problem.clone().map(|problem| ink.note(problem).text_color(ink.warn));
         ink.panel()
             .w_full()
             .child(h_flex().w_full().justify_between().child(div().in_style(&ink.heading).child(title)).children(close))
             .children(asks)
+            .children(asks_there)
             .children(problem)
             .children(lines)
             .child(ink.hint(word::CONNECT_PRIVACY))
@@ -766,22 +859,19 @@ impl Render for Add {
 /// The page of the work that instances do, here or on the computer that is steered.
 const HOME: &str = "home";
 
-/// The computer that is steered from here, by its name. A browser's page steers none.
+/// The computer that is steered from here, by its name.
 fn steers(cx: &App) -> Option<String> {
     #[cfg(not(target_family = "wasm"))]
     return crate::connect::steers(cx);
     #[cfg(target_family = "wasm")]
-    {
-        let _ = cx;
-        None
-    }
+    return paired::computer(cx).map(|(name, _)| name);
 }
 
-/// The element `add-model`: nothing, while a model can be asked. Nor on the home page while the work it shows is
-/// another computer's, which has models of its own.
+/// The element `add-model`: nothing, while a model can be asked. Nor on the home page or the super agent's while the
+/// work it shows is another computer's, which has models of its own.
 pub fn draw(id: &str, kept: &mut Typed, cx: &mut App) -> AnyElement {
-    let is_home = cx.try_global::<CurrentSource>().is_some_and(|source| &*source.0.name == HOME);
-    if is_home && steers(cx).is_some() {
+    let is_of_work = cx.try_global::<CurrentSource>().is_some_and(|source| [HOME, crate::quests::ask::PAGE].contains(&&*source.0.name));
+    if is_of_work && steers(cx).is_some() {
         return div().into_any_element();
     }
     let needs: Entity<Needs> = kept.get_or_make(id, || cx.new(Needs::new));

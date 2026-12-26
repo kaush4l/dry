@@ -12,6 +12,7 @@ use gpui::{AnyElement, App, AppContext as _, Entity, IntoElement as _, ParentEle
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Selectable as _, Sizable as _, h_flex, v_flex};
 
+use super::run::Run;
 use crate::chat::ink::Ink;
 use crate::components::Typed;
 use crate::elements::measured_px;
@@ -84,7 +85,7 @@ fn read(text: &str) -> Result<Vec<Screen>, String> {
 /// What the mockup was read from, and its screens: read again only when its text is another.
 type Screens = Entity<Rc<Vec<Screen>>>;
 
-pub fn draw(id: &str, part: &Part, kept: &mut Typed, ink: &Ink, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn draw(id: &str, part: &Part, _: &Run, kept: &mut Typed, ink: &Ink, window: &mut Window, cx: &mut App) -> AnyElement {
     let key = format!("{id}, its screens");
     let before = kept.find::<Rc<Vec<Screen>>>(&key).map(|screens| screens.read(cx).clone());
     let screens: Screens = kept.get_or_make_from(&key, &part.text, || cx.new(|_| Rc::new(read(&part.text).unwrap_or_default())));

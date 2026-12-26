@@ -74,6 +74,12 @@ pub fn look_round() {
     });
 }
 
+/// `file` says from now on what runs here, for the next app, should this one be killed; and what one that was
+/// killed left running is ended now: how many.
+pub fn note_in(file: &Path) -> usize {
+    COMPUTER.note_in(file)
+}
+
 /// The app ends: so does every program an agent started here.
 pub fn end_all() {
     COMPUTER.end_all();

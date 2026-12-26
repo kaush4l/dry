@@ -140,7 +140,7 @@ impl Asked {
 /// The person said yes to one program, and the file names another now.
 const ANOTHER_PROGRAM: &str = "its file names another program than the one you picked: pick it again";
 
-fn options(current: &Current, model: &Model) -> Vec<(String, String)> {
+pub fn options(current: &Current, model: &Model) -> Vec<(String, String)> {
     model.parameters.iter().map(|one| (one.key.clone(), current.values().of(model, one))).collect()
 }
 

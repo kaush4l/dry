@@ -15,6 +15,9 @@
 //! the person types it, and then an instance cannot ask it.
 
 use dry_core::engine::Endpoint;
+use dry_core::engine::wire::session;
+use dry_core::instances::Begin;
+use dry_core::machine::Mode;
 use dry_core::models::Role;
 use dry_core::plain;
 
@@ -66,6 +69,47 @@ pub fn for_an_instance(store: &dyn Store, name: &str) -> Result<Endpoint, String
         return Err(format!("{name}: a run starts this program only after you said yes to it on the page Models"));
     }
     Ok(in_a_session)
+}
+
+/// The program named, for an instance whose engine lets it work with its own
+/// tools; or why it cannot. The person's yes to its line for the chat is not
+/// asked here: that is to a program with no tools. Their yes to this is the
+/// start itself, which only they make.
+pub fn with_its_own(store: &dyn Store, name: &str, begin: &Begin) -> Result<Endpoint, String> {
+    if host::MODE != Mode::Native {
+        return Err(format!("{name}: a program works with its own tools only on a computer, and this is a browser page"));
+    }
+    let endpoint = endpoint(store, name)?;
+    // (A file of the person's from before says nothing of this: then the app's own does.)
+    let shipped = dry_core::models::shipped_endpoint(name).filter(|shipped| {
+        let file = |one: &Endpoint| one.program.as_ref().map(|program| (program.file.clone(), program.own.is_empty()));
+        matches!((file(&endpoint), file(shipped)), (Some((mine, true)), Some((theirs, false))) if mine == theirs)
+    });
+    session::of_its_own(shipped.unwrap_or(&endpoint), begin.mode.as_deref(), begin.its_model.as_deref())
+}
+
+/// How a run of a program with its own tools is begun: what the home page's form shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItsOwn {
+    /// The program's file, `claude`.
+    pub program: String,
+    /// The ways it asks, its own words for them; the first is the one meant when none is picked.
+    pub modes: Vec<String>,
+    /// The command that is run.
+    pub line: String,
+}
+
+/// The same for the engine named, while it is one with its own tools whose
+/// program can be read. (Why another cannot start is said by its start.) For
+/// a run on another computer (`here` is false), by the files the app carries.
+pub fn its_own(store: &dyn Store, engine: &str, here: bool) -> Option<ItsOwn> {
+    let engine = super::engine_named(store, engine).ok().filter(|engine| engine.has_its_own())?;
+    let name = engine.model.clone().unwrap_or_else(|| the_apps(store));
+    let program = match here {
+        true => with_its_own(store, &name, &Begin::default()).ok()?.program?,
+        false => session::of_its_own(dry_core::models::shipped_endpoint(&name)?, None, None).ok()?.program?,
+    };
+    Some(ItsOwn { line: format!("{} {}", program.file, program.session), program: program.file, modes: program.modes })
 }
 
 /// The endpoint file named, read; a missing one says how to make it, and

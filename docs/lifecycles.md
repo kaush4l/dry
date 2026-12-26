@@ -15,7 +15,7 @@ Every state is said in one way, wherever it is shown. Under the list of pages, o
 | the app says | when | a press |
 |---|---|---|
 | **No model yet** | none is connected: nothing can answer | opens Models |
-| **Ready: local** | nothing runs, and this model would answer | |
+| **Ready: muse** | nothing runs, and this model would answer | |
 | **At work** | a chat, a task, an engine or a program is at work | |
 | **far needs its key**, **fm waits for your yes** | the model is picked, and cannot be asked until then | opens Models |
 | **1 needs you** | something asked you, a task went wrong, or a model said nothing for long. (An engine or a program that failed is marked so on its own line, and not counted here.) | |
@@ -24,14 +24,14 @@ A thing that runs is in one of five states ([running.rs](../crates/app/src/runni
 
 | it says | what goes on | what you can do |
 |---|---|---|
-| takes its next step | the app puts together what the model is sent, and asks its server how long that is | stop it |
-| in line for local · 4 s | another request is answered first (section 2) | stop it, or set how many its server answers at once |
-| waits for local to answer · 9 s | it was sent, and nothing came back yet | stop it |
-| local is thinking · 12 s | thoughts come; the last of them stand under it | stop it |
-| local is writing · 3 s | words come; the last of them stand under it | stop it |
+| takes its next step | the app puts together what the model is sent, and asks its server how long that is (5 seconds at most) | stop it |
+| in line for muse · 4 s | another request is answered first (section 2) | stop it, or set how many its server answers at once |
+| waits for muse to answer · 9 s | it was sent, and nothing came back yet | stop it |
+| muse is thinking · 12 s | thoughts come; the last of them stand under it | stop it |
+| muse is writing · 3 s | words come; the last of them stand under it | stop it |
 | runs terminal.run · 40 s | a tool runs; under it, what it was given | stop it |
 | waits for you | a yes, or an answer, is needed | answer |
-| nothing from local · 2 min 5 s | for two minutes nothing was heard | stop it |
+| nothing from muse · 2 min 5 s | for two minutes nothing was heard | try again, or stop |
 
 All of it goes on while you look at another window: on a Mac, where the system slows down an app whose window is covered, this one asks not to be slowed (`keeps_its_pace` in [host.rs](../crates/app/src/host.rs)). The Mac itself may still go to sleep, and then the work waits.
 
@@ -46,19 +46,19 @@ An agent is a folder, `agents/{name}/`: `agent.md` (who it is), `memory/` (its n
                        │  ▲
                        │  ├── change: agent.md is written again
                        │  └── clear: the chat goes, the rest stays
-                       └── delete ──► gone, with its team
+                       └── delete ──► gone
                                       (a shipped agent is back as shipped)
 ```
 
-- **Starts:** you make or duplicate one on the Agents page. A duplicate has no chat and no notes. The app ships three: chat, builder and lead.
+- **Starts:** you make or duplicate one on the Agents page. A duplicate has no chat and no notes. The app ships three: chat, builder and developer.
 - **Changes:** a change is checked first, and a bad one is refused. It counts from the next request.
 - **Kept:** all three parts, until you delete the agent. Clear removes only the chat, not the notes.
-- **Ends:** with delete. Clear and delete are refused while the agent works. An agent can make, change and remove another one too, and you are asked: section 8.
+- **Ends:** with delete. Clear and delete are refused while the agent works, and delete while a mission has somebody of that role at work. An agent can make, change and remove another one too, and you are asked: section 8.
 
 | to change this | edit this |
 |---|---|
 | what it is told | the text under the second `---` in [builder/agent.md](../crates/chat/shipped/agents/builder/agent.md), or the Agents page |
-| what it can do | its line `tools: theme, app, screen, live, files, terminal` |
+| what it can do | its line `skills:`; with `tools: by skill` each skill brings its own tools, by the line `tools:` in its file |
 | whether it keeps notes | its line `memory: on` |
 | how often it may retry an answer that cannot be read | "Second tries" on the Agents page, or its line `retries: 5` |
 | what a new agent starts with | [agents.rs](../crates/chat/src/agents.rs) |
@@ -66,6 +66,24 @@ An agent is a folder, `agents/{name}/`: `agent.md` (who it is), `memory/` (its n
 Delete leaves the agent's work folder in the Linux machine. A new agent whose folder already has files takes the next free one, `dev/ada-2`. That is looked at when the agent first works in the machine, or when you open its chat while the machine runs; no machine is started for it.
 
 **Gap:** `max_steps`, `format` and `response` have no place on the Agents page; only the file sets them.
+
+### One that is a program with its own tools
+
+`engines/coder.md` has the one tool `its-own`: the person's own claude as in a terminal, with its tools, their settings and
+their sign-in, in a folder they pick. The same run as any other; only who does the calls is another.
+
+```text
+  start: folder, mode (one of the program's own, asking is the first), its model
+     └─► one process, open for the whole run (agent/src/session.rs)
+  person's words ─► its input ─► thought, words, calls ─► the run's turns
+  it wants leave for a call ─► the question, to the letter ─► yes or no ─► its input
+  words in the middle ─► read after the call it is at        stop ─► the process and all it began are ended
+  at rest: "Open in a terminal" ─► claude --resume <id> in the same folder ─► ended ─► the run goes on from there
+```
+
+Dry's folder limits do not hold it, so only the person or a remote control starts one or says anything to it. Its mode
+that skips every question is not offered, and refused by name. The questions go through its input and output, not through
+dry's server of tools: a person may answer after a day, and a call to a server is given up before.
 
 ## 2. A request
 
@@ -81,21 +99,35 @@ A request is all that happens between your message and the end of the answer. Th
 ```
 
 - **Starts:** you send words, or press a button in a reply that speaks for you. A model must be connected. The Chat page runs one request at a time.
-- **Goes round:** the prompt is built new each time: instructions, tools, skills, the plan, context (what is true now), history. There is no limit on rounds unless the agent has one.
+- **Goes round:** the prompt is built new each time: who it is, its tools, its skills, what is open, how it answers, what was said before, what you asked, its goal, what is done so far, and what holds now. There is no limit on rounds unless the agent has one.
 - **Asks you:** a tool that writes to the app waits for Allow or Refuse. Stop counts as no.
 - **Stop** ends the waiting at once, and the command that runs in the Linux machine. A program that thinks for the agent ends too, with all it started. A program the agent started to run on its own goes on.
-- **Waits in line** where more ask one server than it answers at once: 1 on this computer, 4 elsewhere, until you set it. First what you said, then the super agent, then the items of all quests in turn, an answer each. One that was passed over 8 times goes next. A request that was stopped keeps its place until the server is done with it, on a computer. Waiting is no sign that something is off, and no part of the ten minutes an answer may take. (Measured with a model of 30 billion on this computer: with two chats in turn, the server kept what it had read of each, so nothing is gained by letting one go on for several answers.)
+- **Waits in line** where more ask one server than it answers at once: 1 on this computer, 4 elsewhere, until you set it. First what you said, then the super agents, then whoever works for them in turn, an answer each. One that was passed over 8 times goes next. A request that was stopped keeps its place until the server is done with it, on a computer. Waiting is no sign that something is off, and no part of the ten minutes an answer may take. (Measured with a model of 30 billion on this computer: with two chats in turn, the server kept what it had read of each, so nothing is gained by letting one go on for several answers.)
 - **Kept:** each message, as it comes, in the agent's history. How the request ended is its last line.
 - **Ends** as one of the four states of `RequestState` ([state.rs](../crates/chat/src/state.rs)): Replied, Stopped, Unread, Failed. A request with none was cut off, for example by a closed page. It does not go on by itself.
 
-**Compaction** (making the history short): when the prompt fills a share of what the model can read (`shorten-at`, 80%), one extra model call sums up the older messages. The last few (`keep-last`, 6) stay. Nothing is erased from the kept history. If the summary fails, all stays as it was.
+**What the prompt holds, and what leaves it.** The model writes itself a goal, and opens and closes what it needs; the engine keeps its last calls, a line each, and lets the older ones leave. No prompt is longer than its share of what the model can read. How that is reckoned, and what was measured: [context.md](context.md).
+
+```
+ you ask ──► goal.write(what is to be there), skills.open(files) ──► works ──► reply
+                │  # Goal stands in every prompt                        │         │
+                │                              older calls leave ◄─────┘         ▼
+                └─ written again with what must not be lost            goal cleared, all closed
+```
+
+- **The goal starts** in the model's first answer, with `goal.write`, beside the skill it opens. A question that needs no tool is answered at once, without one.
+- **Its tools come with its skills,** and go with them: see section 4.
+- **It stays** while a reply ends with a question. The next prompt then says that it is from before.
+- **It ends** with the reply that reaches it: every open skill and file is closed, and what was done leaves the prompt. What was said stays there. The model cannot clear it by itself: one that did, and saw nothing of its work, did it all again. An agent that works for another ends its goal with each reply.
+- **Compaction** (making the history short by asking the model for a summary) is only the last way: when much has left the prompt and the model wrote no goal though it was asked for one, or has no tools.
+- **Kept:** nothing is erased from the kept history. The model reads any of it again with `history.read(number)`, of the skill `look-back`.
 
 **Its numbers and sentences are a file,** `cycles/request.md`. Yours goes over the one that ships: on a computer `state/chat/cycles/request.md`, with only the lines you want otherwise. It counts from the next request on, without a restart. The tables are below.
 
 | to change this | edit this |
 |---|---|
-| when compaction starts | `shorten-at: 80` in [cycles/request.md](../crates/chat/shipped/cycles/request.md) |
-| how many recent messages stay uncut in the prompt (a long older one is shortened) | `whole: 12` in the same file |
+| how much of what the model can read a prompt may fill | `prompt: 73` in [cycles/request.md](../crates/chat/shipped/cycles/request.md) |
+| how many of its last actions the model sees at the most | `actions` in the same file |
 | what the model is asked for a summary | the text under the second `---` in the same file |
 | how many rounds are allowed | a line in the agent's file: `max_steps: 40` |
 | the form of an answer | [React.md](../crates/chat/shipped/responses/React.md) |
@@ -112,22 +144,55 @@ A key left out is as it ships. The whole file is refused when it has a key that 
 
 | key | ships as | range | what it does |
 |---|---|---|---|
-| `shorten-at` | 80 | 50 to 95 | percent of what the model can read from which older messages are summed up |
+| `prompt` | 73 | 40 to 90 | percent of what the model can read that a prompt may fill |
+| `answer` | 24 | 5 to 50 | percent of it that an answer may take, where the model's own `max_tokens` is not less |
+| `result` | 15 | 2 to 50 | percent of it that any one message may have in the prompt; a longer one is cut, and says how to read the rest |
+| `history` | 20 | 5 to 80 | percent of it that what was done keeps, its calls and what they gave, whatever is open; it has all that nothing else takes |
+| `goal` | 12 | 2 to 30 | percent of it that a goal may take; a longer one is not written |
+| `actions` | 5, 10 from 32768, 15 from 131072 | 1 to 1000 | the most of the last calls that stand in the prompt as lines; what the model has not read yet stands there above it. By the size of the window: 10 from 32,768 on |
+| `short` | 300 | 50 to 5000 | the most letters of a call in its line |
+| `choice-at` | 50 | 0 to 100 | percent of what a prompt may have from which the model is told how long it is and what it could close |
+| `shorten-at` | 80 | 50 to 95 | percent of it that is taken by what the history cannot take, from which the model is told to close something |
 | `keep-last` | 6 | 2 to 50 | how many of the last messages are never summed up |
-| `worth` | 10 | 1 to 50 | percent the older messages must fill, or no summary is asked for |
-| `whole` | 12 | 1 to 100 | how many of the last messages stand whole in the prompt |
-| `long` | 800 | 100 to 20000 | the most letters of an older one there |
-| `named` | 4 | 1 to 20 | how many of the things that fill a prompt the model is told of |
-| `same` | 3 | 2 to 20 | how often running a call gives the same before the model is told so |
+| `worth` | 10 | 1 to 50 | percent of what the model can read that has left the prompt with no goal for it, or no summary is asked for |
+| `whole` | 12 | 1 to 100 | how many of the last messages stand whole in the prompt, where there is room |
+| `long` | 800 | 100 to 20000 | the most letters of an older one that was said |
+| `named` | 4 | 1 to 20 | how many of the things that could make room a refusal names |
+| `same` | 3 | 2 to 20 | how often running a call gives the same before the model is told so; and how often running one answer with no call may come before the request ends |
+| `looks` | 10 | 3 to 100 | after how many looks at files or at the app, with no change that worked in between, the next change is asked for; and again after as many more. It ends nothing |
+| `renew-at` | 25 | 5 to 1000 | after how many answers of one session its goal is asked for anew; with that goal the next session begins. Not written after as many more, it is begun anew all the same |
+| `renew-full` | 60 | 10 to 90 | the same, once the session fills so many percent of what the model can read |
 
 | key | what it does | must have |
 |---|---|---|
-| `hold-reply` | `on`: a reply that leaves begun phases undone is sent back once. `off`: it goes to you | |
+| `instructions` | how much of an agent's own instructions is sent: `whole`, `short` (the first sentence of each paragraph) or `bare` (only its description). By window, as `actions` | |
+| `tools` | how much is told of a tool that stands in every prompt: `whole`, `short` (its first sentence) or `bare` (its name and arguments). What a skill brings is told whole | |
+| `reply-alone` | `on`: a reply written beside other calls is sent back, so that the model reads what they gave first; not twice running. `off`: it goes to you | |
 | `unread` | said when an answer could not be read | `{error}` |
 | `no-tool` | said when an answer calls nothing | |
-| `same-again` | said after "The same call gave this same result 3 times running." | |
-| `held-back` | said when a reply is sent back | `{undone}` |
-| `nearly-full` | said when the prompt is full and nothing can be summed up | `{filled}` |
+| `same-again` | said after "The same call gave this same result 3 times, and nothing new came in between." | |
+| `change-now` | said after `looks` looks with no change | `{count}` |
+| `not-read` | said when a reply is sent back since it stood beside other calls | `{calls}` |
+| `own-result` | said when the model wrote a result of its own after a call: the call is made, what it wrote is left out | |
+| `half-full` | under # Now from `choice-at` on, while something is open | `{tokens}` `{most}` `{open}` |
+| `nearly-full` | the same, when what is open fills the prompt | |
+| `first` | under # Now in the first prompt of a request, for an agent whose tools come by skill: what it can do | |
+| `first-tools` | the same, for one whose tools always stand there | |
+| `begins` | under # Now while there is a goal and nothing is open | |
+| `is-open` | under # Now in the prompt after a skill was opened | `{opened}` |
+| `goes-on` | under # Now after calls that gave something | |
+| `old-goal` | under # Now while the goal is from before your last words | |
+| `ask-goal` | under # Now when calls leave and there is no goal | |
+| `leaving` | under # Now when the next answer lets a call leave that came after the goal was written | |
+| `made-room` | under # Now, once, after the engine closed something for what was to be opened | `{closed}` |
+| `needs-value` | said when a call lacks a value, or one is of the wrong kind; it is not made | `{what}` |
+| `beside` | how to answer, where the model's server is given the tools as tools | |
+| `talks` | how to work, for a model that is held open in a session | `{reply}` |
+| `renew` | said in a session at `renew-at` or `renew-full` | |
+| `direction` | said with what you say while the work goes on, until the goal is looked at with it | `{said}` |
+| `not-heard` | said when a reply was written while you said more: it is sent back once | |
+| `cut-off` | said when an answer was longer than it may be; none of it was done | `{most}` |
+| `no-room` | said when what was to be opened does not fit | `{what}` `{needs}` `{free}` `{filled}` |
 | `text` | under the second `---`: what the model is asked for a summary. `{summary-so-far}` is empty the first time | `{summary-so-far}` `{messages}` `{asked}` |
 
 **What stays in code, and why:**
@@ -135,6 +200,8 @@ A key left out is as it ships. The whole file is refused when it has a key that 
 - The order of the steps. There is no line for it: one that could not be followed would only pretend.
 - That there is no limit of steps. An agent may have one of its own, `max_steps`, and its `retries`.
 - How a call is written and how its result is told, since the program reads that back. So do "In place of the first 42 messages" and "The same call gave this same result": how far a summary goes, and what a call really gave, are read from them.
+- The order in which a prompt that is too long is made shorter: the history, then what is open, then what artifacts say, then the goal and your words. And the order in which something is closed for what is to be opened: the skill used longest ago, the file touched longest ago, then calls down to 5.
+- That a kept file of yours may still have the keys `actions-least`, `think`, `no-goal`, `goal-before`, `goal-cleared`, `only-last`, `choice`, `leaves`, `hold-reply` and `held-back`: they say nothing any more.
 - Three letters to a token where the model's server does not count: a guess that has to be on the safe side.
 - The sandbox, and what you are asked.
 
@@ -148,7 +215,7 @@ Where the chat's data is a database (in a browser always), there is no file to o
 
 These two are what counts when they are left out; the ranges are as above. An instance keeps the engine it was started with, so a change counts for the next one. This engine keeps no last messages beside its notes, so it has no `keep-last`. The most that any tool gives back (48 KB) is no number of an engine: tools and terminals on another machine keep to it too.
 
-**All that is yours, in one folder.** On a computer, make a folder `personal/` where the app starts from. While it is there, what you write is read from it and written to it: `personal/engines/`, `models/`, `themes/`, `pages/`, `objects/`, `components/`, `words/`, `pets/`, `keys.md`, `prompt.md`, each named as it would be in `state/`. The memory is in it too, in `personal/state/`: the runs with their history and folders, the chats, what is set. A `state/` from before goes on being the memory until you move it, with the app closed: `mv state personal/state`. What you wrote and is still in the memory is read as well; where both have a file, the one in `personal/` counts. Git ignores `personal/`, so what ships is only ever the default; nothing in the code names anything of yours. No agent's file tools reach it, and `--copy-to` copies the memory alone. An engine names the servers whose tools it uses, and the program can stand there as well:
+**All that is yours, in one folder.** On a computer, make a folder `personal/` where the app starts from. While it is there, what you write is read from it and written to it: `personal/engines/`, `models/`, `themes/`, `pages/`, `objects/`, `components/`, `words/`, `pets/`, `keys.md`, `prompt.md`, and what the agents of the chat are made of, `agents/`, `roles/`, `skills/`, `artifacts/`, `responses/`, `cycles/` and `tools/`, each named as it would be in `state/`. One by the name of an engine, a page, a theme, a word, an agent, a role, a skill or a cycle that ships stands in its place, and once it is removed the shipped one is back; Settings → Every part says of each whether it is shipped, changed or yours. The pages under `settings/`, the components, the objects and the pets that ship are not replaced. The memory is in it too, in `personal/state/`: the runs with their history and folders, the chats, what is set. A `state/` from before goes on being the memory until you move it, with the app closed: `mv state personal/state`. What you wrote and is still in the memory is read as well; where both have a file, the one in `personal/` counts. Git ignores `personal/`, so what ships is only ever the default; nothing in the code names anything of yours. No agent's file tools reach it, and `--copy-to` copies the memory alone. An engine names the servers whose tools it uses, and the program can stand there as well:
 
     ## mcp
     - maker: /the/whole/path/personal/tools/maker
@@ -156,37 +223,55 @@ These two are what counts when they are left out; the ranges are as above. An in
 
 You are asked before such a program is started, once for each run. `tools: *` offers all it has.
 
+**A tool of your own is a file**, `personal/tools/bins.md`, and no code:
+
+    ---
+    description: When the bins of a street are emptied.
+    takes: street, kind?: paper | glass
+    runs: grep "$street" ~/bins.txt | grep "$kind"
+    does: looks
+    asks: once
+    ---
+    Give the street as it is written on its sign.
+
+`runs` is a shell command, and each thing the tool takes is a variable of it: what a model gives is never read as a part of the command. In its place `server: /the/path/of/a/program`, with `tools:` and `passes:` as above, starts an MCP server; an engine then names it by its name alone, `- maker` under `## mcp`. A server under `## mcp` with the line `ends: when-done` is ended, with all it started, once the run has answered; what is said next starts it anew. An agent or a role of the chat has the tool by its line `tools: bins`; on a paired device the dashboard shows what a tool said last (`/v1/own-tools`), and nothing is run from there; an instance's engine calls a command by `app.run-tool`. You see the whole command and what it is given before it runs the first time; a yes counts until the file is changed (`asks: always`: for that one time). It runs in a folder of its own, `own-tools/bins` in the memory, with the few plain variables and those that `passes` names, and a stop ends it with all it began. Who may use it is in the rights like any tool, and one that somebody names is not taken away.
+
+With `shows: dashboard` what a command that needs nothing told says stands on the dashboard, with when it was looked at; the first press there lets it run, and `every: 30` has it looked at again each half hour while the app runs.
+
 **What a run took** stands on the dashboard under Runs, for the last six: how it stands, the model it asks, the time its model and tools worked (not what it waited for you), its answers, its tool calls, how many failed, and its tokens. Start two runs with the same first words and another model each to compare them.
 
-## 3. The plan
+## 3. A list, and what shows that it is made
 
-A plan is the agent's phases, in order, each with a checklist. An agent without a `phases:` line has none.
+An agent of the Chat page has a goal and no list. Who works for a mission has one: the super agent its ideas, a lead its steps. One form for both, in the mission's file.
 
 ```
- Ahead ──► Now ──► Done          next: only when every item is ticked
-            ▲        │           back: opens a phase again, with the reason as a new item
-            └────────┘           skip: only a phase marked optional
-
- a phase that asks:   NotAsked ──► Awaited (it shows you the work) ──► Given (you answered)
+ - [.] 1. A page with the timers: from "pick green or black"     [.] open ──► [>] at work ──► [x] made
+   - seen when: says(python3 test.py): OK                                       │   ▲
+   - size: small, about 12 calls                                                ▼   │ planned anew
+   - needs: 2                                                                 [!] stuck
 ```
 
-- **Starts:** with the agent's first step in a phase. A question that needs no work starts no plan.
-- **Moves:** only the agent moves it, with its plan tools: add, done, next, back, skip.
-- **Ask:** the phase stops and shows you its work. What you write next is the answer.
-- **Kept:** inside the chat's history, in no file of its own. So Clear erases the plan too.
-- **Ends:** when the last phase is done. Your next request then begins a new plan.
+- **Ticked by the code** where "seen when" is one that it can look at itself, in the folder:
+
+  | it says | it holds when |
+  |---|---|
+  | `says(python3 test.py): OK` | the command ends with exit 0 and writes this |
+  | `ran(python3 test.py)` | the command ends with exit 0 |
+  | `exists(README.md)` | the folder has such a file |
+  | `holds(index.html): <h1>` | this stands in the file |
+  | `lines(app.py): 200` | it has no more lines than that |
+  | `looked(390)` | the page was looked at that wide, and nothing was wrong with the look |
+  | `not …`, `… + …` | the other way round; both |
+
+- **Any other sentence** counts as said, not as seen, and is told so.
+- **Kept:** in `missions/{name}.md`, where you may write too: a line of yours that is none of these stays as it is.
 
 | to change this | edit this |
 |---|---|
-| which phases, in which order | the agent's line `phases: design, skeleton, build, check, review` |
-| which phase waits for your yes | "Wait for my yes" on the Agents page, or the agent's line `ask: design` |
-| what must be done in a phase | an item in [phases/design.md](../crates/chat/shipped/phases/design.md): `- [ ] The design names every file` |
-| whether a phase can be skipped | the line `optional: on` in the phase's file |
-| the rules of moving | [plan.rs](../crates/engine/src/plan.rs) |
+| the form of the list | [list.rs](../crates/chat/src/mission/list.rs) |
+| what the code can look at | [shown.rs](../crates/chat/src/mission/shown.rs) |
 
-No shipped agent waits for your yes until you turn that on.
-
-**Gaps:** a phase that waits can no longer be skipped. You see the checklist but cannot tick or move an item yourself.
+**An agent's phases are gone,** with their checklists. An agent of yours that has them in its file still opens: `phases:` does nothing. One that was to wait for your word after a phase (`ask:`) does not start, as it would now go on without it. The Agents page says so, with a button that takes the lines out. A chat you had with the shipped agent `lead` is there as an agent of your own.
 
 ## 4. Skills and artifacts
 
@@ -199,46 +284,33 @@ A skill is a page of advice for the agent. An artifact is a named set of tools a
 ```
 
 - **Starts:** with a line in the agent's file, or in the file of an artifact it has.
-- **On request:** the model sees only a skill's one-line description until it opens it. An open skill stays open over later requests.
-- **Checklist:** the `- [ ]` lines of an opened skill join the current phase's checklist.
+- **On request:** the model sees only a skill's one-line description, with what opening it takes, until it opens it, by `skills.open(files)` or by a call of a tool that the skill brings. Where there is no room for it, what was not used for the longest time is closed first; where that is not enough, the model is told the numbers.
+- **Its tools:** the skill's line `tools: files, terminal.run`. For an agent with `tools: by skill` they stand under the skill's text while it is open. Any other agent has only the tools of its own file, in every prompt.
 - **Kept:** that a skill is open is read from the history, so Clear closes it.
-- **Ends:** the agent closes it, or you take its name off the line.
-- **Gone, or not readable:** an agent that names such a skill, artifact or phase works without it. Only a phase you want to see before the agent goes on (`ask:`) is not passed over: the agent does not start. The Agents page says so under Needs attention, and the name stays switched on in its row until you turn it off or its file is back.
+- **Ends:** the goal it was opened for is reached (section 2), the agent closes it, or you take its name off the line. Without a goal it stays open over later requests.
+- **Gone, or not readable:** an agent that names such a skill or artifact works without it. The Agents page says so under Needs attention, and the name stays switched on in its row until you turn it off or its file is back.
 
 | to change this | edit this |
 |---|---|
 | what a skill says | its file, such as [change-code.md](../crates/chat/shipped/skills/change-code.md) |
-| what is always in the prompt | the agent's line `always: developer` |
-| what may be opened | the agent's line `skills: strategies, change-code, show-design` |
+| what is always in the prompt | the agent's line `always: write-code` |
+| what may be opened | the agent's line `skills: files, change-code, design` |
+| which tools a skill brings | the skill's line `tools: files, terminal.run` |
 | what an artifact carries | [workspace.md](../crates/chat/shipped/artifacts/workspace.md): `tools: files, terminal, preview` |
 | add a shipped skill | a new file there, and its line in the list `SHIPPED` in [kept.rs](../crates/chat/src/kept.rs) |
 
 **Muddle:** the code says "artifact" for two things: a set of tools written in code (named under `tools:`) and a set made by a file (named under `artifacts:`).
 
-## 5. A team
+## 5. An agent that another one made
 
-A team is made of agents that one agent, the maker, makes for itself.
+Agents make others for a mission alone (section 13). An agent of yours whose file has a line `team: ada`, from when an agent had a team of its own, still opens and works, when you ask it.
 
-```
- make ──► not asked yet ──► works, the maker waits ──► replied
-                                   ▲        └───────► did not finish
-                                   └── asked again ──────┘
- end ──► the member is gone; its files stay
-```
-
-- **Starts:** the agent makes a member with a name, a role, tools and instructions. A member can have only what its maker has.
-- **Works:** one member at a time, in the maker's folder. Only the member's reply goes back to the maker. One Stop ends them all.
-- **Kept:** a member is an ordinary agent folder, named such as `lead-tester`, with the line `team: lead`.
-- **Ends:** the maker ends it, or you delete the member or the maker. If nobody does, it stays.
+- **It has at most what its maker has:** its tools, its skills' tools, its artifacts, its models, its place and folder are cut to that, each time it works. One whose maker is gone is an agent on its own.
+- **`team: may join`** in a file of yours: a lead can make a worker of that agent for a mission, where it has no more than the mission may. The artifact `team` is gone, and an agent that names it works without.
 
 | to change this | edit this |
 |---|---|
-| which agent may have a team | its line `artifacts: workspace, team` |
-| when a team is worth it, and how to lead it | [skills/team.md](../crates/chat/shipped/skills/team.md) |
-| how the leader works | [lead/agent.md](../crates/chat/shipped/agents/lead/agent.md) |
-| what a member is given | [team.rs](../crates/chat/src/team.rs) |
-
-**Muddle:** the list says "did not finish" for every member without a reply, also one that was cut off or is still at work.
+| what it is held to | [team.rs](../crates/chat/src/team.rs) |
 
 ## 6. Where an agent works
 
@@ -318,18 +390,19 @@ Both show something that changes in place. A live piece belongs to the chat; the
 ```
 
 - **Live piece:** a score, a quiz, a counter. It is drawn from the chat's history. What you set in it is held only in memory, so a reload loses it. One with a button that speaks for you waits: the model may not replace it before you answer.
-- **Canvas:** the design as pictures: mockup, flow, objects, drawing, picture. It is kept in `DESIGN.canvas.md` in the agent's folder in the machine, so Clear does not touch it. If the machine cannot be reached, you see what was last known, and are told so.
+- **Canvas:** the design as pictures: mockup, flow, objects, story, drawing, picture. A story is moved by what its agent really does: [canvas/run.rs](../crates/app/src/canvas/run.rs) reads the last request as a row of moments, so one that is over is gone through as one that goes on. It is kept in `DESIGN.canvas.md` in the agent's folder in the machine, so Clear does not touch it. If the machine cannot be reached, you see what was last known, and are told so.
 
 | to change this | edit this |
 |---|---|
 | who has them | `canvas` or `live` in the agent's one `tools:` line, such as `tools: canvas, live` |
-| when the agent draws, and what | [show-design.md](../crates/chat/shipped/skills/show-design.md) |
+| when the agent draws, and what | [design.md](../crates/chat/shipped/skills/design.md) |
 | that a design must be shown | the canvas item in [phases/design.md](../crates/chat/shipped/phases/design.md) |
+| when an agent shows a story, and what it can hold | [story.md](../crates/chat/shipped/skills/story.md) |
 | the kinds a canvas can show | the table `KINDS` in [canvas.rs](../crates/app/src/canvas.rs) |
 
 ## 8. The app's own parts
 
-Everything the app is made of and keeps is a thing of a kind, under a name: a page, a component, an object, a pet, a theme, a key, the prompt, the words of a language, a model, a preference, a record of an object; and what an agent is made of: an agent, a role, a skill, an artifact, a phase, a response, a cycle (`request` and `quest`), a shape of work (`once`, `round-by-round` and `side-by-side`), an engine. You, or an agent, can change it while the app runs, and the same five calls do it for all of them. An element is a kind too, and only read.
+Everything the app is made of and keeps is a thing of a kind, under a name: a page, a component, an object, a pet, a theme, a key, the prompt, the words of a language, a model, a preference, a record of an object; and what an agent is made of: an agent, a role, a skill, an artifact, a response, a cycle (`request` and `mission`), an engine; and a list, which is three of these at once. You, or an agent, can change it while the app runs, and the same five calls do it for all of them. An element is a kind too, and only read.
 
 | call | what it does | by command line |
 |---|---|---|
@@ -354,8 +427,13 @@ You have all of it on one page: **Settings, Every part**. It lists the kinds; a 
 
 - **Starts:** you pick a theme, a pet or a wallpaper in Settings, or save anything on the page Every part, or you ask an agent that has the tool `app`. The command line's `--call save` does the same.
 - **Without asking:** an agent may choose which page, theme or pet is shown. It asks before it writes one. For each kind you say in Settings, Permissions, how freely an agent may see it, change it, and remove one of it. If you let none change it, none removes it either, until you say otherwise of that too. What you said of an old name holds for what that tool did, and no wider: `save_theme: freely` lets an agent make themes, and it still asks before it removes one. A value taken away needs both marks, to change and to remove. A model's file is yours alone to change, and a page is shown to you first whenever a press on it would do what asks.
-- **An agent that could do more** is always asked about, however freely you let its kind be changed. What every agent, role and engine can do is compared before and after the change, whichever file it is in: the calls it may make, where it works, its folder, who it may give work to, its steps, the phases that wait for your word, and what an engine is offered in each of its phases. The question has it under `it would give`: `the agent chat could call env, terminal`. Which model is asked, and which programs an engine starts, only you change.
-- **What an agent names** is not taken away while it is named: you are told who uses it. An agent that answers now, or is on the team of the one that does, is not removed before that is over, whichever way it is asked for. So is a role, or an agent that may join, while a quest that has not ended has an item for it, or it works on one; a role of yours over one that ships can be put back all the same. An agent of your own goes with its team, its chat and its memory, and the question says how much was said. Where yours is over one that ships, removing it puts back what ships, and the chat and the notes stay.
+- **An agent that could do more** is always asked about, however freely you let its kind be changed. What every agent, role and engine can do is compared before and after the change, whichever file it is in: the calls it may make, where it works, its folder, who it may give work to, its steps, whether it waits for your word at all, and what an engine is offered in each of its phases. The question has it under `it would give`: `the agent chat could call env, terminal`. Which model is asked, and which programs an engine starts, only you change.
+- **What an agent names** is not taken away while it is named: you are told who uses it. An agent that answers now, or was made by the one that does, is not removed before that is over, whichever way it is asked for. So is a role while somebody of it works for a mission; a role of yours over one that ships can be put back all the same. An agent of your own goes with its chat and its memory, and the question says how much was said. Where yours is over one that ships, removing it puts back what ships, and the chat and the notes stay.
+- **A list** is something you keep, such as films: one text with what each holds, and in what order the page shows them. From it the app writes an object, a card with change and remove, and a page with a form, and you are asked once for all three. They are ordinary files: change any of them by itself. From then on the list's own text writes over none of them, and the app says which file to change. A new list asks for the marks of all three and its own. Removed, its three files go, and what you put in is kept: it is there again with a list by that name. A chat opens the page of a list it made.
+- **What a page shows of its records**: under the line that shows them, `- order: year, highest first` (or `newest first`, `oldest first`) and `- only: seen = no`; `{count films, seen = no}` counts them in the page's words. A value of an object is a text, a number, a date or a yes or no, which makes its control and is checked before it is kept. What was kept before a value had its kind still opens.
+- **A chart** is written as a table is: `- chart: Month | Income | Costs` with `- row: January | $1,200 | $900` under it, or `chart.lines`. One name alone is its title, over rows of a name and a number. The app finds the scale, the steps and the names there is room for, colours it from the theme, and has it read aloud as the table it is. An empty cell is a number nobody knows. At most four columns of numbers; a cell that is none is refused.
+- **In a chat's reply** what you keep is shown from the same records as on its page: `- films-card: films`, with `order` and `only`, and `- form: films`, which adds one. They act as on the page: a press is yours, whatever you let an agent do. Only your own objects and components can stand there, none that ships, and none in a mockup. A list that is gone since leaves the reply as its text.
+- **What every agent with the tool `app` is told**, in two lines: which page is open, and what you keep: each of your objects with how many there are, what shows it and its values, twelve at most. So "show me my films" needs no search.
 - **A theme's pictures** are told by name and size. Their bytes go only to a person who asks for them (`"with_files": "yes"`), to copy a theme or send it.
 - **Kept:** `state/pages/{name}/page.md`, `state/pets/{name}/pet.md`, `state/themes/{name}/theme.md`, `state/engines/{name}.md` (each in `personal/` instead, once there is one: section 2); what an agent is made of is where the chat keeps it, `state/chat/`, in files or in its database. What is shown now is in the preferences.
 - **A value changed** in a Markdown file leaves its comments and the order of its lines. When the last value of a section goes, what you noted there stays under the section's name in a comment. Records that came to stand in another order are written whole, so theirs do not stay. A TOML file is written whole, so its comments do not stay.
@@ -372,6 +450,7 @@ You have all of it on one page: **Settings, Every part**. It lists the kinds; a 
 |---|---|
 | which kinds there are, and what each may do | the list `EVERY` in [kinds.rs](../crates/app/src/kinds.rs); a new one is on the page Every part by itself |
 | what that page calls a kind | `## kinds` in [en.md](../ui/words/en.md): `- theme: Themes`; without such a line, its name in `EVERY` |
+| what a list's card and page look like | `written` and `values` in [lists.rs](../crates/app/src/kinds/lists.rs); a list written before goes on as it is |
 | whose turn it is, and when that is over | [turn.rs](../crates/app/src/desk/turn.rs) |
 | what counts as a change of the app | whatever a question would show under `changes`: `question` in [model.rs](../crates/app/src/tools/model.rs) |
 | how it is known that a change is still the same one | `mark` in [trial.rs](../crates/app/src/tools/trial.rs) |
@@ -486,6 +565,7 @@ Who thinks, who hears and who speaks: the page Models. Each is a file that says 
 - **Added:** "Add a model", on the page Models and wherever one is missing. What runs on this computer is looked for; else you type an address, and its key. Its file is made from what was found, and it thinks from then on.
 - **Swapped:** by the chip or the page. The answer being given is ended by the one that began it; the next request asks the new one, and so do the quests at work. You are asked first when, for them, it would be elsewhere, hold less than half as much, or want a key. A run of an engine keeps the one it began with until you move it.
 - **How much it holds** is settled in one place, [length.rs](../crates/engine/src/inference/length.rs), in this order: what you set, never above what its server says; what its server says, when it is added, when it is picked, and when it refuses a prompt as too long; what its file has filled in beforehand (`holds`), as for `fm`, which tells nobody; else 32,768, with the page asking you. The page says which of the four it is.
+- **How it calls a tool:** in the prompt's words, or, if you set it so, with its server's own tools where that takes them ([tools.rs](../crates/engine/src/inference/tools.rs)). Its server is asked once, and what it showed is kept in its file as `takes_tools`. Why words: [context.md](context.md).
 - **Its key** is in no file. It is held in memory for its address alone, or in the computer's password store when you say so. When it is missing, the page and the chat ask for it again.
 - **Before one page** the chat's model was kept with the chats. It is carried over to `models/chat.md` when the state is opened, once; the old file is left as it was.
 - **Ends:** Remove takes its files away. One in use is not removed: pick another first.
@@ -505,245 +585,115 @@ Who thinks, who hears and who speaks: the page Models. Each is a file that says 
 | a new shape of model | [crates/speech](../crates/speech/src/lib.rs), and `SHAPES` in `file.rs` |
 | what the page Permissions says of it | `of_a_model` in [permissions.rs](../crates/app/src/permissions.rs) |
 
-**Gap:** models in the app, and servers that hear or speak, work on a Mac only. Linux, Windows and the iPhone reach no microphone or loudspeaker yet; a page has one thread, where the voice is slower than speech, and shows them with that reason.
+**Gap:** models in the app, and servers that hear or speak, work on a Mac only. Linux, Windows and the iPhone reach no microphone or loudspeaker yet; a page has one thread, where the voice is slower than speech, and shows them with that reason. A page that is paired with a computer listens and speaks with the plugs picked there ([plugs.md](plugs.md), "Where it runs").
 
-## 13. A job, and who does it
-
-A job is what the super agent ([super-agent.md](super-agent.md)) gives out. Section 14 says how one begins and who goes on with it. You start one at the page Super agent, with what you want done.
+## 13. Who works for a mission
 
 ```
- what you said ──► each sentence has an item, its answer, or a reason why not ──► the job begins
-
- an item:  open ──► at work ──► to be tried ──► done, with what a tool showed
-            ▲ ▲                      │   └────► not tried, and why
-            │ └── wrong, twice ──────┤
-            └──── another way ── stuck, and why
-
-            open or at work ──► split ──► done with the last of its parts
+ the super agent ── agent.make ─► a lead ── agent.make ─► a worker, in a copy of the folder
+   begins ─► at work ⇄ rests: waits for its own, and asks no model ─► done · stuck · stopped, once
 ```
 
-- **Closed by another:** who did an item cannot close it, and it is right only with a call that showed it. One item that is all of its job and of one short sentence with one wish in it, and whose own tool answered with what it left (a theme shown, a page kept), is closed by that answer; looking at it afterwards takes nothing from that. A question is closed by what was looked at, as long as only calls were made that are known to change nothing. A command is none of those.
-- **Doubted:** one found right is tried again when it is said what nobody saw. Where they cannot see it either, it stays right, and that is told. What was found right on top of it is tried again after it. **Added:** what no item was about stands at the end of the list.
-- **Said meanwhile:** what you say while a job goes on is more sentences of it, to the letter. Each item that is not done has them in its letter, and in that of who tries it; whoever works now is told before the next step. An item is found right only by one who was told, and with a call made after that. The job does not end before the super agent saw to what was done already, and what became of each sentence is kept. Without an answer of its, all that was done without the words is tried again with them.
-- **Sent back:** an item is open again, with your reason to the letter, and is made by the same role. Whoever had it lets go; nothing comes of that turn. What needs it is tried again after it, and one of those at work now hands in first. Once the job has ended, a new one begins with the item and what needs it (`again`), in the same quest and folder; no model is asked for that. The job before stays as it was, and is no longer counted for what became anew.
-- **Left out:** what you want no more is closed without being made, and nothing waits for it.
-- **Round by round:** an item whose number is to get better (section 14, "Three shapes"). It is done once the best round was tried and is in the main folder. It is not split, and what it was measured with is not sent back.
-- **Split:** the parts stand at the end of the list, so no number changes. They come from each of the item's sentences, or the split is refused. What was taken from the item is taken from each part, and a part is about the same files or fewer.
-- **Handed over:** another role or model goes on, told what there is so far.
-- **Ends** when no item is open. One that is stuck stays so, with the reason, and those that need it wait with it.
-- **Kept:** `jobs/{quest}-{n}.md`, written at each step. After the app was closed, what was at work is open again, and whoever takes it up is told that it was begun.
-- **A role** says who can do an item. It is a file with the lines of an agent's; the Chat page does not list it. An agent of yours is a role too when its file says `team: may join`; of two of one name, yours is taken.
-- **A sub-agent** is a role narrowed for one quest: the role it is made from, what it is told besides, and calls taken from it. It has no call that its role has not. Who tries an item is of another role than who makes it, whatever either is called, and has a call left to see with. A list that breaks one of these is refused with the reason, and so is one with a sub-agent that nothing goes to.
-- **Rights** are what the role's file says. For one item some may be taken away; none can be added. An agent of yours whose file says `place: sandbox` is kept there in a quest too, and so is who tries what it made; `place: computer` gives it nothing here. A role that needs what this app has not (a machine on a phone, say) says why, and gets no work.
+- **Three roles,** files as an agent's is: `roles/super-agent.md`, `lead.md`, `worker.md`. Whoever makes one says its goal, its item, its size, how often it says how it stands, and a model if it is to be another.
+- **Its goal stands alone.** Whoever gets it is told the goal, when it is made, the folder, and the mission in your words; nothing of what was said between others. So each prompt stays short.
+- **No more than the mission may.** As you begin, what the role files allow is written into the mission. A file that has more later gives it to nobody in there; one that has less takes it away.
+- **A lead** works in the folder itself; it writes over no file that another changed since it read it. **A worker** has a copy: `{folder}.copies/{name}/own`, with `from` beside it, how the folder was then. Its commands write in that copy alone, and nobody's in `.git`.
+- **Its session** goes on with each word it hears. While it waits for its own, its program is ended; it is woken in the same session.
+- **How many at once:** `at-once`, 3 as it ships. Those further up go first; the others wait their turn.
+- **How it stands:** asked for by count, `status-every`. One that gives none within `status-within` calls is asked once more, and then the code writes it from what it did last.
+- **Its reply** is looked at before it counts (section 3). What does not hold goes back `back` times, then its maker is told. Then the copy is joined, one at a time: only files that it changed. The proof is looked at once more in the folder; where it does not hold there, all of it is taken out again. What holds is a commit in the folder's git.
+- **One file changed by two** is joined line by line. Where both changed the same lines, the worker gets both ways in its copy and makes one of them; what is no text goes to its maker.
+- **A status** wakes nobody but where it says that one is stuck.
+- **In vain:** when so many as `same` that one made have come back and nothing more is shown than before, it is told so, and makes no other for the same.
+- **Ended:** by whoever made it, with all it made itself and every process it began.
 
 | to change this | edit this |
 |---|---|
-| what a role is told, and what it can do | its file, such as [roles/tester.md](../crates/chat/shipped/roles/tester.md) |
-| one call of a tool, not all of it | `tools: files.open, terminal`; or what goes from the rest: `without: files.write`. In an agent's file too |
-| how often a fault goes back, and how short a wish must be for its own tool to close it | `back` and `short-wish` in [cycles/quest.md](../crates/chat/shipped/cycles/quest.md) (section 14) |
-| the rules of a job | [job.rs](../crates/chat/src/job.rs); of what is said meanwhile and sent back, [job/heard.rs](../crates/chat/src/job/heard.rs); of sub-agents, [job/who.rs](../crates/chat/src/job/who.rs); of rounds, [job/rounds.rs](../crates/chat/src/job/rounds.rs); of what is made side by side, [job/parts.rs](../crates/chat/src/job/parts.rs) |
-| which tools show their own result, and which only look | `SHOW_THEMSELVES` and `ONLY_LOOK` in the same file |
+| what each is told, its skills, its model | [super-agent.md](../crates/chat/shipped/roles/super-agent.md), [lead.md](../crates/chat/shipped/roles/lead.md), [worker.md](../crates/chat/shipped/roles/worker.md) |
+| how work is given out, kept and found wrong | the skills [manage](../crates/chat/shipped/skills/manage.md), [mission](../crates/chat/shipped/skills/mission.md), [health](../crates/chat/shipped/skills/health.md) |
+| what each can call | [tools.rs](../crates/chat/src/mission/tools.rs) |
+| the copies, and how one is joined | [join.rs](../crates/chat/src/mission/join.rs) |
 
-**Gap:** a tester has no call that writes a file, but a command can write one. Only what it is told keeps it from that. Where one item is made in the sandbox and the next on the computer, the second does not find the files of the first.
+The roles app, builder, designer and tester ship too, and so may roles of your own: one of them can be made in place of a worker, where it has no more than the mission may.
 
-## 14. A quest
+## 14. A mission
 
-What you want done, until it is ([super-agent.md](super-agent.md)). It has your words, its job, each who worked on it, what was off, what you were asked, and what came of it. The page `super-agent` starts one, and shows all of them.
-
-```
- given ──► the super agent ──► a reply ──► ended        a question, an idea, or "that cannot be done here"
-              │        └────► you are asked, all at once, and it begins again with your answers
-              ▼ its job
-           next item ──► one who has the role does it ──► another tries it ──► … ──► told ──► ended
-              ▲               │ before each prompt: is something off?
-              │               ├── no: it goes on, and no model was asked about it
-              │               ├── a nudge: said in that chat, and it goes on
-              └── this turn ends: someone new, another role or model, split, stuck, or you are asked
-```
-
-- **The super agent** is asked at four moments and has other calls at each: at the start (answer, ask, start the job), when you say more (doubt, add, leave out, ask you, or say why nothing has to be done), at a sign (nudge, split, another role, model or person, stop, ask you), and when nothing is left (all is there, doubt, add). What it orders is held against the rules of a job, and what is refused comes back to it with the reason. It sees the record and nothing else, and keeps a memory of its own.
-- **The short way:** a reply is one answer of the model. One item that showed itself, or a question that was looked up, is told in the words of who did it, without a sentence that has a number no call showed: no tester, no last look, no summary. One item that another tried needs no summary.
-- **No answer** at the start or in the last look: it is asked once more, a little later. Then the quest stops and you are told why; or, where all is made and tried, it ends and says that nobody held it against your words. A reply after a list that was refused is no end either: it is told so once, and then you are.
-- **You say more to it** in the box of what is open, at any time; of a part that is made the same box sends it back. While a job goes on section 13 says what comes of it. Before there is one, the super agent reads it with the rest; after the end it is asked anew with your new words and what came of the old, in the same folder. The super agent passes nothing on: the code does, so nothing is lost or said otherwise. "How it went" has your words with who they were put to and what became of them. The box is at the foot of what is open and stays there while you write; on a phone, or where there is little height, it stands above the words. It keeps what you typed until it is sent, and says that nobody has it yet, also while another quest is open or this one ends. In a window that does not do the work there is none.
-- **Three shapes of work.** Nobody picks one: the code reads it from the form, and the page shows it. **Once:** it is made, and another tries it. **Side by side,** where two items do not need each other: below. **Round by round,** where the form names a measure:
+What you want, worked on until nothing of it is left ([super-agent.md](super-agent.md)).
 
 ```
- a way to measure it: made and tried ──► how it is now, measured ──► round: a copy of the best one, one change in it
-                                                                       ▲        │ handed in
-                                                                       │        ▼ measured by the code, 5 times
-                                                     put aside, its copy is removed ◄── better by more than the runs differ, and by 2 %?
-                                                                       ▲        │ yes: it is the best now
-                                                                       │        ▼
-                                                                       └── the number reached, or 3 rounds in a row without gain?
-                                                                                │ yes
-           wrong: back to the one kept before it, and on ◄── the best is tried ─┴─ right ──► into the main folder
+ begun ──► at work ──► waits for you: a question, or nothing left and up to three proposals
+              ▲ ▲              │ you say or answer something
+              │ └──────────────┘
+              │ go on
+              └────────── stopped: by you, or since something went wrong, with why
 ```
 
-  - *The measure* is `measure/run.sh`, an item of its own that another tries. Its last line is the number. What is in `measure/` is kept in the job's file and written anew before each run, so no round is judged by one it changed; a round that changed it is put aside. The code runs it, never who made the round. The number is the middle one of its runs, and what they differ by is what the middle half of them does, so that one slow run says nothing.
-  - *Each round is a copy* beside the folder, `quests/shop.copies/shop-1.2/4`, on the same machine. The main folder has nothing of it until the best was tried. Only the code makes the copies and takes the best in, and that asks you nothing: a yes to a command holds in the copies too, since it is the same command.
-  - *Taken in* file by file, only what the rounds changed. A file you changed yourself meanwhile is kept beside, in `shop-1.2-yours`, and you are told: nothing is written over in silence. What was kept there before stays, as `name.before`. If you send the item back just then, what was begun is taken in to its end and told, and goes out again unless a later round is better; where nothing was begun yet, nothing comes in.
-  - *There is no limit of rounds* that get better. Without any gain the item is told as not done; with less than was wanted it is done, and what needs you says so.
-  - *Closed or stopped* at any moment, it goes on from the record: a copy, a run of the measure and the taking in are each done again from their beginning, and only then written down.
-  - *At the end* the copies are thrown away.
-- **Side by side** each of the items is made and tried in a copy of its own, and the code joins them:
-
-```
-              ┌─► a copy of the folder ─► made ─► another tries it ─► joined ─┐
- shared, done ┤                                                               ├─► what needs them, in the folder itself
-              └─► a copy of the folder ─► made ─► another tries it ─► joined ─┘
-                                                                        │ one at a time, by the code
-                                          the same file changed by both ▼
-                        an item that joins the two, in a copy of its own ─► tried ─► joined
-```
-
-  - *A second begins only when it helps:* its model's server has room for one more, whoever is at work runs a command that takes longer than `long-command`, or waits for a yes. Else they are made one after another, and the line of the quest says why: the model answers one at a time, each command asks you, the folder is too large, the disk has no room, something is measured, or one works in the folder itself.
-  - *No more questions than without:* on this computer, as long as commands ask, there are no copies.
-  - *One who goes first* has a copy too where another could begin beside it, also at a server that answers one at a time. Where there can be no copies, all is made in the folder itself.
-  - *A copy* is `quests/shop.copies/shop-1.2/own`, on the same machine, with `from` beside it: how the folder was when it began. Before one is made it is looked how large the folder is and what is free. Who tries it gets one more copy, so what is left behind there comes along nowhere.
-  - *Joined* is only what was found right, all of it or nothing, only the files that were changed or removed, and never `.git`, nor what `left-out` names, but for a name the item itself is about. What was left out so is named in "How it went". A file that became a folder, or the other way round, is joined as such. A file the item is not about sends it back once, with the names; the second time it comes along, and "How it went" has it. It is written down which files are joined before it is done, and done again from there after the app was closed.
-  - *The same file changed by two:* the first is in the folder. For the second there is a new item that has both and joins them. What nobody could join stays in its copy, that is kept, and you are told where.
-  - *Tried together:* where one was joined to a folder that others had changed, and no item after it sees all, there is a last one that tries the whole. What you sent one of them back with counts first there too, and in an item that joins two.
-  - *A question,* a sign and what goes on at this moment belong to one item. The others go on. A stop ends all of them, and what they run in the sandbox too. A join that has begun is finished first, and written down, so nothing is half joined, nor joined again over what you changed since. An item you send back while its copy is only compared is not joined: it is made again first.
-  - A round, and a measure, are alone: others at work would change the number.
-- **It goes on with an earlier quest** when the super agent names it: then it works in the folder of that one. Where your words name a file that an earlier quest was about, it must say which is meant.
-- **Works:** in the folder `quests/{name}`, or side by side in copies of it. Each turn has a chat of its own, `shop-1.3.2`: the second turn on item 3 of the job `shop-1`. The Chat page shows none of them.
-- **Something is off** when a call gives the same again and again, an error outlives two different changes, 40 calls hand nothing in and end no phase of a plan, a file is changed that the item is not about, a round goes on changing one file after its one change, "right" is said and nothing showed it, the chat was summed up twice, or the model gives no answer. Waiting for what goes on by itself is no circle, putting a file back is no change outside, and a command that fails without a word has its error in common only with itself. Each is kept, with what was done and whether it came back. Work is never ended for its length: after 120 calls on one item its line says so, and you may stop it. A part that goes in circles as its whole did is not split again.
-- **You are asked** one thing at a time. You are shown what the app found it would do, and what a press on it would call. A yes holds once, or for that kind of thing until the quest ends: a command to the letter, one program of the folder with other files of the folder, a page. It holds once and no more for what puts in packages, for a change of what the app ships, for a key, and for a page that hands over a tool that asks. A yes is advised for a few known commands; for any other, a no. Whoever asked and was stopped asks no more, and a late press gives nothing. A yes given in the Chat page is no yes for a quest, and none given for a quest is one for a chat.
-- **Which model:** the one its role's file is pinned to; else one picked for the item, if you let the super agent use it; else the app's one model (section 12, "Thinks"). One that is gone gives way to the app's, and the turn says so.
-- **Told** in a nutshell, a dive and a deep dive. What the model writes stands only where it names an item of the quest and has no number that is not in it. What needs you and what is not done stand first.
-- **Kept:** `quests/{name}.md`, written at each step. After the app was closed it goes on where it was: whoever worked or waited then is gone, and somebody new asks again.
-- **Where it runs:** in the one window that is the folder's host, each quest on a thread of its own; in a browser in the one tab that has the turn, and only while that tab is open. The page says which. Two quests in one folder wait for one another.
-- **Its name** on the page is the short one the super agent gives it, `called`; until then its first words.
-- **What goes on at this moment** is no record: who is answered or runs a command, who waits for the model, for a yes or for another change of the app, since when, and the last call. The window that does the work has it at hand, shows it each second without a reload, and writes it to `now.json` beside the state, at most every 3 seconds, and every 20 when nothing changed. Another window reads it with its time; older than a minute it says that it does not know. Only who is answered, or runs a command, is shown as at work. Waiting for the model is no sign that something is off, and counts for none.
-- **What it shares with others:** its runs and its port are its folder's (section 6), and it changes the app only when no chat and no other quest does (section 8). While it waits for one, its line says for whom.
-- **Stop** lets go at once. A stop in the last look, or while the summary is written, is a stop as any other: both are made when it goes on. "Go on" begins again from the record, also when it is pressed before the stop has taken effect. One that went wrong is stopped too, with the reason, and stands among what needs you. "Forget it" removes what is kept of it, and leaves the files it made. Its name is kept, so that no later quest begins among them.
-- **Ends** when nothing is open and you are asked nothing. What you said yes to is over then.
+- **Starts:** you say what you want on the page Super agent, or `dry mission new`. No agent begins one. You say yes to its folder there, `missions/{name}` or one you name; two switches are off: fetch packages, go on beyond the plan. A folder with a `GOAL.md` gives the mission its list.
+- **Kept:** `missions/{name}.md`, everything about it: the goal, your words to the letter, the ideas, what was seen, what comes next; and above that text who works, what was said between them and not given yet, what you were asked, what was used. It is written before anything that follows from it is done.
+- **After the app was ended,** also in the middle of a call, it goes on from there. Whoever was at work is told that a command may have been cut off. What it had heard already is not said again.
+- **You say something** at any time, to all of it or to one by name. It comes before the next model call of whom it is to, as your word. While it waits for you, that is what it goes on with.
+- **You are asked** with answers to press. A command waits for you only where you gave no yes for the folder, or where this computer cannot hold it; then it says once why, and [how that is mended](super-agent.md).
+- **Held to its folder:** a command writes there and in a folder for what may be thrown away, and nowhere else; it cannot read your own files nor the app's state, and of what tools keep in your home folder only the packages, no key; it reaches no other computer unless you let it fetch. A write elsewhere is refused. On a Mac by `sandbox-exec`, on Linux by `bwrap`. A server it started is still reached at a port of this computer.
+- **The plan is used up:** it stops and says so, unless you let it go beyond.
+- **Stop** ends each model call and every process that any of them began, and says "stopped" only then; until then, that it is being stopped. It waits for no answer: every open question is taken back, and what an agent had asked you is asked again when it goes on. A proof that ran is ended too, and what was being joined is taken out again. "Go on" goes on where it was, and whoever was in the middle is told that it was stopped, and why.
+- **What it made** is shown by the command the super agent names; you open and close it. It ends with a stop, or with the app.
+- **Forgotten:** its record and chats go, the files it made stay, and its name is not given again.
+- **Where it runs:** in the host, the app with a window or `dry serve`, on a thread of its own. A page in a browser has no computer, and says so.
+- **From another device:** `/v1/missions` ([missions.rs](../crates/server/src/missions.rs)): the remote control says, answers and lets go on; one with less only sees and stops. Its page Super agent is what `/v1/mission-page` says ([far.rs](../crates/app/src/quests/far.rs)), asked again each second.
+- **As it was:** before the first call the folder is copied to `{folder}.copies/0/`, so that the page can tell what changed. It goes when the mission is forgotten.
+- **Pets and sounds** hear `item-done` when an idea is made, and `phase-done` when nothing is left.
 
 | to change this | edit this |
 |---|---|
-| what the super agent is told, and when it answers, asks or gives out work | its file, [roles/super-agent.md](../crates/chat/shipped/roles/super-agent.md) |
-| what it can do at each moment, and what it is told then | [lead.rs](../crates/chat/src/quest/lead.rs) |
-| the form a split is written in | [form.rs](../crates/chat/src/quest/form.rs) |
-| when something is off, and what a nudge says | [cycles/quest.md](../crates/chat/shipped/cycles/quest.md), below |
-| how often a measure is run, what counts as better, when it ends | [shapes/round-by-round.md](../crates/chat/shipped/shapes/round-by-round.md), below |
-| when a second one begins beside the first, how large a folder is copied, what is never joined | [shapes/side-by-side.md](../crates/chat/shipped/shapes/side-by-side.md), below |
-| what the code does with the copies | [quest/rounds.rs](../crates/chat/src/quest/rounds.rs) and [quest/parts.rs](../crates/chat/src/quest/parts.rs); the commands themselves, `COPY`, `COMPARE`, `TAKE_IN` and `REMOVE` in [desk.rs](../crates/chat/src/desk.rs) |
-| what is looked at, and which answers follow one another | [watch.rs](../crates/chat/src/quest/watch.rs), `see` and `first` |
-| what who works is told | `task` in [work.rs](../crates/chat/src/quest/work.rs) |
-| what counts as one kind of thing for a yes | `thing` and `kind_of` in [asks.rs](../crates/chat/src/quest/asks.rs); of a change of the app, `may_hold_for_more` in [desk.rs](../crates/app/src/desk.rs) |
-| for which commands a yes is advised | `LOOKS`, `BUILDS` and `RUNS` in [asks.rs](../crates/chat/src/quest/asks.rs) |
-| how long the nutshell and the dive are, what is taken out | [depth.rs](../crates/chat/src/quest/depth.rs) |
-| how the summary is written | its file, [roles/summary.md](../crates/chat/shipped/roles/summary.md) |
-| the order in which a model is chosen | [which.rs](../crates/chat/src/which.rs) |
-| which models the super agent may use | the page Models, under Thinking, "The super agent may use it"; off until you say so |
-| how the page is laid out, and its words | [super-agent.md](../ui/pages/super-agent.md), `quest-question`, `loops-…` and `loop-…` in [ui/components](../ui/components), `quests` in [ui/words](../ui/words) |
-| what whoever works on a task tells the canvas: the one form for all of them | `Told` in [tasks/mod.rs](../crates/app/src/tasks/mod.rs) |
-| what the page says of a task: on the map; opened, in short and in its details | [shown.rs](../crates/app/src/quests/shown.rs); [opened.rs](../crates/app/src/quests/opened.rs), its steps read by [steps.rs](../crates/app/src/quests/steps.rs) |
-| what it says of this moment, how often that is written, and when it is too old | [now.rs](../crates/app/src/quests/now.rs), `AGAIN`, `STILL` and `OLD` |
-| how the places stand and the lines between them, and how narrow a map has one column | [map.md](../ui/elements/map.md), its measures; drawn by [map.rs](../crates/app/src/tasks/map.rs) |
-| from how many tasks on each has a small place | `MANY` in [tasks/mod.rs](../crates/app/src/tasks/mod.rs) |
-| how wide what is open is beside the map, and what it leaves the map | `quests-beside` in [panes.md](../ui/panes.md) |
-| how a flow is drawn, and its signs | [flow.md](../ui/elements/flow.md) and [signs.rs](../crates/app/src/tasks/signs.rs), `sign` |
-| what each press does | [tools/quests.rs](../crates/app/src/tools/quests.rs) |
-| when a quest is begun, and where | [quests.rs](../crates/app/src/quests.rs) |
+| when who works, is asked, is woken | [run.rs](../crates/chat/src/mission/run.rs) |
+| what is said between them, and that it comes once | [letters.rs](../crates/chat/src/mission/letters.rs) |
+| its numbers and the sentences of the code | `cycles/mission.md`, below |
+| what this computer does for it, and who is asked | [hosting/missions.rs](../crates/app/src/hosting/missions.rs) |
+| what a held command may do | [hold.rs](../crates/agent/src/computer/hold.rs) |
+| what whoever works on something tells the canvas: the one form for all of them | `Told` in [tasks/mod.rs](../crates/app/src/tasks/mod.rs) |
+| the page | [super-agent.md](../ui/pages/super-agent.md), and what it says: [quests/missions.rs](../crates/app/src/quests/missions.rs), with a file beside it for each of its pages |
+| what each press and command does | [tools/missions.rs](../crates/app/src/tools/missions.rs) |
 
-### cycles/quest.md
+### cycles/mission.md
 
-Yours goes over it as with `cycles/request.md` (section 2), and is refused in the same way: then what ships is used, and a notice says so. It is read anew before each look, so a change counts for a quest that is at work.
+Yours goes over it as with `cycles/request.md` (section 2), and is refused in the same way. It is read anew each time, so a change counts for a mission that is at work.
 
 | key | ships as | range | what it does |
 |---|---|---|---|
-| `same` | 3 | 2 to 20 | how often a call gives the same, with nothing changed in between, before that is a circle |
-| `mends` | 2 | 1 to 10 | after how many different changes one error is a wrong belief |
-| `many` | 40 | 10 to 1000 | after how many calls an item that nobody handed in is looked at, and again after as many more. It ends nothing |
-| `changes` | 3 | 2 to 50 | how often one file is changed in a round, with no error in between, before that is more than one change |
-| `summed` | 2 | 1 to 20 | how often a chat is summed up before somebody new goes on |
-| `long` | 300 | 50 to 5000 | the most letters of a result, or of what was said, in one line of the record |
-| `around` | 6 | 1 to 50 | how many of the last calls the super agent is shown with a sign |
-| `back` | 2 | 0 to 20 | how often an item found wrong goes back to who made it, before it is stuck |
-| `short-wish` | 12 | 0 to 40 | the most words of a wish that its own tool's answer can close; 0: another tries each |
-| `before` | 6 | 0 to 50 | how many earlier quests the super agent is told of |
-| `showed` | 4 | 1 to 50 | how many of the calls that showed an item it is told of |
+| `status-every` | 15 | 5 to 1000 | after how many model calls one is asked how it stands, where its maker said nothing else |
+| `status-within` | 5 | 1 to 100 | the calls it then has for that |
+| `at-once` | 3 | 1 to 12 | how many work at one moment |
+| `same` | 3 | 2 to 20 | how often a call gives the same before `health.look` tells of a circle |
+| `silent` | 5 | 1 to 600 | the minutes in which nothing came from one, before it is asked anew |
+| `keep-free` | 8 | 0 to 500 | the room on the disk, in GB, under which nobody new is made |
+| `back` | 2 | 0 to 20 | how often work whose proof fails goes back, before its maker is told |
 
-| key | what it does |
-|---|---|
-| `nudge-same-result` | said after the fact, when a call goes in a circle |
-| `nudge-same-error` | the same, when an error outlives the changes |
-| `nudge-nothing-moves` | the same, after `many` calls |
-| `nudge-outside` | the same, when a file is changed that the item is not about |
-| `nudge-more-than-one` | the same, when a round goes on after its one change |
-| `nudge-only-said` | the same, when no tool showed what is called right |
-| `decide` | how the super agent is told to decide about a sign |
-| `said` | how the super agent is told to see to what you say while the work goes on |
-| `text` | under the second `---`: how it holds what was seen against your words, once nothing is left to do |
+| key | what it does | must have |
+|---|---|---|
+| `left-out` | names of folders that are made anew where they are needed: never joined, nor committed | |
+| `status` | said to one who is to say how it stands | |
+| `nobody` | said to the super agent where nobody works | |
+| `fails` | said to one whose proof fails | `{why}` |
+| `undone` | said to a lead that replies while steps are open | `{open}` |
+| `cut` | said to one that goes on after the app was ended in the middle | `{goal}` |
+| `halted` | said to one that goes on after the mission was stopped in the middle | `{why}` `{goal}` |
+| `both` | said to a worker whose lines another changed too | `{files}` |
+| `in-vain` | said to one whose helpers came back with nothing new, and where it would make another | `{count}` |
+| `quiet` | said to one that was silent | |
+| `apart` | where a worker is, and that it is alone there | |
+| `text` | under the second `---`: what each who works is told of its work | `{goal}` `{when}` |
 
-### shapes/once.md
+**What stays in code, and why:** that a callback comes once, that "made" is said by the proof, that one gives no more than it has, that one copy is joined at a time, that a stop is over only when every process is. Each is a promise to you, and no line may take it back.
 
-A shape is a file as well, and yours goes over it in the same way. It is read anew at each turn. It is a kind as any other (section 8): `--call set '{"address":"shape/round-by-round#runs","value":"3"}'`, or Settings, Every part. A number out of its range is refused with its line. Yours is not taken away while a quest that has not ended goes by it: the answer names the quest and its items.
+**Kept from before:** a quest, with its jobs, opens on the same page, whole, with all that was said. Nobody goes on with it. "Forget it" takes it away.
 
-| key | what it does |
-|---|---|
-| `text` | under the second `---`: what who makes the item is told besides |
+**Gap:** a program that puts itself apart from the group it was started in is not found by a stop.
 
-### shapes/round-by-round.md
+**Gap:** two missions in one folder do not wait for one another.
 
-| key | ships as | range | what it does |
-|---|---|---|---|
-| `runs` | 5 | 1 to 50 | how often the measure is run for one number |
-| `least-gain` | 2 | 0 to 50 | by how many percent of the best a round must be better to be kept, also where the runs differ by less |
-| `again` | 3 | 1 to 20 | how many rounds in a row without gain end it with the best there is |
+**Gap:** a command is waited for as long as it takes. One that is to go on beside the work has to be started as a run, `terminal.start`.
 
-| key | what it does |
-|---|---|
-| `text` | under the second `---`: what who makes a round is told besides |
-
-### shapes/side-by-side.md
-
-| key | ships as | range | what it does |
-|---|---|---|---|
-| `long-command` | 10 | 1 to 600 | after how many seconds of one's command another begins, where the server has no room for two |
-| `most-mb` | 2000 | 1 to 1000000 | a folder larger than this is not copied |
-| `leave-mb` | 2000 | 100 to 1000000 | what has to be free on the disk |
-
-| key | what it does |
-|---|---|
-| `left-out` | names of files and folders that are never joined: what was installed or built. `.git` never is, also when it is not named here |
-| `text` | under the second `---`: what who makes a part is told besides |
-
-**What stays in code, and why:**
-
-- That only the code writes the folder while several are at work, one join at a time, and none from another machine: else one would write over the other.
-- Which shape an item has, that no round changes its measure, and that the best is tried before it is done: else the number would be reached by changing what counts it.
-- Which signs there are, their order, and that each but "nothing moves" and "more than one change" ends at the third time in something that is not tried again: else a circle could go on for ever.
-- Which calls change something, which only look, and which show their own result: with a wrong list an item would be closed that nobody saw.
-- What may be said yes to, and for how long; the sandbox; that who made an item never closes it.
-- "This was begun before and not finished": it is looked for in the record, so as not to be said twice.
-- How the tasks are put together from the record. What a role is told besides is its own file.
-- How long the nutshell and the dive are: the role that writes them is told the same in its file.
-
-**Gap:** a yes for the quest to a command, such as `npm test`, holds for what its files say by then, and the model writes those. The answer says so. Each different command asks for its own yes on the computer; in the sandbox none asks.
-
-**Gap:** a tester can look at this app's own pages, and cannot press or fill in anything there.
-
-**Gap:** your words are said to all of a quest, or sent back with one item that is made. An item nobody has begun has no box of its own: say it to all. The small boxes are typed into; dictating is at the box at the top.
-
-**Gap:** a number you name anew while the rounds go on is told to who makes them, and the code still goes by the first one.
-
-**Gap:** what a measure is about, such as time, is off while something else keeps this computer busy. More runs help; the code cannot tell.
-
-**Gap:** a quest that is forgotten before its end leaves its copies beside its folder. An app closed in the moment a quest ends leaves them until that quest is taken up again.
-
-**Gap:** a file that two changed is joined by somebody who has both, also where each changed other lines of it.
-
-**Gap:** what was installed in a copy is not joined. Whoever made it is told to say what has to be installed.
-
-**Gap:** what git kept in a copy, such as a commit, is not joined. Only that it was left out is told.
-
-**Gap:** in another language than English the page's own sentences are in it, and what a model wrote is not translated. In a deep dive the lines that come from the record stay in English.
-
-**Gap:** an instance's engine, and another window or program, asks the same server without standing in this line.
-
-**Gap:** an instance's engine asks the app's one model too, but not a server that wants a key given on the chat's page: that key is never written down, and an instance needs the name of a variable that holds it.
+**Gap:** an instance's engine, and another program, asks the same server without standing in the line of section 2. It asks the app's one model too, but not a server that wants a key given on the chat's page: that key is never written down, and an instance needs the name of a variable that holds it.
 
 ## 15. A word
 

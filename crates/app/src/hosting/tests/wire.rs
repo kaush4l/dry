@@ -148,7 +148,7 @@ fn watchers(watcher: &Watcher) -> (String, String, String, u64) {
 /// A session kept as running, with a terminal the test feeds by hand: no
 /// program, so every byte is the test's own.
 fn a_session_fed_by_hand(scratch: &Scratch, id: &str, number: u32, size: (usize, usize)) {
-    let session = Session { id: id.into(), number, kind: "shell".into(), mode: Mode::Native, folder: scratch.work(), ran: true, state: State::Running };
+    let session = Session { id: id.into(), number, kind: "shell".into(), mode: Mode::Native, folder: scratch.work(), ran: true, run: None, state: State::Running };
     documents::write(&scratch.store(), &session).unwrap();
     terminals::open(id, size.0, size.1);
 }

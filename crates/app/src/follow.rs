@@ -11,6 +11,7 @@
 //!                            are its artifacts as the page shows them? ── yes ──► nothing is done
 //!                                   │ no (a minute passed on its clock, a command wrote a file it shows)
 //!                            put them in the artifact cards ──► fill the page ──► draw
+//!                            did it draw anything? ── a picture that is whole ──► the newest large, the others in a line
 //!                      ──► every second, while any run is at work:
 //!                            how long it was, in the dashboard's numbers of it ──► fill the page ──► draw
 //!   the answer is whole ──► came_back ──► reload (all of it, once)
@@ -36,11 +37,15 @@ use std::time::Duration;
 use dry_core::engine::wire::Growing;
 use dry_core::instances::{Doing, Summary};
 use dry_core::ui::Data;
+#[cfg(not(target_family = "wasm"))]
+use gpui::AppContext as _;
 use gpui::{App, Global};
 
 use crate::instances::seeing::{self, Looking};
+use crate::instances::pictures::{self, Place};
 use crate::instances::{growing, shown};
-use crate::tools::milliseconds_now;
+use crate::quests;
+use crate::tools::{milliseconds_now, own::far};
 use crate::view::{CurrentSkeleton, CurrentSource};
 
 /// How often the window looks whether the answer grew: ten times a second
@@ -53,12 +58,20 @@ const TURNS: &str = "turns";
 /// The object whose records are the open instance's artifacts.
 const ARTIFACTS: &str = "artifacts";
 
+/// The objects whose records are the pictures it made: the newest, and those before it.
+const PICTURES: [&str; 2] = ["newest-picture", "earlier-pictures"];
+
+/// The object whose records are what the person's own tools say.
+const OWN_TOOLS: &str = "own-tools";
+
 /// The object whose records are the last runs, each in numbers.
 const BUILDS: &str = "builds";
 
 /// Every how many looks the artifacts and the time at work are looked at: once a second. They
 /// are files on disk, and none of them changes faster than a person reads.
 const ARTIFACTS_EVERY: u32 = 10;
+/// The same for another computer's missions while another page is shown: every ten seconds.
+const ELSEWHERE_EVERY: u32 = 100;
 
 /// What the window needs to show the answer grow: set again by each reload.
 // (`Global`: GPUI keeps one value of this type for the whole app; code
@@ -76,6 +89,12 @@ struct Following {
     /// looked at again. `None`: there are none to look at, or nothing is
     /// going on that would change them before the next reload.
     artifacts: Option<Looking>,
+    /// Where the pictures are, of the open instance and of those in the panes, and whether they are being looked at now.
+    pictures: Vec<Place>,
+    at_pictures: bool,
+    /// How the computer is asked whose missions the page shows, while it is another, and whether it is asked now.
+    missions_at: Option<pictures::Way>,
+    at_missions: bool,
     /// The runs at work, each with how long it was when the last reload read it.
     at_work: Vec<(String, u64)>,
     /// When that was, in milliseconds since 1970.
@@ -91,14 +110,27 @@ impl Global for Following {}
 /// After a reload: follow the open instance, if its model is asked now,
 /// and its artifacts, while its run goes on. `data` and `cards` are what
 /// the reload read; `files` is what to look at its artifacts with.
-pub fn keep_up(cx: &mut App, data: Data, cards: &[Summary], files: Option<Looking>) {
+pub fn keep_up(cx: &mut App, data: Data, cards: &[Summary], files: Option<Looking>, pictures: Vec<Place>, missions_at: Option<pictures::Way>) {
     let id = asked_now(&data, cards);
     let seen = id.as_deref().and_then(|id| written(cx, id));
+    let at_pictures = cx.try_global::<Following>().is_some_and(|following| following.at_pictures);
+    let (at_missions, was_far) = cx.try_global::<Following>().map_or((false, false), |following| (following.at_missions, following.missions_at.is_some()));
+    if was_far && missions_at.is_none() {
+        quests::far::forget();
+        far::forget();
+    }
+    let is_far = missions_at.is_some();
     let artifacts = files.filter(|files| goes_on(cards, &files.id));
     let looking = cx.try_global::<Following>().is_some_and(|following| following.looking);
     let at_work: Vec<_> = cards.iter().filter(|card| goes_on(cards, &card.id)).map(|card| (card.id.clone(), card.took)).collect();
-    let start = (id.is_some() || artifacts.is_some() || !at_work.is_empty()) && !looking;
-    cx.set_global(Following { id, data, seen, artifacts, at_work, read: milliseconds_now(), looks: 0, looking: looking || start });
+    let start = (id.is_some() || artifacts.is_some() || !at_work.is_empty() || is_far) && !looking;
+    cx.set_global(Following { id, data, seen, artifacts, pictures, at_pictures, missions_at, at_missions, at_work, read: milliseconds_now(), looks: 0, looking: looking || start });
+    // (Once after each reload, whatever the run does: it may have made one in its last step.)
+    look_for_pictures(cx);
+    if is_far && !was_far {
+        look_for_missions(cx);
+        look_for_own_tools(cx);
+    }
     if start {
         look_again_and_again(cx);
     }
@@ -138,7 +170,7 @@ fn look_again_and_again(cx: &mut App) {
 /// not as shown. Gives whether to look again.
 fn look(cx: &mut App) -> bool {
     let following = cx.global_mut::<Following>();
-    if following.id.is_none() && following.artifacts.is_none() && following.at_work.is_empty() {
+    if following.id.is_none() && following.artifacts.is_none() && following.at_work.is_empty() && following.missions_at.is_none() {
         following.looking = false;
         return false;
     }
@@ -150,9 +182,18 @@ fn look(cx: &mut App) -> bool {
             show(cx, now);
         }
     }
+    // (On another page only its sign in the list of pages may change.)
+    let is_there = &*cx.global::<CurrentSource>().0.name == quests::ask::PAGE;
+    if cx.global::<Following>().looks.is_multiple_of(if is_there { ARTIFACTS_EVERY } else { ELSEWHERE_EVERY }) {
+        look_for_missions(cx);
+    }
+    if cx.global::<Following>().looks.is_multiple_of(ELSEWHERE_EVERY) {
+        look_for_own_tools(cx);
+    }
     if at_artifacts {
         show_artifacts(cx);
         show_time(cx);
+        look_for_pictures(cx);
     }
     true
 }
@@ -169,7 +210,7 @@ fn show(cx: &mut App, now: Option<Growing>) {
     draw_if_changed(cx);
     // A pane of the workspace that shows this instance grows with it.
     if let Some(id) = id {
-        crate::workspace::drawn::grew(cx, &id, &lines);
+        crate::workspace::drawn::grew(cx, &id, TURNS, &lines);
     }
 }
 
@@ -185,6 +226,150 @@ fn show_artifacts(cx: &mut App) {
     }
     following.data.replace(ARTIFACTS, cards);
     draw_if_changed(cx);
+}
+
+/// Look for what the open instance drew since, and those in the panes, where it holds nothing up, and put it in the page
+/// once it is there.
+fn look_for_pictures(cx: &mut App) {
+    let following = cx.global_mut::<Following>();
+    if following.at_pictures || following.pictures.is_empty() {
+        return;
+    }
+    following.at_pictures = true;
+    let places = following.pictures.clone();
+    let looks = async move {
+        let mut new = Vec::new();
+        for place in places {
+            if place.look().await {
+                new.push(place.id);
+            }
+        }
+        new
+    };
+    // (A browser has one thread, and waits there only for its computer's answer.)
+    #[cfg(not(target_family = "wasm"))]
+    let looks = cx.background_spawn(looks);
+    cx.spawn(async move |cx| {
+        let new = looks.await;
+        cx.update(|cx| {
+            cx.global_mut::<Following>().at_pictures = false;
+            for id in new {
+                drew(cx, &id);
+            }
+        });
+    })
+    .detach();
+}
+
+/// This one drew something, or one on another computer keeps something else in front of itself: where it is shown, on the
+/// page of the open one (another may be open by now) or in a pane, that is there now.
+fn drew(cx: &mut App, id: &str) {
+    let language = crate::chat::ink::language(cx);
+    let (newest, earlier) = pictures::records(id, language);
+    let seen = pictures::seen_there(id).map(|seen| shown::artifacts(shown::On::ThisMachine, Some(&Ok(seen)), language));
+    crate::workspace::drawn::grew(cx, id, PICTURES[0], &newest);
+    if let Some(seen) = &seen {
+        crate::workspace::drawn::grew(cx, id, ARTIFACTS, seen);
+    }
+    let following = cx.global_mut::<Following>();
+    if following.data.records("instance").first().is_none_or(|open| open.id != id) {
+        return;
+    }
+    for (place, records) in PICTURES.into_iter().zip([newest, earlier]) {
+        following.data.replace(place, records);
+    }
+    if let Some(seen) = seen {
+        following.data.replace(ARTIFACTS, seen);
+    }
+    draw_if_changed(cx);
+}
+
+/// What the person's own tools say on the other computer, now and then: they stand on the dashboard here too.
+fn look_for_own_tools(cx: &mut App) {
+    let Some(way) = cx.global::<Following>().missions_at.clone() else { return };
+    let language = crate::chat::ink::language(cx);
+    let looks = async move { far::look(&way, language).await };
+    #[cfg(not(target_family = "wasm"))]
+    let looks = cx.background_spawn(looks);
+    cx.spawn(async move |cx| {
+        if looks.await {
+            cx.update(|cx| {
+                cx.global_mut::<Following>().data.replace(OWN_TOOLS, far::records());
+                draw_if_changed(cx);
+            });
+        }
+    })
+    .detach();
+}
+
+/// The other computer's missions as it has them now, with what is open here, and what a press has it do before.
+fn far_missions(posts: Vec<(String, serde_json::Value)>, cx: &mut App) {
+    let following = cx.global_mut::<Following>();
+    let Some(way) = following.missions_at.clone() else { return };
+    // (What was pressed goes at once; to look alone, one at a time is enough.)
+    if posts.is_empty() && following.at_missions {
+        return;
+    }
+    following.at_missions = true;
+    let is_pressed = !posts.is_empty();
+    let language = crate::chat::ink::language(cx);
+    let path = crate::with_store(cx, |store| quests::far::path(&crate::tasks::Opened::read(store), language)).unwrap_or_default();
+    let looks = async move {
+        if is_pressed {
+            quests::far::send(&way, posts).await;
+        }
+        quests::far::look(&way, &path).await
+    };
+    #[cfg(not(target_family = "wasm"))]
+    let looks = cx.background_spawn(looks);
+    cx.spawn(async move |cx| {
+        let is_new = looks.await;
+        cx.update(|cx| {
+            cx.global_mut::<Following>().at_missions = false;
+            if is_new || is_pressed {
+                quests::show(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+fn look_for_missions(cx: &mut App) {
+    far_missions(Vec::new(), cx);
+}
+
+/// A press that is another computer's to do, while its missions are shown: done there, or why not. None: it is done here.
+pub fn pressed_there(tool: &str, with: &serde_json::Value, cx: &mut App) -> Option<Result<(), String>> {
+    cx.try_global::<Following>()?.missions_at.as_ref()?;
+    let tool = tool.replace('-', "_");
+    if tool == "open_quest" {
+        let word = |name: &str| with[name].as_str().map(str::trim).filter(|word| !word.is_empty()).map(str::to_string);
+        let kept = crate::with_store(cx, |store| {
+            let all = crate::tasks::Opened::read(store).all;
+            crate::tasks::Opened { quest: word("quest"), item: word("item"), page: word("page"), step: word("step").and_then(|step| step.parse().ok()), file: word("file"), all }.keep(store)
+        });
+        cx.global_mut::<Following>().at_missions = false;
+        look_for_missions(cx);
+        return Some(kept.and_then(|kept| kept));
+    }
+    if tool == "begin_mission" || tool == "forget_mission" || tool == "run_made" || tool == "stop_run" {
+        return Some(Err(crate::chat::ink::language(cx).say(dry_core::ui::word::QUESTS_FAR_BEGINS).to_string()));
+    }
+    let posts = quests::far::posts(&tool, with)?;
+    far_missions(posts, cx);
+    Some(Ok(()))
+}
+
+/// Whether the missions shown are another computer's.
+pub fn is_far(cx: &App) -> bool {
+    cx.try_global::<Following>().is_some_and(|following| following.missions_at.is_some())
+}
+
+/// Whether the page of the missions waits for the first word of another computer.
+#[cfg(not(target_family = "wasm"))]
+pub fn waits_for_another(cx: &mut App) -> bool {
+    let is_there = &*cx.global::<CurrentSource>().0.name == quests::ask::PAGE;
+    is_there && is_far(cx) && !quests::far::is_known()
 }
 
 /// Put how long the runs at work were by now in the dashboard's numbers of them.
@@ -222,26 +407,6 @@ pub fn opened(cx: &App) -> Option<String> {
     following.data.records("loop-opened").first().map(|one| one.id.clone())
 }
 
-/// The records of the super agent's page as they are now, where they are not as the page has them: what
-/// goes on at this moment is in no document, so no reload brings it. Not `is_whole`: only its places were read.
-pub fn loops(cx: &mut App, shown: &crate::tasks::Shown, is_whole: bool) {
-    let Some(following) = cx.try_global::<Following>() else { return };
-    // The frame lists them on every page, among all that runs.
-    let running = crate::running::with_tasks(following.data.records(crate::frame::RUNNING).to_vec(), crate::running::of_tasks(shown));
-    let changed: Vec<_> = shown.objects().into_iter().filter(|(object, _)| is_whole || *object == "loops-going").chain([(crate::frame::RUNNING, running)]).filter(|(object, records)| following.data.records(object) != records.as_slice()).collect();
-    if changed.is_empty() {
-        return;
-    }
-    let following = cx.global_mut::<Following>();
-    changed.into_iter().for_each(|(object, records)| following.data.replace(object, records));
-    let page = cx.global::<CurrentSource>().0.name.clone();
-    let listed = crate::frame::CurrentRunning::of(&cx.global::<crate::view::CurrentUi>().ui, &cx.global::<Following>().data, &page);
-    cx.set_global(listed);
-    cx.refresh_windows();
-    count_who_needs(cx);
-    draw_if_changed(cx);
-}
-
 /// How many tasks and chats needed the person when it was last looked.
 struct WhoNeeds(usize);
 
@@ -277,9 +442,10 @@ fn written(cx: &App, id: &str) -> Option<Growing> {
     if let Some(far) = cx.try_global::<crate::connect::Showing>().and_then(|showing| showing.far()) {
         return far.growing().remove(id);
     }
-    // (A browser page is never connected to a far server.)
     #[cfg(target_family = "wasm")]
-    let _ = cx;
+    if let Some(far) = crate::web::connect::far(cx) {
+        return far.growing().remove(id);
+    }
     growing::of(id)
 }
 

@@ -87,7 +87,7 @@ pub const CANNOT_SERVE: Option<Word> = None;
 
 /// Why this app cannot connect to a server here, when it cannot.
 #[cfg(target_family = "wasm")]
-pub const CANNOT_CONNECT: Option<Word> = Some(word::HOST_PAGE_NO_CONNECTING);
+pub const CANNOT_CONNECT: Option<Word> = Some(word::HOST_PAGE_NO_COMPUTER_HERE);
 #[cfg(not(target_family = "wasm"))]
 pub const CANNOT_CONNECT: Option<Word> = None;
 
@@ -147,6 +147,17 @@ pub fn folder_for_a_terminal(_typed: Option<&str>) -> Result<String, String> {
     Err(refused(CANNOT_OPEN_TERMINAL))
 }
 
+/// Go on with an instance in a terminal of this computer (`sessions::goes_on`).
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub fn goes_on(store: &dyn crate::store::Store, id: &str) -> Result<crate::sessions::Session, String> {
+    crate::sessions::goes_on(store, id)
+}
+
+#[cfg(any(target_family = "wasm", target_os = "ios"))]
+pub fn goes_on(_store: &dyn crate::store::Store, id: &str) -> Result<crate::sessions::Session, String> {
+    Err(format!("{id}: a terminal opens on the computer itself, in the app there."))
+}
+
 /// The Linux machines this app runs now, and what each uses: a browser
 /// page's own (`web/kernels.rs`, as it last asked), and the Mac app's, in
 /// its hidden page (`kernel_host/kernels.rs`). Anywhere else there are
@@ -199,7 +210,9 @@ pub fn sandbox() -> Result<chat::Known, String> {
 /// what they are told of it, the folder theirs are in, and one piece of
 /// their work.
 #[cfg(all(unix, not(target_os = "ios")))]
-pub use crate::computer::{act as on_this_computer, end_all as end_computers_programs, folder as computers_home, known as computer, look_round as look_round_the_computer};
+pub use dry_agent::computer::why_it_cannot_hold;
+#[cfg(all(unix, not(target_os = "ios")))]
+pub use crate::computer::{act as on_this_computer, end_all as end_computers_programs, folder as computers_home, known as computer, note_in as note_programs_in, look_round as look_round_the_computer};
 
 /// Why no agent works on the machine this was built for, when none can.
 #[cfg(target_family = "wasm")]
@@ -310,29 +323,39 @@ pub fn stop_kernel(id: &str) -> Result<String, String> {
 }
 
 /// What turns speech into words here (`dry_core::voice`): on a Mac the
-/// system's own recogniser, held to this computer; in a browser the
-/// browser's; elsewhere none is built yet, and it says so.
+/// system's own recogniser, held to this computer; in a browser that of
+/// the computer it is paired with, or else the browser's; elsewhere none is built yet, and it says so.
 #[cfg(target_os = "macos")]
 pub fn listener() -> Box<dyn dry_core::voice::Listener> {
     Box::new(crate::mac_voice::Microphone::new())
 }
 #[cfg(target_family = "wasm")]
 pub fn listener() -> Box<dyn dry_core::voice::Listener> {
-    Box::new(crate::web::listener::Page::new())
+    Box::new(crate::web::lent::Ears::new())
 }
 #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
 pub fn listener() -> Box<dyn dry_core::voice::Listener> {
     Box::new(crate::voice::NotBuilt)
 }
 
-/// What says words aloud here: the system's voices, or the browser's.
+/// The computer that turns what is dictated here into words, where a page has one that does; none: this device does,
+/// or whoever `listener` says.
+#[cfg(target_family = "wasm")]
+pub use crate::web::lent::hears_at;
+#[cfg(not(target_family = "wasm"))]
+pub fn hears_at(_language: &str) -> Option<String> {
+    None
+}
+
+/// What says words aloud here: the system's voices; in a browser that of the computer it is paired with, or else the
+/// browser's.
 #[cfg(target_os = "macos")]
 pub fn speaker() -> Box<dyn dry_core::voice::Speaker> {
     Box::new(crate::mac_voice::MacVoice::new())
 }
 #[cfg(target_family = "wasm")]
 pub fn speaker() -> Box<dyn dry_core::voice::Speaker> {
-    Box::new(crate::web::speaker::PageVoice::new())
+    Box::new(crate::web::lent::Mouth::new())
 }
 #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
 pub fn speaker() -> Box<dyn dry_core::voice::Speaker> {
@@ -371,6 +394,13 @@ pub fn cannot_run(_model: &dry_core::models::Model) -> Option<dry_core::voice::W
 pub fn cannot_run(_model: &dry_core::models::Model) -> Option<dry_core::voice::Why> {
     Some(dry_core::voice::Why::NotBuilt)
 }
+
+/// Why no program that hears or speaks is started here; none: it is. (A computer with no microphone built in this app
+/// still lends one to a paired page: `serve/voice.rs`.)
+#[cfg(any(target_family = "wasm", target_os = "ios"))]
+pub const CANNOT_START_A_PLUG: Option<dry_core::voice::Why> = Some(dry_core::voice::Why::NotBuilt);
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub const CANNOT_START_A_PLUG: Option<dry_core::voice::Why> = None;
 
 /// Why no server is asked to hear or to speak here, when none is.
 #[cfg(target_family = "wasm")]
@@ -475,9 +505,9 @@ pub enum Held {
 /// question to the person, and its settings, where it has any that can be
 /// opened from here; and who gives it, in words.
 #[cfg(target_os = "macos")]
-pub use crate::mac_permissions::{ask_for, has_settings_of, held, look_at_permissions, open_settings_of, who_gives};
+pub use crate::mac_permissions::{ask_for, held, look_at_permissions, open_settings_of, settings_button, who_gives};
 #[cfg(target_family = "wasm")]
-pub use crate::web::permissions::{ask_for, has_settings_of, held, look_at_permissions, open_settings_of, who_gives};
+pub use crate::web::permissions::{ask_for, held, look_at_permissions, open_settings_of, settings_button, who_gives};
 
 /// Elsewhere nothing is built that listens, and the system asks nobody.
 #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
@@ -497,8 +527,8 @@ mod no_permissions {
     pub fn ask_for(_: Permission) -> Result<(), String> {
         Err("this system is asked for nothing".to_string())
     }
-    pub fn has_settings_of(_: Permission) -> bool {
-        false
+    pub fn settings_button(_: Permission) -> Option<Word> {
+        None
     }
     pub fn open_settings_of(_: Permission) -> Result<(), String> {
         Err("this system's settings are not opened from here".to_string())
@@ -508,13 +538,19 @@ mod no_permissions {
     }
 }
 #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
-pub use no_permissions::{ask_for, has_settings_of, held, look_at_permissions, open_settings_of, who_gives};
+pub use no_permissions::{ask_for, held, look_at_permissions, open_settings_of, settings_button, who_gives};
 
 /// What gives an app its permissions here: the system, or the browser.
 #[cfg(target_family = "wasm")]
 pub const THE_SYSTEM: crate::permissions::Source = crate::permissions::Source::Browser;
 #[cfg(not(target_family = "wasm"))]
 pub const THE_SYSTEM: crate::permissions::Source = crate::permissions::Source::System;
+
+/// The notices in words: on, not asked for yet, and refused. A page's are sent by the computer it is paired with.
+#[cfg(target_family = "wasm")]
+pub const NOTICES: [dry_core::ui::Word; 3] = [dry_core::ui::word::PERMISSIONS_NOTICES_PAGE_ON, dry_core::ui::word::PERMISSIONS_NOTICES_PAGE_ASKS, dry_core::ui::word::PERMISSIONS_NOTICES_PAGE_OFF];
+#[cfg(not(target_family = "wasm"))]
+pub const NOTICES: [dry_core::ui::Word; 3] = [dry_core::ui::word::PERMISSIONS_NOTICES_READY, dry_core::ui::word::PERMISSIONS_NOTICES_ASKS, dry_core::ui::word::PERMISSIONS_NOTICES_OFF];
 
 /// Where what the app keeps is, in a sentence.
 #[cfg(target_family = "wasm")]
@@ -706,7 +742,7 @@ pub use crate::sessions::there::{attach as attach_there, far_sessions, open as o
 /// cannot: a phone shows no terminal yet, and a browser page has no
 /// client yet. Each tool of the connect mode says it.
 #[cfg(target_family = "wasm")]
-const CANNOT_ATTACH: &str = "A browser page will reach a server's sessions through its own client, which is not built yet.";
+const CANNOT_ATTACH: &str = "A browser page will reach a server's sessions only as the agents that work there: a terminal of the computer is not shown in a page yet.";
 #[cfg(target_os = "ios")]
 const CANNOT_ATTACH: &str = "A phone shows no terminal yet, so it attaches to no session of a server: a computer does.";
 
@@ -735,26 +771,24 @@ pub fn remove_there(_store: &dyn crate::store::Store, _id: &str) -> Result<Strin
     Err(CANNOT_ATTACH.to_string())
 }
 
-/// A browser page cannot connect yet: each connect tool says why.
+/// A browser page is a client of the dry that served it, and of no other: each connect tool says how.
 #[cfg(target_family = "wasm")]
 pub fn connect_by_link(_store: &dyn crate::store::Store, _link: &str) -> Result<String, String> {
-    Err(refused(CANNOT_CONNECT))
+    Err(refused(Some(word::HOST_PAGE_NOT_PAIRED)))
 }
 
 #[cfg(target_family = "wasm")]
 pub fn look_at_server(_store: &dyn crate::store::Store, _address: &str) -> Result<String, String> {
-    Err(refused(CANNOT_CONNECT))
+    Err(refused(Some(word::HOST_PAGE_NOT_PAIRED)))
 }
 
 #[cfg(target_family = "wasm")]
 pub fn pair_with_server(_store: &dyn crate::store::Store, _code: &str) -> Result<String, String> {
-    Err(refused(CANNOT_CONNECT))
+    Err(refused(Some(word::HOST_PAGE_NOT_PAIRED)))
 }
 
 #[cfg(target_family = "wasm")]
-pub fn disconnect(_store: &dyn crate::store::Store) -> Result<String, String> {
-    Ok("not connected to a server".to_string())
-}
+pub use crate::web::connect::disconnect;
 
 /// The system this was built for, as a column of the table in `targets.rs`.
 /// One that has no column does not compile its tests.

@@ -182,6 +182,7 @@ mod tests {
     use super::*;
     use crate::store::Files;
     use dry_core::engine::Heard;
+    use dry_core::instances::Begin;
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -322,7 +323,7 @@ mod tests {
         std::fs::create_dir_all(state.join("models")).unwrap();
         std::fs::write(state.join("models/local.md"), LOCAL).unwrap();
         let store = Files::new(&state);
-        start_in(&store, ENGINE, None, project.to_str(), &host::offered()).unwrap();
+        start_in(&store, ENGINE, None, &Begin::in_folder(project.to_str().unwrap()), &host::offered()).unwrap();
         steer(&store, "helper-1", Steer::Say("Go on".into()), &host::offered()).unwrap();
         let job = the_job(&store, "helper-1");
         let sent = asked(&store, &job, &plain(&job)).unwrap().body.to_string();

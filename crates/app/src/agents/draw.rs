@@ -3,7 +3,7 @@
 use chat::{Machine, Note, REASONING};
 use dry_core::models::Role;
 use dry_core::ui::{Word, icon, measure, pane, word};
-use engine::{ArtifactSpec, EngineSpec, Phase};
+use engine::{ArtifactSpec, BY_SKILL, EngineSpec};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px};
 use gpui_component::button::{Button, ButtonVariants};
@@ -12,10 +12,9 @@ use gpui_component::resizable::HandleEdge;
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Selectable as _, Sizable, h_flex, v_flex};
 
-use super::change::{Change, artifact_names, phase_names, phases_in_order, ships, skill_names};
+use super::change::{Change, artifact_names, ships, skill_names};
 use super::{Asking, Listed, Page, Row, Shown, Words, folder_of, is_working};
 use crate::chat::ink::{Ink, first_line};
-use crate::chat::plan;
 use crate::elements::measured_px;
 use crate::models::current;
 use crate::panes;
@@ -77,7 +76,7 @@ impl Render for Page {
 impl Shown {
     /// What its line of this key names and it is without: on, so that it can be turned off.
     fn gone(&self, key: &str, ink: &Ink) -> Vec<Choice> {
-        let has = [skill_names(&self.agent.skills), skill_names(&self.agent.always), artifact_names(&self.agent.artifacts), phase_names(&self.agent.phases)].concat();
+        let has = [skill_names(&self.agent.skills), skill_names(&self.agent.always), artifact_names(&self.agent.artifacts)].concat();
         let gone = self.gone.iter().filter(|gone| gone.key == key && !has.contains(&gone.name));
         gone.map(|gone| Choice { name: gone.name.clone(), about: ink.say.say(word::AGENTS_GONE).into(), is_on: true, is_given: false, more: None }).collect()
     }
@@ -175,7 +174,7 @@ impl Page {
     fn overview(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let about = self.shown.as_ref().map(|shown| shown.agent.description.clone()).unwrap_or_default();
         let mut parts = vec![self.head(self.open.clone(), about, ink)];
-        parts.extend(self.attention(ink));
+        parts.extend(self.attention(ink, cx));
         if let Ok(shown) = &self.shown {
             let is_open = self.shows_all(&shown.agent, cx);
             let more = ink.fold("agent-more", word::AGENTS_MORE, is_open).on_click(cx.listener(move |page, _, _, cx| page.show_all(!is_open, cx)));
@@ -196,7 +195,7 @@ impl Page {
     }
 
     /// What keeps the agent from working, when anything does.
-    fn attention(&self, ink: &Ink) -> Option<Div> {
+    fn attention(&self, ink: &Ink, cx: &Context<Self>) -> Option<Div> {
         let mut lines: Vec<AnyElement> = Vec::new();
         if let Err(problem) = &self.shown {
             lines.push(warning(word::AGENTS_UNREADABLE, problem.clone(), None, ink));
@@ -206,11 +205,16 @@ impl Page {
             let about = ink.say.fill(word::AGENTS_ABOUT_UNKNOWN_TOOLS, &[("names", &unknown.join(", "))]);
             lines.push(warning(word::AGENTS_UNKNOWN_TOOLS, about, None, ink));
         }
+        // Its file is from when work went in phases: it says what that line does no longer, and the person takes it out.
+        if let Some(agent) = self.shown.as_ref().ok().map(|shown| &shown.agent).filter(|agent| !agent.phases.is_empty() || !agent.ask.is_empty()) {
+            let out = Button::new("no-phases").label(ink.say.say(word::AGENTS_TAKE_OUT)).small().on_click(cx.listener(|page, _, _, cx| page.change(Row::Phases, Change::NoPhases, cx)));
+            let (title, about, names) = if agent.ask.is_empty() { (word::AGENTS_PHASES, word::AGENTS_ABOUT_PHASES, &agent.phases) } else { (word::AGENTS_CANNOT_START, word::AGENTS_ABOUT_WAITS, &agent.ask) };
+            lines.push(warning(title, ink.say.fill(about, &[("names", &names.join(", "))]), Some(out), ink));
+        }
         // Each file once: first what this agent is without, then what no agent can be given.
-        let gone = |stops: bool| self.shown.iter().flat_map(move |shown| shown.gone.iter().filter(move |gone| chat::agents::stops(&shown.agent, gone) == stops)).map(|gone| gone.why.to_string()).collect::<Vec<String>>();
-        let (stops, without) = (gone(true), gone(false));
-        let unread: Vec<String> = self.given.unread.iter().map(|why| why.to_string()).filter(|why| !stops.iter().chain(&without).any(|said| said.contains(why))).collect();
-        for (title, files) in [(word::AGENTS_CANNOT_START, stops), (word::AGENTS_WITHOUT, without), (word::AGENTS_NOT_GIVEN, unread)] {
+        let without: Vec<String> = self.shown.iter().flat_map(|shown| &shown.gone).map(|gone| gone.why.to_string()).collect();
+        let unread: Vec<String> = self.given.unread.iter().map(|why| why.to_string()).filter(|why| !without.iter().any(|said| said.contains(why))).collect();
+        for (title, files) in [(word::AGENTS_WITHOUT, without), (word::AGENTS_NOT_GIVEN, unread)] {
             if !files.is_empty() {
                 lines.push(warning(title, files.join("\n"), None, ink));
             }
@@ -220,8 +224,8 @@ impl Page {
 
     /// The tools its file names and the app has not.
     fn unknown_tools(&self, agent: &EngineSpec) -> Vec<String> {
-        let tools = super::tools_for(agent, &self.toolbox);
-        let is_known = |name: &String| name == "reply" || tools.iter().any(|(known, _)| known == name);
+        let tools = super::tools_for(self.files.as_ref(), agent, &self.toolbox);
+        let is_known = |name: &String| name == "reply" || name == BY_SKILL || tools.iter().any(|(known, _)| known == name);
         agent.tools.iter().filter(|name| !is_known(name)).cloned().collect()
     }
 
@@ -284,7 +288,8 @@ impl Page {
         let given = &self.given;
         let skills = given.skills.iter().map(|skill| choice(&skills, |artifact| skill_names(&artifact.skills), skill.name.clone(), skill.description.clone())).chain(shown.gone("skills", ink)).collect();
         let always = given.skills.iter().map(|skill| choice(&always, |artifact| skill_names(&artifact.always), skill.name.clone(), skill.description.clone())).chain(shown.gone("always", ink)).collect();
-        let mut tools: Vec<Choice> = super::tools_for(agent, &self.toolbox).into_iter().map(|(name, about)| choice(&agent.tools, |artifact| artifact.tools.clone(), name, about)).collect();
+        let by_skill = choice(&agent.tools, |artifact| artifact.tools.clone(), BY_SKILL.into(), ink.say.say(word::AGENTS_TOOLS_BY_SKILL).into());
+        let mut tools: Vec<Choice> = std::iter::once(by_skill).chain(super::tools_for(self.files.as_ref(), agent, &self.toolbox).into_iter().map(|(name, about)| choice(&agent.tools, |artifact| artifact.tools.clone(), name, about))).collect();
         tools.extend(self.unknown_tools(agent).into_iter().map(|name| Choice { name, about: ink.say.say(word::AGENTS_NO_SUCH_TOOL).into(), is_on: true, is_given: false, more: None }));
         let artifacts = given.artifacts.iter().map(|artifact| choice(&artifacts, |_| Vec::new(), artifact.name.clone(), artifact.description.clone())).chain(shown.gone("artifacts", ink)).collect();
         let rows = vec![
@@ -298,14 +303,9 @@ impl Page {
 
     fn works(&self, shown: &Shown, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let agent = &shown.agent;
-        let has = phase_names(&agent.phases);
-        let find = |name: &String| self.given.phases.iter().find(|phase| phase.name == *name);
-        let choice = |phase: &Phase| Choice { name: phase.name.clone(), about: phase.description.clone(), is_on: has.contains(&phase.name), is_given: false, more: Some(v_flex().w_full().gap(ink.gap[0]).child(goal(phase, ink)).children(has.contains(&phase.name).then(|| self.waits(&phase.name, agent, ink, cx))).into_any_element()) };
-        let phases: Vec<Choice> = phases_in_order(&has, &phase_names(&self.given.phases)).iter().filter_map(find).map(choice).chain(shown.gone("phases", ink)).collect();
         let place = self.place(agent, ink, cx);
         let rows = vec![
             place,
-            self.chooses((Row::Phases, word::AGENTS_PHASES, word::AGENTS_ABOUT_PHASES), phases, Change::Phase, ink, cx),
             self.opens((Row::Retries, word::AGENTS_RETRIES, word::AGENTS_ABOUT_RETRIES), agent.retries.to_string(), None, ink, cx),
             self.opens((Row::Folder, word::AGENTS_FOLDER, word::AGENTS_ABOUT_FOLDER), folder_of(agent), None, ink, cx),
         ];
@@ -328,17 +328,6 @@ impl Page {
         let value = own.map_or(the_apps, |own| Machine::named(own).map_or(own.to_string(), |machine| called(machine).to_string()));
         let about = if machines.known(Machine::Computer).is_ok() { word::AGENTS_ABOUT_PLACE } else { word::AGENTS_ABOUT_PLACE_SANDBOX };
         self.opens((Row::Place, word::AGENTS_PLACE, about), value, Some(inside), ink, cx)
-    }
-
-    /// Whether it waits for the person's word after a phase.
-    fn waits(&self, phase: &str, agent: &EngineSpec, ink: &Ink, cx: &Context<Self>) -> Div {
-        let (name, says) = (phase.to_string(), ink.say.say(word::AGENTS_WAIT_FOR_ME));
-        let turn = Switch::new(SharedString::from(format!("ask-{phase}")))
-            .checked(agent.ask.contains(&name))
-            .small()
-            .accessibility_label(format!("{phase}: {says}"))
-            .on_click(cx.listener(move |page, on: &bool, _, cx| page.change(Row::Phases, Change::Ask(name.clone(), *on), cx)));
-        h_flex().gap(ink.gap[1]).child(turn).child(ink.hint(word::AGENTS_WAIT_FOR_ME))
     }
 
     // ── Rows ─────────────────────────────────────────────────────────────
@@ -439,9 +428,9 @@ impl Page {
             }
             _ => self.actions(is_needed, ink, cx),
         };
-        let why = match &self.in_quest {
+        let why = match &self.in_mission {
             _ if is_working(&self.files, &self.open) => Some(ink.say.say(word::AGENTS_IS_WORKING).to_string()),
-            Some(quest) => Some(ink.say.fill(word::AGENTS_IN_A_QUEST, &[("quest", quest)])),
+            Some(mission) => Some(ink.say.fill(word::AGENTS_IN_A_MISSION, &[("mission", mission)])),
             None => None,
         };
         let inside = inside.max_w(measured_px(measure::AGENTS_FORM, cx)).mx_auto().px(if self.narrow { ink.inset[1] } else { ink.inset[2] }).py(ink.inset[1]).children(why.map(|why| ink.note(why)));
@@ -534,12 +523,6 @@ fn in_check(id: &str, line: Div, cx: &Context<Page>) -> AnyElement {
     div().relative().w_full().child(line).children(probe).into_any_element()
 }
 
-/// A phase's goal, and the checklist it starts with.
-fn goal(phase: &Phase, ink: &Ink) -> AnyElement {
-    let items = phase.items();
-    v_flex().w_full().gap(ink.gap[0]).child(div().in_style(&ink.small).child(phase.goal())).children(items.iter().map(|item| plan::item(item, false, ink))).into_any_element()
-}
-
 // (The chat of the tests is there only on a computer.)
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
@@ -550,6 +533,7 @@ mod tests {
     #[test]
     fn a_tool_an_artifact_gives_is_on_by_that_artifact_until_the_agents_own_line_has_it() {
         let files = crate::chat::tests::store_over(Arc::new(engine::Memory::default()));
+        chat::agents::set(&files, "builder", "artifacts", "workspace").unwrap();
         let builder = chat::agents::agent(&files, "builder").unwrap();
         let tools: Given = |artifact| artifact.tools.clone();
         let terminal = "terminal".to_string();

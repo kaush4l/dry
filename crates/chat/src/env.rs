@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use engine::inference::Asked;
-use engine::tool::{Artifact, Call, Made, Part, Tool};
+use engine::tool::{Artifact, Call, Does, Made, Part, Tool};
 use engine::{EngineSpec, Said, Store};
 use serde::{Deserialize, Serialize};
 
@@ -84,8 +84,8 @@ fn artifact(desk: &Desk, spec: &EngineSpec) -> Artifact {
         Ok(env) => ours.goes(env),
         Err(why) => failed(why),
     });
-    let tool = |name: &str, args: &[&str], description: &str, call| Part::Tool(Tool { name: name.into(), description: description.into(), args: args.iter().map(|arg| arg.to_string()).collect(), call });
-    let parts = vec![tool("list", &[], "Yours, and the kinds there are.", list), tool("create", &["name", "kind"], "Another: sandbox or computer.", create)];
+    let tool = |name: &str, args: &[&str], description: &str, call| Part::Tool(Tool::new(name, description, args, call));
+    let parts = vec![tool("list", &[], "Yours, and the kinds there are.", list).that(Does::Looks), tool("create", &["name", "kind: sandbox | computer"], "Another: sandbox or computer.", create)];
     Artifact { name: ENV.into(), description: "Where your files and commands are. You have one; it starts by itself.".into(), parts, context: None }
 }
 
@@ -226,47 +226,24 @@ mod tests {
         assert!(matches!(&asked.lock().unwrap()[..], [.., Wish::Env(Env::List { at })] if at.machine == Machine::Computer));
     }
 
-    /// It is said in one line, with a line for each of its two calls. What that costs every request is
-    /// held to here.
+    /// It comes with the skill `machines`, which is one line until it is opened.
     #[test]
-    fn it_adds_little_to_the_prompt_and_only_to_an_agent_with_a_terminal() {
+    fn it_costs_the_prompt_one_line_and_only_an_agent_with_a_terminal_has_it() {
         let (files, (desk, _)) = (store(), desk());
-        let prompt = |name: &str| crate::engine(&files, &crate::toolbox(Arc::new(Mutex::new(Themes::of(Vec::new()))), &desk), name, crate::inference(&crate::Settings::default())).unwrap().tools.parts;
+        let engine = |name: &str| crate::engine(&files, &crate::toolbox(Arc::new(Mutex::new(Themes::of(Vec::new()))), &desk), name, crate::inference(&crate::Settings::default())).unwrap();
         let said = |name: &str| {
-            let tools = engine::element::tools::Tools { parts: prompt(name).into_iter().filter(|part| part.name() == ENV).collect() };
-            engine::element::Element::write(&tools).lines().filter(|line| line.starts_with('\t')).map(|line| format!("{line}\n")).collect::<String>()
+            let engine = engine(name);
+            let has = engine.tools.every().iter().any(|tool| tool.name == "env.create");
+            assert_eq!(engine.skills.has("machines"), has);
+            assert!(!engine::element::Element::write(&engine.tools).contains("env."), "it does not stand there unopened");
+            if has { "env" } else { "" }
         };
-        assert_eq!(said("chat"), "\tenv: Where your files and commands are. You have one; it starts by itself.\n\t\t.list(): Yours, and the kinds there are.\n\t\t.create(name, kind): Another: sandbox or computer.\n");
-        assert_eq!(said("builder").len(), said("chat").len());
+        assert_eq!((said("chat"), said("builder")), ("env", "env"));
         crate::agents::make(&files, "ada", "", "").unwrap();
         crate::agents::set(&files, "ada", "team", "chat").unwrap();
         assert_eq!(said("ada"), "", "one on a team works where its maker does");
         crate::agents::set(&files, "ada", "team", "").unwrap();
-        crate::agents::set(&files, "ada", "tools", "app").unwrap();
+        crate::agents::set(&files, "ada", "skills", "app").unwrap();
         assert_eq!(said("ada"), "");
-    }
-
-    /// Two at work by turns on one thread: each asks for its own item, and nobody for the other's.
-    #[test]
-    fn what_is_asked_of_the_app_says_which_item_it_is_for() {
-        let (desk, mut wishes) = crate::desk::desk();
-        let ask = |n: usize| {
-            let desk = desk.clone();
-            crate::desk::done_by(("shop-1".to_string(), n), async move {
-                let mut is_new = true;
-                std::future::poll_fn(|_| if std::mem::take(&mut is_new) { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }).await;
-                let _ = desk.ask(Wish::Delete { kind: "x".into(), name: n.to_string() }).await;
-            })
-        };
-        let mut both = [Box::pin(ask(1)), Box::pin(ask(2))];
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        for _ in 0..2 {
-            both.iter_mut().for_each(|one| assert!(one.as_mut().poll(&mut cx).is_pending()));
-        }
-        assert_eq!(crate::desk::by(), None);
-        for n in [1, 2] {
-            let Request { wish, by, .. } = pollster::block_on(wishes.recv()).unwrap();
-            assert_eq!((wish, by), (Wish::Delete { kind: "x".into(), name: n.to_string() }, Some(("shop-1".to_string(), n))));
-        }
     }
 }

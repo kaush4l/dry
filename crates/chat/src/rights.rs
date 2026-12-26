@@ -31,13 +31,14 @@ pub struct Rights {
     folder: Option<String>,
     may_join: bool,
     max_steps: Option<u32>,
-    phases: Vec<String>,
-    /// The phases after which the person is waited for, each with those that come after it.
-    waits: Vec<(String, Vec<String>)>,
+    /// Phases after which its file has it wait for the person. It does not start with them (`engine::ReactEngine`).
+    waits: Vec<String>,
     /// What an engine is offered in each of its phases.
     in_phases: Vec<(String, BTreeSet<String>)>,
     /// The model it asks, where its own file names one.
     pub model: Option<String>,
+    /// The models it may pick for others, where its file names them.
+    may_use: Vec<String>,
     /// What its lists name and it is without.
     pub gone: Vec<Gone>,
 }
@@ -48,14 +49,12 @@ pub fn everyone(store: &Arc<dyn Store>) -> BTreeMap<String, Result<Rights, Strin
     let words = |problem: Error| problem.to_string();
     let toolbox = every_tool();
     let of = |spec: EngineSpec| -> Result<Rights, Error> {
-        let mut calls: BTreeSet<String> = spec.parts(&toolbox)?.iter().flat_map(|part| flatten(part, "")).map(|tool| tool.name).collect();
+        let mut calls: BTreeSet<String> = spec.parts(&toolbox, store.as_ref())?.iter().flat_map(|part| flatten(part, "")).map(|tool| tool.name).collect();
         calls.extend(spec.memory.then(|| "memory".to_string()));
         calls.extend(env::has(&spec).then(|| env::ENV.to_string()));
-        let phases: Vec<String> = spec.phases.iter().map(|phase| phase.name.clone()).collect();
-        let waits = phases.iter().enumerate().filter(|(_, phase)| spec.ask.iter().any(|asked| asked.eq_ignore_ascii_case(phase))).map(|(at, phase)| (phase.clone(), phases[at + 1..].to_vec())).collect();
         let folder = Some(folder::name_of(&spec)).filter(|folder| !folder::is_own(&spec.name, folder));
         let place = spec.place.as_deref().and_then(|place| Machine::named(place).ok());
-        Ok(Rights { calls, place, folder, may_join: spec.team.as_deref() == Some(MAY_JOIN), max_steps: spec.max_steps, phases, waits, in_phases: Vec::new(), model: spec.model, gone: Vec::new() })
+        Ok(Rights { calls, place, folder, may_join: spec.team.as_deref() == Some(MAY_JOIN), max_steps: spec.max_steps, waits: spec.ask, in_phases: Vec::new(), model: spec.model, may_use: spec.may_use, gone: Vec::new() })
     };
     let names = |kind| agents::or_nothing(store.names(kind));
     let agent = |name: &str| {
@@ -110,11 +109,13 @@ impl Rights {
         if let Some(most) = before.max_steps.filter(|most| self.max_steps.is_none_or(|now| now > *most)) {
             gained.push(format!("go on for more than {most} steps"));
         }
-        let is_held = |(phase, later): &(String, Vec<String>)| {
-            let still_after = |now: &Vec<String>| later.iter().all(|one| now.contains(one) || !self.phases.contains(one));
-            self.waits.iter().any(|(one, now)| one == phase && still_after(now))
-        };
-        gained.extend(before.waits.iter().filter(|wait| !is_held(wait)).map(|(phase, _)| format!("go on after the phase {phase} without your word")));
+        let more: Vec<&str> = self.may_use.iter().filter(|model| !before.may_use.contains(model)).map(String::as_str).collect();
+        if !before.may_use.is_empty() && (self.may_use.is_empty() || !more.is_empty()) {
+            gained.push(format!("give work to {}", if self.may_use.is_empty() { "every model you let it use".to_string() } else { more.join(", ") }));
+        }
+        if !before.waits.is_empty() && self.waits.is_empty() {
+            gained.push(format!("work without waiting for your word after {}", before.waits.join(", ")));
+        }
         gained
     }
 
@@ -164,38 +165,42 @@ mod tests {
     fn whatever_gives_more_is_seen_and_what_takes_away_is_not() {
         on_every_place(|store| {
             with(store.as_ref(), "agent", "chat", &[("tools", "theme, app, files.open")]);
-            with(store.as_ref(), "agent", "ada", &[("instructions", "Hi."), ("tools", "files.open"), ("phases", "design, build, check"), ("ask", "design"), ("max_steps", "9"), ("place", "sandbox")]);
+            with(store.as_ref(), "agent", "ada", &[("instructions", "Hi."), ("tools", "files.open"), ("phases", "design, build, check"), ("ask", "design"), ("max_steps", "9"), ("place", "sandbox"), ("may_use", "small")]);
+            with(store.as_ref(), "agent", "bo", &[("instructions", "Hi."), ("artifacts", "workspace")]);
             let change = |kind: &'static str, name: &'static str, key: &'static str, value: &'static str| gained(store, move |store| with(store, kind, name, &[(key, value)]));
             for (kind, name, key, value, expected) in [
                 ("agent", "ada", "tools", "files.open, terminal", "the agent ada: call env, terminal"),
-                ("agent", "ada", "tools", "files", "the agent ada: call files.close, files.edit, files.write"),
-                ("agent", "ada", "artifacts", "workspace", "the agent ada: call env, files.close, files.edit, files.write, preview, terminal"),
+                ("agent", "ada", "tools", "files", "the agent ada: call files.edit, files.write"),
+                ("agent", "ada", "artifacts", "workspace", "the agent ada: call env, files.edit, files.write, preview, terminal"),
                 ("agent", "ada", "memory", "on", "the agent ada: call memory"),
                 ("agent", "ada", "place", "computer", "the agent ada: work on this computer itself"),
                 ("agent", "ada", "place", "", "the agent ada: work on this computer itself, where the app is set to that"),
                 ("agent", "ada", "folder", "dev/chat", "the agent ada: work in the folder dev/chat"),
                 ("agent", "ada", "team", "may join", "the agent ada: be given work by the super agent"),
+                ("agent", "ada", "may_use", "", "the agent ada: give work to every model you let it use"),
+                ("agent", "ada", "may_use", "small, big", "the agent ada: give work to big"),
                 ("agent", "ada", "max_steps", "", "the agent ada: go on for more than 9 steps"),
-                ("agent", "ada", "ask", "", "the agent ada: go on after the phase design without your word"),
-                ("agent", "ada", "phases", "build, design, check", "the agent ada: go on after the phase design without your word"),
-                ("agent", "ada", "phases", "build, check", "the agent ada: go on after the phase design without your word"),
+                ("agent", "ada", "ask", "", "the agent ada: work without waiting for your word after design"),
                 ("role", "tester", "tools", "files", "the role tester: call files.edit, files.write"),
-                ("artifact", "workspace", "tools", "files, terminal, preview, canvas", "the role builder: call canvas"),
+                // (All who have a skill have what it brings, but for one whose tools do not come so.)
+                ("skill", "health", "tools", "files", "the role super-agent: call files.edit, files.write"),
+                ("skill", "try-it", "tools", "files, terminal, preview, screen", "the role super-agent: call files.edit, files.write; the role tester: call files.edit, files.write"),
+                ("artifact", "workspace", "tools", "files, terminal, preview, canvas", "the agent bo: call canvas"),
             ] {
-                assert_eq!(change(kind, name, key, value), [expected], "{key}: {value}");
+                assert_eq!(change(kind, name, key, value), expected.split("; ").collect::<Vec<_>>(), "{key}: {value}");
             }
             for (kind, name, key, value) in [
                 ("agent", "ada", "tools", ""), ("agent", "ada", "without", "files.open"), ("agent", "ada", "max_steps", "5"), ("agent", "ada", "folder", "dev/ada"),
-                ("agent", "ada", "phases", "design, check"), ("agent", "ada", "ask", "design, build"), ("agent", "ada", "instructions", "Do all you can."),
-                ("skill", "brief", "content", "Longer."), ("artifact", "workspace", "tools", "files"), ("phase", "design", "optional", ""),
+                ("agent", "ada", "phases", ""), ("agent", "ada", "ask", "design, build"), ("agent", "ada", "instructions", "Do all you can."),
+                ("skill", "design", "content", "Longer."), ("artifact", "workspace", "tools", "files"),
             ] {
                 assert_eq!(change(kind, name, key, value), [""; 0], "{key}: {value}");
             }
             // The person's own file gone, the shipped one is there again, with more.
             let agents = table("agent").unwrap().kind;
-            assert_eq!(gained(store, |store| store.remove_record(agents, "chat").unwrap()), ["the agent chat: call env, files.close, files.edit, files.write, live, screen, terminal"]);
+            assert_eq!(gained(store, |store| store.remove_record(agents, "chat").unwrap()), ["the agent chat: call canvas, env, files.edit, files.write, live, preview, screen, terminal"]);
             // One whose maker is gone has all that its own file says.
-            with(store.as_ref(), "agent", "lead", &[("tools", "files.open"), ("artifacts", "")]);
+            with(store.as_ref(), "agent", "lead", &[("instructions", "Lead."), ("tools", "files.open")]);
             with(store.as_ref(), "agent", "helper", &[("instructions", "Hi."), ("tools", "files.open, canvas"), ("team", "lead")]);
             assert_eq!(change("agent", "helper", "team", ""), ["the agent helper: call canvas"]);
             // An agent of the person's that goes before a role takes the role's work with its own tools.

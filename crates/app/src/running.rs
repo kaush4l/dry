@@ -139,21 +139,14 @@ pub fn session_state(stands: &Stands, rang: bool) -> State {
     }
 }
 
-/// Of the places on the map those that are a whole task, and none of its parts.
-pub fn whole_tasks(places: &[Record]) -> impl Iterator<Item = &Record> {
-    places.iter().filter(|place| place.some("item").is_none() && place.some("joins").is_none())
-}
-
 /// The super agent's tasks that go on, by their places on its map. One that the person stopped waits for nothing; one
 /// that stopped since it went wrong needs them.
 pub fn of_tasks(tasks: &Shown) -> Vec<Running> {
-    let going = whole_tasks(&tasks.going).filter(|place| &*place.words("state") == State::NeedsYou.word() || !tasks.stopped.contains(&place.id));
+    let going = tasks.going.iter().filter(|place| &*place.words("state") == State::NeedsYou.word() || !tasks.stopped.contains(&place.id));
     let of = |(at, place): (usize, &Record)| {
-        // How it stands ends with what goes on and its clock: `the super agent reads it · local is thinking · 9 s`.
-        // (One made in parts says it under none of them: it is the end of what is told of it.)
         let (foot, told) = (place.words("foot"), place.words("spoken"));
-        let foot = if foot.is_empty() { told.strip_prefix(&*place.words("name")).unwrap_or(&told).trim_start_matches(". ") } else { &*foot };
-        let from = foot.rmatch_indices(" · ").nth(1).map_or(0, |(from, dot)| from + dot.len());
+        // (One that has nothing to count yet is told by its sign.)
+        let doing = if foot.is_empty() { told.strip_prefix(&*place.words("name")).unwrap_or(&told).trim_matches(['.', ' ']).to_string() } else { foot.to_string() };
         Running {
             id: place.id.clone(),
             name: place.words("name").to_string(),
@@ -164,12 +157,11 @@ pub fn of_tasks(tasks: &Shown) -> Vec<Running> {
                 "working" => State::Working,
                 _ => State::Waiting,
             },
-            // (A part's name that was cut short leaves no room for what goes on with it, which is what a line is for.)
-            doing: foot[from..].rsplit_once("…: ").map_or(&foot[from..], |(_, goes_on)| goes_on).to_string(),
+            doing,
             page: TASKS_PAGE,
             changed: None,
             number: at as u32,
-            is_open: tasks.going.iter().any(|one| *one.words("quest") == *place.id && one.some("open").is_some()),
+            is_open: place.some("open").is_some(),
         }
     };
     going.enumerate().map(of).collect()
@@ -363,6 +355,7 @@ pub fn sample(things: usize) -> (Vec<Instance>, sessions::Shown) {
         mode,
         folder: "/Users/ada/projects/site".to_string(),
         ran: true,
+        run: None,
         state,
     };
     let kept = vec![
@@ -403,7 +396,7 @@ mod tests {
     }
 
     fn session(kind: &str, number: u32, state: Stands) -> Session {
-        Session { id: format!("{kind}-{number}"), number, kind: kind.to_string(), mode: Mode::Native, folder: "/Users/ada".to_string(), ran: true, state }
+        Session { id: format!("{kind}-{number}"), number, kind: kind.to_string(), mode: Mode::Native, folder: "/Users/ada".to_string(), ran: true, run: None, state }
     }
 
     fn words<'a>(record: &'a Record, name: &str) -> &'a str {
@@ -555,14 +548,14 @@ mod tests {
     #[test]
     fn the_heading_says_the_apps_own_state_and_who_needs_you_comes_first() {
         let says = |states: &[&str], model: Answers| heading(states, model, &LANGUAGES[0]);
-        assert_eq!(says(&[], Answers::Ready("Local")), ("Ready: Local".to_string(), State::Waiting));
-        assert_eq!(says(&["ended", "waiting"], Answers::Ready("Local")).0, "Ready: Local");
+        assert_eq!(says(&[], Answers::Ready("Muse")), ("Ready: Muse".to_string(), State::Waiting));
+        assert_eq!(says(&["ended", "waiting"], Answers::Ready("Muse")).0, "Ready: Muse");
         assert_eq!(says(&[], Answers::LacksItsKey("far")), ("far needs its key".to_string(), State::NeedsYou));
         assert_eq!(says(&[], Answers::WantsYes("fm")).0, "fm waits for your yes");
         assert_eq!(says(&[], Answers::Nobody), ("No model yet".to_string(), State::NeedsYou));
         assert_eq!(says(&["working", "ended"], Answers::Nobody), ("At work".to_string(), State::Working));
-        assert_eq!(says(&["working", "needs-you"], Answers::Ready("Local")), ("1 needs you".to_string(), State::NeedsYou));
-        assert_eq!(says(&["needs-you"; 12], Answers::Ready("Local")).0, "12 need you");
+        assert_eq!(says(&["working", "needs-you"], Answers::Ready("Muse")), ("1 needs you".to_string(), State::NeedsYou));
+        assert_eq!(says(&["needs-you"; 12], Answers::Ready("Muse")).0, "12 need you");
         let record = |state: &str| Record { id: state.to_string(), values: vec![("state".to_string(), state.to_string())] };
         assert_eq!(need_you(&[record("needs-you"), record("working"), record("needs-you"), record("ended")]), 2);
         assert_eq!(need_you(&[]), 0);
@@ -571,17 +564,15 @@ mod tests {
     #[test]
     fn a_task_that_goes_on_is_a_line_with_what_goes_on_and_one_that_was_stopped_is_none() {
         let place = |id: &str, state: &str, foot: &str| Record { id: id.to_string(), values: [("name", id), ("state", state), ("foot", foot)].map(|(name, words)| (name.to_string(), words.to_string())).to_vec() };
-        let mut part = place("clock/1.1", "working", "local is thinking · 9 s");
-        part.values.push(("item".to_string(), "1.1".to_string()));
-        let tasks = Shown { going: vec![place("clock", "working", "the builder makes it · local is thinking · 9 s"), part, place("dice", "needs-you", "waits for you"), place("old", "", "stopped"), place("broke", "needs-you", "waits for you")], stopped: vec!["old".to_string(), "broke".to_string()], ..Shown::default() };
+        let tasks = Shown { going: vec![place("clock", "working", "2 of 5 · 36 calls"), place("dice", "needs-you", "asks you"), place("old", "", "stopped"), place("broke", "needs-you", "")], stopped: vec!["old".to_string(), "broke".to_string()], ..Shown::default() };
         let said: Vec<(String, State, String)> = of_tasks(&tasks).into_iter().map(|one| (one.id, one.state, one.doing)).collect();
-        assert_eq!(said, [("clock".to_string(), State::Working, "local is thinking · 9 s".to_string()), ("dice".to_string(), State::NeedsYou, "waits for you".to_string()), ("broke".to_string(), State::NeedsYou, "waits for you".to_string())], "one that went wrong needs the person");
+        assert_eq!(said, [("clock".to_string(), State::Working, "2 of 5 · 36 calls".to_string()), ("dice".to_string(), State::NeedsYou, "asks you".to_string()), ("broke".to_string(), State::NeedsYou, String::new())], "one that went wrong needs the person");
         let shown = records(&[], On::ThisMachine, &sessions::Shown::default(), of_tasks(&tasks), None, &LANGUAGES[0]);
         assert_eq!(shown.iter().map(|one| &*one.id).collect::<Vec<_>>(), ["dice", "broke", "clock"], "who needs the person is first");
-        // The key that goes to the next one goes on from the task that is open, also where one of its parts is.
+        // The key that goes to the next one goes on from the task that is open.
         let goes_on = |from: &str| {
             let mut listed = tasks.going.clone();
-            listed.iter_mut().filter(|one| one.id == from).for_each(|one| one.values.extend([("quest", from), ("open", "short")].map(|(name, words)| (name.to_string(), words.to_string()))));
+            listed.iter_mut().filter(|one| one.id == from).for_each(|one| one.values.extend([("quest", from), ("open", "yes")].map(|(name, words)| (name.to_string(), words.to_string()))));
             next_waiting(&with_tasks(Vec::new(), of_tasks(&Shown { going: listed, stopped: tasks.stopped.clone(), ..Shown::default() })), TASKS_PAGE)
         };
         assert_eq!([goes_on(""), goes_on("dice"), goes_on("broke")], ["dice", "broke", "dice"].map(|id| Some(id.to_string())));

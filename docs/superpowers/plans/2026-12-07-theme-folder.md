@@ -21,7 +21,7 @@
 - `base64 = "0.22.1"` in the root `[workspace.dependencies]`, with a comment saying it is already in `Cargo.lock` through GPUI's own dependencies. `cargo build --offline` must succeed, and `git diff Cargo.lock` adds only that edge.
 - The owner's standard (`~/Downloads/Dev/leetcode-export/STANDARD.md`): no state in closures or statics; guard clauses; never kill the app (no `unwrap`/`expect` on a path the running app takes; the build script may stop); comments say why; tests now.
 - Both targets clean: `cargo clippy --workspace --all-targets` and `cargo clippy -p dry --target wasm32-unknown-unknown`, zero warnings; `trunk build` succeeds. Do not run `cargo fmt`.
-- Never touch `state/` or `docs/wick-*`. The desktop's `--call` acts on the real `state/`: never run it. Browser checks run on port 8095 only.
+- Never touch `state/`. The desktop's `--call` acts on the real `state/`: never run it. Browser checks run on port 8095 only.
 - Commits: the owner commits, or says Claude may. Never push.
 - Comments and docs read like the existing files: plain words, short sentences, the why.
 

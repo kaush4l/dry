@@ -30,7 +30,7 @@
 //! | failed    | nothing: the host's last try went wrong (`why` says how) |
 
 use crate::engine::wire::Growing;
-use crate::engine::{Call, Run, Turn, Used, Want};
+use crate::engine::{Call, Run, Seen, Turn, Used, Want};
 use crate::remote::Problem;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -65,8 +65,38 @@ pub trait Instances {
     fn growing(&self) -> BTreeMap<String, Growing> {
         BTreeMap::new()
     }
+    /// The pictures this one's run made, oldest first, without their bytes. A server asks it of those it serves,
+    /// where it may read files.
+    fn drawn(&self, id: &str) -> Vec<Drawn> {
+        let _ = id;
+        Vec::new()
+    }
+    /// One of them, whole.
+    fn drawn_one(&self, id: &str, key: &str) -> Option<Drawn> {
+        let _ = (id, key);
+        None
+    }
+    /// The texts this one keeps in front of itself, its plan among them, as they are now.
+    fn artifacts(&self, id: &str) -> Seen {
+        let _ = id;
+        Seen::default()
+    }
     /// How this set is reached, and what went wrong lately.
     fn status(&self) -> Status;
+}
+
+/// A picture that a run wrote in its folder.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Drawn {
+    /// Which it is, by what it shows: one that is written over is another.
+    pub key: String,
+    /// Its file, in the run's folder.
+    pub name: String,
+    /// When it was written, in milliseconds since 1970.
+    pub at: u64,
+    /// The file. Empty in a list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::machine::bytes")]
+    pub bytes: Vec<u8>,
 }
 
 /// Who did an action, as the instances keep it beside an answer.
@@ -106,6 +136,10 @@ pub struct Summary {
     /// within protocol 1: a card from an older server reads as empty.)
     #[serde(default)]
     pub lacks: Vec<String>,
+    /// Whether a program with tools of its own does the work: then dry's folder limits do not hold it, and its
+    /// panel says so. (Added within protocol 1.)
+    #[serde(default)]
+    pub has_its_own: bool,
     /// The tokens the whole run took so far. (Added within protocol 1.)
     #[serde(default)]
     pub used: Used,
@@ -163,6 +197,34 @@ pub struct Shown {
     pub growing: Option<Growing>,
 }
 
+/// What a new instance is begun with, besides its engine and its first
+/// words. Nothing of it: a folder of its own, and as its model's file says.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Begin {
+    /// The folder of the person's it works in, on the machine that runs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// How a program that works with its own tools asks before it does
+    /// something: one of the ways its model's file names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Which of its models such a program asks, as the program names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub its_model: Option<String>,
+}
+
+impl Begin {
+    /// One that works in this folder.
+    pub fn in_folder(folder: &str) -> Begin {
+        Begin { folder: Some(folder.to_string()), ..Begin::default() }
+    }
+
+    /// Nothing was chosen: a field left blank is none.
+    pub fn is_empty(&self) -> bool {
+        [&self.folder, &self.mode, &self.its_model].iter().all(|one| one.as_ref().is_none_or(|text| text.trim().is_empty()))
+    }
+}
+
 /// One thing a window or a client asks a set of instances to do.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 // (No `tag` here, unlike `Doing`: in JSON the kind wraps the fields,
@@ -179,7 +241,7 @@ pub enum Action {
     /// yes never reaches another than the one they read.
     Allow { id: String, call: String, yes: bool },
     /// Start a new instance of an engine, with first words when given.
-    Start { engine: String, words: Option<String> },
+    Start { engine: String, words: Option<String>, begin: Begin },
     /// Try a failed instance again, once what went wrong was put right.
     Again { id: String },
     /// Shorten an instance's run: its model writes notes and carries on
@@ -250,6 +312,7 @@ pub fn summary(id: &str, name: &str, folder: &str, want: &Want, run: &Run, probl
         asks,
         turns: run.turns.len(),
         lacks: Vec::new(),
+        has_its_own: false,
         used: run.used(),
         full: None,
         took: 0,
@@ -296,9 +359,9 @@ fn at_most(text: &str, most: usize) -> String {
 /// It is small, so it is built always rather than behind a switch that
 /// would be one more thing to explain.
 pub mod fixture {
-    use super::{Action, Doing, Instances, Link, Shown, Status, Summary, summary};
+    use super::{Action, Doing, Drawn, Instances, Link, Shown, Status, Summary, summary};
     use crate::engine::wire::Growing;
-    use crate::engine::{Answer, Call, Run, Step, Turn, Want};
+    use crate::engine::{Answer, Artifact, Call, Run, Seen, Step, Turn, Want};
     use crate::remote::{Code, Problem};
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -362,6 +425,20 @@ pub mod fixture {
 
         fn open(&self, id: &str) -> Option<Shown> {
             self.book().shown.iter().find(|shown| shown.instance.id == id).cloned()
+        }
+
+        fn artifacts(&self, _id: &str) -> Seen {
+            Seen { artifacts: vec![Artifact { name: "plan".into(), kind: None, about: String::new(), body: "- [ ] one".into() }] }
+        }
+
+        /// One picture, of whichever it is asked.
+        fn drawn(&self, id: &str) -> Vec<Drawn> {
+            self.open(id).map(|_| Drawn { key: "k1".into(), name: "look-1.png".into(), at: 1, bytes: Vec::new() }).into_iter().collect()
+        }
+
+        fn drawn_one(&self, id: &str, key: &str) -> Option<Drawn> {
+            let bytes = vec![0x89, b'P', b'N', b'G', 0xFF];
+            self.drawn(id).into_iter().find(|one| one.key == key).map(|one| Drawn { bytes, ..one })
         }
 
         fn act(&self, action: Action) -> Result<String, Problem> {

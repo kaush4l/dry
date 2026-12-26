@@ -13,7 +13,7 @@
 //!
 //! This API needs nothing of its own back, so an answer keeps no raw blocks.
 
-use super::{Piece, Prompt, Wire, came_back_marked, cut_off, grow, limit_key, list, missing, names, shown, text, used, values};
+use super::{Piece, Prompt, Wire, came_back_marked, cut_off, grow, limit_key, list, missing, names, shown, text, used};
 use crate::engine::card::Card;
 use crate::engine::endpoint::Endpoint;
 use crate::engine::run::{Answer, Call, KeyAs, Request, Turn};
@@ -146,7 +146,7 @@ fn add_last(messages: &mut Vec<Value>, artifacts: &str) {
 
 /// One tool's card, as this API lists it.
 fn tool(card: &Card) -> Value {
-    json!({ "type": "function", "function": { "name": names::sent(&card.name), "description": card.about, "parameters": card.takes } })
+    calls::Api::Chat.tool(&names::sent(&card.name), &card.about, &card.takes)
 }
 
 /// One turn as this API's message.
@@ -173,7 +173,7 @@ fn message(turn: &Turn) -> Value {
 
 /// One call the model asks for, as this API words it.
 fn call(item: &Value) -> Call {
-    Call { id: text(&item["id"]), name: names::heard(&text(&item["function"]["name"])), with: values(&item["function"]["arguments"]) }
+    names::call(calls::Api::Chat, item)
 }
 
 #[cfg(test)]

@@ -30,7 +30,7 @@ use std::time::Duration;
 use dry_core::remote::{Grant, Until, session_id};
 use dry_core::terminal::keys;
 use dry_core::terminal::Modes;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::help;
 
@@ -95,8 +95,9 @@ pub enum Serve {
 pub enum What {
     /// A session: a program of this kind in a terminal.
     Session { kind: String, folder: Option<String> },
-    /// An instance of this engine, and the first words said to it.
-    Instance { engine: String, say: Option<String>, folder: Option<String> },
+    /// An instance of this engine, the first words said to it, and how a
+    /// program with its own tools asks.
+    Instance { engine: String, say: Option<String>, folder: Option<String>, mode: Option<String> },
 }
 
 /// Words that are no command, and why.
@@ -214,12 +215,13 @@ pub fn parse(words: &[&str]) -> Result<Command, Wrong> {
     let given = match command {
         "serve" => read(&[], &["--detached", "--background"])?,
         "quit" | "events" => read(&[], &[])?,
-        "new" => read(&["--engine", "--say", "--folder"], &["--json"])?,
+        "new" => read(&["--engine", "--say", "--folder", "--mode"], &["--json"])?,
         "send" => read(&[], &["--no-return", "--json"])?,
         "read" => read(&["--lines"], &["--json"])?,
         "wait" => read(&["--text", "--quiet", "--seconds"], &["--ended", "--reply", "--json"])?,
         "pair" => read(&[], &["--close", "--json", "--qr", "--watch", "--control", "--address"])?,
         "mcp" => read(&["--in"], &["--config"])?,
+        "mission" => read(&["--folder", "--to"], &["--ask", "--fetch", "--beyond", "--json"])?,
         // ls, key, stop, rm, follow, devices, web, call.
         _ => read(&[], &["--json"])?,
     };
@@ -243,6 +245,7 @@ pub fn parse(words: &[&str]) -> Result<Command, Wrong> {
         "pair" => pair(&given, json),
         "devices" => devices(&given, json),
         "web" => web(&given, json),
+        "mission" => mission(&given, json),
         "mcp" => given.at_most(0).map(|()| Command::Mcp { from: given.value("--in").map(str::to_string), config: given.has("--config") }),
         _ => call(&given, json),
     }
@@ -259,6 +262,46 @@ fn help_for(rest: &[&str]) -> Result<Command, Wrong> {
         },
         [_, more, ..] => Err(Wrong { command: Some("help"), sentence: format!("`{more}` is a word too many.") }),
     }
+}
+
+/// `dry mission …`: each is one of the app's own tools, called as `dry call` calls it.
+fn mission(given: &Given, json: bool) -> Result<Command, Wrong> {
+    let on = |flag: &str| if given.has(flag) { Value::from("on") } else { Value::Null };
+    let Some((&what, rest)) = given.taken.split_first() else {
+        return Err(given.wrong("new, ls, show, say, answer, stop, go-on, open or close?".to_string()));
+    };
+    let name = || rest.first().map(|name| name.to_string()).ok_or_else(|| given.wrong("which mission? Give its name, as `dry mission ls` lists them.".to_string()));
+    let words = |from: usize, which: &str| match rest.get(from..).map(|words| words.join(" ")).filter(|words| !words.trim().is_empty()) {
+        Some(words) => Ok(words),
+        None => Err(given.wrong(format!("{which}?"))),
+    };
+    // How many words each takes; one that takes any number ends in the person's own.
+    let most = match what {
+        "ls" => 1,
+        "show" => 3,
+        "stop" | "go-on" | "open" | "close" => 2,
+        _ => usize::MAX,
+    };
+    given.at_most(most)?;
+    let (tool, mut arguments) = match what {
+        "new" => {
+            let asks = if given.has("--ask") { "no" } else { "yes" };
+            ("begin_mission", json!({ "wants": words(0, "what is wanted")?, "folder": given.value("--folder"), "folder_yes": asks, "fetch": on("--fetch"), "beyond": on("--beyond") }))
+        }
+        "ls" => ("missions", json!({})),
+        "show" => ("missions", json!({ "mission": name()?, "agent": rest.get(1) })),
+        "say" => ("say_to_mission", json!({ "mission": name()?, "words": words(1, "what is to be said")?, "agent": given.value("--to") })),
+        "answer" => ("answer_mission", json!({ "mission": name()?, "question": rest.get(1).ok_or_else(|| given.wrong("which question? Give its number.".to_string()))?, "answer": words(2, "what is the answer")? })),
+        "stop" => ("stop_mission", json!({ "mission": name()? })),
+        "go-on" => ("go_on_with_mission", json!({ "mission": name()?, "fetch": on("--fetch"), "beyond": on("--beyond") })),
+        "open" => ("run_made", json!({ "mission": name()? })),
+        "close" => ("run_made", json!({ "mission": name()?, "open": "off" })),
+        other => return Err(given.wrong(format!("`{other}` is not what it does: new, ls, show, say, answer, stop, go-on, open or close."))),
+    };
+    if let Some(all) = arguments.as_object_mut() {
+        all.retain(|_, value| !value.is_null());
+    }
+    Ok(Command::Call { tool: tool.to_string(), arguments, json })
 }
 
 /// The id a command takes, when it takes nothing else.
@@ -334,15 +377,18 @@ fn new(given: &Given, json: bool) -> Result<Command, Wrong> {
     let folder = given.value("--folder").map(str::to_string);
     let what = match (given.taken.first(), given.value("--engine")) {
         (Some(_), Some(_)) => return Err(given.wrong("a session's kind or --engine, not both: one thing is made at a time.".to_string())),
-        (None, None) => return Err(given.wrong("what should be made? A session's kind (shell, claude, codex), or --engine <name> for an instance (helper, builder).".to_string())),
+        (None, None) => return Err(given.wrong("what should be made? A session's kind (shell, claude, codex), or --engine <name> for an instance (helper, builder, coder).".to_string())),
         (Some(kind), None) => {
             if given.value("--say").is_some() {
                 return Err(given.wrong("--say is for an instance (--engine <name>). Into a session, type with `dry send`.".to_string()));
             }
+            if given.value("--mode").is_some() {
+                return Err(given.wrong("--mode is for an instance (--engine <name>): in its terminal, a program is told so by you.".to_string()));
+            }
             given.at_most(1)?;
             What::Session { kind: kind.to_string(), folder }
         }
-        (None, Some(engine)) => What::Instance { engine: engine.to_string(), say: given.value("--say").map(str::to_string), folder },
+        (None, Some(engine)) => What::Instance { engine: engine.to_string(), say: given.value("--say").map(str::to_string), folder, mode: given.value("--mode").map(str::to_string) },
     };
     Ok(Command::New { what, json })
 }
@@ -455,12 +501,15 @@ mod tests {
         assert_eq!(parse(&["new", "shell", "--folder", "~/notes"]), Ok(Command::New { what: session("shell", Some("~/notes")), json: false }));
         // What is a kind is the host's to say: any word is passed on.
         assert_eq!(parse(&["new", "fish"]), Ok(Command::New { what: session("fish", None), json: false }));
-        let helper = What::Instance { engine: "helper".into(), say: None, folder: None };
+        let helper = What::Instance { engine: "helper".into(), say: None, folder: None, mode: None };
         assert_eq!(parse(&["new", "--engine", "helper"]), Ok(Command::New { what: helper, json: false }));
-        let builder = What::Instance { engine: "builder".into(), say: Some("say hi".into()), folder: Some("/tmp/work".into()) };
+        let builder = What::Instance { engine: "builder".into(), say: Some("say hi".into()), folder: Some("/tmp/work".into()), mode: None };
         assert_eq!(parse(&["new", "--engine", "builder", "--say", "say hi", "--folder", "/tmp/work", "--json"]), Ok(Command::New { what: builder, json: true }));
 
         assert!(refused(&["new"]).starts_with("what should be made?"));
+        let coder = What::Instance { engine: "coder".into(), say: None, folder: None, mode: Some("plan".into()) };
+        assert_eq!(parse(&["new", "--engine", "coder", "--mode", "plan"]), Ok(Command::New { what: coder, json: false }));
+        assert!(refused(&["new", "claude", "--mode", "plan"]).starts_with("--mode is for an instance"));
         assert!(refused(&["new", "shell", "--engine", "helper"]).starts_with("a session's kind or --engine, not both"));
         assert!(refused(&["new", "shell", "--say", "hi"]).starts_with("--say is for an instance"));
         assert_eq!(refused(&["new", "shell", "claude"]), "`claude` is a word too many.");
@@ -614,6 +663,23 @@ mod tests {
         assert!(refused(&["call"]).starts_with("which tool?"));
         assert!(refused(&["call", "start_session", "kind=shell"]).starts_with("the arguments of start_session are not JSON: "));
         assert_eq!(refused(&["call", "serve", "{}", "{}"]), "`{}` is a word too many.");
+    }
+
+    #[test]
+    fn a_mission_is_begun_steered_and_stopped_by_the_tools_of_the_app() {
+        let called = |words: &[&str]| match parse(words) {
+            Ok(Command::Call { tool, arguments, .. }) => (tool, arguments),
+            other => panic!("{words:?}: {other:?}"),
+        };
+        assert_eq!(called(&["mission", "new", "a", "shop", "--folder", "shop", "--fetch"]), ("begin_mission".into(), json!({ "wants": "a shop", "folder": "shop", "folder_yes": "yes", "fetch": "on" })));
+        assert_eq!(called(&["mission", "new", "a shop", "--ask"]).1["folder_yes"], "no");
+        assert_eq!(called(&["mission", "say", "shop", "make", "it", "blue", "--to", "cart"]), ("say_to_mission".into(), json!({ "mission": "shop", "words": "make it blue", "agent": "cart" })));
+        assert_eq!(called(&["mission", "answer", "shop", "2", "yes"]), ("answer_mission".into(), json!({ "mission": "shop", "question": "2", "answer": "yes" })));
+        assert_eq!(called(&["mission", "stop", "every"]), ("stop_mission".into(), json!({ "mission": "every" })));
+        assert_eq!(called(&["mission", "show", "shop", "cart"]), ("missions".into(), json!({ "mission": "shop", "agent": "cart" })));
+        assert_eq!(refused(&["mission", "new"]), "what is wanted?");
+        assert!(refused(&["mission", "stop"]).starts_with("which mission?"));
+        assert_eq!(refused(&["mission", "stop", "shop", "now"]), "`now` is a word too many.");
     }
 
     #[test]

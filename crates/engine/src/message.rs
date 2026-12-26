@@ -13,6 +13,9 @@ pub enum Role {
     Summary,
     /// A request is over, and how it ended. It is for the page, and never in the prompt.
     Ended,
+    /// The session that a model which keeps its own history goes on in (`react/talk.rs`): how it is found again.
+    /// Never in the prompt, nor on a page.
+    Session,
 }
 
 impl Role {
@@ -24,6 +27,7 @@ impl Role {
             Role::Engine => "engine",
             Role::Summary => "summary",
             Role::Ended => "ended",
+            Role::Session => "session",
         }
     }
 }

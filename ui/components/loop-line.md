@@ -1,56 +1,72 @@
-One line of what is open beside the map: words under what they are about, one of its
-steps, a file's changed lines, a fact about who does it, or the ways to more. Most lines have only one of these.
+One line of what is open beside the map: what was said, thought or called, something to be
+made, a file, a file's changed lines, a server that runs, or a number. Most lines have only one of these.
 
 ## layout
 - label.quiet: {over}
+- label: {said}
+- label.quiet: {thought}
 - pick.line: {text}
-  - place: {place}
   - sign: {sign}
   - about: {at}
+  - fold: {fold}
+  - deep: {deep}
   - open: {open}
   - call: open-quest
     - quest: {quest}
     - item: {item}
-    - side: {side}
     - page: {page}
-    - turn: {turn}
     - step: {step}
-- pick.line: {event}
-  - sign: {sign}
-  - about: {at}
+    - file: {file}
+- row
+  - pick.line: {event}
+    - sign: {sign}
+    - about: {at}
+  - button.quiet.small: {stop}
+    - call: stop-run
+      - mission: {quest}
+      - name: {name}
+      - folder: {folder}
+- pick.code: {called}
+  - about: {gave}
+  - sign: {went}
+  - open: {open}
+  - call: open-quest
+    - quest: {quest}
+    - item: {item}
+    - page: {page}
+    - step: {step}
 - label.under: {words}
   - about: {heading}
-- label.moment: {last}
 - label.code: {code}
 - changed-lines: {changed}
-- label.under: {is}
-  - about: {fact}
-- label.quiet: {is-more}
+  - numbers: {numbers}
+- image: {picture}
+  - about: {picture-about}
+- amount.whole: {full}
+  - about: {part-about}
+  - share: {share}
+- amount: {part}
+  - about: {part-about}
+  - number: {number}
+  - share: {share}
 - label.quiet: {quiet}
 - row
-  - pick.chip: {door-steps}
-    - call: open-quest
-      - quest: {quest}
-      - item: {item}
-      - side: details
-      - page: steps
-  - pick.chip: {door-files}
-    - call: open-quest
-      - quest: {quest}
-      - item: {item}
-      - side: details
-      - page: files
-  - pick.chip: {door-judged}
-    - call: open-quest
-      - quest: {quest}
-      - item: {item}
-      - side: details
-      - page: judged
   - pick.chip: {see}
     - call: open-quest
       - quest: {quest}
-      - item: {item}
+      - item: {see-item}
       - page: {see-page}
-      - turn: {see-turn}
       - step: {see-step}
-      - whole: {see-whole}
+      - file: {see-file}
+  - link: {link}
+    - address: {address}
+  - button.small: {run}
+    - call: run-made
+      - mission: {quest}
+  - button.quiet.small: {end}
+    - call: run-made
+      - mission: {quest}
+      - open: off
+  - button.quiet.small: {forget}
+    - call: forget-mission
+      - mission: {quest}

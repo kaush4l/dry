@@ -2,7 +2,7 @@
 //! lines of an agent's; or an agent of the person's own whose file says `team: may join`.
 //!
 //! ```text
-//! roles/builder.md      tools, artifacts, skills, phases, model      the person's
+//! roles/builder.md      tools, artifacts, skills, model              the person's
 //!        │              then away with what the item says            without: terminal
 //!        ▼
 //! worker(…)             the engine of who does it: it has these calls, and no others
@@ -18,7 +18,7 @@ use std::sync::Arc;
 use engine::read::typed;
 use engine::store::Written;
 use engine::tool::{artifacts, flatten, means};
-use engine::{EngineSpec, Error, Kind, MAY_JOIN, Record, Store, Toolbox, read};
+use engine::{EngineSpec, Error, Kind, MAY_JOIN, Record, Store, Toolbox};
 use serde::{Deserialize, Serialize};
 
 use crate::machine::Machine;
@@ -31,6 +31,8 @@ pub struct Role {
     pub description: String,
     /// All it can call, `files.open`, but for what every engine has: reply, its skills and its plan.
     pub calls: Vec<String>,
+    /// The skills it can open, each with what it is for.
+    pub skills: Vec<(String, String)>,
     /// Why it cannot work in this app; none when it can.
     pub missing: Option<String>,
 }
@@ -54,35 +56,45 @@ impl Record for Kept {
 
 /// A role's file as an agent's lines, before it is kept.
 pub(crate) fn typed_role(store: &Arc<dyn Store>, name: &str, written: &Written) -> Result<EngineSpec, Error> {
-    typed::<Kept>(store.as_ref(), name, written).map(|kept| kept.0)
+    let mut now = written.clone();
+    agents::renamed(store, &mut now)?;
+    let mut role = typed::<Kept>(store.as_ref(), name, &now)?.0;
+    crate::team::without_team(&mut role);
+    Ok(role)
 }
 
-/// The one the person talks with (`quest/lead.rs`): its file stands beside the roles, and it is given no item.
-pub const SUPER_AGENT: &str = "super-agent";
-/// Who writes what came of a quest: no item is given to it either.
-pub const SUMMARY: &str = "summary";
+/// The most skills that stand open as an item is begun: each is read in every prompt.
+const MOST_SKILLS: usize = 2;
+
+/// The one who sees to a mission (`mission::LEADS`): its file stands beside the roles, and nobody makes one.
+pub const SUPER_AGENT: &str = crate::mission::LEADS;
 
 /// Every role there is, by name, but for the super agent. One that cannot work here is among them, and says why.
 pub fn roles(store: &Arc<dyn Store>, toolbox: &Toolbox) -> Vec<Role> {
     let own = agents::agents(store).into_iter().filter(|name| may_join(store, name));
     let names: BTreeSet<String> = own.chain(agents::or_nothing(store.names(KIND))).filter(|name| name != SUPER_AGENT).collect();
     let role = |name: String| {
-        let read = worker(store, &name, &name, &[]).map(|spec| (spec.description.clone(), calls(&spec, toolbox)));
-        let (description, calls) = read.unwrap_or_else(|problem| (String::new(), Err(problem.to_string())));
-        Role { name, description, missing: calls.as_ref().err().cloned(), calls: calls.unwrap_or_default() }
+        let read = worker(store, &name, &name, &[]).map(|spec| (spec.description.clone(), can_open(&spec), calls(store, &spec, toolbox)));
+        let (description, skills, calls) = read.unwrap_or_else(|problem| (String::new(), Vec::new(), Err(problem.to_string())));
+        Role { name, description, skills, missing: calls.as_ref().err().cloned(), calls: calls.unwrap_or_default() }
     };
     names.into_iter().map(role).collect()
 }
 
-/// Those that can be given an item here and now.
-pub fn for_items(store: &Arc<dyn Store>, toolbox: &Toolbox) -> Vec<Role> {
-    roles(store, toolbox).into_iter().filter(|role| role.missing.is_none() && role.name != SUMMARY).collect()
+/// The skills that stand closed in its prompt until it opens one.
+fn can_open(spec: &EngineSpec) -> Vec<(String, String)> {
+    spec.every_skill().skills.iter().map(|skill| (skill.name.clone(), skill.description.clone())).collect()
+}
+
+/// All that a role can call here as its file is now, the super agent's too: nothing where it cannot work.
+pub(crate) fn calls_of(store: &Arc<dyn Store>, toolbox: &Toolbox, role: &str) -> Vec<String> {
+    worker(store, role, role, &[]).ok().and_then(|spec| calls(store, &spec, toolbox).ok()).unwrap_or_default()
 }
 
 /// What this one can call; or a tool that this app has not, or that can do nothing here, as on a phone,
 /// where no machine runs.
-fn calls(spec: &EngineSpec, toolbox: &Toolbox) -> Result<Vec<String>, String> {
-    let parts = spec.parts(toolbox).map_err(|problem| problem.to_string())?;
+fn calls(store: &Arc<dyn Store>, spec: &EngineSpec, toolbox: &Toolbox) -> Result<Vec<String>, String> {
+    let parts = spec.parts(toolbox, store.as_ref()).map_err(|problem| problem.to_string())?;
     let missing = parts.iter().flat_map(|part| artifacts(part, "")).find_map(|(_, artifact)| artifact.context.as_ref()?.missing());
     missing.map_or_else(|| Ok(parts.iter().flat_map(|part| flatten(part, "")).map(|tool| tool.name).collect()), Err)
 }
@@ -91,12 +103,13 @@ fn calls(spec: &EngineSpec, toolbox: &Toolbox) -> Result<Vec<String>, String> {
 /// Where it works is not the role's to say, unless its file keeps it in the sandbox: that takes from it, and
 /// gives nothing. It brings no memory: it is told all it needs.
 pub fn worker(store: &Arc<dyn Store>, name: &str, role: &str, without: &[String]) -> Result<EngineSpec, Error> {
-    let role = if may_join(store, role) {
-        agents::can_start(store, role)?;
+    let mut role = if may_join(store, role) {
         agents::agent(store, role)?
     } else {
-        read::<Kept>(store.as_ref(), checked(role)?)?.0
+        let written = store.record(KIND, checked(role)?)?.ok_or_else(|| Error::file(role, "no role by that name"))?;
+        typed_role(store, role, &written)?
     };
+    crate::without_memory(&mut role);
     let without = [&role.without, without].concat();
     // (`shop-1.3.1`, one who works on a quest: no agent can have such a name, and so none its chat.)
     name.split('.').try_for_each(|part| checked(part).map(|_| ()))?;
@@ -104,12 +117,28 @@ pub fn worker(store: &Arc<dyn Store>, name: &str, role: &str, without: &[String]
 }
 
 /// An agent of the person's own that they let be given work. It goes before a role of the same name.
-pub(crate) fn may_join(store: &Arc<dyn Store>, name: &str) -> bool {
+pub fn may_join(store: &Arc<dyn Store>, name: &str) -> bool {
     let written = checked(name).ok().and_then(|name| agents::or_nothing(store.record(EngineSpec::KIND, name)));
     written.is_some_and(|written| written.keys.iter().any(|line| line.key == "team" && line.value == MAY_JOIN))
 }
 
 impl Role {
+    /// As whoever gives out work is told of it: what it does, and the skills an item can be given open.
+    pub fn told(&self) -> String {
+        let skills: String = self.skills.iter().map(|(name, about)| format!("\n  - skill {name}: {about}")).collect();
+        format!("- {}: {}{skills}", self.name, self.description)
+    }
+
+    /// Whether it can open each of these.
+    pub fn can_open(&self, skills: &[String]) -> Result<(), String> {
+        let names = || if self.skills.is_empty() { "none".to_string() } else { self.skills.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ") };
+        match skills.iter().find(|skill| !self.skills.iter().any(|(name, _)| name == *skill)) {
+            Some(unknown) => Err(format!("skills: {unknown} is no skill that {} can open (it can open: {})", self.name, names())),
+            None if skills.len() > MOST_SKILLS => Err(format!("skills: {} are too many to read at once: name the one or two it needs most, and it opens others itself", skills.len())),
+            None => Ok(()),
+        }
+    }
+
     /// Whether it can work here, and has each of these to be taken from it. One misspelt would leave it
     /// what somebody meant to take away.
     pub fn can_work_without(&self, without: &[String]) -> Result<(), String> {
@@ -154,8 +183,9 @@ mod tests {
         let reply = "think [x]\nact [reply(ok)]".to_string();
         let (name, model) = (spec.name.clone(), Arc::new(Scripted::new([format!("think [x]\nact [{act}]"), reply.clone(), reply])));
         let mut engine = ReactEngine::new(spec, model, files.clone(), toolbox).unwrap();
-        let prompt = engine.write();
         pollster::block_on(engine.run("go")).unwrap();
+        // (What it did opened the skills that it has it by.)
+        let prompt = engine.write();
         (prompt, files.messages(&name).unwrap().into_iter().map(|message| message.words + "\n").collect())
     }
 
@@ -169,17 +199,17 @@ mod tests {
         };
         let there = roles(&store(), &closed());
         let table: Vec<(&str, String, Option<String>)> = there.iter().map(|role| (role.name.as_str(), has(role), role.missing.clone())).collect();
-        let expected = [("app", "theme app screen"), ("builder", "files terminal preview"), ("designer", "files canvas"), ("summary", "quest"), ("tester", "files terminal preview screen")];
+        let expected = [("app", "theme screen app"), ("builder", "files terminal preview"), ("designer", "files canvas"), ("lead", "pad agent health status files terminal preview canvas screen"), ("tester", "files terminal preview screen"), ("worker", "status files terminal preview canvas screen")];
         assert_eq!(table, expected.map(|(name, tools)| (name, tools.to_string(), None)));
         assert!(there.iter().all(|role| !role.description.is_empty()));
         let files_of_tester: Vec<&String> = there[4].calls.iter().filter(|call| call.starts_with("files.")).collect();
-        assert_eq!(files_of_tester, ["files.open", "files.close"]);
+        assert_eq!(files_of_tester, ["files.open"]);
     }
 
     #[test]
     fn the_chat_pages_agents_are_those_it_had_and_its_builder_is_not_the_role() {
         let files = store();
-        assert_eq!(agents::agents(&files), ["builder", "chat", "lead"]);
+        assert_eq!(agents::agents(&files), ["builder", "chat", "developer"]);
         assert!(agents::agent(&files, "builder").unwrap().memory);
         assert!(!role(&files, &closed(), "builder").calls.iter().any(|call| call.starts_with("canvas")));
     }
@@ -190,7 +220,7 @@ mod tests {
         std::fs::create_dir_all(machine.folder("dev/t")).unwrap();
         std::fs::write(machine.folder("dev/t/a.txt"), "one\n").unwrap();
         let tester = worker(&files, "t", "tester", &[]).unwrap();
-        let act = "files.open(a.txt), terminal.run(cat a.txt), files.write(b.txt, two), files(write(b.txt, two)), files.edit(a.txt, one, two)";
+        let act = "files.open(a.txt), terminal.run(cat a.txt), files.write(b.txt, two), files(write(b.txt, two)), files.edit(a.txt, one, two), reply(Shall I go on?)";
         let (prompt, said) = worked(&files, &tools(&machine), tester, act);
         assert!(prompt.contains(".open(path") && !prompt.contains(".write(path"), "{prompt}");
         assert!(said.contains("one\n[exit 0]") && said.contains("error: no tool named files.write") && said.contains("error: no tool named files.edit"), "{said}");
@@ -218,8 +248,8 @@ mod tests {
         // gives out the work, nor past it.
         for unknown in ["app", "files.wirte", "file", ""] {
             let without = names(&[unknown]);
-            assert!(role(&files, &toolbox, "tester").can_work_without(&without).unwrap_err().contains("is no tool that tester has (it has: files.open, files.close, terminal.run"));
-            assert!(worker(&files, "x", "tester", &without).unwrap().parts(&toolbox).err().unwrap().to_string().contains("is no tool it has"), "{unknown}");
+            assert!(role(&files, &toolbox, "tester").can_work_without(&without).unwrap_err().contains("is no tool that tester has (it has: files.open, terminal.run"));
+            assert!(worker(&files, "x", "tester", &without).unwrap().parts(&toolbox, files.as_ref()).err().unwrap().to_string().contains("is no tool it has"), "{unknown}");
         }
         drop(toolbox); // it holds the desk, and the machine ends once nobody does
         machine.end();
@@ -232,9 +262,9 @@ mod tests {
         for (key, value) in [("team", MAY_JOIN), ("tools", "files, terminal"), ("without", "files.edit, terminal")] {
             agents::set(&files, "ada", key, value).unwrap();
         }
-        assert_eq!(role(&files, &closed(), "ada").calls, ["files.open", "files.close", "files.write"]);
-        let spec = worker(&files, "x", "ada", &names(&["files.close"])).unwrap();
-        assert_eq!(calls(&spec, &closed()).unwrap(), ["files.open", "files.write"]);
+        assert_eq!(role(&files, &closed(), "ada").calls, ["files.open", "files.write"]);
+        let spec = worker(&files, "x", "ada", &names(&["files.write"])).unwrap();
+        assert_eq!(calls(&files, &spec, &closed()).unwrap(), ["files.open"]);
     }
 
     #[test]
@@ -257,7 +287,7 @@ mod tests {
             agents::set(files, "ada", "place", "computer").unwrap();
             // On the Chat page it is as it was: on nobody's team, with its own folder and its own places.
             let engine = crate::engine(files, &closed(), "ada", Arc::new(Scripted::new([""; 0]))).unwrap();
-            assert!(engine.tools.every().iter().any(|tool| tool.name == "env.create") && crate::team(files, MAY_JOIN).is_ok());
+            assert!(engine.tools.every().iter().any(|tool| tool.name == "env.create"));
             // Of two of one name, the person's own is the role.
             agents::set(files, "builder", "team", MAY_JOIN).unwrap();
             assert_eq!(roles(files, &closed()).iter().filter(|role| role.name == "builder").count(), 1);
@@ -271,10 +301,8 @@ mod tests {
         desk.works_in(Machines { sandbox: Err("no Linux machine starts here".into()), ..Machines::default() });
         let mut toolbox = crate::toolbox(Arc::new(Mutex::new(Themes::of(Vec::new()))), &desk);
         toolbox.parts.retain(|part| part.name() != "screen");
-        // One that leads a team would give away more than was left to it: no role can.
-        agents::set(&files, "lead", "team", MAY_JOIN).unwrap();
         let why: Vec<(String, String)> = roles(&files, &toolbox).into_iter().filter_map(|role| Some((role.name.clone(), role.can_work_without(&[]).err()?))).collect();
-        let expected = [("app", "app cannot work here: app.md: tools: no tool named screen"), ("builder", "builder cannot work here: no Linux machine starts here"), ("designer", "no Linux machine"), ("lead", "no tool named team"), ("tester", "no tool named screen")];
+        let expected = [("app", "app cannot work here: skills/theme.md: tools: no tool named screen"), ("builder", "builder cannot work here: no Linux machine starts here"), ("designer", "no Linux machine"), ("lead", "no tool named screen"), ("tester", "no tool named screen"), ("worker", "no tool named screen")];
         assert_eq!(why.len(), expected.len(), "{why:?}");
         for ((name, why), (expected, reason)) in why.iter().zip(expected) {
             assert!(name == expected && why.contains(reason), "{name}: {why}");

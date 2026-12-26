@@ -48,6 +48,7 @@ pub mod documents;
 pub mod growing;
 pub mod kept;
 pub mod models;
+pub mod pictures;
 pub mod sealed;
 pub mod seeing;
 pub mod shown;
@@ -56,8 +57,8 @@ pub mod steered;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use dry_core::engine::{Agent, Call, Card, Engine, Heard, Run, Want, phase};
-use dry_core::instances::{Shown, Who, summary};
+use dry_core::engine::{Agent, Call, Card, Endpoint, Engine, Heard, Run, Turn, Want, phase};
+use dry_core::instances::{Begin, Shown, Who, summary};
 use dry_core::machine::Mode;
 use serde::{Deserialize, Serialize};
 
@@ -81,8 +82,9 @@ pub const NO_LONGER_WAITING: &str = "that question is no longer the one waiting,
 /// `store/personal.rs`):
 /// `engines/adder.md` is the engine `adder`. An engine is one Markdown
 /// file (`dry_core::engine::Engine`), so a person makes one by hand; it is
-/// where an engine names the MCP servers whose tools it may use. A name
-/// the app carries always means the carried engine.
+/// where an engine names the MCP servers whose tools it may use. One by
+/// the name of an engine the app carries stands in its place, until it is
+/// taken away.
 pub const ENGINE_FILES: &str = "engines";
 
 /// The engines the app carries, compiled in: each one's name and its file.
@@ -96,6 +98,8 @@ const ENGINES: &[(&str, &str)] = &[
     ("builder", include_str!("../../../../engines/builder.md")),
     // The one that changes the app itself: its only tools are the app's own (`tools/model.rs`).
     ("designer", include_str!("../../../../engines/designer.md")),
+    // A program of the person's as it is in their terminal, with the tools it brings itself.
+    ("coder", include_str!("../../../../engines/coder.md")),
 ];
 
 /// The engines there are to start an instance of, by name, each with what
@@ -103,19 +107,23 @@ const ENGINES: &[(&str, &str)] = &[
 /// the person's `own`, when the instances are kept here. One whose file
 /// cannot be read is among them, with why in place of what it is for.
 pub fn engines(own: Option<&dyn Store>) -> Vec<There> {
-    let said = |name: &str, read: Result<Engine, String>| (name.to_string(), read.map(|engine| engine.about));
-    let carried = ENGINES.iter().map(|(name, text)| said(name, engine_of(name, text)));
-    let own = own.into_iter().flat_map(|store| own_names(store).into_iter().map(move |name| (store, name)));
-    carried.chain(own.map(|(store, name)| said(&name, engine_named(store, &name)))).collect()
+    let said = |name: String, read: Result<Engine, String>| (name, read.map(|engine| engine.about));
+    let theirs = own.map(own_names).unwrap_or_default();
+    let carried = ENGINES.iter().map(|(name, text)| match own.filter(|_| theirs.iter().any(|one| one == name)) {
+        Some(store) => said(name.to_string(), engine_named(store, name)),
+        None => said(name.to_string(), engine_of(name, text)),
+    });
+    let new = own.into_iter().flat_map(|store| theirs.iter().filter(|name| shipped_text(name).is_none()).map(move |name| (store, name.clone())));
+    carried.chain(new.map(|(store, name)| { let read = engine_named(store, &name); said(name, read) })).collect()
 }
 
 /// An engine there is: its name, and what it is for, or why its file cannot be read.
 pub type There = (String, Result<String, String>);
 
-/// The names of the person's engine files, but for those the app carries.
+/// The names of the person's engine files.
 pub fn own_names(store: &dyn Store) -> Vec<String> {
     let files = store.every_file(ENGINE_FILES);
-    files.iter().filter_map(|file| file.strip_suffix(".md")).filter(|name| ENGINES.iter().all(|(known, _)| known != name)).map(str::to_string).collect()
+    files.iter().filter_map(|file| file.strip_suffix(".md")).map(str::to_string).collect()
 }
 
 /// One writer of the instances at a time, in this app: the window's
@@ -153,6 +161,14 @@ pub struct Instance {
     // this host's own: native on a computer, embedded in a browser page.)
     #[serde(default = "mode_of_this_host")]
     pub mode: Mode,
+    /// How it asks and which model, for a program that works with its own
+    /// tools, as the person chose at the start. (The folder is `works_in`.)
+    #[serde(default, skip_serializing_if = "Begin::is_empty")]
+    pub begin: Begin,
+    /// What the person said while such a program was in the middle of a call:
+    /// it was told at once, and the run hears it when that call is done.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub told: Vec<String>,
     /// The agent made at the start: the engine, the tools offered and the
     /// endpoint, kept as they were. `None` when it could not be made;
     /// `failed` says why.
@@ -301,6 +317,15 @@ impl Instance {
 }
 
 impl Whole {
+    /// Whether its program works with its own tools, as the person does in a
+    /// terminal.
+    pub fn has_its_own(&self, store: &dyn Store) -> bool {
+        match &self.instance.agent {
+            Some(agent) => agent.engine.has_its_own(),
+            None => engine_named(store, &self.instance.engine).is_ok_and(|engine| engine.has_its_own()),
+        }
+    }
+
     /// What the run waits for now. With no agent it can wait for nothing.
     /// `Err` is the sentence for a step the sealed instance could not run.
     pub fn want(&self) -> Result<Want, String> {
@@ -328,6 +353,7 @@ impl Whole {
         let mut card = summary(id, &instance.name(), &works_in, &want, &self.run, problem, instance.version);
         if let Some(agent) = &instance.agent {
             card.lacks = agent.absent.clone();
+            card.has_its_own = agent.engine.has_its_own();
             card.full = agent.full(&self.run);
             card.phase = phase_in_words(agent, &self.run);
         }
@@ -335,7 +361,9 @@ impl Whole {
         if let (Some(asks), Some(asked)) = (&mut card.asks, &instance.asked) {
             asks.id = asked.id();
         }
-        Shown { instance: card, run: self.run.clone(), growing: None }
+        let mut run = self.run.clone();
+        run.turns.extend(instance.told.iter().map(|words| Turn::Person { words: words.clone() }));
+        Shown { instance: card, run, growing: None }
     }
 }
 
@@ -362,13 +390,15 @@ pub fn folder(id: &str) -> String {
 /// put right and can try again. Refused for an engine the app does not
 /// carry, a model's name that is no file name, and on a host where no
 /// instance runs (a phone: `host::CANNOT_RUN_HERE`).
+#[cfg(test)]
 pub fn start(store: &dyn Store, engine: &str, model: Option<&str>, offered: &[Card]) -> Result<Whole, String> {
-    start_in(store, engine, model, None, offered)
+    start_in(store, engine, model, &Begin::default(), offered)
 }
 
-/// As `start`, to work in a folder of the person's when one is given. One
-/// it cannot work in is refused, and nothing is kept.
-pub fn start_in(store: &dyn Store, engine: &str, model: Option<&str>, folder: Option<&str>, offered: &[Card]) -> Result<Whole, String> {
+/// As `start`, begun with what the person chose: a folder of theirs to work
+/// in, and how a program with its own tools asks. What cannot be done is
+/// refused, and nothing is kept.
+pub fn start_in(store: &dyn Store, engine: &str, model: Option<&str>, begin: &Begin, offered: &[Card]) -> Result<Whole, String> {
     if let Some(why) = host::CANNOT_RUN_HERE {
         return Err(crate::words::spoken(store).say(why).to_string());
     }
@@ -379,20 +409,58 @@ pub fn start_in(store: &dyn Store, engine: &str, model: Option<&str>, folder: Op
     };
     models::check_name(&model)?;
     // A box left blank is no folder chosen.
-    let works_in = match folder.filter(|folder| !folder.trim().is_empty()) {
+    let works_in = match begin.folder.as_deref().filter(|folder| !folder.trim().is_empty()) {
         Some(folder) => Some(host::folder_to_work_in(store, folder)?),
         None => None,
     };
+    let begin = Begin { folder: None, ..begin.clone() };
+    if engine.has_its_own() {
+        // (A way of asking that is none is refused now, not kept to fail.)
+        models::with_its_own(store, &model, &begin)?;
+    } else if !begin.is_empty() {
+        return Err(format!("{}: only an engine whose program has tools of its own is told how to ask, or which of its models", engine.name));
+    }
     let _turn = one_writer();
     let number = next_number(store);
-    let (agent, failed) = match made(store, &engine, &model, offered) {
+    let (agent, failed) = match made(store, &engine, &model, &begin, offered) {
         Ok(agent) => (Some(agent), None),
         Err(why) => (None, Some(why)),
     };
     let id = format!("{}-{number}", engine.name);
     before::forget_all(store, &id)?;
-    let instance = Instance { id, number, engine: engine.name.clone(), model, works_in, mode: host::MODE, agent, failed, answered_by: BTreeMap::new(), asked: None, time: Time::default(), version: 0 };
+    let instance = Instance { id, number, engine: engine.name.clone(), model, works_in, mode: host::MODE, begin, told: Vec::new(), agent, failed, answered_by: BTreeMap::new(), asked: None, time: Time::default(), version: 0 };
     write(store, Whole { instance, run: Run::new(&engine.name) })
+}
+
+/// How a run goes on in a terminal: its program's line, and the folder.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub struct InATerminal {
+    pub line: Vec<String>,
+    pub folder: std::path::PathBuf,
+}
+
+/// The same for the run named; or why it cannot now.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub fn in_a_terminal(store: &dyn Store, id: &str) -> Result<InATerminal, String> {
+    let whole = read(store, id)?;
+    if !goes_on_in_a_terminal(&whole) {
+        return Err(format!("{id}: only a program with its own tools goes on in a terminal, once it has answered."));
+    }
+    if !matches!(whole.shown().instance.doing, dry_core::instances::Doing::Waiting | dry_core::instances::Doing::Stopped | dry_core::instances::Doing::Failed { .. }) {
+        return Err(format!("{id}: it is at work. Stop it, or wait until it rests: one session is worked on in one place."));
+    }
+    let program = whole.instance.agent.as_ref().and_then(|agent| agent.endpoint.program.clone()).unwrap_or_default();
+    let session = dry_core::engine::wire::session::id_of(&whole.run).unwrap_or_default();
+    let arguments = program.screen.split_whitespace().map(|word| word.replace("{id}", session));
+    let folder = folders::open(store, &whole.instance)?.top().to_path_buf();
+    Ok(InATerminal { line: std::iter::once(program.file.clone()).chain(arguments).collect(), folder })
+}
+
+/// Whether a run is of a program that keeps a session a terminal can open.
+pub fn goes_on_in_a_terminal(whole: &Whole) -> bool {
+    let Some(agent) = whole.instance.agent.as_ref().filter(|agent| agent.engine.has_its_own()) else { return false };
+    let has_a_way = agent.endpoint.program.as_ref().is_some_and(|program| !program.screen.is_empty());
+    has_a_way && dry_core::engine::wire::session::id_of(&whole.run).is_some()
 }
 
 /// Do what the person asks of an instance, and keep the run. Says what was
@@ -400,9 +468,15 @@ pub fn start_in(store: &dyn Store, engine: &str, model: Option<&str>, folder: Op
 pub fn steer(store: &dyn Store, id: &str, steer: Steer, offered: &[Card]) -> Result<String, String> {
     let _turn = one_writer();
     let whole = read(store, id)?;
+    if !matches!(steer, Steer::Stop)
+        && let Some(terminal) = crate::sessions::has_it(store, id)
+    {
+        return Err(format!("{id}: its session is open in the terminal {terminal}. End that first; then the run goes on from there."));
+    }
     // What the run is told, and what was done, in words.
     let (heard, done) = match steer {
         Steer::Again => return again(store, whole, offered),
+        Steer::Say(words) if is_doing_its_own(&whole) => return held_back(store, whole, words),
         Steer::Say(words) => (Heard::Said(words), "said"),
         Steer::Allow { call, yes, by } => return allowed(store, whole, &call, yes, by),
         Steer::Stop => (Heard::Stopped, "stopped"),
@@ -410,6 +484,34 @@ pub fn steer(store: &dyn Store, id: &str, steer: Steer, offered: &[Card]) -> Res
         Steer::Model(model) => return ask(store, whole, &model, offered),
     };
     told(store, whole, heard, done)
+}
+
+/// Whether a program with its own tools is in the middle of a call.
+fn is_doing_its_own(whole: &Whole) -> bool {
+    whole.instance.agent.as_ref().is_some_and(|agent| agent.engine.has_its_own()) && !whole.run.stopped && whole.run.waiting().is_some()
+}
+
+/// Keep what the person said in the middle of a call. The host tells the
+/// program at once (`serving::tell`), and the run hears it after the call.
+fn held_back(store: &dyn Store, mut whole: Whole, words: String) -> Result<String, String> {
+    let id = whole.instance.id.clone();
+    if words.trim().is_empty() {
+        return Err(format!("{id}: Say something first."));
+    }
+    whole.instance.told.push(words);
+    write(store, whole)?;
+    Ok(format!("{id}: said; it is read after what is being done now"))
+}
+
+/// The run with what the person said in the middle, once no call waits.
+fn after_what_was_told(agent: &Agent, whole: &mut Whole) -> Result<(), String> {
+    if whole.run.waiting().is_some() || whole.run.stopped {
+        return Ok(());
+    }
+    for words in std::mem::take(&mut whole.instance.told) {
+        whole.run = sealed::hear(agent, &whole.run, Heard::Said(words))?.run;
+    }
+    Ok(())
 }
 
 /// Give the run the person's yes or no, and keep who gave it, by the id of
@@ -439,7 +541,14 @@ fn told(store: &dyn Store, mut whole: Whole, heard: Heard, done: &str) -> Result
         let why = whole.instance.failed.as_deref().unwrap_or("it has no agent");
         return Err(format!("{id} cannot start, so it cannot hear that: {why}"));
     };
-    let told = match sealed::hear(agent, &whole.run, heard) {
+    let agent = agent.clone();
+    // What was said before a stop comes before what is said now.
+    let earlier = if matches!(heard, Heard::Said(_)) { std::mem::take(&mut whole.instance.told) } else { Vec::new() };
+    let mut run = whole.run.clone();
+    for words in earlier {
+        run = sealed::hear(&agent, &run, Heard::Said(words))?.run;
+    }
+    let told = match sealed::hear(&agent, &run, heard) {
         Ok(told) => told,
         // The sealed instance broke: kept failed, so the card says it and
         // the person can try again.
@@ -453,6 +562,7 @@ fn told(store: &dyn Store, mut whole: Whole, heard: Heard, done: &str) -> Result
     }
     whole.run = told.run;
     whole.instance.failed = None;
+    after_what_was_told(&agent, &mut whole)?;
     write(store, whole)?;
     Ok(format!("{id}: {done}"))
 }
@@ -466,7 +576,7 @@ fn again(store: &dyn Store, mut whole: Whole, offered: &[Card]) -> Result<String
     let id = whole.instance.id.clone();
     if whole.instance.agent.is_none() {
         let engine = engine_named(store, &whole.instance.engine)?;
-        let agent = made(store, &engine, &whole.instance.model, offered).map_err(|why| format!("{id} still cannot start: {why}"))?;
+        let agent = made(store, &engine, &whole.instance.model, &whole.instance.begin, offered).map_err(|why| format!("{id} still cannot start: {why}"))?;
         whole.instance.agent = Some(agent);
     } else if whole.instance.failed.is_none() && whole.want().is_ok() {
         return Ok(format!("{id}: nothing went wrong, so there is nothing to try again"));
@@ -491,8 +601,8 @@ fn ask(store: &dyn Store, mut whole: Whole, model: &str, offered: &[Card]) -> Re
     // (`take`: the agent is moved out, and `None` left in its place until
     // the new one is put there. `..agent`: every other part as it was.)
     let agent = match whole.instance.agent.take() {
-        Some(agent) => Agent { endpoint: models::for_an_instance(store, model)?, ..agent },
-        None => made(store, &engine_named(store, &whole.instance.engine)?, model, offered)?,
+        Some(agent) => Agent { endpoint: endpoint_for(store, &agent.engine, model, &whole.instance.begin)?, ..agent },
+        None => made(store, &engine_named(store, &whole.instance.engine)?, model, &whole.instance.begin, offered)?,
     };
     agent.check()?;
     whole.instance.agent = Some(agent);
@@ -538,6 +648,9 @@ pub fn heard(store: &dyn Store, id: &str, waits_for: &Want, came: Result<Heard, 
         return failed(store, whole, problem);
     }
     whole.run = told.run;
+    if let Err(broke) = after_what_was_told(&agent, &mut whole) {
+        return failed(store, whole, broke);
+    }
     write(store, whole)?;
     Ok(Outcome::Heard)
 }
@@ -678,30 +791,53 @@ fn engine_of(name: &str, text: &str) -> Result<Engine, String> {
     Engine::read(name, text).map_err(|problems| problems.join("\n"))
 }
 
-/// The engine named: the one the app carries by that name, else the
-/// person's own file `engines/<name>.md` in the state. A file with a
-/// mistake is refused with every problem in it.
+/// The engine named: the person's own file `engines/<name>.md`, else the one
+/// the app carries. A file with a mistake is refused with every problem in it.
 pub fn engine_named(store: &dyn Store, name: &str) -> Result<Engine, String> {
-    if let Some(text) = shipped_text(name) {
-        return engine_of(name, text);
-    }
     // (A name is checked before it becomes part of a path.)
     if name.is_empty() || name != dry_core::plain(name) {
         return Err(format!("{name}: an engine is named as its file is, in small letters, digits and dashes"));
     }
     let file = format!("{ENGINE_FILES}/{name}.md");
-    let Some(text) = crate::state::read_text(store, &file)? else {
-        let known: Vec<String> = ENGINES.iter().map(|(known, _)| known.to_string()).chain(own_names(store)).collect();
+    let theirs = crate::state::read_text(store, &file)?;
+    let Some(text) = theirs.or_else(|| shipped_text(name).map(str::to_string)) else {
+        let known: Vec<String> = engines(Some(store)).into_iter().map(|(name, _)| name).collect();
         return Err(format!("{name}: not an engine there is ({}), and the state has no {file}", known.join(", ")));
     };
-    engine_of(name, &text)
+    engine_of(name, &with_their_servers(store, &text))
+}
+
+/// An engine's file whose `## mcp` names a tool of the person's own by its name alone (`- maker`), with the line that
+/// starts it, its tools and what it is given in its place, as the tool's file has them. A name that is no such tool
+/// stays, and is refused as the mistake it is.
+pub(crate) fn with_their_servers(store: &dyn Store, text: &str) -> String {
+    let mut in_servers = false;
+    let lines: Vec<&str> = text.lines().collect();
+    let whole = |(at, line): (usize, &&str)| {
+        if line.starts_with("## ") {
+            in_servers = line.trim() == "## mcp";
+        }
+        let name = line.strip_prefix("- ").map(str::trim).filter(|name| in_servers && !name.contains(':'));
+        let Some(own) = name.and_then(|name| chat::own::own(store.agents().ok()?.as_ref(), name).ok()).filter(|own| !own.server.is_empty()) else { return line.to_string() };
+        // (What the engine says itself of one counts.)
+        let inside = |key: &str| lines[at + 1..].iter().take_while(|next| next.starts_with(' ')).any(|next| next.trim().starts_with(&format!("- {key}:")));
+        let more = [("tools", &own.tools), ("passes", &own.passes)].into_iter().filter(|(key, names)| !names.is_empty() && !inside(key));
+        more.fold(format!("- {}: {}", own.name, own.server), |whole, (key, names)| format!("{whole}\n  - {key}: {}", names.join(", ")))
+    };
+    lines.iter().enumerate().map(whole).collect::<Vec<_>>().join("\n")
+}
+
+/// What an engine asks: the model as every run asks it, or the program with
+/// its own tools, as the engine's file says.
+fn endpoint_for(store: &dyn Store, engine: &Engine, model: &str, begin: &Begin) -> Result<Endpoint, String> {
+    if engine.has_its_own() { models::with_its_own(store, model, begin) } else { models::for_an_instance(store, model) }
 }
 
 /// The agent for an engine, asking the endpoint named, with the tools
 /// offered. Its MCP servers, if its file names any, would start in this
 /// host's mode: on this machine on a computer, and not at all in a page.
-fn made(store: &dyn Store, engine: &Engine, model: &str, offered: &[Card]) -> Result<Agent, String> {
-    let endpoint = models::for_an_instance(store, model)?;
+fn made(store: &dyn Store, engine: &Engine, model: &str, begin: &Begin, offered: &[Card]) -> Result<Agent, String> {
+    let endpoint = endpoint_for(store, engine, model, begin)?;
     // A tool of the app's own that the file names directly (`app.save-theme`)
     // is carded from the app's table.
     let offered = crate::tools::model::offered_to(store, engine, offered);
@@ -722,7 +858,7 @@ mod tests {
     fn the_engines_to_start_are_those_the_app_carries_each_with_what_it_is_for() {
         let engines = engines(None);
         let names: Vec<&str> = engines.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, [ENGINE, "builder", "designer"]);
+        assert_eq!(names, [ENGINE, "builder", "designer", "coder"]);
         assert_eq!(engines[2].1, Ok("Changes the app itself, with the app's own tools: its themes, pets, pages and their parts, the page shown, the panes.".into()));
         assert_eq!(engines[0].1, Ok("Works in one folder: reads, writes and changes its files, and runs commands there, to do what the person asks.".into()));
         assert_eq!(engines[1].1, Ok("Makes one change in a folder in three phases: plans it, builds it, then proves it works.".into()));
@@ -735,8 +871,9 @@ mod tests {
             store.write_bytes(&format!("engines/{file}.md"), text.as_bytes()).unwrap();
         }
         let listed = engines(Some(&store));
-        let own = &listed[3..];
-        assert_eq!(listed[..3], engines(None));
+        let own = &listed[4..];
+        // Theirs by the name of one that ships stands in its place.
+        assert_eq!((&listed[0], &listed[1..4]), (&("helper".to_string(), Ok("Not this one.".to_string())), &engines(None)[1..]));
         assert_eq!(own.len(), 3, "{own:?}");
         assert_eq!(own[0], ("My One".into(), Err("My One: an engine is named as its file is, in small letters, digits and dashes".into())));
         assert_eq!(own[1], ("adder".into(), Ok("Adds.".into())));
@@ -744,7 +881,98 @@ mod tests {
         // What a press shows of them, in the language there is.
         let about: Vec<String> = [&dry_core::ui::LANGUAGES[0], &dry_core::ui::LANGUAGES[1]].map(|language| shown::engines(&own[2..], language)[0].words("about").to_string()).into();
         assert!(about[0].starts_with("Its file cannot be read: broken") && about[1].starts_with("Su archivo no se puede leer: broken"), "{about:?}");
-        assert!(start(&store, "pilot", None, &host::offered()).unwrap_err().starts_with("pilot: not an engine there is (helper, builder, designer, My One, adder, broken)"));
+        assert!(start(&store, "pilot", None, &host::offered()).unwrap_err().starts_with("pilot: not an engine there is (helper, builder, designer, coder, My One, adder, broken)"));
+    }
+
+    #[test]
+    fn an_engine_takes_a_server_from_the_persons_tool_by_its_name_alone() {
+        let store = Database::in_memory();
+        let tool = |command: &str| crate::tools::call(&store, "save", serde_json::json!({ "kind": "tool", "name": "maker", "text": format!("---\ndescription: Makes things.\nserver: {command}\ntools: build, look\npasses: MAKER_HOME\n---\n") })).unwrap();
+        let engine = |lines: &str| format!("Builds.\n\n## mcp\n{lines}\n## instructions\nYou build:\n- maker\n");
+        let save = |lines: &str| crate::tools::call(&store, "save", serde_json::json!({ "kind": "engine", "name": "builds", "text": engine(lines) }));
+        assert!(save("- maker\n").unwrap_err().contains("needs the command"), "there is no such tool");
+        tool("maker --quiet");
+        save("- maker\n").unwrap();
+        let read = engine_named(&store, "builds").unwrap();
+        assert_eq!((read.mcp[0].command.as_str(), &read.mcp[0].tools[..], &read.mcp[0].passes[..]), ("maker --quiet", &["build".to_string(), "look".to_string()][..], &["MAKER_HOME".to_string()][..]));
+        assert!(read.instructions.ends_with("- maker"), "only a line of its servers is one");
+        save("- maker\n  - tools: look\n").unwrap();
+        assert_eq!(engine_named(&store, "builds").unwrap().mcp[0].tools, ["look"], "what the engine says itself counts");
+        tool("maker --loud");
+        assert_eq!(engine_named(&store, "builds").unwrap().mcp[0].command, "maker --loud", "one file for all who use it");
+        let remove = || crate::tools::call(&store, "remove", serde_json::json!({ "kind": "tool", "name": "maker" }));
+        assert!(remove().unwrap_err().contains("the engine builds"), "somebody names it");
+        crate::tools::call(&store, "remove", serde_json::json!({ "kind": "engine", "name": "builds" })).unwrap();
+        crate::tools::call(&store, "set", serde_json::json!({ "address": "agent/developer#tools", "value": "files, maker" })).unwrap();
+        assert!(remove().unwrap_err().contains("the agent developer"));
+        crate::tools::call(&store, "set", serde_json::json!({ "address": "agent/developer#tools" })).unwrap();
+        remove().unwrap();
+    }
+
+    /// The program itself is not started here: what it says is written out.
+    #[test]
+    fn a_program_with_its_own_tools_is_begun_as_the_person_chose_and_hears_them_in_the_middle() {
+        let store = Database::in_memory();
+        let own = |mode: &str| Begin { folder: None, mode: Some(mode.into()), its_model: Some("sonnet".into()) };
+        assert!(start_in(&store, "coder", None, &own("bypassPermissions"), &[]).unwrap_err().contains("bypassPermissions"));
+        assert!(start_in(&store, ENGINE, Some("claude"), &own("plan"), &[]).unwrap_err().contains("only an engine whose program has tools of its own"));
+        assert!(all(&store, &mut Vec::new()).is_empty(), "what was refused was not kept");
+
+        let id = start_in(&store, "coder", None, &own("plan"), &offered_here()).unwrap().instance.id;
+        let agent = read(&store, &id).unwrap().instance.agent.unwrap();
+        let line = agent.endpoint.program.unwrap().session;
+        assert!(line.contains("--permission-mode=plan --model=sonnet") && line.contains("--resume={id}"), "{line}");
+        assert!(agent.cards.iter().all(|card| card.name.starts_with("app")), "of dry's own tools only the app's are beside its own: {:?}", agent.cards);
+
+        steer(&store, &id, Steer::Say("Make it".into()), &[]).unwrap();
+        let said = |answer: serde_json::Value| Heard::Replied { status: 200, body: answer.to_string() };
+        let ask = read(&store, &id).unwrap().want().unwrap();
+        heard(&store, &id, &ask, Ok(said(json!({ "session": "s1", "words": "", "calls": [{ "id": "t1", "name": "Bash", "with": { "command": "make" } }] })))).unwrap();
+        let whole = read(&store, &id).unwrap();
+        let wait = whole.want().unwrap();
+        assert!(matches!(&wait, Want::Tool(call) if call.name == "Bash"), "a tool dry does not know is the program's own to run: {wait:?}");
+
+        // In the middle of its call: kept beside the run, and shown.
+        assert!(steer(&store, &id, Steer::Say("  ".into()), &[]).is_err());
+        assert_eq!(steer(&store, &id, Steer::Say("In red".into()), &[]), Ok(format!("{id}: said; it is read after what is being done now")));
+        let whole = read(&store, &id).unwrap();
+        assert_eq!((whole.want(), whole.instance.told.clone()), (Ok(wait.clone()), vec!["In red".to_string()]));
+        assert!(matches!(whole.shown().run.turns.last(), Some(Turn::Person { words }) if words == "In red"));
+        // The call is done: the run has both, in this order.
+        heard(&store, &id, &wait, Ok(Heard::CameBack { words: "made".into(), failed: false })).unwrap();
+        let whole = read(&store, &id).unwrap();
+        assert!(whole.instance.told.is_empty());
+        assert!(matches!(&whole.run.turns[2..], [Turn::Tool(_), Turn::Person { words }] if words == "In red"), "{:?}", whole.run.turns);
+        assert_eq!(dry_core::engine::wire::session::id_of(&whole.run), Some("s1"), "it goes on with the program's own session");
+    }
+
+    #[test]
+    fn a_run_goes_on_in_a_terminal_once_it_rests_and_in_one_place_at_a_time() {
+        let root = std::env::temp_dir().join(format!("dry-in-a-terminal-{}", std::process::id()));
+        let store = crate::store::Files::new(&root);
+        let id = start_in(&store, "coder", None, &Begin::default(), &offered_here()).unwrap().instance.id;
+        assert!(crate::sessions::goes_on(&store, &id).is_err(), "it has no session yet");
+        steer(&store, &id, Steer::Say("Make it".into()), &[]).unwrap();
+        let answers = |session: &str| {
+            let ask = read(&store, &id).unwrap().want().unwrap();
+            let body = json!({ "session": session, "words": "Done.", "calls": [] }).to_string();
+            heard(&store, &id, &ask, Ok(Heard::Replied { status: 200, body })).unwrap();
+        };
+        answers("s1");
+        assert_eq!(in_a_terminal(&store, &id).unwrap().line, ["claude", "--resume", "s1"]);
+        steer(&store, &id, Steer::Say("More".into()), &[]).unwrap();
+        assert!(crate::sessions::goes_on(&store, &id).unwrap_err().contains("it is at work"));
+        answers("s1");
+
+        let terminal = crate::sessions::goes_on(&store, &id).unwrap();
+        assert_eq!((terminal.kind.as_str(), terminal.run.as_deref(), Some(terminal.folder.clone())), ("claude", Some(id.as_str()), in_a_terminal(&store, &id).ok().map(|there| there.folder.to_string_lossy().to_string())));
+        let why = steer(&store, &id, Steer::Say("And here".into()), &[]).unwrap_err();
+        assert!(why.contains(&terminal.id), "{why}");
+        crate::sessions::stop(&store, &terminal.id).unwrap();
+        steer(&store, &id, Steer::Say("And here".into()), &[]).unwrap();
+        answers("s1");
+        assert_eq!(crate::sessions::goes_on(&store, &id).unwrap().id, terminal.id, "the same terminal again");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     const LOCAL: &str = "The model here.\n\n## endpoint\n- api: chat\n- address: http://127.0.0.1:8873/v1\n- model: small\n";
@@ -843,7 +1071,7 @@ mod tests {
     #[test]
     fn an_unknown_engine_or_a_model_name_that_is_no_file_name_is_refused() {
         let store = store();
-        assert_eq!(start(&store, "pilot", None, &host::offered()).unwrap_err(), "pilot: not an engine there is (helper, builder, designer), and the state has no engines/pilot.md");
+        assert_eq!(start(&store, "pilot", None, &host::offered()).unwrap_err(), "pilot: not an engine there is (helper, builder, designer, coder), and the state has no engines/pilot.md");
         // A name that could not name a file is never looked for as one.
         assert_eq!(start(&store, "../pilot", None, &host::offered()).unwrap_err(), "../pilot: an engine is named as its file is, in small letters, digits and dashes");
         assert!(start(&store, ENGINE, Some("../secrets"), &host::offered()).unwrap_err().contains("a model is named as its file is"));
@@ -984,10 +1212,10 @@ mod tests {
     #[test]
     fn a_folder_it_cannot_work_in_starts_nothing() {
         let store = store();
-        let refused = start_in(&store, ENGINE, None, Some("notes"), &offered_here()).unwrap_err();
+        let refused = start_in(&store, ENGINE, None, &Begin::in_folder("notes"), &offered_here()).unwrap_err();
         assert_eq!(refused, "\"notes\": write the folder's whole path, such as ~/notes.");
         assert!(store.names(documents::FOLDER).is_empty(), "nothing kept");
-        assert_eq!(start_in(&store, ENGINE, None, Some("  "), &offered_here()).unwrap().instance.works_in, None, "left empty");
+        assert_eq!(start_in(&store, ENGINE, None, &Begin::in_folder("  "), &offered_here()).unwrap().instance.works_in, None, "left empty");
     }
 
     #[test]

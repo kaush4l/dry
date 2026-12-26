@@ -329,7 +329,7 @@ mod tests {
     use crate::store::Database;
 
     fn session(store: &dyn Store, number: u32, mode: Mode) -> Session {
-        let session = Session { id: format!("shell-{number}"), number, kind: "shell".into(), mode, folder: "/home/user".into(), ran: true, state: State::Running };
+        let session = Session { id: format!("shell-{number}"), number, kind: "shell".into(), mode, folder: "/home/user".into(), ran: true, run: None, state: State::Running };
         documents::write(store, &session).unwrap();
         session
     }

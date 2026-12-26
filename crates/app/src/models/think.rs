@@ -13,6 +13,7 @@ use dry_core::ui::{LANGUAGES, Word, word};
 use engine::Store;
 use engine::inference::key::Key;
 use engine::inference::local::Api;
+use engine::inference::tools::Calls;
 use gpui::App;
 
 use super::{Current, current, keys, programs};
@@ -28,6 +29,7 @@ pub const AT_ONCE: &str = "at-once";
 pub fn why_not(endpoint: &Endpoint) -> Option<Word> {
     let is_known = Api::named(&endpoint.api).is_some();
     match (&endpoint.command, &endpoint.program) {
+        _ if endpoint.only_steps => Some(word::MODELS_ONLY_STEPS),
         (Some(_), _) => Some(word::MODELS_ONLY_RUNS),
         (None, Some(_)) if !programs::CAN_BE_RUN => Some(word::MODELS_ONLY_ON_A_COMPUTER),
         (None, Some(_)) => None,
@@ -64,7 +66,19 @@ pub(super) fn among(current: &Current, held: Held) -> Choices {
         Choice { name: model.id.clone(), may_be_picked: current.values().named(model, MAY_BE_PICKED).as_deref() == Some("on"), why_not: why_not.or(not_connected.map(str::to_string)), settings }
     };
     let others = current.models.iter().filter(|model| model.roles.contains(&Role::Think) && model.id != picked.id).map(other).collect();
-    Choices { app: settings(picked, current, held), name: picked.id.clone(), others }
+    Choices { app: settings(picked, current, held), name: picked.id.clone(), others, may_use: Vec::new() }
+}
+
+/// The program of a model's file, as it was found on this computer.
+pub(crate) fn program(endpoint: &Endpoint) -> Option<Program> {
+    let program = endpoint.program.as_ref()?;
+    let file = programs::find(&program.file)?;
+    let there = std::env::vars_os().filter_map(|(name, _)| name.into_string().ok());
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    let held = super::held::holder(endpoint, file.clone());
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
+    let held = None;
+    Some(Program { file: file.to_string_lossy().into_owned(), arguments: program.each_argument(), picture: split(&program.picture), picture_says: program.picture_says.clone(), count: split(&program.count), without: program.left_out(there), with: program.variables(), stays_here: program.stays_here, held })
 }
 
 /// The settings a model is asked with: its file's, and what the person set of it. One the chat cannot ask, or
@@ -80,7 +94,7 @@ fn settings(model: &Model, current: &Current, held: Held) -> Settings {
         None => Key::default(),
     };
     // A program is only named here where it was found and may be run.
-    let program = endpoint.program.as_ref().filter(|_| current.agreed(endpoint)).and_then(|program| Some(Program { file: programs::find(&program.file)?.to_string_lossy().into_owned(), arguments: program.each_argument(), picture: split(&program.picture), picture_says: program.picture_says.clone(), count: split(&program.count), without: split(&program.without), stays_here: program.stays_here }));
+    let program = endpoint.program.as_ref().filter(|_| current.agreed(endpoint)).and_then(|_| program(endpoint));
     let settings = Settings {
         api: endpoint.api.clone(),
         base: endpoint.address.clone(),
@@ -93,6 +107,8 @@ fn settings(model: &Model, current: &Current, held: Held) -> Settings {
         context: set("context"),
         says: endpoint.says_holds.map(|holds| holds as usize),
         holds: endpoint.holds.map(|holds| holds as usize),
+        calls: Calls::named(&set("calls")).unwrap_or_default(),
+        takes_tools: endpoint.takes_tools,
         at_once: set(AT_ONCE).parse().ok().or(endpoint.at_once.map(|most| most as usize)),
         sees_pictures: endpoint.sees_pictures,
         makes_pictures: endpoint.makes_pictures,
@@ -107,6 +123,18 @@ fn settings(model: &Model, current: &Current, held: Held) -> Settings {
 /// The settings of one model, by its name.
 pub fn of(name: &str, current: &Current, cx: &App) -> Option<Settings> {
     current.model(name).ok().map(|model| settings(model, current, &|address| keys::held(address, cx)))
+}
+
+/// Every model there is, where there is no window.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub fn with_no_window(current: &Current) -> Choices {
+    among(current, &|_| Key::default())
+}
+
+/// The same where there is no window: a key is only one the environment has.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub fn by_its_file(name: &str, current: &Current) -> Option<Settings> {
+    current.model(name).ok().map(|model| settings(model, current, &|_| Key::default()))
 }
 
 /// The agents and their roles that are set to a model of their own, each with the model's name.
@@ -189,6 +217,17 @@ mod tests {
         assert_eq!(asked("- max_tokens: 512\n- holds: 200000\n", &[("far_max-tokens", "2048"), ("far_context", "128K"), ("far_reasoning", "high")]), (2_048, 131_072, "high".into()));
         assert_eq!(asked("- says_holds: 32768\n", &[("far_context", "128K")]).1, 32_768, "never above what its server says");
         assert_eq!(asked("- says_holds: 4096\n", &[]).0, 2_048, "an answer leaves the prompt its half");
+    }
+
+    #[test]
+    fn its_calls_go_as_tools_only_where_the_person_wants_it_and_its_server_showed_it() {
+        let goes = |lines: &str, set: &[(&str, &str)]| {
+            let asked = among(&with(vec![there("far", lines)], "far", set), &no_key).app;
+            asked.calls.go_as_tools(asked.takes_tools)
+        };
+        assert_eq!([goes("", &[]), goes("- takes_tools: yes\n", &[])], [Some(false); 2]);
+        let tools = [("far_calls", "tools")];
+        assert_eq!([goes("", &tools), goes("- takes_tools: yes\n", &tools), goes("- takes_tools: no\n", &tools)], [None, Some(true), Some(false)]);
     }
 
     #[test]

@@ -7,7 +7,9 @@
 //!   personal/                   git ignores it
 //!     engines/maker.md          what the person wrote: `WRITTEN` below
 //!     models/mine.md
-//!     tools/                    the programs their engines start; the app does not read it
+//!     agents/ roles/ skills/    what their agents are made of, and artifacts/, responses/, cycles/:
+//!                               `chat::kept_beside` reads and writes these
+//!     tools/usage.md            a tool of theirs (`chat::tool`); the programs it runs may stand beside it
 //!     state/                    the memory: every run, its history and its folder, the chats, what is set
 //! ```
 //!
@@ -216,6 +218,62 @@ mod tests {
         assert_eq!(listed, 2, "each once");
         store.remove_bytes("engines/maker.md").unwrap();
         assert_eq!(there(store.as_ref()), ["old"], "removed is gone in both");
+    }
+
+    #[test]
+    fn what_an_agent_is_made_of_goes_there_and_what_is_said_to_it_to_the_state() {
+        use crate::tools::call;
+        use serde_json::json;
+        let (top, state) = scratch("agents", false);
+        let store = crate::state::open(&state).unwrap();
+        let save = |kind: &str, name: &str, text: &str| call(store.as_ref(), "save", json!({ "kind": kind, "name": name, "text": text })).unwrap();
+        save("skill", "tea", "---\ndescription: Tea.\n---\nBoil water.\n");
+        assert!(state.join("chat/skills/tea.md").is_file(), "with no personal folder all is in the state");
+        // The folder counts from the moment it is made.
+        std::fs::create_dir(top.0.join("personal")).unwrap();
+        save("skill", "tea", "---\ndescription: Tea.\n---\nWarm the pot.\n");
+        save("agent", "ada", "---\nskills: tea\n---\nHi.\n");
+        save("cycle", "request", "---\nshorten-at: 70\n---\n");
+        for file in ["skills/tea.md", "agents/ada/agent.md", "cycles/request.md"] {
+            assert!(top.0.join("personal").join(file).is_file(), "{file}");
+        }
+        let agents = store.agents().unwrap();
+        agents.append("ada", &[engine::Message::now(engine::Role::Person, "hello")]).unwrap();
+        assert!(state.join("chat/agents/ada").is_dir() && std::fs::read_dir(top.0.join("personal/agents/ada")).unwrap().count() == 1);
+        let whose = |kind: &str, name: &str| {
+            let kind = crate::kinds::EVERY.iter().find(|one| one.name == kind).unwrap();
+            kind.whose(&(kind.theirs)(store.as_ref()), name)
+        };
+        assert_eq!((whose("skill", "tea"), whose("cycle", "request"), whose("cycle", "mission")), (crate::kinds::Whose::Yours, crate::kinds::Whose::Changed, crate::kinds::Whose::Shipped));
+        assert_eq!(call(store.as_ref(), "remove", json!({ "kind": "cycle", "name": "request" })).unwrap(), "request: as the app ships it again");
+        assert!(!top.0.join("personal/cycles/request.md").exists());
+    }
+
+    /// A theme, an engine and a page by a name that ships stand in its place, and go back.
+    #[test]
+    fn what_is_theirs_by_a_name_that_ships_is_the_one_until_it_is_removed() {
+        use crate::tools::call;
+        use serde_json::json;
+        let (top, state) = scratch("over", true);
+        let own = top.0.join("personal");
+        for (file, text) in [("themes/cat/theme.md", "# Mine\n\n## dark\n- color-accent: #FF0000\n"), ("engines/helper.md", ENGINE), ("pages/chat/page.md", "## content\n- label: Mine\n")] {
+            std::fs::create_dir_all(own.join(file).parent().unwrap()).unwrap();
+            std::fs::write(own.join(file), text).unwrap();
+        }
+        let store = crate::state::open(&state).unwrap();
+        let cat = || crate::state::read_themes(store.as_ref()).0.themes.into_iter().find(|theme| theme.name == "Cat").unwrap();
+        let shipped = dry_core::Theme::built_in().into_iter().find(|theme| theme.name == "Cat").unwrap();
+        let page = || crate::state::ui(store.as_ref(), &mut Vec::new()).page("chat").unwrap().fill(&Default::default()).nodes.len();
+        assert_ne!(cat(), shipped);
+        assert_eq!((page(), engine_named(store.as_ref(), "helper").unwrap().about), (1, "Builds in 3D.".to_string()));
+        for (kind, name) in [("theme", "Cat"), ("engine", "helper"), ("page", "chat")] {
+            let kind = crate::kinds::EVERY.iter().find(|one| one.name == kind).unwrap();
+            assert_eq!(kind.whose(&(kind.theirs)(store.as_ref()), name), crate::kinds::Whose::Changed, "{}", kind.name);
+            call(store.as_ref(), "remove", json!({ "kind": kind.name, "name": name })).unwrap();
+            assert_eq!(kind.whose(&(kind.theirs)(store.as_ref()), name), crate::kinds::Whose::Shipped, "{}", kind.name);
+        }
+        assert_eq!(cat(), shipped);
+        assert!(engine_named(store.as_ref(), "helper").unwrap().mcp.is_empty());
     }
 
     #[test]

@@ -1,9 +1,11 @@
 //! element/mod.rs: one section of the prompt. Each has a title, a hint saying what goes in it, and
 //! writes its own body; the engine writes `# {title}` above the body.
 
-pub mod context;
+pub mod goal;
 pub mod history;
 pub mod instructions;
+pub mod now;
+pub mod open;
 pub mod quest;
 pub mod response;
 pub mod skills;

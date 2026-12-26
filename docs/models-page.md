@@ -10,8 +10,7 @@ the drawings, section 14 says so, with what was settled of the 23 findings of th
 says so; what was not is in section 13.
 
 **In short.** One page, Models, in the main menu. It says who thinks, hears and speaks, lists your models, and has one
-button, "Add a model". A chip with the model's name on Chat and Super agent swaps it in two presses. On a Mac that has
-the program `fm`, the first start is one press. A model is one file, `models/{name}.md`, whatever it is.
+button, "Add a model". A chip with the model's name on Chat and Super agent swaps it in two presses. A model is one file, `models/{name}.md`, whatever it is.
 
 ## 1. Today: every place, and what you must know there
 
@@ -58,7 +57,7 @@ The direction given for this work was kept, with three changes, each because the
   below the fold at 375.
 - What was found and is already yours is not offered again; it is one quiet line ("Already yours: …").
 - The first screen in a browser shows one button and does not look by itself, as looking makes the browser ask the
-  person for the local network. The press on "Add a model" is the look: there is no second button to find. On a Mac asking `fm` disturbs nobody, so it is done before the press.
+  person for the local network. The press on "Add a model" is the look: there is no second button to find.
 
 ## 3. Presses, before and after
 
@@ -66,7 +65,6 @@ Counted from the screen named, without typing. "Boxes" are fields to fill.
 
 | What you want | Today | New |
 |---|---|---|
-| First start on a Mac with `fm` | not possible in the chat | **1** (Use it) |
 | First start, one model runs on this computer | 1 | **1** (Add a model; the only one found is used) |
 | The same, several run | 3 (Look, open the list, pick) | **2** (Add a model, Use) |
 | The same, from Super agent | one more, and another page | the same as from Chat, in place |
@@ -248,6 +246,8 @@ leaves: nothing
   of the line that the person says yes to.
 - The prompt goes in on the program's input, never as an argument, where other programs could read it. What the program
   writes is the answer.
+- `for: steps`, which no preset has, says that it is one for a short, bounded step, and thinks for no agent. It is then offered to nobody as who
+  thinks, and refused where it is named as that.
 - `check` is asked without a prompt to see that it is ready. **Its exit code is not used**: `fm models` ends with 1 on
   this Mac although `system` is there, since the other model, `pcc`, is not. The line is read by how it begins: the name
   of the model stands after it.
@@ -272,6 +272,11 @@ prompt.
 | `codex` 0.177.4 | `exec --sandbox read-only --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check --color never --disable shell_tool … -` | **It can still read files on this computer that you can read**, and send what it read to its maker. It cannot change them. Counts on your account. |
 | `copilot` 1.0.129 | `-s --no-ask-user --no-custom-instructions --disable-builtin-mcps --deny-tool=shell --deny-tool=write --disallow-temp-dir --no-auto-update` | It can read the empty folder it runs in. Servers of tools you set up for it stay there, but what would ask you is refused. Counts on your account. |
 
+- **`claude` is held open** for as long as a piece of work goes on (`session:` in its file, 2026-12-25), and has the tools of the
+  agent it works for and no other: the engine gives them, runs them, and asks you where it always asks. Your settings, hooks,
+  skills and servers for it are left out. What you say is read by it after the call it makes; Stop ends it and all it
+  started. Where your plan is used up it waits, says until when, and goes on by itself. An agent's file may name its `model:`, and
+  with `may_use:` the models it may pick for others; never one that you did not let it use.
 - For `codex`, the program's own list of features was asked with ten of them disabled: nine went off, `unified_exec`
   stayed **on**. So the page may not say its tools are off. The sandbox is what holds it. An unknown feature name is an
   error there, so a new version may refuse the preset; the row then says "This version was not understood" and leads to
@@ -279,7 +284,7 @@ prompt.
 - `COPILOT_ALLOW_ALL` in the person's environment would allow everything. It is taken out for the call.
 - `claude --bare` would turn off more, but also the login by account; it is not used.
 
-Using a program from which words go out asks **one question first**, whoever wrote its file, as it costs the person's account and sends their words out:
+Using a program asks **one question first**, whoever wrote its file, as it costs the person's account and sends their words out:
 
 ```text
  │ Use claude?                                                          │
@@ -289,8 +294,7 @@ Using a program from which words go out asks **one question first**, whoever wro
  │ [Use claude]  Not now                                                │
 ```
 
-`fm` asks nothing. If its licence was not agreed to, the app does not agree for the person: it says to run `fm` once in
-Terminal.
+The app agrees to the licence of `fm` for nobody.
 
 "A program on this computer" is for any other: a name, and the line as you would type it. Before it is kept, the page
 says it runs with whatever that program may do.
@@ -313,7 +317,8 @@ short call took 0.3 to 1.4 seconds, one of 7,110 tokens 8.7 seconds.
 What the models page and its files owe to that:
 
 - The file's `holds: 8192` is the length the app keeps to. 8K becomes a length the chat knows; today the least is 32K.
-- `max_tokens` is 2,048 in the file, and the app counts the prompt with that taken off.
+- `max_tokens` is 2,048 in the file. Of what a model holds a prompt has 73 percent at most and an answer 24, never more
+  than `max_tokens` ([context.md](context.md)).
 - The page says "small" and "Good for short tasks", and does not promise more. The chat shows "about 2914 of 8192".
 - Swapping a small model into a long chat loses nothing: the kept chat stays whole, and what is *sent* is shortened.
   With the larger model back, more is sent again.
@@ -322,7 +327,7 @@ What the models page and its files owe to that:
   More says it was not told.
 
 How the prompt is kept that short (skills opened and closed, a list of the last five actions, the length told to the
-model, curated work for sub agents) is the work on `dev/context` and in [super-agent.md](super-agent.md). The page only
+model, curated work for sub agents) is in [context.md](context.md) and [super-agent.md](super-agent.md). The page only
 gives it the two numbers.
 
 ## 7. What each target can and cannot do
@@ -333,7 +338,7 @@ gives it the two numbers.
 | With a key, on the internet | yes | yes, if that server lets pages ask it | yes | yes |
 | Keep the key | password store, if you tick it | no: gone when the page is reloaded | to be tried | to be tried |
 | A program | yes | no | no | yes, if one is there |
-| `fm` | yes, where macOS has it | no | no | no |
+| `fm`, for one short step | known, and used by nothing yet | no | no | no |
 | Hear and speak in this app | yes | no | the device's own | no microphone or loudspeaker yet |
 
 The page draws only what the target can. One closed line at the end, "Not here", gives the reasons in a sentence each,
@@ -405,7 +410,7 @@ New: the page `models`, the elements `add-model` and `model-chip`, four preset f
 `models` keeps its name and moves. Kept as they are: the objects `model-tiles`, `models` and `asked-model`.
 
 To be brought up to date with the code: `docs/models.md`, `docs/lifecycles.md` (12 to 14), `docs/one-structure.md`,
-`docs/super-agent.md` (7), `docs/cli.md`, `docs/agent/`, the skill `app-change`, and the generated `docs/ui/reference.md`.
+`docs/super-agent.md` (7), `docs/cli.md`, `docs/agent/`, the skill `app`, and the generated `docs/ui/reference.md`.
 
 ## 10. Who may change what
 
@@ -440,8 +445,7 @@ which program to run, written by an agent, would be a way out of its sandbox.
 15. The stand-in runs in an empty folder; Stop ends it and its child; `COPILOT_ALLOW_ALL` does not reach it.
 16. `check` with exit code 1 and the right line: ready. Program missing: not offered. The three that cost: nothing runs
     before the yes. A person's `claude.md` wins over the preset.
-17. On a Mac with `fm`, by hand or marked to be skipped: a short question is answered. It is the baseline the agent's
-    trials run on.
+17. On a Mac with `fm`, by hand or marked to be skipped: a short question is answered.
 18. With `holds: 8192`, no request passes 6,000 and 2,048, also when a long chat is swapped to it, and the kept chat is
     unchanged.
 
@@ -498,7 +502,7 @@ What the readers of the design found, and what came of it.
 | 11 | a paired phone shows the computer's models as its own | the texts say "on this computer" and, on a phone, "on this device". Where work on another computer is steered, the card that asks for a model says "Work on … uses the models of that computer. Here, this needs one of its own.", and Home, which shows that work, has no such card |
 | 12 | a target with one way still showed a list of ways | that way's form is open at once |
 | 13 | the good sentences on what went wrong would be lost | all kept (`explained` in [look.rs](../crates/app/src/models/look.rs)). A refused key empties its own box only |
-| 14 | with `fm` found, servers would be hidden | servers first, programs below, those that send words out under a line of their own, and "Look again" stays |
+| 14 | with a program found, servers would be hidden | servers first, programs below under a line of their own, and "Look again" stays |
 | 15 | two lists, "In use" and "Your models", show each model twice | one list under Thinking, Hearing and Speaking, the one in use first. While you add, nothing else is shown |
 | 16 | "What the model is sent" lost its button | the line with the prompt's length is the button |
 | 17 | an older app was said to go on with the old file | not promised. The carrying over is done as the state is opened, and doing it twice changes nothing |
@@ -512,7 +516,8 @@ What the readers of the design found, and what came of it.
 **Otherwise than drawn.** The chat's settings are carried to `models/chat.md` as section 8 says. The shipped parameters of
 every server that thinks are one file, `models/server.md`. `save_model` and `add_command_model` are still answered as old
 names of `save`, so that a person's scripts go on; `keep_model` is gone. A length a server names is written into the
-model's file as `says_holds`, beside `holds`, which is what was filled in beforehand. "Already yours" is said only when
+model's file as `says_holds`, beside `holds`, which is what was filled in beforehand; whether it takes
+tools, as `takes_tools`. "Already yours" is said only when
 nothing new was found. There is no closed line "Not here".
 
 **Programs.** [program.rs](../crates/engine/src/inference/program.rs) asks one, behind the same abstract as the servers: for the
@@ -526,16 +531,45 @@ chat, the super agent and those it makes.
   while it runs. `fm`, `claude` and `codex` each said what was in one (2026-12-24); `copilot` said that no model was
   available to the account, so its way is from its help alone. One that fails with the picture is asked again in words.
 - **In a page and on a phone** none is offered, and one that is picked says that it runs on a computer.
-- **`fm` can be picked, and is no use as the chat:** it goes round in circles there. Its row says that it is for one short step.
-  What it is good for is in [baseline.md](baseline.md).
+- **`fm` can be picked, and is small.** It shows whether what a prompt holds is short and clear enough. What it is good for is
+  in [baseline.md](baseline.md).
 - **None is begun without a yes.** A tool or a script that names one is told to have the person say it on the page Models. There
   its row has the button for it.
 
 ## 15. After somebody tried it who had not seen it
 
+- **What a server lists is not always a model to talk with.** One that turns documents into text stood in the list, was used, and
+  sent the chat round without end. What a list itself says is something else is left out (`is_no_chats` in
+  [local.rs](../crates/engine/src/inference/local.rs)). One that says nothing of itself is offered. And whoever is asked: the same
+  answer with no call in it, three times running (`same` of the cycle), ends the request. The chat then says that the model does
+  not answer as an agent must, with what came behind "Why".
 - **The chip adds in place** on Chat and Super agent, also while a model thinks.
 - **An address may be typed without its beginning:** `127.0.0.1:1234` is asked by http, any other by https.
 - **A length the old app filled in by itself** is carried over as the file's own, so that what the server says comes first.
 - **"Back to …" stands where the swap was made**, until the next message, another agent or another page.
 - **Not done:** a reply's Markdown is drawn as it was written. The library's view for it would also fetch any picture a reply
   names, so what the chat holds could leave by an address. That wants a design of its own.
+
+## Programs from a browser's page
+
+A page runs no program and reaches no server beside the computer that serves it. The question is where this runs, so a
+page that is paired with a computer asks that computer (`crates/app/src/models/paired.rs`; there `src/serve/thinks.rs`):
+
+```text
+  page: Add a model ──► GET /v1/thinks ──► "Programs on <computer>": there or not, version, signed in or not
+                   ──► GET /v1/thinks/servers ──► the models of servers beside it
+  Use ──► the same question, with the computer's name in it, and the line it would start
+      ──► POST /v1/thinks/allow ──► the yes is kept there, for that very line
+      ──► models/claude.md in the page: api chat, address https://<computer>/v1/thinks, key: asked
+  a chat, a role, a task ──► POST /v1/thinks/chat/completions ──► the program starts there ──► its answer
+                             the page goes away, or stops ──► the program is ended
+```
+
+- The key of that address is what the page is paired by. It is in no file of a model, and nobody types it.
+- Only a device with the remote control may say yes or ask: a program answers on the person's account. Every other
+  paired device sees the rows, and why it cannot add them. No switch changes that (`Wants::WorkAsYou`).
+- A request names a program the app ships or a server that is looked for by itself, never an address or a line.
+- Whether somebody is signed in is what the program's own command says by how it ends (`signed_in` in its file). What
+  that command writes is not read.
+- A page with no computer offers none, and says why.
+- The program is given words alone: no tools of a server's kind. Its answer comes whole, not in pieces.

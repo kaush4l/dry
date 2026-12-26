@@ -1,7 +1,7 @@
-//! moment.rs: what goes on at this moment, of each item of a quest that is at work and of each chat that answers: whether
-//! its model answers it, or it waits for that, or a command runs; the last words of what comes, and the last call with what it
-//! gave. It changes with every step and is worth nothing a minute later, so it is in no record: whoever does the work has
-//! it at hand, and the app writes it down now and then for its other windows.
+//! moment.rs: what goes on at this moment, of each item of a quest that is at work and of each chat that answers: whether its model
+//! answers it, or it waits for that, or a command runs; and the last call with what it gave. It changes with every step and is worth nothing a
+//! minute later, so it is in no record: whoever does the work has it at hand, and the app writes it down
+//! now and then for its other windows.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -12,11 +12,12 @@ use engine::inference::Heard;
 use engine::inference::line::{Rank, Stand};
 
 use super::now;
-use crate::job::InTurn;
 
 /// The most letters of a call, and of what it gave, that are kept.
 const CALL: usize = 60;
 const GAVE: usize = 80;
+/// And of its goal, and of the names of what is open.
+const GOAL: usize = 200;
 /// And of what its model writes: the last of it.
 const WORDS: usize = 160;
 
@@ -33,6 +34,8 @@ pub enum Does {
     Writes,
     /// It stands in the line of its model's server.
     WaitsForModel,
+    /// The plan its model is paid by is used up until then, in seconds since 1970, where that is known.
+    WaitsForPlan(Option<i64>),
     /// This call goes on.
     Runs(String),
 }
@@ -53,6 +56,11 @@ pub struct Moment {
     pub words: Option<String>,
     /// The last call and what it gave, on one line.
     pub last: Option<String>,
+    /// What it wrote that it wants to reach, and the skills and files it has open.
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub open: Option<String>,
 }
 
 /// All that goes on in one quest.
@@ -60,8 +68,6 @@ pub struct Moment {
 pub struct AtOnce {
     /// Who works, by the item: `shop-1.2`; by nothing who works on all of it.
     pub at: BTreeMap<String, Moment>,
-    /// Why what could begin now waits for its turn.
-    pub in_turn: Option<InTurn>,
 }
 
 /// The moments of all quests that this program works on, by their names.
@@ -83,8 +89,8 @@ impl Moments {
     }
 
     /// Whoever has this chat works on this item of the quest from now on, until what is given back goes.
-    pub(super) fn of(&self, quest: &str, item: &str, chat: &str) -> Works {
-        let moment = Moment { chat: chat.into(), does: Does::GetsReady, since: now(), heard: None, words: None, last: None };
+    pub(crate) fn of(&self, quest: &str, item: &str, chat: &str) -> Works {
+        let moment = Moment { chat: chat.into(), does: Does::GetsReady, since: now(), heard: None, words: None, last: None, goal: None, open: None };
         let before = self.now().entry(quest.to_string()).or_default().at.insert(item.to_string(), moment);
         Works { moments: self.clone(), quest: quest.to_string(), item: item.to_string(), before }
     }
@@ -99,12 +105,8 @@ impl Moments {
     }
 
     /// What this one does now, and since when.
-    pub(super) fn at(&self, quest: &str, item: &str) -> Option<Moment> {
+    pub(crate) fn at(&self, quest: &str, item: &str) -> Option<Moment> {
         self.now().get(quest)?.at.get(item).cloned()
-    }
-
-    pub(super) fn goes_in_turn(&self, quest: &str, why: Option<InTurn>) {
-        self.now().entry(quest.to_string()).or_default().in_turn = why;
     }
 }
 
@@ -127,13 +129,14 @@ impl Works {
         });
     }
 
-    /// So it is told how its model answers: whether it stands in line, and each piece of what comes.
+    /// So it is told how its model answers: whether it stands in line, and each piece of what comes. `tells`: who else hears of the line.
     /// (Held weakly: a request that was stopped is answered to its end on a thread of its own, and what comes
     /// then is no more of whoever works on the item by that time.)
-    pub fn stand(self: &Arc<Self>, rank: Rank) -> Stand {
+    pub fn stand(self: &Arc<Self>, rank: Rank, tells: impl Fn(bool) + Send + Sync + 'static) -> Stand {
         let (waits, hears) = (Arc::downgrade(self), Arc::downgrade(self));
         let tells = move |is_waiting| {
             if let Some(works) = waits.upgrade() {
+                tells(is_waiting);
                 works.does(if is_waiting { Does::WaitsForModel } else { Does::IsAnswered });
             }
         };
@@ -151,6 +154,8 @@ impl Works {
             "call" => self.does(Does::Runs(text.to_string())),
             "with" => self.with(text),
             "the model's words" | "summed up" => self.does(Does::GetsReady),
+            "goal" => self.wants(text),
+            "open" => self.has_open(text),
             "tool" => {
                 self.gave(text);
                 self.does(Does::GetsReady);
@@ -160,10 +165,11 @@ impl Works {
     }
 
     /// Some more of what its model says.
-    fn hears(&self, heard: Heard) {
+    pub(super) fn hears(&self, heard: Heard) {
         let (does, more) = match heard {
             Heard::Thinks(more) => (Does::Thinks, more),
             Heard::Writes(more) => (Does::Writes, more),
+            Heard::WaitsForPlan(until) => return self.does(Does::WaitsForPlan(until)),
         };
         self.does(does);
         self.moments.change(&self.quest, &self.item, |moment| {
@@ -175,13 +181,22 @@ impl Works {
     }
 
     /// What the call that runs was given.
-    fn with(&self, input: &str) {
-        self.moments.change(&self.quest, &self.item, |moment| moment.words = (!input.is_empty()).then(|| super::watch::short(input, CALL)));
+    pub(super) fn with(&self, input: &str) {
+        self.moments.change(&self.quest, &self.item, |moment| moment.words = one(input, CALL));
     }
 
     /// What came of a call, as `Called::brief` says it.
-    fn gave(&self, brief: &str) {
+    pub(super) fn gave(&self, brief: &str) {
         self.moments.change(&self.quest, &self.item, |moment| moment.last = Some(one_line(brief)));
+    }
+
+    /// What its prompt holds by its own choice.
+    pub(super) fn wants(&self, goal: &str) {
+        self.moments.change(&self.quest, &self.item, |moment| moment.goal = one(goal, GOAL));
+    }
+
+    pub(super) fn has_open(&self, open: &str) {
+        self.moments.change(&self.quest, &self.item, |moment| moment.open = one(open, GOAL));
     }
 }
 
@@ -197,6 +212,11 @@ impl Drop for Works {
             now.remove(&self.quest);
         }
     }
+}
+
+/// Some of it, on one line; none where it says nothing.
+fn one(words: &str, most: usize) -> Option<String> {
+    (!words.is_empty()).then(|| super::watch::short(words, most))
 }
 
 /// `files.write(a.py, …) → wrote a.py`, both sides short enough for one line.
@@ -215,7 +235,7 @@ mod tests {
     fn what_comes_after_a_stop_is_told_of_nobody() {
         let moments = Moments::default();
         let stopped = Arc::new(moments.of("shop", "shop-1.1", "shop-1.1.1"));
-        let stand = stopped.stand(Rank::Person);
+        let stand = stopped.stand(Rank::Person, |_| {});
         drop(stopped);
         assert_eq!(moments.at("shop", "shop-1.1"), None, "it is at work no more, whoever still reads its answer");
         let _next = moments.of("shop", "shop-1.1", "shop-1.1.2");
@@ -230,6 +250,8 @@ mod tests {
         let moments = Moments::default();
         let (works, other) = (moments.of("shop", "shop-1.1", "shop-1.1.1"), moments.of("shop", "shop-1.2", "shop-1.2.1"));
         works.does(Does::Runs("terminal.run".into()));
+        works.wants("Twelve tests\npass");
+        works.has_open("app.py, web-app");
         works.gave("terminal.run(npm\n test) → 12 passed\n[exit 0]");
         {
             let _decides = moments.of("shop", "shop-1.1", "shop.2");
@@ -244,11 +266,12 @@ mod tests {
         drop(other);
         assert!(moments.all().is_empty());
     }
+
     #[test]
     fn what_is_heard_of_a_model_is_there_while_it_answers_and_what_a_call_was_given_while_it_runs() {
         let moments = Moments::default();
         let works = Arc::new(moments.of_request(7, "ada"));
-        let stand = works.stand(Rank::Person);
+        let stand = works.stand(Rank::Person, |_| {});
         let does = || moments.request(7).map(|moment| (moment.does, moment.words)).unwrap();
         stand.tells.as_ref().unwrap()(true);
         assert_eq!(does(), (Does::WaitsForModel, None));

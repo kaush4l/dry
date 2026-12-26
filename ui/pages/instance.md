@@ -5,6 +5,9 @@ page shows one alone, and the workspace's tabs and older links lead here.
 
 ## content
 - page-title
+- newest-picture-card: newest-picture
+- grid
+  - earlier-picture: earlier-pictures
 - turn-line: turns
 - label.heading: {home.changed}
   - about: {home.about-changed}

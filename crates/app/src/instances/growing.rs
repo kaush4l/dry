@@ -45,6 +45,7 @@ pub fn keep(id: &str, so_far: &Growing) {
         words: the_end_of(&so_far.words),
         thought: the_end_of(&so_far.thought),
         calls: so_far.calls.iter().take(MOST_CALLS).cloned().collect(),
+        waits: so_far.waits.clone(),
     };
     answers().insert(id.to_string(), shown);
 }

@@ -17,12 +17,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::hold::{self, Held as To};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 
 /// The variables a command has from this app, beside PATH.
 const HANDED_ON: [&str; 13] = ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TERM_PROGRAM", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"];
 /// Git takes no folder for a repository only because of the files in it (`files.rs` says what for).
 const NO_HIDDEN_REPOSITORY: [(&str, &str); 3] = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "safe.bareRepository"), ("GIT_CONFIG_VALUE_0", "explicit")];
+/// Where a held command keeps what is temporary, in the last folder it may write in.
+pub(super) const TEMPORARY: &str = ".tmp";
 /// How long the shell may take to say where the person's programs are.
 const MOST_TO_ASK: Duration = Duration::from_secs(5);
 /// What the shell writes when it has read the person's own files and the command is next: a file of
@@ -36,6 +39,8 @@ pub(super) const LOOK: Duration = Duration::from_millis(10);
 pub struct Shell {
     pub program: PathBuf,
     pub path: String,
+    /// What its commands are held to; none: they can do whatever the person can.
+    pub held: Option<To>,
 }
 
 impl Shell {
@@ -43,9 +48,9 @@ impl Shell {
     /// that only those read; else as a command is run. One that answers neither leaves the PATH of this app.
     pub fn found() -> Shell {
         let named = std::env::var_os("SHELL").map(PathBuf::from).filter(|shell| shell.is_absolute() && shell.is_file());
-        let shell = Shell { program: named.unwrap_or_else(|| "/bin/sh".into()), path: std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into()) };
+        let shell = Shell { program: named.unwrap_or_else(|| "/bin/sh".into()), path: std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into()), held: None };
         let path = shell.asked_for_its_path(&["-l", "-i", "-c"]).or_else(|| shell.asked_for_its_path(&["-l", "-c"]));
-        Shell { path: path.unwrap_or(shell.path), program: shell.program }
+        Shell { path: path.unwrap_or(shell.path), ..shell }
     }
 
     fn asked_for_its_path(&self, how: &[&str]) -> Option<String> {
@@ -68,21 +73,44 @@ impl Shell {
 
     /// The command `command` in `folder`, not started yet. The shell's files may put other folders first
     /// than an open terminal does (a Mac's own does), so its PATH is set once more after them.
-    pub(super) fn in_folder(&self, command: &str, folder: &Path) -> Command {
+    pub(super) fn in_folder(&self, command: &str, folder: &Path) -> Result<Command, String> {
         let path = self.path.replace('\'', r"'\''");
-        self.command(&format!("export PATH='{path}'\nprintf '{BEGINS}\\n'\n{command}"), folder, &["-l", "-c"])
+        let whole = format!("export PATH='{path}'\nprintf '{BEGINS}\\n'\n{command}");
+        let Some(held) = &self.held else { return Ok(self.command(&whole, folder, &["-l", "-c"])) };
+        let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("this computer names no home folder")?;
+        // (Its temporary files are where it may write, so that nothing of it is left elsewhere. Made first: a rule is of what is there.)
+        held.writes.iter().try_for_each(|path| hold::is_no_link(path))?;
+        let temporary = held.writes.last().map_or_else(|| folder.to_path_buf(), PathBuf::clone).join(TEMPORARY);
+        std::fs::create_dir_all(&temporary).map_err(|problem| format!("{}: {problem}", temporary.display()))?;
+        let mut started = hold::held(held, folder, &home)?;
+        started.args(["/bin/sh", "-c", &whole]);
+        self.around(&mut started, folder);
+        // Settings of the person's that are there and may not be read would end git at once: it looks for none of them.
+        started.env("GIT_CONFIG_GLOBAL", "/dev/null").env("XDG_CONFIG_HOME", temporary.join("config")).env("TMPDIR", temporary);
+        Ok(started)
+    }
+
+    /// The same shell, with its commands held.
+    pub(super) fn held(&self, held: Option<&To>) -> Shell {
+        Shell { held: held.cloned(), ..self.clone() }
     }
 
     fn command(&self, command: &str, folder: &Path, how: &[&str]) -> Command {
         let mut started = Command::new(&self.program);
-        started.args(how).arg(command).current_dir(folder).env_clear();
+        started.args(how).arg(command);
+        self.around(&mut started, folder);
+        started
+    }
+
+    /// Where it runs, and what it has from this app.
+    fn around(&self, started: &mut Command, folder: &Path) {
+        started.current_dir(folder).env_clear();
         started.envs(HANDED_ON.iter().filter_map(|name| Some((name, std::env::var_os(name)?))));
         // A program that asks what terminal it is in writes no colours into what a model reads.
         started.env("PATH", &self.path).env("SHELL", &self.program).env("TERM", "dumb").env("PYTHONUNBUFFERED", "1");
         started.envs(NO_HIDDEN_REPOSITORY);
         started.envs(crate::shell::in_place_of_the_persons().into_iter().flatten());
         started.stdin(Stdio::null()).process_group(0);
-        started
     }
 }
 
@@ -193,12 +221,12 @@ mod tests {
     fn a_command_has_the_persons_path_and_none_of_the_apps_other_variables() {
         // (Every variable of this test program that is not on the list stands for a key. The last two are
         // a test's own shell folder: `crate::shell::of_a_test`.)
-        let shell = Shell { program: "/bin/sh".into(), path: "/usr/bin:/bin".into() };
-        let command = shell.in_folder("env", Path::new("/"));
+        let shell = Shell { program: "/bin/sh".into(), path: "/usr/bin:/bin".into(), held: None };
+        let command = shell.in_folder("env", Path::new("/")).unwrap();
         let given: Vec<String> = command.get_envs().filter_map(|(name, value)| value.map(|_| name.to_string_lossy().into_owned())).collect();
         assert!(given.iter().all(|name| HANDED_ON.contains(&name.as_str()) || ["PATH", "SHELL", "TERM", "PYTHONUNBUFFERED", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "ZDOTDIR", "HISTFILE"].contains(&name.as_str())), "{given:?}");
         assert!(std::env::var("CARGO_MANIFEST_DIR").is_ok(), "this test has one that is not handed on");
-        let (mut child, tail) = started(&mut shell.in_folder("env", Path::new("/"))).unwrap();
+        let (mut child, tail) = started(&mut shell.in_folder("env", Path::new("/")).unwrap()).unwrap();
         while !has_ended(&child) {
             std::thread::sleep(LOOK);
         }
@@ -210,7 +238,7 @@ mod tests {
     /// What `command` writes, run with a home folder whose shell file says `profile`.
     fn said(shell: &Shell, command: &str, profile: &str, home: &Path) -> String {
         std::fs::write(home.join(".profile"), profile).unwrap();
-        let (mut child, tail) = started(shell.in_folder(command, home).env("HOME", home)).unwrap();
+        let (mut child, tail) = started(shell.in_folder(command, home).unwrap().env("HOME", home)).unwrap();
         while !has_ended(&child) {
             std::thread::sleep(LOOK);
         }
@@ -223,14 +251,14 @@ mod tests {
     fn a_command_finds_programs_in_the_order_the_persons_terminal_does_whatever_the_shells_files_do_to_it() {
         let scratch = crate::scratch::Scratch::new("shell-order");
         let path = "/it's mine/shims:/usr/bin:/bin";
-        let shell = Shell { program: "/bin/sh".into(), path: path.into() };
+        let shell = Shell { program: "/bin/sh".into(), path: path.into(), held: None };
         assert_eq!(said(&shell, "echo \"$PATH\"", "PATH=/usr/bin:/bin:$PATH\nexport PATH\n", &scratch.path), format!("{path}\n"));
     }
 
     #[test]
     fn git_is_told_to_take_no_folder_for_a_repository_by_what_is_in_it() {
         let scratch = crate::scratch::Scratch::new("shell-git");
-        let shell = Shell { program: "/bin/sh".into(), path: "/usr/bin:/bin".into() };
+        let shell = Shell { program: "/bin/sh".into(), path: "/usr/bin:/bin".into(), held: None };
         let came = said(&shell, "git init -q --bare store && cd store && git log", "", &scratch.path);
         assert!(came.contains("safe.bareRepository"), "{came}");
     }

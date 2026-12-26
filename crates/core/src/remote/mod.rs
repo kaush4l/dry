@@ -12,6 +12,9 @@
 //! | `POST /v1/unpair`               | `{}`             | `Done`           |
 //! | `GET  /v1/instances`            | nothing          | `Listed`         |
 //! | `GET  /v1/instances/{id}`       | nothing          | `Shown`          |
+//! | `GET  /v1/instances/{id}/pictures` | nothing       | a list of `Drawn`, without the bytes |
+//! | `GET  /v1/instances/{id}/pictures/{key}` | nothing | `Drawn`          |
+//! | `GET  /v1/instances/{id}/artifacts` | nothing      | `Seen`: the texts it keeps in front of itself |
 //! | `GET  /v1/events`               | nothing          | a stream of `Event`s (`stream.rs`) |
 //! | `POST /v1/instances/{id}/say`   | `Words`          | `Done`           |
 //! | `POST /v1/instances/{id}/stop`  | `{}`             | `Done`           |
@@ -23,7 +26,8 @@
 //! more for a program on the server's own machine: `sessions.rs` lists them.
 //! Two things only such a program is told are in `local.rs`: the pairing
 //! code that is open, and the devices that are paired. What one device may
-//! do when the person let it in as their remote control is in `grant.rs`.
+//! do when the person let it in as their remote control is in `grant.rs`,
+//! and what a page without a model of its own asks there in `thinks.rs`.
 //!
 //! Anything refused comes back with a 4xx or 5xx status and a `Problem`:
 //!
@@ -37,25 +41,33 @@
 //! (Java: these are records, plus one enum with a method. The server's
 //! controllers and the clients' loops use them; nothing here does I/O.)
 
+mod actions;
 mod grant;
 mod invite;
 mod local;
 mod mirror;
+mod push;
 mod sessions;
 mod stream;
+mod thinks;
+mod voice;
 
+pub use actions::{MOST_WAIT, Post, Reply, answered, not_sent, post_for, problem_in, wait_before};
 pub use grant::{Grant, PairedAs};
 pub use invite::{Invite, Pin, address_checked};
 pub use local::{ListedDevices, OpenPairing, PairedDevice, read_out};
 pub use mirror::{MOST_NOTES, Mirror};
+pub use push::{PushKey, PushTo};
 pub use sessions::{
     CallAsk, KEPT_LINES, Keys, ListedSessions, MOST_KEYS, MOST_WAIT_SECONDS, MOST_WROTE, May, OpenAsk, Opened, Output, Over, Painted, ScreenText, SessionCard, SessionState, Size, Until, WaitAsk, Waited,
     Wrote, session_id,
 };
+pub use thinks::{AllowThinker, THINKS, Thinker, Thinkers};
+pub use voice::{Came, HEARD_RATE, HearAsk, HeardThere, Lent, LentModel, MOST_HEARD, SayAsk, VOICE, packed, unpacked};
 pub use stream::{MOST_LINE, PING, RETRY, Reader, TOO_LONG, frame};
 
 use crate::engine::wire::Growing;
-use crate::instances::{Shown, Summary};
+use crate::instances::{Begin, Shown, Summary};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -124,6 +136,9 @@ pub struct Start {
     /// First words to say to it, when given.
     #[serde(default)]
     pub words: Option<String>,
+    /// What it is begun with. Only the person's remote control may choose.
+    #[serde(flatten)]
+    pub begin: Begin,
 }
 
 /// What was done, in a sentence: `{"done":"Said."}`.
@@ -205,6 +220,9 @@ pub enum Code {
     /// watch only (`grant.rs`). (This and the one below were added within
     /// protocol 1, as `AnswerOff` was.)
     WatchOnly,
+    /// Something done with all the person's rights here, from a device that is
+    /// not the remote control.
+    ControlOnly,
     /// A request that names a host which is not one of the server's own
     /// names for itself: a page whose site was renamed to point at it.
     HostRefused,
@@ -237,7 +255,7 @@ impl Code {
         match self {
             Code::BadRequest => 400,
             Code::NotPaired | Code::WrongCode => 401,
-            Code::OriginRefused | Code::StartOff | Code::AnswerOff | Code::SeeingOff | Code::TypingOff | Code::OpeningOff | Code::WatchOnly | Code::HostRefused => 403,
+            Code::OriginRefused | Code::StartOff | Code::AnswerOff | Code::SeeingOff | Code::TypingOff | Code::OpeningOff | Code::WatchOnly | Code::ControlOnly | Code::HostRefused => 403,
             Code::NotFound => 404,
             Code::NotNow | Code::Stale | Code::Refused => 409,
             Code::CodeGone => 410,
@@ -277,6 +295,10 @@ pub enum Event {
     Gone(Gone),
     Session(SessionCard),
     SessionGone(Gone),
+    /// A mission that works on the server's machine, whole, as its record is. (Added within protocol 1, with the
+    /// one below: an older client skips a name it does not know.)
+    Mission(serde_json::Value),
+    MissionGone(Gone),
     Bye(Problem),
 }
 
@@ -324,6 +346,8 @@ impl Event {
             Event::Gone(_) => "gone",
             Event::Session(_) => "session",
             Event::SessionGone(_) => "session_gone",
+            Event::Mission(_) => "mission",
+            Event::MissionGone(_) => "mission_gone",
             Event::Bye(_) => "bye",
         }
     }
@@ -334,7 +358,8 @@ impl Event {
             Event::Hello(welcome) => serde_json::to_string(welcome),
             Event::Instance(shown) => serde_json::to_string(shown),
             Event::Growing(growth) => serde_json::to_string(growth),
-            Event::Gone(gone) | Event::SessionGone(gone) => serde_json::to_string(gone),
+            Event::Gone(gone) | Event::SessionGone(gone) | Event::MissionGone(gone) => serde_json::to_string(gone),
+            Event::Mission(mission) => serde_json::to_string(mission),
             Event::Session(card) => serde_json::to_string(card),
             Event::Bye(problem) => serde_json::to_string(problem),
         };
@@ -352,6 +377,8 @@ impl Event {
             "gone" => serde_json::from_str(data).map(Event::Gone),
             "session" => serde_json::from_str(data).map(Event::Session),
             "session_gone" => serde_json::from_str(data).map(Event::SessionGone),
+            "mission" => serde_json::from_str(data).map(Event::Mission),
+            "mission_gone" => serde_json::from_str(data).map(Event::MissionGone),
             "bye" => serde_json::from_str(data).map(Event::Bye),
             // The reader dropped something too long; its data says what.
             TOO_LONG => return Err(data.to_string()),
@@ -397,7 +424,7 @@ mod tests {
 
     #[test]
     fn the_two_codes_added_for_the_remote_control_are_forbidden_and_read_by_name() {
-        for (code, name) in [(Code::WatchOnly, "watch_only"), (Code::HostRefused, "host_refused")] {
+        for (code, name) in [(Code::WatchOnly, "watch_only"), (Code::ControlOnly, "control_only"), (Code::HostRefused, "host_refused")] {
             assert_eq!(code.status(), 403, "{code:?}");
             let problem: Problem = serde_json::from_str(&format!(r#"{{"error":"No.","code":"{name}"}}"#)).unwrap();
             assert_eq!(problem.code, code);
@@ -493,6 +520,6 @@ mod tests {
     #[test]
     fn a_start_without_words_reads() {
         let start: Start = serde_json::from_str(r#"{"engine":"helper"}"#).unwrap();
-        assert_eq!(start, Start { engine: "helper".into(), words: None });
+        assert_eq!(start, Start { engine: "helper".into(), words: None, begin: Begin::default() });
     }
 }

@@ -36,6 +36,9 @@ pub fn draw(id: &str, kept: &mut Typed, cx: &mut App) -> AnyElement {
         round: px(look.size(id::RADIUS_SM)),
     };
     let shown = look.picture(id::PICTURE_BACKGROUND).map(|name| name.to_string());
+    // One just picked has its ring while it is still being painted.
+    #[cfg(not(target_family = "wasm"))]
+    let shown = super::wear::coming(cx).map(str::to_string).or(shown);
     let is_shown = |word: &str| shown.as_deref().map_or("none", |name| name.split('-').next().unwrap_or(name)) == word;
     let choices: Vec<AnyElement> = DRAWN.iter().map(|name| choice(id, name, is_shown(name), ink, kept, cx)).collect();
     let own = Button::new(SharedString::from(format!("{id}, a picture"))).label(crate::chat::ink::language(cx).say(dry_core::ui::word::PICKS_OWN_PICTURE)).selected(is_shown(PICTURE)).on_click({
@@ -82,14 +85,18 @@ fn painted_once(id: &str, name: &str, tones: Tones, kept: &mut Typed, cx: &mut A
 }
 
 fn wear(picture: &str, kept: &Typed, window: &mut Window, cx: &mut App) {
-    let call = Call { tool: "set_wallpaper".into(), with: [("picture".into(), Given::Words(picture.into()))].into() };
+    let call = Call { tool: super::TOOL.into(), with: [("picture".into(), Given::Words(picture.into()))].into() };
     crate::press(call, kept, window, cx);
 }
 
-/// A picture of the person's own, made small enough to keep; or a sentence on why it is not one.
-fn wear_own(read: Result<Vec<u8>, String>, kept: &Typed, window: &mut Window, cx: &mut App) {
-    match read.and_then(|bytes| fitted(&bytes)) {
-        Ok(bytes) => wear(&format!("data:image/jpeg;base64,{}", BASE64_STANDARD.encode(bytes)), kept, window, cx),
+/// A picture of the person's own as the tool takes it, made small enough to keep; or a sentence on why it is not one.
+fn carried(bytes: &[u8]) -> Result<String, String> {
+    Ok(format!("data:image/jpeg;base64,{}", BASE64_STANDARD.encode(fitted(bytes)?)))
+}
+
+fn wear_own(read: Result<String, String>, kept: &Typed, window: &mut Window, cx: &mut App) {
+    match read {
+        Ok(picture) => wear(&picture, kept, window, cx),
         Err(problem) => crate::say_why(&problem, window, cx),
     }
 }
@@ -102,11 +109,25 @@ fn choose(kept: Typed, window: &mut Window, cx: &mut App) {
         .spawn(cx, async move |cx| {
             let Ok(Ok(Some(picked))) = asked.await else { return };
             let Some(file) = picked.into_iter().next() else { return };
-            let read = cx.background_executor().spawn(async move { read(&file) }).await;
-            // (It fails only when the window was closed meanwhile.)
-            let _ = cx.update(|window, cx| wear_own(read, &kept, window, cx));
+            let Ok(number) = cx.update(|window, cx| super::wear::picked(PICTURE, window, cx)) else { return };
+            wear_file(file, number, kept, cx).await;
         })
         .detach();
+}
+
+/// Read and made smaller beside the window's thread: a large one takes seconds.
+#[cfg(not(target_family = "wasm"))]
+async fn wear_file(file: std::path::PathBuf, number: usize, kept: Typed, cx: &mut gpui::AsyncWindowContext) {
+    let read = cx.background_executor().spawn(async move { carried(&read(&file)?) }).await;
+    // (It fails only when the window was closed meanwhile.)
+    let _ = cx.update(|window, cx| {
+        // Another was picked while this one was read: that one stays.
+        if !super::wear::is_last(number) {
+            return;
+        }
+        super::wear::is_past(number, cx);
+        wear_own(read, &kept, window, cx);
+    });
 }
 
 #[cfg(target_family = "wasm")]
@@ -114,7 +135,7 @@ fn choose(kept: Typed, window: &mut Window, cx: &mut App) {
     let picked = crate::web::picked::picture();
     window
         .spawn(cx, async move |cx| {
-            let read = picked.await;
+            let read = picked.await.and_then(|bytes| carried(&bytes));
             // The file can come while the app is drawing; a timer of no length lets that finish.
             cx.background_executor().timer(std::time::Duration::ZERO).await;
             let _ = cx.update(|window, cx| wear_own(read, &kept, window, cx));
@@ -132,8 +153,10 @@ fn read(file: &std::path::Path) -> Result<Vec<u8>, String> {
 fn dropped_on(all: gpui::Stateful<gpui::Div>, kept: &Typed) -> gpui::Stateful<gpui::Div> {
     let kept = kept.clone();
     all.on_drop(move |dropped: &gpui::ExternalPaths, window, cx| {
-        let Some(file) = dropped.paths().first() else { return };
-        wear_own(read(file), &kept, window, cx);
+        let Some(file) = dropped.paths().first().cloned() else { return };
+        let kept = kept.clone();
+        let number = super::wear::picked(PICTURE, window, cx);
+        window.spawn(cx, async move |cx| wear_file(file, number, kept, cx).await).detach();
     })
 }
 

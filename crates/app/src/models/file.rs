@@ -5,6 +5,7 @@ use chat::Listed;
 use dry_core::ui::outline;
 use dry_core::{on_a_line, plain};
 use engine::inference::length;
+use engine::inference::tools;
 use engine::inference::local::Api;
 use gpui::App;
 
@@ -38,6 +39,10 @@ impl Offer {
         }
         let lines = [(self.has_key, "- key: asked\n".to_string()), (makes.sees_pictures, "- sees: pictures\n".to_string()), (makes.pictures, "- makes: pictures\n".to_string()), (holds.is_some(), format!("- says_holds: {}\n", holds.unwrap_or_default()))];
         lines.iter().filter(|(is_so, _)| *is_so).for_each(|(_, line)| text.push_str(line));
+        // (What thinks on a computer is given words alone: its tools are described in them.)
+        if super::paired::is_there(&self.base) {
+            text.push_str("- takes_tools: no\n");
+        }
         text
     }
 }
@@ -50,12 +55,12 @@ pub fn free_name(model: &str, current: &Current) -> String {
     std::iter::once(wanted.clone()).chain((2..).map(|at| format!("{wanted}-{at}"))).find(is_free).expect("there is always a next number")
 }
 
-/// Keep what a server said of how much a model of the person's holds, by its name; the file changes in that line
-/// alone, and only where it is another.
-pub fn keep_says(store: &dyn Store, name: &str, holds: usize) -> Result<bool, String> {
+/// Keep what a server showed of a model of the person's, by its name: how much it holds, `says_holds`, or whether
+/// it takes tools. The file changes in that line alone, and only where it is another.
+pub fn keep(store: &dyn Store, name: &str, key: &str, value: &str) -> Result<bool, String> {
     let file = model_file(name);
     let Some(text) = store.read_bytes(&file)?.and_then(|bytes| String::from_utf8(bytes).ok()) else { return Ok(false) };
-    let changed = outline::set(&text, "endpoint", |key| key == "says_holds" || key == "says-holds", Some(&format!("- says_holds: {holds}")));
+    let changed = outline::set(&text, "endpoint", |named| named.replace('-', "_") == key, Some(&format!("- {key}: {value}")));
     if changed == text {
         return Ok(false);
     }
@@ -68,10 +73,14 @@ pub fn keep_says(store: &dyn Store, name: &str, holds: usize) -> Result<bool, St
 pub fn keep_heard(store: &dyn Store, current: &Current) -> bool {
     let mut any = false;
     for endpoint in current.endpoints.values() {
-        let Some(heard) = length::heard(&endpoint.address, &endpoint.model).filter(|heard| endpoint.says_holds.map(|says| says as usize) != Some(*heard)) else { continue };
-        match keep_says(store, &endpoint.name, heard) {
-            Ok(changed) => any |= changed,
-            Err(problem) => crate::report(&format!("{}: how much it holds was not kept: {problem}", endpoint.name)),
+        let holds = length::heard(&endpoint.address, &endpoint.model).filter(|heard| endpoint.says_holds.map(|says| says as usize) != Some(*heard));
+        let takes = tools::heard(&endpoint.address, &endpoint.model).filter(|heard| endpoint.takes_tools != Some(*heard));
+        let heard = [holds.map(|holds| ("says_holds", holds.to_string())), takes.map(|takes| ("takes_tools", if takes { "yes" } else { "no" }.to_string()))];
+        for (key, value) in heard.into_iter().flatten() {
+            match keep(store, &endpoint.name, key, &value) {
+                Ok(changed) => any |= changed,
+                Err(problem) => crate::report(&format!("{}: {key} was not kept: {problem}", endpoint.name)),
+            }
         }
     }
     any
@@ -136,7 +145,11 @@ mod tests {
         assert!(keep_heard(&store, &now(&store)));
         length::forget("http://127.0.0.1:7/heard", "small");
         assert_eq!(now(&store).length("mine").map(|length| (length.tokens, length.from)), Some((8_192, From::Server)));
+        tools::hear("http://127.0.0.1:7/heard", "small", true);
+        assert!(keep_heard(&store, &now(&store)));
+        tools::forget("http://127.0.0.1:7/heard", "small");
+        assert_eq!(now(&store).endpoint("mine").unwrap().takes_tools, Some(true));
         let kept = String::from_utf8(store.read_bytes(&model_file("mine")).unwrap().unwrap()).unwrap();
-        assert_eq!(kept.replace("- says_holds: 8192\n", ""), text);
+        assert_eq!(kept.replace("- says_holds: 8192\n", "").replace("- takes_tools: yes\n", ""), text);
     }
 }

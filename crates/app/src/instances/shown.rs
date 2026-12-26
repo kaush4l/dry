@@ -57,7 +57,7 @@ pub enum On<'a> {
 
 impl On<'_> {
     /// Where a command would run, for a question's title.
-    fn place(&self, language: &Language) -> String {
+    pub fn place(&self, language: &Language) -> String {
         match self {
             On::ThisMachine => language.say(word::INSTANCES_THIS_MACHINE).to_string(),
             On::Server(name) => name.to_string(),
@@ -115,6 +115,8 @@ pub fn panel(shown: &Shown, on: On, here: Option<&KnownHere>, language: &Languag
     let stop = if can_stop { language.say(word::INSTANCES_STOP) } else { "" };
     let retry = if failed { language.say(word::INSTANCES_RETRY) } else { "" };
     let shorten = if can_shorten(shown) { language.say(word::INSTANCES_SHORTEN) } else { "" };
+    let rests = matches!(card.doing, Doing::Waiting | Doing::Stopped | Doing::Failed { .. });
+    let terminal = if rests && here.is_some_and(|here| here.has_a_terminal) { language.say(word::INSTANCES_TERMINAL) } else { "" };
     // Before the first words the run shows nothing, so the panel says what
     // to do. (The page's own "No instance is open" speaks only while none is.)
     let doing = match (&card.doing, card.turns) {
@@ -134,6 +136,7 @@ pub fn panel(shown: &Shown, on: On, here: Option<&KnownHere>, language: &Languag
         ("stop", stop),
         ("retry", retry),
         ("shorten", shorten),
+        ("terminal", terminal),
     ];
     record(&card.id, &values)
 }
@@ -171,15 +174,15 @@ pub fn changed(on: On, here: Option<&KnownHere>, language: &Language) -> Vec<Rec
 /// The open instance's artifacts: a record for each, with what the model
 /// is shown of it now (`seen`: gathered for the page, `seeing.rs`). None
 /// yet gives no record, and the page says so. What a far server's instance
-/// keeps is not known here, and one record says so, rather than an empty
+/// keeps is asked of it; until it says it, one record says so, rather than an empty
 /// list that would say it keeps none; so does one for a folder that cannot
 /// be looked at.
 pub fn artifacts(on: On, seen: Option<&Result<Seen, String>>, language: &Language) -> Vec<Record> {
     let seen = match (on, seen) {
+        (_, Some(Ok(seen))) => seen,
         (On::Server(name), _) => return vec![record("artifacts-there", &[("name", &language.fill(word::INSTANCES_ARTIFACTS_THERE, &[("name", name)]))])],
         (On::ThisMachine, None) => return Vec::new(),
         (On::ThisMachine, Some(Err(why))) => return vec![record("artifacts-unknown", &[("name", &language.fill(word::INSTANCES_ARTIFACTS_UNKNOWN, &[("why", why)]))])],
-        (On::ThisMachine, Some(Ok(seen))) => seen,
     };
     seen.artifacts.iter().map(|one| artifact(one, language)).collect()
 }
@@ -232,7 +235,8 @@ fn counted(lines: &dry_core::diff::Diff, language: &Language) -> String {
 /// answered since the run was last shortened, and nothing is going on.
 fn can_shorten(shown: &Shown) -> bool {
     let quiet = matches!(shown.instance.doing, Doing::Waiting | Doing::Failed { .. });
-    quiet && !shown.run.stopped && shown.run.in_view().iter().any(|turn| matches!(turn, Turn::Model(_)))
+    // (A program with its own session keeps its own memory short.)
+    quiet && !shown.instance.has_its_own && !shown.run.stopped && shown.run.in_view().iter().any(|turn| matches!(turn, Turn::Model(_)))
 }
 
 /// What the run took, and how full the model is with it: `Read 12,300
@@ -432,7 +436,7 @@ pub fn sample_here() -> KnownHere {
         Changed { number: 1, path: "notes.txt".into(), how: How::Edited, lines: Diff::between(before, after) },
         Changed { number: 2, path: "lists/shopping.txt".into(), how: How::New, lines: Diff::between("", "Milk\nBread\n") },
     ];
-    KnownHere { works_in: Some("/home/sam/notes".into()), model: "local".into(), mode: Mode::Native, changed: Ok(changed) }
+    KnownHere { works_in: Some("/home/sam/notes".into()), model: "local".into(), mode: Mode::Native, has_a_terminal: true, changed: Ok(changed) }
 }
 
 /// Where the instance's files are, and what it can reach, in words: with
@@ -440,7 +444,8 @@ pub fn sample_here() -> KnownHere {
 /// the instance lives.
 ///
 /// Every instance is the sealed file the app carries, here, on a server or
-/// in a browser page (`sealed.rs`), so every panel can say so. A far
+/// in a browser page (`sealed.rs`), so every panel can say so; but not of one
+/// whose program works with tools of its own, which nothing of dry's holds. A far
 /// server's instance is named by the folder the server gave its card, and
 /// its tools are that server's app's, on that machine. Only here is the
 /// whole path of a folder the person chose shown: it is theirs to see.
@@ -451,7 +456,10 @@ pub fn sample_here() -> KnownHere {
 fn folder_line(shown: &Shown, on: On, here: Option<&KnownHere>, language: &Language) -> String {
     let card = &shown.instance;
     let chosen = here.and_then(|here| here.works_in.as_deref());
-    let sealed = sealed(on, here.map_or(crate::host::MODE, |here| here.mode), language);
+    let sealed = match card.has_its_own {
+        true => language.fill(word::INSTANCES_WITH_ITS_OWN, &[("place", &on.place(language))]),
+        false => sealed(on, here.map_or(crate::host::MODE, |here| here.mode), language),
+    };
     let folder = match (on, chosen) {
         (On::ThisMachine, Some(chosen)) => language.fill(word::INSTANCES_IN_YOUR_FOLDER, &[("folder", chosen), ("sealed", &sealed)]),
         (On::ThisMachine, None) => language.fill(word::INSTANCES_IN_ITS_FOLDER, &[("folder", &super::folder(&card.id)), ("place", language.say(crate::host::STATE_PLACE)), ("sealed", &sealed)]),
@@ -764,9 +772,9 @@ mod tests {
     }
 
     #[test]
-    fn artifacts_on_a_server_are_said_to_be_shown_there_and_ones_that_cannot_be_looked_at_say_why() {
+    fn artifacts_on_a_server_are_said_to_be_on_their_way_and_ones_that_cannot_be_looked_at_say_why() {
         let far = artifacts(On::Server("Studio"), None, &LANGUAGES[0]);
-        assert_eq!(words(&far[0], "name"), "Its artifacts are shown only on Studio, in the app's own window there.");
+        assert_eq!(words(&far[0], "name"), "What it keeps in front of itself has not come from Studio yet.");
         let gone = artifacts(On::ThisMachine, Some(&Err("The folder it works in is not there any more.".into())), &LANGUAGES[0]);
         assert_eq!(words(&gone[0], "name"), "Its artifacts cannot be shown: The folder it works in is not there any more.");
         assert!(artifacts(On::ThisMachine, None, &LANGUAGES[0]).is_empty());
@@ -850,6 +858,10 @@ mod tests {
         far.instance.folder = "helper-7".into();
         let said = "Works in the folder helper-7, on Studio. Its steps are decided inside a sealed file; what it reads, writes and runs is done by Studio's app on that machine, commands only after a yes.";
         assert_eq!(words(&panel(&far, On::Server("Studio"), None, &LANGUAGES[0]), "folder"), said);
+        // A program with its own tools is not in there, and nobody is told that it is.
+        far.instance.has_its_own = true;
+        let said = words(&panel(&far, On::Server("Studio"), None, &LANGUAGES[0]), "folder");
+        assert!(said.contains("it can do on Studio what you can do in a terminal") && !said.contains("sealed"), "{said}");
     }
 
     #[test]

@@ -19,7 +19,7 @@
 - Only the work canvas is glass. A component never paints the frosted copy; it is a tint (`color-card`) or no surface at all.
 - Each component's data is unchanged: card `{title?, text}`, button `{label}`, input `{placeholder?}`, tag `{text}`, library `{}`. `every_component_is_described_as_a_tool_is` must still pass untouched.
 - Both targets stay clean: `cargo clippy --workspace --all-targets` and `cargo clippy -p dry --target wasm32-unknown-unknown`, zero warnings; `trunk build` succeeds.
-- Commits: the owner commits, or says Claude may. An implementer does not commit unless the controller says the owner allowed it; never push. Never touch `state/` or `docs/wick-motion/`.
+- Commits: the owner commits, or says Claude may. An implementer does not commit unless the controller says the owner allowed it; never push. Never touch `state/`.
 - Comments and docs read like the existing files: plain words, short sentences, the why.
 
 ## Review Focus

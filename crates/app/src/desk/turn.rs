@@ -15,18 +15,13 @@
 //!
 //! What is only shown (the page, the theme, the panes) is no change of the app: the same press puts it back.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chat::job::{Job, State};
-use chat::quest::parts::key;
-use chat::quest::{self, asks};
 use dry_core::ui::{Language, word};
-use engine::Store;
 use gpui::{App, AsyncApp, Global};
 
 use crate::chat::ink;
-use crate::quests;
 use crate::sessions::work::Whose;
 
 /// How often one who waits looks whether it is their turn.
@@ -37,9 +32,7 @@ const LOOK: Duration = Duration::from_millis(300);
 pub enum Who {
     /// A request of this agent's chat that runs, by its number (`ink::begins`): two panes may each have one.
     Chat { agent: String, request: usize },
-    /// Who works on an item of a quest: its job and number; none while the super agent decides.
-    Quest { name: String, item: Option<(String, usize)> },
-    /// Another window or tab of the app: which of its chats or quests, only that one knows.
+    /// Another window or tab of the app: which of its chats, only that one knows.
     Elsewhere,
 }
 
@@ -49,7 +42,7 @@ impl Who {
         match self {
             Who::Chat { request, .. } => Whose::Chat(*request),
             // (No other window asks here: it would have no yes, and no place.)
-            Who::Quest { .. } | Who::Elsewhere => Whose::Quest,
+            Who::Elsewhere => Whose::Quest,
         }
     }
 
@@ -57,7 +50,6 @@ impl Who {
     fn named(&self) -> String {
         match self {
             Who::Chat { agent, .. } => format!("the chat with {agent}"),
-            Who::Quest { name, .. } => format!("the quest {name}"),
             Who::Elsewhere => "another window of the app".to_string(),
         }
     }
@@ -65,28 +57,17 @@ impl Who {
     fn told(&self, say: &Language) -> String {
         match self {
             Who::Chat { agent, .. } => say.fill(word::CHAT_TURN_CHAT, &[("who", agent)]),
-            Who::Quest { name, .. } => say.fill(word::CHAT_TURN_QUEST, &[("who", name)]),
             Who::Elsewhere => say.say(word::CHAT_TURN_ELSEWHERE).to_string(),
         }
     }
 
     /// Whether what they do goes on.
-    fn goes_on(&self, cx: &App) -> bool {
-        let files = || crate::with_store(cx, |store| store.agents().ok()).ok().flatten();
+    fn goes_on(&self) -> bool {
         match self {
             Who::Chat { request, .. } => ink::goes_on(*request),
-            Who::Quest { name, item } => quests::works_on(name) && files().is_some_and(|files| match item {
-                Some((job, n)) => chat::job::job(&files, job).is_ok_and(|job| job.is_worked_on(*n) && !waits_for_the_person(&files, name, &job, *n)),
-                None => !asks::is_at_work(&files, name),
-            }),
             Who::Elsewhere => false,
         }
     }
-}
-
-/// It was made, and is tried only once the person has said so: that may be tomorrow, and it changes nothing until then.
-fn waits_for_the_person(files: &Arc<dyn Store>, name: &str, job: &Job, n: usize) -> bool {
-    matches!(job.items[n - 1].state, State::ToBeTried { .. }) && quest::quest(files, name).is_ok_and(|quest| quest.is_left_to_the_person(&job.name, n))
 }
 
 /// Whose turn it is in this window, and the lock that says so to the others.
@@ -130,7 +111,7 @@ pub async fn take(who: &Who, cx: &mut AsyncApp) -> Taken {
         if waits.as_ref().is_none_or(|waits| waits.0.1 != other) {
             waits = None; // the last one's line goes before the next one's comes
             waits.replace(Waits::on(who, other));
-            cx.update(|cx| cx.defer(quests::show));
+            cx.update(|cx| cx.defer(crate::quests::show));
         }
         cx.background_executor().timer(LOOK).await;
     }
@@ -147,7 +128,7 @@ pub fn give_back(who: &Who, cx: &mut App) {
 /// A turn that is over is anybody's, in this window or another. Looked at whenever something ended.
 pub fn look(cx: &mut App) {
     let who = cx.default_global::<Now>().0.as_ref().map(|turn| turn.who.clone());
-    if let Some(who) = who.filter(|who| !who.goes_on(cx)) {
+    if let Some(who) = who.filter(|who| !who.goes_on()) {
         give_back(&who, cx);
     }
 }
@@ -182,12 +163,6 @@ impl Drop for Waits {
 /// Whom this request of a chat waits for, in words for the person.
 pub fn chat_waits(number: usize, say: &Language) -> Option<String> {
     told(say, |who| matches!(who, Who::Chat { request, .. } if *request == number))
-}
-
-/// Whom this quest waits for, in words for the person.
-pub fn quest_waits(quest: &str, item: &str, say: &Language) -> Option<String> {
-    let is_it = |of: &Option<(String, usize)>| of.as_ref().map_or(String::new(), |(job, n)| key(job, *n)) == item;
-    told(say, |who| matches!(who, Who::Quest { name, item } if name == quest && is_it(item)))
 }
 
 fn told(say: &Language, is: impl Fn(&Who) -> bool) -> Option<String> {

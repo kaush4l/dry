@@ -68,8 +68,8 @@ events! {
     UsingTool "using-tool" Some [] "The agent called a tool.";
     Waiting "waiting" Much [Replied Answered Error Stopped] "The agent asked the person, and goes no further until they reply.";
     Replied "replied" Some [] "The person replied to what the agent asked.";
-    ItemDone "item-done" Some [] "An item of the agent's checklist is done.";
-    PhaseDone "phase-done" Much [] "A phase of the agent's work is done.";
+    ItemDone "item-done" Some [] "An idea of a mission is made.";
+    PhaseDone "phase-done" Much [] "A mission has nothing left to do.";
     Answered "answered" Much [] "The agent answered: the request ended well.";
     Error "error" Much [] "The request stopped with an error.";
     Stopped "stopped" Some [] "The person stopped the request.";

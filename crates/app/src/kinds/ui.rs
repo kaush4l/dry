@@ -57,7 +57,7 @@ pub fn read(store: &dyn Store, kind: &str, name: &str) -> Result<Thing, String> 
     let kept = |folder| state::read_text(store, &state::ui_file(folder, name));
     let text = match folder_of(kind) {
         // A pinned page as it is shown: the person's own, when they keep one.
-        Ok(folder) if ships.is_none() || (folder == "pages" && pages::pinned(name)) => kept(folder)?.or(ships),
+        Ok(folder) if ships.is_none() || (folder == "pages" && pages::shipped(name).is_some()) => kept(folder)?.or(ships),
         _ => ships,
     };
     Ok(Thing { text: text.ok_or_else(|| format!("{name}: there is no {kind} by that name"))?, ..Thing::default() })
@@ -79,13 +79,13 @@ pub fn plan(store: &dyn Store, kind: &str, name: &str, want: &Want) -> Result<Pl
     if !name.split('/').all(dry_core::ui::outline::is_name) {
         return Err(format!("{name}: a name is lower-case letters, digits and dashes"));
     }
-    // (A text of nothing asks for the same as `Gone`, but for a pinned page.)
+    // (A text of nothing asks for the same as `Gone`, but for a page the app ships.)
     let text = if let Want::Text { text, .. } = want { text.as_str() } else { "" };
     let is_taken_away = text.trim().is_empty();
     let (file, pending) = (state::ui_file(folder, name), state::pending_file(folder, name));
-    // A pinned page always exists: its content changes, or goes back to what ships.
-    let is_pinned = folder == "pages" && pages::pinned(name);
-    if is_pinned && is_taken_away {
+    // A page the app ships always exists: its content changes, or goes back to what ships.
+    let is_shipped = folder == "pages" && pages::shipped(name).is_some();
+    if is_shipped && is_taken_away {
         if *want != Want::Gone {
             return Err(pages::stays(name));
         }
@@ -93,10 +93,10 @@ pub fn plan(store: &dyn Store, kind: &str, name: &str, want: &Want) -> Result<Pl
         let said = if had { format!("{name}: as shipped again") } else { format!("{name}: already as shipped") };
         return Ok(Plan { steps: vec![Step::Remove(file), Step::Remove(pending)], said, ..Plan::default() });
     }
-    // What a pinned page shows until the person's own is kept is the
+    // What such a page shows until the person's own is kept is the
     // shipped one, so their first change waits as any change does.
     let kept = match state::read_text(store, &file)? {
-        None if is_pinned => pages::shipped(name).map(str::to_string),
+        None if is_shipped => pages::shipped(name).map(str::to_string),
         kept => kept,
     };
     if is_taken_away && kept.is_none() {
@@ -115,10 +115,10 @@ pub fn plan(store: &dyn Store, kind: &str, name: &str, want: &Want) -> Result<Pl
             state::PETS => ": set_preferences picks it",
             _ => "",
         };
-        return Ok(Plan { steps: vec![Step::Write(file, text.into())], said: format!("added {kind} {name}{shows}"), refused: breaks("not added"), presses, file: shown, ..Plan::default() });
+        return Ok(Plan { steps: vec![Step::Write(file, text.into())], said: format!("added {kind} {name}{shows}"), refused: breaks("not added"), presses, files: vec![shown], ..Plan::default() });
     };
     if kept == text {
-        return Ok(Plan { steps: vec![Step::Remove(pending)], said: format!("{name}: no change"), presses, file: shown, ..Plan::default() });
+        return Ok(Plan { steps: vec![Step::Remove(pending)], said: format!("{name}: no change"), presses, files: vec![shown], ..Plan::default() });
     }
     let changes = if folder == state::PETS { line_changes(&kept, text) } else { before.changes(&now, folder, name) };
     let changes = if changes.is_empty() { "only its words are written another way".to_string() } else { changes.join("\n") };
@@ -136,7 +136,7 @@ pub fn plan(store: &dyn Store, kind: &str, name: &str, want: &Want) -> Result<Pl
         said,
         refused: breaks("not kept"),
         presses,
-        file: shown,
+        files: vec![shown],
         ..Plan::default()
     })
 }
@@ -153,6 +153,11 @@ fn with_file(store: &dyn Store, folder: &str, name: &str, text: &str) -> Result<
         }
         return Ok((state::ui(store, &mut Vec::new()), Vec::new()));
     }
+    with_files(store, &[File { folder: folder.to_string(), name: name.to_string(), text: text.to_string() }])
+}
+
+/// The same with several files at once, each of which may need the others.
+pub fn with_files(store: &dyn Store, changed: &[File]) -> Result<(Ui, Vec<String>), String> {
     let mut files = state::saved_files(store, &mut Vec::new());
     let problems = |files: &[File]| {
         let (ui, mut problems) = Ui::with(files, crate::words::spoken(store));
@@ -160,12 +165,11 @@ fn with_file(store: &dyn Store, folder: &str, name: &str, text: &str) -> Result<
         (ui, problems)
     };
     let (_, before) = problems(&files);
-    files.retain(|file| (file.folder.as_str(), file.name.as_str()) != (folder, name));
-    if !text.trim().is_empty() {
-        files.push(File { folder: folder.to_string(), name: name.to_string(), text: text.to_string() });
-    }
+    files.retain(|file| !changed.iter().any(|one| (&one.folder, &one.name) == (&file.folder, &file.name)));
+    files.extend(changed.iter().filter(|one| !one.text.trim().is_empty()).cloned());
     let (ui, after) = problems(&files);
-    let (own, others): (Vec<String>, Vec<String>) = after.into_iter().partition(|problem| problem.starts_with(&format!("{folder}/{name}.md")));
+    let is_own = |problem: &String| changed.iter().any(|one| problem.starts_with(&format!("{}/{}.md", one.folder, one.name)));
+    let (own, others): (Vec<String>, Vec<String>) = after.into_iter().partition(is_own);
     match own.is_empty() {
         true => Ok((ui, others.into_iter().filter(|problem| !before.contains(problem)).collect())),
         false => Err(own.join("\n")),
@@ -229,7 +233,7 @@ fn line_changes(old: &str, new: &str) -> Vec<String> {
 /// Everything that can be pressed in the file `folder`/`name` of `now`; and every form that this change
 /// brings to an object, wherever it stands: in the file itself, or in another that shows the component
 /// changed or calls the route.
-fn presses(before: &Ui, now: &Ui, folder: &str, name: &str) -> Vec<Press> {
+pub fn presses(before: &Ui, now: &Ui, folder: &str, name: &str) -> Vec<Press> {
     let file = format!("{folder}/{name}.md");
     let press = |file: &str, at: At, tool: String, with: Value| Press { file: file.to_string(), at, tool, with };
     // A call of another page's route is a call of the tool the route names, with what the route fixes.

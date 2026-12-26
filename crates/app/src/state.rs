@@ -245,10 +245,16 @@ pub struct Loaded {
     /// The instances the pages show, as cards: `alerts` looks at them to
     /// see what is new.
     pub cards: Vec<dry_core::instances::Summary>,
+    /// How the missions worked on here stand, for `alerts` too.
+    pub missions: Vec<crate::alerts::Standing>,
     /// What the window looks at the open instance's artifacts again with,
     /// between two reloads (`follow.rs`); `None` when none is open, it runs
     /// on a far server, or it has no folder yet.
     pub looking: Option<crate::instances::seeing::Looking>,
+    /// Where the pictures of the open instance are looked for, and those of each that a pane of the workspace shows.
+    pub pictures: Vec<crate::instances::pictures::Place>,
+    /// How the computer is asked whose missions the page shows, while it is another.
+    pub missions_at: Option<crate::instances::pictures::Way>,
     /// The terminals whose bell the list of what runs shows as waiting
     /// for the person, by id: `bells` reads again when others wait.
     pub rang: Vec<String>,
@@ -289,9 +295,10 @@ pub fn load(store: &dyn Store, fonts: &[String]) -> Loaded {
 pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, network: &Network, held: &[String]) -> Loaded {
     let (themes, mut notes) = read_themes(store);
     notes.extend(held.iter().cloned());
-    let preferences: Preferences = read_or_new(store, PREFERENCES);
+    let mut preferences: Preferences = read_or_new(store, PREFERENCES);
     // The engine the home page shows, and the model each instance asks.
     let home_engine = crate::board::home_engine(store, &preferences);
+    let own = crate::instances::models::its_own(store, &home_engine, steered.kept_here());
     let (mut look, problems) = themes.with_preferences(&preferences, fonts);
     look.language = crate::words::over(store, look.language, &mut notes);
     let page: Page = read_or_new(store, PAGE);
@@ -338,6 +345,12 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
     // these to its own clients.
     let instances = crate::instances::all(store, &mut notes);
     let shown_instances = shown_all(steered);
+    // (A run started on a far server is known here a moment after the start: until
+    // one is picked, the newest of the engine shown is the open one.)
+    if preferences.view.instance.is_none() && !steered.kept_here() {
+        let engine = crate::board::home_engine(store, &preferences);
+        preferences.view.instance = shown_instances.iter().rfind(|shown| shown.instance.engine == engine).map(|shown| shown.instance.id.clone());
+    }
     let opened = preferences.view.instance.as_deref();
     let answered_by = opened.map(|id| steered.answered_by(id)).unwrap_or_default();
     let known_here = opened.and_then(|id| steered.known_here(id));
@@ -350,14 +363,23 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
             let (seen, looking) = crate::instances::seeing::for_page(store, &whole.instance, &cards);
             (Some(seen), looking)
         }
-        None => (None, None),
+        None => (opened.and_then(crate::instances::pictures::seen_there).map(Ok), None),
+    };
+    let pictures_of = |id: &str| match steered.known_here(id).and(instances.iter().find(|whole| whole.instance.id == id)) {
+        Some(whole) => crate::instances::pictures::Place::of(store, &whole.instance),
+        None => steered.pictures_of(id),
     };
     let may_start = steered.may_start();
     let marks = Marks::read(store);
     notes.extend(marks.notes());
     let agents_work = crate::place::wish(store).map_err(|problem| notes.push(problem)).unwrap_or_default();
     let sessions = crate::sessions::shown::Shown::read(store, preferences.view.session.as_deref(), &mut notes);
-    let quests = crate::quests::read(store, &models, look.language, &mut notes);
+    // (A far server's missions are worked on there.)
+    let missions_at = (!steered.kept_here()).then(|| steered.pictures_of("")).flatten().and_then(|place| match place.at {
+        crate::instances::pictures::At::There(way) => Some(way),
+        crate::instances::pictures::At::Here { .. } => None,
+    });
+    let quests = if missions_at.is_some() { crate::quests::far::shown(look.language) } else { crate::quests::read(store, &models, look.language, &mut notes) };
     // (Read whichever page is picked: it may be the one asked for at the start, or a tab of the workspace.)
     let parts = crate::parts::Shown::of(store, &crate::parts::Opened::read(store), look.language);
     // The keys in force: a file of the person's that cannot be used is said.
@@ -371,6 +393,11 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
         _ => crate::instances::shown::On::Server(if network.link.name.is_empty() { "the server" } else { &network.link.name }),
     };
     let workspace = crate::workspace::shown::read(crate::workspace::shown::From { store, steered, ui: &ui, shown: &shown_instances, on, wholes: &instances, cards: &cards, language: look.language }, &mut notes);
+    let in_panes = workspace.held.iter().filter(|(thing, _)| thing.kind == crate::workspace::Kind::Instance).map(|(thing, _)| thing.id.as_str());
+    let mut looked_at: Vec<&str> = opened.into_iter().chain(in_panes).collect();
+    looked_at.sort_unstable();
+    looked_at.dedup();
+    let pictures = looked_at.into_iter().filter_map(pictures_of).collect();
     // Last, so what could not be used above is among the notices.
     let now = Now {
         ui: &ui,
@@ -399,6 +426,7 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
         // A far server starts its own engines, not those kept here.
         engines: &crate::instances::engines(steered.kept_here().then_some(store)),
         engine: &home_engine,
+        own: own.as_ref(),
         asks: &instances.iter().map(|whole| (whole.instance.id.clone(), whole.instance.model.clone())).collect::<Vec<_>>(),
         agents_work: &agents_work,
         marks: &marks,
@@ -408,11 +436,14 @@ pub fn load_from(store: &dyn Store, fonts: &[String], steered: &dyn Steered, net
         speaks_as_the_app,
         quests: &quests,
         chats: &crate::chat::ink::running_in(store, look.language),
+        own_tools: &if missions_at.is_some() { crate::tools::own::far::records() } else { crate::tools::own::records(store, look.language) },
+        pictures: &opened.map(|id| crate::instances::pictures::records(id, look.language)).unwrap_or_default(),
         parts: &parts,
     };
     let data = shown_data(store, now, &mut notes);
     let rang = sessions.rang;
-    Loaded { look, page, data, ui, pending, shown, background, pet, reactions, low_power, instances, cards, looking, rang, keys, workspace, arranged, voice, marks, models, notes }
+    let missions = if missions_at.is_some() { Vec::new() } else { crate::alerts::of_missions(store) };
+    Loaded { look, page, data, ui, pending, shown, background, pet, reactions, low_power, instances, cards, missions, looking, pictures, missions_at, rang, keys, workspace, arranged, voice, marks, models, notes }
 }
 
 /// Every instance `steered`, oldest first, with its run, as a page shows it.
@@ -431,6 +462,7 @@ fn shown_all(steered: &dyn Steered) -> Vec<dry_core::instances::Shown> {
 /// ships, then those kept), then the shown theme's, then the live places,
 /// which read the look and the rest. What cannot be used goes in `notes`.
 pub fn shown_data(store: &dyn Store, now: Now, notes: &mut Vec<String>) -> Data {
+    crate::quests::shows(now.quests);
     let mut data = Data::new(now.ui, |place| {
         let mut kept: Records = read_or_new(store, &data_name(place));
         notes.append(&mut kept.notes);
@@ -466,28 +498,21 @@ pub struct Picture {
     pub bytes: Cow<'static, [u8]>,
 }
 
-/// The picture `name` of the theme `theme`, from that theme's own folder: a
-/// theme the app ships carries its pictures compiled in (borrowed); one it
-/// does not is kept, so they are read from the store, in `themes/<folder>`.
+/// The picture `name` of the theme `theme`: the person's, from the store, in
+/// `themes/<folder>`; else the one that is compiled in (borrowed) with a
+/// theme the app ships.
 /// A picture that is not there, or cannot be read, is an error saying so.
 pub fn picture(store: &dyn Store, theme: &str, name: PictureName) -> Result<Picture, String> {
-    let shipped = dry_core::SHIPPED.iter().any(|shipped| plain(shipped.name) == plain(theme));
-    let bytes = match shipped {
-        true => dry_core::shipped_pictures(theme)
-            .iter()
-            .find(|&&(file, _)| PictureName::from_file(file) == Ok(name))
-            .map(|&(_, bytes)| Cow::Borrowed(bytes)),
-        false => {
-            let folder = format!("{THEMES}/{}", plain(theme));
-            // The store lists leftovers too (`x.jpg.next`): only a file named
-            // as a picture counts.
-            let file = store.files(&folder).into_iter().find(|file| PictureName::from_file(file) == Ok(name));
-            match file {
-                None => None,
-                Some(file) => store.read_bytes(&format!("{folder}/{file}")).map_err(|problem| format!("{theme}: {name}: {problem}"))?.map(Cow::Owned),
-            }
-        }
+    let folder = format!("{THEMES}/{}", plain(theme));
+    // The store lists leftovers too (`x.jpg.next`): only a file named as a
+    // picture counts.
+    let file = store.files(&folder).into_iter().find(|file| PictureName::from_file(file) == Ok(name));
+    let kept = match file {
+        None => None,
+        Some(file) => store.read_bytes(&format!("{folder}/{file}")).map_err(|problem| format!("{theme}: {name}: {problem}"))?.map(Cow::Owned),
     };
+    let shipped = || dry_core::shipped_pictures(theme).iter().find(|&&(file, _)| PictureName::from_file(file) == Ok(name)).map(|&(_, bytes)| Cow::Borrowed(bytes));
+    let bytes = kept.or_else(shipped);
     let bytes = bytes.ok_or_else(|| format!("{theme}: {name}: not in the theme's folder"))?;
     Ok(Picture { theme: theme.to_string(), name, bytes })
 }
@@ -529,14 +554,21 @@ pub fn theme_name(folder: &str) -> String {
 }
 
 /// Every theme the app knows, shown as built in: those it ships (the
-/// default first), then each theme kept, in folder order. A kept theme
+/// default first), then each theme kept, in folder order. One in the folder of
+/// a shipped theme (`themes/cat`) stands in its place. Any other kept theme
 /// whose name is one already known is not shown (the first keeps the
 /// name), and says so.
 pub fn read_themes(store: &dyn Store) -> (Look, Vec<String>) {
     let mut themes = Theme::built_in();
     let mut notes = Vec::new();
     for folder in store.names(THEMES) {
-        let Some((theme, _)) = read_theme(store, &folder) else { continue };
+        let Some((mut theme, _)) = read_theme(store, &folder) else { continue };
+        // In the folder of one that ships, it stands in its place.
+        if let Some(shipped) = themes.iter_mut().take(Theme::built_in().len()).find(|shipped| plain(&shipped.name) == folder) {
+            theme.name = std::mem::take(&mut shipped.name);
+            *shipped = theme;
+            continue;
+        }
         match themes.iter().any(|known| plain(&known.name) == plain(&theme.name)) {
             true => notes.push(format!("{}: {}: a theme by that name is already shown, so this one is not", theme_name(&folder), theme.name)),
             false => themes.push(theme),
@@ -897,9 +929,19 @@ mod tests {
         fn may_start(&self) -> bool {
             false
         }
-        fn start(&self, _engine: &str, _model: Option<&str>, _folder: Option<&str>) -> Result<String, String> {
+        fn start(&self, _engine: &str, _model: Option<&str>, _words: Option<&str>, _begin: &dry_core::instances::Begin) -> Result<String, String> {
             Err("not here".to_string())
         }
+    }
+
+    #[test]
+    fn with_none_picked_the_newest_of_the_engine_shown_is_the_open_one_of_a_far_server() {
+        let far = Far(dry_core::instances::fixture::Still::new(vec![dry_core::instances::fixture::asking()]));
+        let engine = dry_core::instances::fixture::asking().instance.engine;
+        let store = Database::in_memory();
+        tools::call_on(&store, &far, "set_preferences", json!({ "engine": engine, "instance": "" })).unwrap();
+        let open = |steered: &dyn Steered| load_from(&store, &[], steered, &Network::from_store(&store), &[]).data.records("engine-runs").iter().filter(|run| run.some("open").is_some()).count();
+        assert_eq!((open(&far), open(&Kept::new(&store))), (1, 0), "here a new run is picked by its start");
     }
 
     #[test]

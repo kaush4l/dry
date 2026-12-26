@@ -173,7 +173,7 @@ impl Check {
 
     /// Ask for a shell session in the embedded mode, under `id`.
     fn ask_for(&mut self, id: &str, number: u32) -> Result<(), Failed> {
-        let session = Session { id: id.to_string(), number, kind: "shell".to_string(), mode: Mode::Embedded, folder: HOME.to_string(), ran: false, state: State::Asked };
+        let session = Session { id: id.to_string(), number, kind: "shell".to_string(), mode: Mode::Embedded, folder: HOME.to_string(), ran: false, run: None, state: State::Asked };
         documents::write(&self.store, &session).map_err(Failed::Wrong)?;
         self.look()
     }

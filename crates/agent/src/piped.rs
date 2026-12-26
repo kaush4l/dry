@@ -137,6 +137,11 @@ pub fn kill_session(session: &str) -> usize {
     take_out(|kept| kept.session == session).len()
 }
 
+/// End one kept program of a session, by its name.
+pub fn kill_one(session: &str, program: &str) {
+    take_out(|kept| kept.session == session && kept.name == program);
+}
+
 /// End every kept program of every session: when this program quits.
 /// Gives how many there were.
 pub fn kill_all() -> usize {

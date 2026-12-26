@@ -43,6 +43,15 @@ What can be set of every server that thinks. It is no model itself: each file of
 - default: none
 
 ## parameter
+- key: calls
+- behind: more
+- name: models.set-calls
+- about: models.about-calls
+- kind: one-of
+- choices: words, tools
+- default: words
+
+## parameter
 - key: at-once
 - behind: more
 - name: models.set-at-once

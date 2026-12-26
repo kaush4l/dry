@@ -44,7 +44,7 @@ use std::time::Instant;
 use dry_core::instances::Who;
 use dry_core::remote::{Code, KEPT_LINES, May, Painted, Problem, ScreenText, SessionCard, SessionState, Until, Waited};
 use dry_server::{Followed, Sessions, Waiting};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::hosting::wait::Watch;
 use crate::hosting::{Looks, reach};
@@ -183,6 +183,23 @@ impl Sessions for ForSessions {
         self.with_store(|store| sessions::remove(store, id).map_err(no_session))
     }
 
+    fn missions(&self) -> Vec<Value> {
+        // (One whose record does not read is told of on the person's own page.)
+        self.with_store(|store| Ok(crate::tools::missions::every(&store.agents().map_err(no_session)?))).unwrap_or_default()
+    }
+
+    fn own_tools(&self, language: &str) -> Vec<Value> {
+        self.with_store(|store| Ok(crate::tools::own::for_a_device(store, language))).unwrap_or_default().iter().map(|one| json!(one)).collect()
+    }
+
+    fn mission_page(&self, asked: &std::collections::BTreeMap<String, String>) -> Result<Value, Problem> {
+        self.with_store(|store| crate::quests::far::page(store, asked).map(|shown| json!(shown)).map_err(no_session))
+    }
+
+    fn mission_log(&self, mission: &str, agent: &str) -> Result<Vec<Value>, Problem> {
+        self.with_store(|store| crate::tools::missions::log(&store.agents().map_err(no_session)?, mission, agent).map_err(no_session))
+    }
+
     fn call(&self, tool: &str, arguments: Value) -> Result<String, String> {
         let store = self.shelf.open()?;
         // The server lets only a program on this machine ask: the person.
@@ -227,7 +244,6 @@ mod tests {
     use crate::store::shelf::InMemory;
     use dry_core::machine::{Ended, Mode};
     use dry_core::terminal::Screen;
-    use serde_json::json;
     use std::sync::mpsc::channel;
 
     /// The seam over a store in memory, with the end the host's thread
@@ -239,7 +255,7 @@ mod tests {
     }
 
     fn keep(shelf: &InMemory, id: &str, number: u32, folder: &str, state: State) {
-        let session = Session { id: id.into(), number, kind: "shell".into(), mode: Mode::Native, folder: folder.into(), ran: true, state };
+        let session = Session { id: id.into(), number, kind: "shell".into(), mode: Mode::Native, folder: folder.into(), ran: true, run: None, state };
         documents::write(shelf.open().unwrap().as_ref(), &session).unwrap();
     }
 

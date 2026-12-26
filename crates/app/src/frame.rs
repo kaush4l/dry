@@ -78,6 +78,8 @@ pub struct CurrentRunning {
     pub lines: Rc<[Node]>,
     /// How many more are at rest (`running::rests`): they are one line.
     pub rest: usize,
+    /// What a press on that line does: it opens the one of them that changed last.
+    pub opens: Option<Call>,
     /// How many of the super agent's quests do: the page list says so beside its page.
     pub quests: usize,
 }
@@ -99,7 +101,11 @@ impl CurrentRunning {
         let is_open = |line: &Node| matches!(line.element, Element::StatusLine { open: Some(_), .. });
         let lines: Vec<Node> = ui.frame_list(RUNNING, data).iter().map(|line| shown_on(line, page, front)).collect();
         let (over, lines): (Vec<Node>, Vec<Node>) = lines.into_iter().partition(|line| !is_open(line) && rest.iter().any(|id| line.id.contains(id.as_str())));
-        CurrentRunning { lines: lines.into(), rest: over.len(), quests: crate::tasks::need_you(data) }
+        let opens = over.iter().find_map(|line| match &line.element {
+            Element::StatusLine { call, .. } => call.clone(),
+            _ => None,
+        });
+        CurrentRunning { lines: lines.into(), rest: over.len(), opens, quests: crate::tasks::need_you(data) }
     }
 }
 
@@ -171,12 +177,12 @@ fn palette_button(language: &Language) -> Node {
 
 /// The lines of what runs, each cut short (`folded`) where the column is
 /// folded into a row before the page's own content, and then one line that
-/// counts what rests, if anything does. A press on that one opens the server
-/// page, where each is gone on with, started again or taken away.
-fn folded_lines(lines: &[Node], rest: usize, across: bool, language: &Language) -> Vec<Node> {
+/// counts what rests, if anything does. A press on that one `opens` the run
+/// that rests since last, among its engine's others.
+fn folded_lines(lines: &[Node], rest: usize, opens: Option<Call>, across: bool, language: &Language) -> Vec<Node> {
     let mut shown: Vec<Node> = lines.iter().map(|line| if across { folded(line) } else { line.clone() }).collect();
     if rest > 0 {
-        let counted = Element::StatusLine { name: crate::running::rest_words(rest, language).into(), about: None, state: crate::running::State::Ended.word().into(), open: None, call: Some(pick("page", crate::running::SESSIONS_PAGE)) };
+        let counted = Element::StatusLine { name: crate::running::rest_words(rest, language).into(), about: None, state: crate::running::State::Ended.word().into(), open: None, call: opens };
         shown.push(Node { id: format!("frame/{RUNNING}/rest").into(), region: dry_core::Region::Left, element: counted });
     }
     shown
@@ -189,7 +195,7 @@ fn folded_lines(lines: &[Node], rest: usize, across: bool, language: &Language) 
 /// each as wide as the column; across, in a row that wraps, each cut short.
 /// Those at rest are one count (`folded_lines`).
 fn running(across: bool, kept: &mut Typed, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let (listed, rest) = cx.try_global::<CurrentRunning>().map(|now| (now.lines.clone(), now.rest))?;
+    let (listed, rest, opens) = cx.try_global::<CurrentRunning>().map(|now| (now.lines.clone(), now.rest, now.opens.clone()))?;
     let look = &cx.global::<CurrentLook>().0;
     let language = look.language;
     let gap = px(look.size(token::SPACE_GAP_SM));
@@ -202,12 +208,10 @@ fn running(across: bool, kept: &mut Typed, window: &mut Window, cx: &mut App) ->
     lines.sort_by_key(|line| !needs_you(line));
     let states: Vec<&str> = lines.iter().filter_map(state_of).collect();
     let ((says, state), is_ready) = crate::models::chip::answers(cx, |model, _| (crate::running::heading(&states, model, language), matches!(model, crate::running::Answers::Ready(_))));
-    // Where it says what the model lacks, a press leads to where one is set.
-    let says_model = !states.iter().any(|state| [crate::running::State::NeedsYou.word(), crate::running::State::Working.word()].contains(state));
-    let call = (says_model && !is_ready).then(|| pick("page", crate::models::chip::PAGE));
+    let call = (!is_ready && says_what_it_lacks(&states)).then(|| pick("page", crate::models::chip::PAGE));
     let heading = Node { id: format!("frame/{RUNNING}/state").into(), region: dry_core::Region::Left, element: Element::StatusLine { name: says.into(), about: None, state: state.word().into(), open: None, call } };
     // Only what has not ended, and one line for the rest.
-    let lines = [heading].into_iter().chain(folded_lines(&lines, rest, across, language));
+    let lines = [heading].into_iter().chain(folded_lines(&lines, rest, opens, across, language));
     let mut drawn = Vec::new();
     for node in lines {
         let line = crate::elements::held(&node, kept, window, cx);
@@ -347,10 +351,23 @@ fn variations(kept: &Typed, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Whether the heading over these says what the model lacks: then a press leads to where one is set.
+fn says_what_it_lacks(states: &[&str]) -> bool {
+    use crate::running::State;
+    !states.iter().any(|state| [State::NeedsYou.word(), State::Working.word()].contains(state))
+}
+
 #[cfg(test)]
 mod tests {
     use dry_core::ui::LANGUAGES;
     use super::*;
+
+    /// Also over a list of what has ended, or waits.
+    #[test]
+    fn what_the_model_lacks_can_be_pressed_wherever_it_is_said() {
+        assert!(says_what_it_lacks(&[]) && says_what_it_lacks(&["ended", "waiting"]));
+        assert!(!says_what_it_lacks(&["ended", "working"]) && !says_what_it_lacks(&["needs-you"]));
+    }
 
     #[test]
     fn a_name_reads_with_a_capital() {
@@ -423,7 +440,7 @@ mod tests {
     }
 
     /// Folded into the content, the list is a short line each, then one
-    /// line counting what rests, which opens the server page; with nothing
+    /// line counting what rests, which opens what it is given; with nothing
     /// at rest there is no such line, and with everything at rest only it.
     #[test]
     fn a_folded_list_counts_what_rests() {
@@ -433,7 +450,7 @@ mod tests {
             element: Element::StatusLine { name: id.into(), about: Some("Words".into()), state: state.into(), open: None, call: None },
         };
         let said = |lines: &[Node], rest: usize| -> Vec<(String, String)> {
-            let shown = folded_lines(lines, rest, true, &LANGUAGES[0]);
+            let shown = folded_lines(lines, rest, None, true, &LANGUAGES[0]);
             shown.iter().map(|node| match &node.element {
                 Element::StatusLine { name, state, about: None, .. } => (name.to_string(), state.to_string()),
                 other => panic!("{other:?}"),
@@ -444,11 +461,10 @@ mod tests {
         assert_eq!(said(&many, 2), [pair("helper-1", "needs-you"), pair("shell-1", "working"), pair("codex-3", "failed"), pair("2 at rest", "ended")]);
         assert_eq!(said(&many[..2], 0), [pair("helper-1", "needs-you"), pair("shell-1", "working")]);
         assert_eq!(said(&[], 1), [pair("1 at rest", "ended")]);
-        assert!(folded_lines(&[], 0, true, &LANGUAGES[0]).is_empty());
-        // The count opens the server page.
-        let counted = folded_lines(&many, 1, true, &LANGUAGES[0]).pop().unwrap();
-        let Element::StatusLine { call: Some(call), .. } = &counted.element else { panic!("{counted:?}") };
-        assert_eq!((&*call.tool, &*call.with), ("set_preferences", &[("page".into(), Given::Words("server".into()))][..]));
+        assert!(folded_lines(&[], 0, None, true, &LANGUAGES[0]).is_empty());
+        let opens = pick("page", "home");
+        let counted = folded_lines(&many, 1, Some(opens.clone()), true, &LANGUAGES[0]).pop().unwrap();
+        assert!(matches!(&counted.element, Element::StatusLine { call: Some(call), .. } if *call == opens), "{counted:?}");
         assert_eq!(&*counted.id, "frame/running/rest");
     }
 
@@ -482,6 +498,10 @@ mod tests {
         over.replace(RUNNING, vec![record("shell-1", "ended", ""), record("helper-1", "waiting", "instance"), record("helper-11", "working", "")]);
         let (shown, away) = (CurrentRunning::of(ui, &over, "instance"), CurrentRunning::of(ui, &over, "home"));
         assert_eq!((shown.lines.len(), shown.rest, away.lines.len(), away.rest), (2, 1, 1, 2));
+        // A press on the count opens the first of them.
+        let given = |now: &CurrentRunning| now.opens.as_ref().map(|call| (call.tool.to_string(), call.with.to_vec()));
+        assert_eq!(given(&away), Some(("open_running".into(), vec![("id".into(), Given::Words("shell-1".into()))])));
+        assert_eq!(given(&some), None);
         let marked = |page: &str| -> Vec<String> {
             let lines = CurrentRunning::of(ui, &data, page).lines;
             lines.iter().filter_map(|line| match &line.element {

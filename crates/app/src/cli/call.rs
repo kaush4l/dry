@@ -18,23 +18,48 @@
 //! and where the host answers now.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use dry_client::LocalHost;
 use dry_core::remote::Done;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::reach::{self, Called};
 use super::{Failed, Says};
 
+/// How long a mission that was stopped or opened is waited for.
+const COMES_WITHIN: Duration = Duration::from_secs(15);
+
 /// Call `tool` with `arguments`, and say what it said.
 pub fn call(host: &LocalHost, folder: &Path, tool: &str, arguments: &Value, as_json: bool, says: &mut Says) -> Result<(), Failed> {
     let done = match reach::call(host, folder, tool, arguments.clone())? {
-        Called::Said(words) => words,
+        Called::Said(words) => came_of(host, folder, tool, arguments, words)?,
         Called::Lost(again) => lost(tool, again.port),
     };
     match as_json {
         true => says.json(&Done { done }),
         false => says.line(&done),
+    }
+}
+
+/// Of a mission that is stopped or opened the tool only writes the wish: what came of it is waited for here.
+fn came_of(host: &LocalHost, folder: &Path, tool: &str, arguments: &Value, words: String) -> Result<String, Failed> {
+    let mission = arguments["mission"].as_str().unwrap_or_default();
+    let is_stop = tool == "stop_mission";
+    if !is_stop && (tool != "run_made" || arguments["open"] == "off") {
+        return Ok(words);
+    }
+    let until = Instant::now() + COMES_WITHIN;
+    loop {
+        let asked = if mission == "every" { json!({ "form": "json" }) } else { json!({ "form": "json", "mission": mission }) };
+        let now: Value = serde_json::from_str(&reach::said(host, folder, "missions", asked)?).unwrap_or_default();
+        let is_ending = |one: &Value| one["is_ending"] == true;
+        match (is_stop, now["port"].as_u64()) {
+            (true, _) if !is_ending(&now) && !now.as_array().is_some_and(|every| every.iter().any(is_ending)) => return Ok(format!("{mission}: stopped")),
+            (false, Some(port)) => return Ok(format!("{mission}: http://127.0.0.1:{port}/")),
+            _ if Instant::now() >= until => return Ok(words),
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
     }
 }
 
@@ -47,7 +72,6 @@ fn lost(tool: &str, port: u16) -> String {
 mod tests {
     use super::*;
     use crate::cli::hosted::{Hosted, said};
-    use serde_json::json;
 
     #[test]
     fn a_tool_whose_words_were_lost_is_said_to_have_been_called_and_where_the_host_is_now() {

@@ -1,21 +1,8 @@
-The foot of what is open: its own box, who hears what is said there, and what can be
-done with all of the task. What is said here is said to all who work on it, while it goes
-on and after its end; of a part that is done it sends that back. The box at the top of
-the page always gives a new task.
+The foot of what is open: its own box. What is said here is heard before the next step of whoever it is for: the super
+agent, or the one that is open. The box at the top of the page always begins a new mission.
 
 ## layout
 - quest-box: {say}
   - quest: {quest}
-  - item: {back}
+  - item: {item}
   - button: {tell}
-- row
-  - label.quiet: {hear}
-  - button.quiet.small: {stop}
-    - call: stop-quest
-      - quest: {quest}
-  - button.quiet.small: {go-on}
-    - call: go-on-with-quest
-      - quest: {quest}
-  - button.quiet.small: {forget}
-    - call: forget-quest
-      - quest: {quest}

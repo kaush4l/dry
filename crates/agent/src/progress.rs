@@ -154,7 +154,7 @@ mod tests {
     use serde_json::json;
 
     fn writing(words: &str) -> Happened {
-        Happened::Writing(Growing { words: words.into(), thought: "Hm.".into(), calls: Vec::new() })
+        Happened::Writing(Growing { words: words.into(), thought: "Hm.".into(), calls: Vec::new(), waits: None })
     }
 
     fn answered(words: &str, calls: Vec<Call>) -> Happened {

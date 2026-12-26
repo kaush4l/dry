@@ -399,7 +399,7 @@ mod tests {
     #[test]
     fn in_a_state_whose_machine_ran_before_a_folder_is_looked_at_once_before_it_is_written_in() {
         let store = Database::in_memory();
-        let session = Session { id: "shell-1".into(), number: 1, kind: "shell".into(), mode: Mode::Embedded, folder: "/home/user".into(), ran: true, state: State::Closed };
+        let session = Session { id: "shell-1".into(), number: 1, kind: "shell".into(), mode: Mode::Embedded, folder: "/home/user".into(), ran: true, run: None, state: State::Closed };
         documents::write(&store, &session).unwrap();
         assert_eq!(answer(&store, &write("a.txt", "one")).unwrap(), None);
         assert_eq!(answer(&store, &look(&[], &[], Some(""))).unwrap(), None);

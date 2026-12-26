@@ -39,6 +39,13 @@ const MOST_LINES: usize = 80;
 pub fn keep(file: std::path::PathBuf, width: Option<f32>, cx: &mut gpui::App) {
     let Some(window) = cx.windows().first().copied() else { return };
     cx.spawn(async move |cx| {
+        // (What another computer shows is there once it has said it; one that never does is a picture too.)
+        for _ in 0..100 {
+            if !cx.update(crate::follow::waits_for_another) {
+                break;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+        }
         let kept = take(Shot::WholePage { name: None, width }, window, cx).await.and_then(|said| {
             let png = said.picture.as_ref().and_then(|picture| picture.address.split_once(',')).map(|(_, png)| png).unwrap_or_default();
             let png = BASE64_STANDARD.decode(png).map_err(|problem| problem.to_string())?;

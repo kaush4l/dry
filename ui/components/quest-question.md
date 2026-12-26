@@ -1,62 +1,58 @@
-What the task that is open asks the person, beside the map: the same question that may
-stand on top of it, since on a phone the map is not to be seen then. Here it is never cut.
+What only the person can answer, whole: the question, the exact command where it is about one, and a button for each
+answer, the advised one filled; under them a line to write an answer of one's own. One that could not go on stands here too, with the way on.
 
 ## layout
 - card.asking
   - label: {asks}
   - label.code: {thing}
-  - label.quiet: {size}
   - row
     - button.primary.small: {advised-1}
-      - call: answer-quest
-        - quest: {quest}
+      - call: answer-mission
+        - mission: {quest}
         - question: {question}
         - answer: 1
     - button.quiet.small: {answer-1}
-      - call: answer-quest
-        - quest: {quest}
+      - call: answer-mission
+        - mission: {quest}
         - question: {question}
         - answer: 1
     - button.primary.small: {advised-2}
-      - call: answer-quest
-        - quest: {quest}
+      - call: answer-mission
+        - mission: {quest}
         - question: {question}
         - answer: 2
     - button.quiet.small: {answer-2}
-      - call: answer-quest
-        - quest: {quest}
+      - call: answer-mission
+        - mission: {quest}
         - question: {question}
         - answer: 2
     - button.primary.small: {advised-3}
-      - call: answer-quest
-        - quest: {quest}
+      - call: answer-mission
+        - mission: {quest}
         - question: {question}
         - answer: 3
     - button.quiet.small: {answer-3}
-      - call: answer-quest
-        - quest: {quest}
+      - call: answer-mission
+        - mission: {quest}
         - question: {question}
         - answer: 3
     - button.primary.small: {advised-4}
-      - call: answer-quest
-        - quest: {quest}
+      - call: answer-mission
+        - mission: {quest}
         - question: {question}
         - answer: 4
     - button.quiet.small: {answer-4}
-      - call: answer-quest
-        - quest: {quest}
+      - call: answer-mission
+        - mission: {quest}
         - question: {question}
         - answer: 4
     - button.primary.small: {go-on}
-      - call: go-on-with-quest
-        - quest: {quest}
+      - call: go-on-with-mission
+        - mission: {quest}
     - button.quiet.small: {forget}
-      - call: forget-quest
-        - quest: {quest}
-  - label.quiet: {where}
-  - collapsible: {lines-title}
-    - label.code: {lines}
-  - collapsible: {why-title}
-    - label: {why}
-    - label: {leads}
-    - label.quiet: {meanwhile}
+      - call: forget-mission
+        - mission: {quest}
+  - quest-box: {own}
+    - quest: {quest}
+    - question: {question}
+    - button: {own-send}

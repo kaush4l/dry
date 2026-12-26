@@ -8,7 +8,7 @@ use dry_core::ui::{Language, Word, word};
 use dry_core::voice::{Can, Listener as _};
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::js_sys::{Object, Reflect};
+use web_sys::js_sys::{Function, Object, Reflect};
 use web_sys::{PermissionState, PermissionStatus};
 
 use super::listener;
@@ -34,12 +34,25 @@ pub fn held(permission: Permission, language: &Language) -> Held {
                 (None, _) => Held::NotTold,
             },
         },
-        Permission::Notices => Held::NotHere(language.say(word::PERMISSIONS_NOTICES_IN_A_TAB).to_string()),
+        // (`phone.js` has them, with what the browser and the computer say of them.)
+        Permission::Notices => match notices("stands").and_then(|stands| stands.as_string()).as_deref() {
+            Some("on") => Held::Given,
+            Some("off") => Held::NotAsked,
+            Some("refused") => Held::Refused,
+            Some("cannot") => Held::NotHere(language.say(word::PERMISSIONS_NOTICES_IN_A_TAB).to_string()),
+            _ => Held::NotHere(language.say(word::PERMISSIONS_NOTICES_NOT_PAIRED).to_string()),
+        },
         Permission::KeptStorage => match KEPT.get() {
             Some(true) => Held::Given,
             Some(false) | None => Held::NotAsked,
         },
     }
+}
+
+/// What `phone.js` does under this name with the notices of this page.
+fn notices(does: &str) -> Option<JsValue> {
+    let of_it = Reflect::get(web_sys::window()?.as_ref(), &"dryNotices".into()).ok()?;
+    Reflect::get(&of_it, &does.into()).ok()?.dyn_into::<Function>().ok()?.call0(&JsValue::NULL).ok()
 }
 
 /// Have the browser say again how it is.
@@ -82,20 +95,25 @@ pub fn ask_for(permission: Permission) -> Result<(), String> {
             look_at_permissions();
         }),
         Permission::KeptStorage => super::ask_to_keep_storage(),
-        Permission::Notices => return Err("this page shows no notices".to_string()),
+        // (Its strip asks: a browser lets a page ask only right after a press on the page itself.)
+        Permission::Notices => drop(notices("open")),
     }
     Ok(())
 }
 
-/// A page opens no settings of the browser's: where they are is said in words (`who_gives`).
-pub fn has_settings_of(_: Permission) -> bool {
-    false
+/// A page opens no settings of the browser's: where they are is said in words (`who_gives`). The notices are
+/// turned off in the page itself.
+pub fn settings_button(permission: Permission) -> Option<Word> {
+    (permission == Permission::Notices && notices("stands").is_some_and(|stands| stands == "on")).then_some(word::PERMISSIONS_TURN_OFF)
 }
 
-pub fn open_settings_of(_: Permission) -> Result<(), String> {
-    Err("a page cannot open the browser's settings: they are beside its address".to_string())
+pub fn open_settings_of(permission: Permission) -> Result<(), String> {
+    match permission {
+        Permission::Notices => notices("open").map(drop).ok_or_else(|| "this page has no notices".to_string()),
+        _ => Err("a page cannot open the browser's settings: they are beside its address".to_string()),
+    }
 }
 
-pub fn who_gives(_: Permission) -> Option<Word> {
-    Some(word::PERMISSIONS_BROWSER_GIVES)
+pub fn who_gives(permission: Permission) -> Option<Word> {
+    Some(if permission == Permission::Notices { word::PERMISSIONS_NOTICES_GIVEN } else { word::PERMISSIONS_BROWSER_GIVES })
 }

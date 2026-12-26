@@ -107,7 +107,7 @@ impl Two {
     /// test that waits for one.)
     fn a_session_there_by_hand(&self, number: u32) -> String {
         let id = format!("shell-{number}");
-        let session = sessions::Session { id: id.clone(), number, kind: "shell".into(), mode: Mode::Native, folder: self.there.work(), ran: true, state: State::Running };
+        let session = sessions::Session { id: id.clone(), number, kind: "shell".into(), mode: Mode::Native, folder: self.there.work(), ran: true, run: None, state: State::Running };
         sessions::documents::write(&self.there.store(), &session).unwrap();
         terminals::open(&id, 80, 24);
         terminals::feed(&id, b"$ ");

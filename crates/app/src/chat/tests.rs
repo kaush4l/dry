@@ -123,6 +123,29 @@ pub(super) fn wait_for_the_end(page: &WindowHandle<Page>, cx: &mut TestAppContex
     panic!("the request goes on");
 }
 
+/// What is said while it works is kept for it, and goes to nobody else.
+#[gpui::test]
+fn what_is_said_while_it_works_goes_along_with_it(cx: &mut TestAppContext) {
+    let store = store_over(Arc::new(Memory::default()));
+    let page = page(&store, cx);
+    let said = |name: &str| store.messages(name).unwrap().into_iter().filter(|message| message.role == Role::Person).map(|message| message.words).collect::<Vec<_>>();
+    let stop = Stop::default();
+    page.update(cx, |page, _, _| page.running = Some(Running { agent: "ada".into(), stop: stop.clone(), number: 0, said: String::new(), kept_before: 0 })).unwrap();
+    typed(&page, "Blue, not red.", cx);
+    assert_eq!((said("ada"), shows(&page, cx)), (vec!["Blue, not red.".to_string()], (None, String::new())));
+    // Another agent is open, or it is being stopped: the words stay in the box.
+    open(&page, "bo", cx);
+    typed(&page, "Hello bo.", cx);
+    open(&page, "ada", cx);
+    stop.now();
+    typed(&page, "Go on.", cx);
+    assert_eq!((said("ada").len(), said("bo").len(), shows(&page, cx).1.as_str()), (1, 0, "Go on."));
+    // What came as it ended was read by nobody.
+    assert_eq!(missed(&store, "ada"), None);
+    store.append("ada", &[engine::Message::now(Role::Ended, "replied"), engine::Message::now(Role::Person, "One more.")]).unwrap();
+    assert_eq!(missed(&store, "ada").as_deref(), Some("One more."));
+}
+
 #[gpui::test]
 fn why_a_request_stopped_is_there_when_its_agent_is_opened_again(cx: &mut TestAppContext) {
     let store = store_over(Arc::new(Memory::default()));
@@ -214,7 +237,7 @@ fn the_strip_is_there_once_there_is_an_agent_of_ones_own_or_another_was_talked_w
     assert!(has_strip(&store, cx), "ada is the person's");
     let store = store_over(Arc::new(Memory::default()));
     let page = cx.add_window(|window, cx| Page::new(store.clone(), window, cx));
-    open(&page, "lead", cx);
+    open(&page, "developer", cx);
     open(&page, FIRST, cx);
     assert!(page.update(cx, |page, _, _| page.has_strip).unwrap(), "it does not go from under the person's hand");
 }

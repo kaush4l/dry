@@ -474,6 +474,18 @@ impl Language {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Word(usize);
 
+impl Word {
+    /// What a file points at it by, in braces: `chat.send`.
+    pub fn key(self) -> &'static str {
+        WORD_KEYS[self.0]
+    }
+}
+
+/// What the object `name`, written as `text`, holds: each value with its kind, or what is wrong with it.
+pub fn values_of_object(name: &str, text: &str) -> Result<Vec<(String, ValueKind)>, Vec<String>> {
+    let object = check::object(&format!("objects/{name}.md"), name, text, &LANGUAGES[0].for_files())?;
+    Ok(object.values.into_iter().map(|value| (value.name, value.kind)).collect())
+}
 
 /// The parts of the prompt the app ships, as `ui/prompt.md` lists them.
 pub fn shipped_prompt() -> Vec<prompt::Part> {
@@ -502,7 +514,7 @@ impl keys::Does {
 }
 
 /// Every record the pages show, by the object it is of.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Data(Vec<(Words, Vec<Record>)>);
 
 /// Every page, component and object `ui/` ships.
@@ -823,6 +835,12 @@ impl Data {
         }
     }
 
+    /// The records of the person's own objects alone: what a reply may show.
+    pub fn theirs(&self, ui: &Ui) -> Data {
+        let own = check::Own::of(&ui.read, &fill::SHIPPED);
+        Data(self.0.iter().filter(|(name, _)| own.objects.iter().any(|object| *object.name == **name)).cloned().collect())
+    }
+
     /// The records of an object.
     pub fn records(&self, object: &str) -> &[Record] {
         self.0.iter().find(|(name, _)| **name == *object).map_or(&[], |(_, records)| records)
@@ -1054,7 +1072,8 @@ mod tests {
 
         // What ships keeps its name, and a page names only what there is.
         let wrong = |folder: &str, name: &str, text: &str| Ui::with(&[file(folder, name, text)], &LANGUAGES[0]).1;
-        assert_eq!(wrong("pages", "server", "## content\n- label: A\n"), ["pages/server.md: `server` is a page the app ships: another name"]);
+        assert!(wrong("pages", "settings/keys", "## content\n- label: A\n")[0].contains("has no folder"));
+        assert!(wrong("pages", "server", "## content\n- label: A\n").is_empty(), "the person's own stands in its place");
         assert!(wrong("pages", "y", "## content\n- project-card: themes\n")[0].contains("project-card cannot show themes"));
     }
 

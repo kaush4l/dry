@@ -11,9 +11,9 @@
 //! end_all()           ─► every group is killed, and no other begins
 //! ```
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal};
 use serde_json::{Value, json};
 
+use super::left;
 use super::shell::{LOOK, Shell, Tail, ended, group, has_ended, signal, started};
 use crate::Stop;
 
@@ -42,8 +43,10 @@ pub struct Programs {
 #[derive(Default)]
 struct Held {
     is_over: bool,
-    /// Of each command that is waited for or goes on, by its number.
-    groups: BTreeSet<i32>,
+    /// Of each command that is waited for or goes on, by its number: when it began.
+    groups: BTreeMap<i32, String>,
+    /// The file that says so, for the next app, should this one be killed.
+    note: Option<PathBuf>,
     /// By the folder it was started in, and its name there.
     going_on: BTreeMap<(String, String), Arc<Run>>,
     /// The port that is a folder's own.
@@ -85,7 +88,7 @@ impl Programs {
     /// Runs a command to its end: what it wrote, and how it ended. `stop`: the person's.
     pub fn run(&self, shell: &Shell, folder: &str, command: &str, most: Duration, stop: &Stop) -> Came {
         let port = self.port_of(folder)?;
-        let (mut child, tail) = self.begin(shell.in_folder(command, Path::new(folder)).env("PORT", port.to_string()), stop)?;
+        let (mut child, tail) = self.begin(shell.in_folder(command, Path::new(folder))?.env("PORT", port.to_string()), stop)?;
         let began = Instant::now();
         let why = loop {
             if stop.stopped() {
@@ -116,7 +119,9 @@ impl Programs {
             return Err("not started: the person stopped it".to_string());
         }
         let (child, tail) = started(command)?;
-        held.groups.insert(group(&child).as_raw_nonzero().get());
+        let pid = group(&child).as_raw_nonzero().get();
+        held.groups.insert(pid, left::began(pid).unwrap_or_default());
+        held.notes();
         Ok((child, tail))
     }
 
@@ -124,6 +129,7 @@ impl Programs {
         // (Under the lock: `end_all` never signals a number that is free for another program again.)
         let mut held = self.held.lock().unwrap();
         held.groups.remove(&group(child).as_raw_nonzero().get());
+        held.notes();
         ended(child)
     }
 
@@ -137,7 +143,7 @@ impl Programs {
             return Err(format!("{name} is {} already: stop it first, or take another name", run.now().name()));
         }
         let port = self.free_port_of(folder)?;
-        let (child, tail) = self.begin(shell.in_folder(command, Path::new(folder)).env("PORT", port.to_string()), stop)?;
+        let (child, tail) = self.begin(shell.in_folder(command, Path::new(folder))?.env("PORT", port.to_string()), stop)?;
         let run = Arc::new(Run { name: name.into(), command: command.into(), folder: folder.into(), group: group(&child), began: Instant::now(), tail, now: Mutex::new(Now::Running) });
         self.held.lock().unwrap().going_on.insert((folder.to_string(), name.to_string()), run.clone());
         self.waits_for(run.clone(), child);
@@ -245,7 +251,30 @@ impl Programs {
     pub fn end_all(&self) {
         let mut held = self.held.lock().unwrap();
         held.is_over = true;
-        held.groups.iter().filter_map(|group| Pid::from_raw(*group)).for_each(|group| signal(group, Signal::KILL));
+        held.groups.keys().filter_map(|group| Pid::from_raw(*group)).for_each(|group| signal(group, Signal::KILL));
+        held.groups.clear();
+        held.notes();
+    }
+
+    /// From here on `file` says what runs. First, what an app that was killed left running is ended: how many.
+    pub fn note_in(&self, file: &Path) -> usize {
+        let mut held = self.held.lock().unwrap();
+        let is_new = held.note.as_deref() != Some(file);
+        // (What runs here is said in one file alone: the one before would name programs of an app that still is.)
+        if let Some(before) = held.note.replace(file.to_path_buf()).filter(|_| is_new) {
+            left::note(&before, &BTreeMap::new());
+        }
+        let ended = if is_new { left::end(file) } else { 0 };
+        held.notes();
+        ended
+    }
+}
+
+impl Held {
+    fn notes(&self) {
+        if let Some(file) = &self.note {
+            left::note(file, &self.groups);
+        }
     }
 }
 
@@ -375,7 +404,7 @@ mod tests {
     const MINUTE: Duration = Duration::from_secs(60);
 
     fn shell() -> Shell {
-        Shell { program: "/bin/sh".into(), path: "/usr/bin:/bin:/usr/sbin:/sbin".into() }
+        Shell { program: "/bin/sh".into(), path: "/usr/bin:/bin:/usr/sbin:/sbin".into(), held: None }
     }
 
     /// Whether a program of this number is there.
@@ -501,6 +530,20 @@ mod tests {
         assert_eq!(programs.free_port_of(folder).unwrap(), port);
         let _other = TcpListener::bind(("127.0.0.1", port)).unwrap();
         assert_ne!(programs.free_port_of(folder).unwrap(), port);
+    }
+
+    #[test]
+    fn the_file_of_what_runs_ends_none_of_the_programs_of_an_app_that_still_is() {
+        let scratch = Scratch::new("programs-noted");
+        let programs = Arc::new(Programs::default());
+        let folder = scratch.path.to_str().unwrap();
+        let [one, two] = ["one", "two"].map(|name| scratch.path.join(name));
+        programs.note_in(&one);
+        programs.start(&shell(), folder, "long", "sleep 300", &Stop::new()).unwrap();
+        assert!(one.exists());
+        assert_eq!((programs.note_in(&two), programs.note_in(&one)), (0, 0));
+        assert!(programs.output(folder, "long").unwrap().contains("[running]"));
+        programs.end_all();
     }
 
     #[test]

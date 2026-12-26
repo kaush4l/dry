@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use chat::{RequestState, View};
 use dry_core::ui::{Language, Pane, Word, measure, pane, word};
-use engine::Role;
+use engine::{Holds, Role};
 use engine::compact::Length;
+use engine::inference::took::Took;
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px, relative};
 use gpui_component::button::{Button, ButtonVariants};
@@ -73,6 +74,17 @@ pub(super) fn length_of(length: Option<&Length>, say: &Language) -> String {
     let Some(length) = length else { return say.say(word::CHAT_LENGTH_UNKNOWN).into() };
     let tokens = say.fill(if length.is_counted { word::CHAT_LENGTH_COUNTED } else { word::CHAT_LENGTH_GUESSED }, &[("tokens", &length.tokens.to_string())]);
     length.window.map_or(tokens.clone(), |window| say.fill(word::CHAT_LENGTH_OF, &[("length", &tokens), ("window", &window.to_string())]))
+}
+
+/// What the prompt holds by the model's own choice, and how much of what it did: a line each.
+fn held(holds: &Holds, say: &Language) -> Vec<String> {
+    let actions = holds.room.filter(|_| holds.actions > 0).map(|room| {
+        let [actions, room, most, left] = [holds.actions, room, holds.most, holds.left].map(|number| number.to_string());
+        say.fill(word::CHAT_LAST_ACTIONS, &[("actions", &actions), ("room", &room), ("most", &most), ("left", &left)])
+    });
+    let goal = holds.goal.as_ref().map(|goal| say.fill(word::CHAT_GOAL, &[("goal", goal)]));
+    let open = Some(holds.open()).filter(|open| !open.is_empty()).map(|open| say.fill(word::CHAT_OPEN, &[("open", &open)]));
+    [goal, open, actions].into_iter().flatten().collect()
 }
 
 impl Render for Page {
@@ -249,7 +261,9 @@ impl Page {
         }
         if let Some(sent) = &self.last {
             let prompts = sent.steps.iter().filter(|(what, _)| what == "prompt").count();
-            messages.push(ink.note(ink.say.fill(word::CHAT_PROMPTS_SENT, &[("count", &prompts.to_string())])).into_any_element());
+            let sent = ink.say.fill(word::CHAT_PROMPTS_SENT, &[("count", &prompts.to_string())]);
+            let took = self.took().last().map(|took| crate::took::line(took, ink.say)).filter(|took| !took.is_empty());
+            messages.push(ink.note(Some(sent).into_iter().chain(took).collect::<Vec<_>>().join(" · ")).into_any_element());
         }
         let question = self.asking.as_ref().map(|asking| self.question(asking.number, &asking.question, ink, cx));
         let others = self.running.as_ref().filter(|_| !is_busy).map(|running| ink.note(ink.say.fill(word::CHAT_OTHERS_TURN, &[("name", &running.agent)])));
@@ -297,8 +311,8 @@ impl Page {
     /// beside the box.
     fn at_the_moment(&self, request: usize, ink: &Ink) -> AnyElement {
         let Some(moment) = ink::moments().request(request) else { return ink.hint(word::QUESTS_GETS_READY).into_any_element() };
-        let (model, at) = (ink::model_of(request), chrono::Local::now());
-        let now = ink.note(moments::now(&moment, at, model.as_deref(), ink.say)).when(moments::is_quiet(&moment, at), |line| line.text_color(ink.warn));
+        let model = ink::model_of(request);
+        let now = ink.note(moments::now(&moment, model.as_deref(), ink.say)).when(moments::is_quiet(&moment), |line| line.text_color(ink.warn));
         // (What was done last stands above it already, as a step.)
         let words = moment.words.is_some().then(|| moments::words(&moment, WORDS_NOW, ink.say)).flatten();
         let words = words.map(|words| ink.note(words).w_full().truncate());
@@ -315,12 +329,18 @@ impl Page {
         v_flex().flex_shrink_0().w_full().gap(ink.gap[0]).child(h_flex().child(press)).children(words).into_any_element()
     }
 
-    /// Send; while the agent shown works, Stop in its place.
-    fn send_or_stop(&self, ink: &Ink, cx: &mut Context<Self>) -> Button {
-        let Some(running) = self.running.as_ref().filter(|_| self.is_busy_here()) else {
-            let send = voice_row::sends("send", ink.say.say(word::CHAT_SEND));
-            return send.disabled(self.running.is_some()).on_click(cx.listener(|page, _, window, cx| page.send(window, cx)));
-        };
+    /// Send; while the agent shown works, Stop, and Send beside it once something is typed.
+    fn send_or_stop(&self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let is_busy = self.is_busy_here();
+        let send = || voice_row::sends("send", ink.say.say(word::CHAT_SEND)).disabled(self.running.is_some() && !is_busy);
+        let send = |cx: &mut Context<Self>| send().on_click(cx.listener(|page, _, window, cx| page.send(window, cx)));
+        let Some(running) = self.running.as_ref().filter(|_| is_busy) else { return send(cx).into_any_element() };
+        let is_typed = !self.said.read(cx).value().trim().is_empty() && !running.stop.is_set();
+        let stop = self.stop_button(running, ink, cx);
+        h_flex().gap(ink.gap[1]).child(stop).children(is_typed.then(|| send(cx))).into_any_element()
+    }
+
+    fn stop_button(&self, running: &super::Running, ink: &Ink, cx: &mut Context<Self>) -> Button {
         let is_stopping = running.stop.is_set();
         let stop = Button::new("stop").label(ink.say.say(if is_stopping { word::CHAT_STOPPING } else { word::CHAT_STOP }));
         stop.disabled(is_stopping).on_click(cx.listener(|page, _, _, cx| page.stop(cx)))
@@ -362,6 +382,12 @@ impl Page {
             .child(answers)
     }
 
+    /// What each call of the last request took.
+    fn took(&self) -> Vec<Took> {
+        let steps = self.last.iter().flat_map(|sent| &sent.steps);
+        steps.filter(|(what, _)| what == "took").filter_map(|(_, took)| serde_json::from_str(took).ok()).collect()
+    }
+
     /// Everything the model would be sent now, a tab for each part of it.
     pub(super) fn sent(&self, view: &View, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
         let parts = PARTS.map(|(part, label)| {
@@ -376,6 +402,7 @@ impl Page {
         match self.part {
             Part::Prompt => {
                 pane.push(ink.note(ink.say.fill(word::CHAT_ABOUT_PROMPT, &[("length", &length_of(view.length.as_ref(), ink.say))])).into_any_element());
+                pane.extend(held(&view.holds, ink.say).into_iter().map(|line| ink.note(line).into_any_element()));
                 pane.extend(ink.prompt_lines(&view.rendered));
             }
             Part::Template => {
@@ -392,6 +419,7 @@ impl Page {
                 let mut rows = view.inference.clone();
                 rows.push((ink.say.say(word::CHAT_MEASURED).into(), length_of(view.length.as_ref(), ink.say)));
                 pane.push(ink.hint(word::CHAT_ABOUT_INFERENCE).into_any_element());
+                rows.extend(self.took().last().map(|took| crate::took::rows(took, ink.say)).unwrap_or_default());
                 pane.push(ink.table(rows));
             }
             Part::Tools => {

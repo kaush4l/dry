@@ -1,11 +1,14 @@
 ---
-description: How to build a web app in TypeScript and React, or any JavaScript, with Bun: its files, packages, server, build, tests.
+description: TypeScript, React, packages from npm
+tools: files, terminal, preview
 ---
 Bun installs, serves, bundles, tests and checks types. Use it when the project has a `package.json`, or a page needs React; a plain page or a small tool needs neither. What terminal says of the machine counts: where it names no Bun, run `bun --version` before you write a file, and when there is none, ask the person whether to install it or to go on without it.
 - Each file has one job. What the app knows and decides goes in `src/<thing>.ts`, with no React and no `fetch` in it: plain functions that take a state and give the next. What is seen goes in `src/App.tsx`, one component a file once there are several. `src/main.tsx` only mounts it. `server.ts` only serves.
 - Add a package only when it saves more code than it costs to know. No Vite, webpack, jest or ts-node: Bun does it.
 
-The skeleton, whole:
+For a program of several files, write all of them first, short: each function named, with its arguments, one line that says what it does, and an empty body (`throw new Error("not written yet")`). Run it, so that a mistake in how they fit together shows while it is small. Then fill in one part at a time.
+
+The files it begins with, whole:
 `package.json`
 ```json
 { "name": "app", "private": true, "type": "module",
@@ -45,4 +48,3 @@ The commands:
 - Tests: `bun test`, in `src/<thing>.test.ts` beside the file, with `import { expect, test } from "bun:test"`. A component: `renderToString` from `react-dom/server`, and look for its words.
 - In the preview `alert`, `confirm`, `prompt` and `print` show nothing: `confirm` answers yes, `prompt` its default. Ask inside the page, with a `<dialog>` or a second press.
 - Before you say it is done: `bun run check && bun test && bun run build`, then look at the page.
-- [ ] check: `bun run check`, `bun test` and `bun run build` pass, and preview.look shows the page without errors

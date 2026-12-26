@@ -38,7 +38,7 @@ impl RequestState {
     }
 
     /// As the chat keeps it.
-    pub(crate) fn words(&self) -> String {
+    pub fn words(&self) -> String {
         match self {
             RequestState::Replied => REPLIED.to_string(),
             RequestState::Stopped => STOPPED.to_string(),

@@ -127,7 +127,7 @@ mod tests {
             keys: &[],
             workspace: &crate::workspace::Layout::default(),
             engines: &crate::instances::engines(None),
-            engine: "helper",
+            engine: "helper", own: None,
             asks: &[],
             agents_work: &crate::place::Wish::default(),
             marks: &crate::tools::may::Marks::default(),
@@ -135,6 +135,8 @@ mod tests {
             voices: &[],
             who: &crate::models::Current::default(),
             speaks_as_the_app: true,
+            own_tools: &[],
+            pictures: &Default::default(),
             quests: &crate::tasks::Shown::default(),
             chats: &[],
             parts: &crate::parts::Shown::default(),
@@ -170,7 +172,7 @@ mod tests {
         // (An id no other test has: a far session is known by its id.)
         let store = Database::in_memory();
         let far = crate::sessions::far::Far { server: "p".repeat(43), name: "Studio Mac".into(), id: "shell-1".into() };
-        let session = crate::sessions::Session { id: "shell-20201".into(), number: 20201, kind: "shell".into(), mode: dry_core::machine::Mode::Connect, folder: String::new(), ran: true, state: crate::sessions::State::Running };
+        let session = crate::sessions::Session { id: "shell-20201".into(), number: 20201, kind: "shell".into(), mode: dry_core::machine::Mode::Connect, folder: String::new(), ran: true, run: None, state: crate::sessions::State::Running };
         crate::sessions::far::write(&store, &session, &far).unwrap();
         assert_eq!(over_the_network(&call("stop-session", vec![("id", "shell-20201")])), Some(STOPPING_THERE));
         assert_eq!(over_the_network(&call("stop-session", vec![("id", "shell-20202")])), None);

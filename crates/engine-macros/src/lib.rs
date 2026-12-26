@@ -50,12 +50,7 @@ pub fn tool(_given: TokenStream, item: TokenStream) -> TokenStream {
         #[allow(non_snake_case)]
         #visible mod #name {
             pub fn tool() -> ::engine::tool::Tool {
-                ::engine::tool::Tool {
-                    name: #named.to_string(),
-                    description: #description.to_string(),
-                    args: vec![#(#args.to_string()),*],
-                    call: ::engine::tool::at_once(#call),
-                }
+                ::engine::tool::Tool::new(#named, #description, &[#(#args),*], ::engine::tool::at_once(#call))
             }
         }
     }

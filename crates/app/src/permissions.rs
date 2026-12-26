@@ -173,6 +173,10 @@ fn speech_to_text(asked: &Asked) -> (Stand, Source) {
     if let Some(by_a_model) = of_a_model(asked, Role::Listen, word::PERMISSIONS_SPEECH_STAYS) {
         return by_a_model;
     }
+    let microphone = asked.held(Permission::Microphone, word::PERMISSIONS_MICROPHONE_READY, word::PERMISSIONS_MICROPHONE_ASKS, word::VOICE_MICROPHONE_OFF);
+    if let (Some(computer), Stand::Ready(_)) = (host::hears_at(&asked.voice.language), microphone) {
+        return (Stand::Ready(format!("{}.", asked.language.fill(word::MODELS_GOES_TO, &[("server", &computer)]))), host::THE_SYSTEM);
+    }
     let listener = host::listener();
     let leaves = listener.goes_to(&asked.voice.language).is_some();
     let words = if leaves { word::PERMISSIONS_SPEECH_LEAVES } else { word::PERMISSIONS_SPEECH_STAYS };
@@ -222,7 +226,8 @@ fn of_a_model(asked: &Asked, role: Role, stays: Word) -> Option<(Stand, Source)>
 }
 
 fn notices(asked: &Asked) -> (Stand, Source) {
-    (asked.held(Permission::Notices, word::PERMISSIONS_NOTICES_READY, word::PERMISSIONS_NOTICES_ASKS, word::PERMISSIONS_NOTICES_OFF), host::THE_SYSTEM)
+    let [on, asks, refused] = host::NOTICES;
+    (asked.held(Permission::Notices, on, asks, refused), host::THE_SYSTEM)
 }
 
 fn pictures(asked: &Asked) -> (Stand, Source) {
@@ -355,8 +360,8 @@ fn record(row: &Row, asked: &Asked) -> Record {
         if matches!(stand, Stand::WillAsk(_)) {
             values.push(("ask", asked.say(word::PERMISSIONS_ASK_NOW)));
         }
-        if host::has_settings_of(permission) {
-            values.push(("settings", asked.say(word::PERMISSIONS_OPEN_SETTINGS)));
+        if let Some(button) = host::settings_button(permission) {
+            values.push(("settings", asked.say(button)));
         }
     }
     Record { id: row.id.to_string(), values: values.into_iter().map(|(name, words)| (name.to_string(), words)).collect() }

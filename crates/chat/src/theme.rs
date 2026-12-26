@@ -9,7 +9,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use engine::tool::{Artifact, Part, Tool, at_once};
+use engine::tool::{Artifact, Does, Part, Tool, at_once};
 
 /// The themes the app can show, and the one it shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,12 +84,8 @@ type Call = Box<dyn Fn(&mut Themes, &str) -> Result<String, String> + Send + Syn
 pub fn artifact(themes: Arc<Mutex<Themes>>) -> Artifact {
     let tool = |name: &str, description: &str, args: &[&str], call: Call| {
         let themes = themes.clone();
-        Part::Tool(Tool {
-            name: name.into(),
-            description: description.into(),
-            args: args.iter().map(|arg| arg.to_string()).collect(),
-            call: at_once(move |input: &str| call(&mut *themes.lock().map_err(|_| "the themes could not be read".to_string())?, input)),
-        })
+        let does = if matches!(name, "current" | "list") { Does::Looks } else { Does::Changes };
+        Part::Tool(Tool::new(name, description, args, at_once(move |input: &str| call(&mut *themes.lock().map_err(|_| "the themes could not be read".to_string())?, input))).that(does))
     };
     let parts = vec![
         tool("current", "The theme shown, and its variation.", &[], Box::new(|themes, _| Ok(themes.current()))),
@@ -97,7 +93,7 @@ pub fn artifact(themes: Arc<Mutex<Themes>>) -> Artifact {
         tool("apply", "Shows the theme by this name, in the same variation when it has one.", &["name"], Box::new(|themes, name| themes.apply(name))),
         tool(
             "apply_specific",
-            "Shows the theme by this name in this variation, e.g. apply_specific(Terminal, dark).",
+            "Shows the theme by this name in this variation, e.g. theme.apply_specific(Terminal, dark).",
             &["name", "variation"],
             Box::new(|themes, input| {
                 let (name, variation) = input.rsplit_once(',').ok_or_else(|| format!("{input}: write the theme, then its variation: apply_specific(Terminal, dark)"))?;

@@ -60,7 +60,7 @@ impl InPage {
             // A call of the app's own tools: the app does it, by the tool's
             // mark, asking the person first where it asks (`tools/model.rs`),
             // exactly as on a computer.
-            Want::Tool(call) if dry_core::engine::app::is_one(&call.name) => match crate::tools::model::work(self.store.as_ref(), &job.agent, &job.run, call) {
+            Want::Tool(call) if dry_core::engine::app::is_one(&call.name) => match crate::tools::model::work(self.store.as_ref(), &job.agent, &job.run, call, &job.id, &Default::default()) {
                 Some(heard) => Ok(heard),
                 None => self.tool(&job.id, call),
             },

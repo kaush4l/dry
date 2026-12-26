@@ -107,15 +107,64 @@ pub fn is_ready(program: &Program, file: &Path) -> bool {
     said.is_ok_and(|said| String::from_utf8_lossy(&said.stdout).lines().any(is_it))
 }
 
-/// Those of the app's that are on this computer and ready. It starts them to ask, so off the page's thread.
+/// Those of the app's that can think for an agent, are on this computer and ready. It starts them to ask, so off the page's thread.
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 pub fn there() -> Vec<&'static Endpoint> {
     let is_there = |preset: &&'static Endpoint| preset.program.as_ref().is_some_and(|program| find(&program.file).is_some_and(|file| is_ready(program, &file)));
     if dry_core::models::presets().iter().filter_map(|preset| preset.program.as_ref()).any(|program| find(&program.file).is_none()) {
         OF_THE_SHELL.get_or_init(asked_of_the_shell);
     }
-    dry_core::models::presets().iter().filter(is_there).collect()
+    dry_core::models::presets().iter().filter(|preset| !preset.only_steps).filter(is_there).collect()
 }
+/// Every program the app knows, there or not, for a paired device to pick from.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub fn known() -> Vec<(&'static Endpoint, dry_core::remote::Thinker)> {
+    let ready = there();
+    let presets = dry_core::models::presets().iter().filter(|preset| !preset.only_steps && preset.program.is_some());
+    // (Asked at once: each may take a second.)
+    std::thread::scope(|scope| {
+        let ready = &ready;
+        let asked: Vec<_> = presets.map(|preset| scope.spawn(move || (preset, said_of(preset, ready.iter().any(|one| one.name == preset.name))))).collect();
+        asked.into_iter().filter_map(|one| one.join().ok()).collect()
+    })
+}
+
+/// What a short command of a program writes, and whether it ended well; none when it takes too long. With `reads`
+/// false its words are not even taken: who is signed in is not this app's to know.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+fn answered(file: &Path, given: &[String], reads: bool) -> Option<(String, bool)> {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    let out = if reads { Stdio::piped() } else { Stdio::null() };
+    let mut child = Command::new(file).args(given).stdin(Stdio::null()).stdout(out).stderr(Stdio::null()).spawn().ok()?;
+    let since = std::time::Instant::now();
+    let ended = loop {
+        match child.try_wait() {
+            Ok(Some(ended)) => break ended,
+            Ok(None) if since.elapsed() < std::time::Duration::from_secs(8) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let mut said = String::new();
+    // (A little is enough: it is one line that is read.)
+    let _ = child.stdout.take().map(|out| out.take(4_096).read_to_string(&mut said));
+    Some((said, ended.success()))
+}
+
+/// What one says of itself.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+fn said_of(preset: &Endpoint, is_ready: bool) -> dry_core::remote::Thinker {
+    let program = preset.program.clone().unwrap_or_default();
+    let file = find(&program.file).filter(|_| is_ready);
+    let asked = |given: &str, reads: bool| file.as_ref().filter(|_| !given.is_empty()).and_then(|file| answered(file, &split(given), reads));
+    let version = asked(&program.version, true).map(|(said, _)| said.lines().next().unwrap_or_default().trim().chars().take(60).collect()).unwrap_or_default();
+    dry_core::remote::Thinker { picked: false, name: preset.name.clone(), line: program.line(), there: is_ready, version, signed_in: asked(&program.signed_in, false).map(|(_, well)| well), agreed: false, holds: preset.holds, sees_pictures: preset.sees_pictures }
+}
+
 #[cfg(any(target_family = "wasm", target_os = "ios"))]
 pub fn there() -> Vec<&'static Endpoint> {
     Vec::new()

@@ -274,6 +274,7 @@ pub fn sample() -> Shown {
         mode,
         folder: folder.to_string(),
         ran: true,
+        run: None,
         state,
     };
     let sessions = vec![

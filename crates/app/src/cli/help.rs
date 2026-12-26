@@ -33,9 +33,9 @@ const ALL: &[About] = &[
     About { name: "quit", usage: "dry quit", does: "ask the host to stop, with all it runs", more: "The host may be a `dry serve` or the app's window: either stops its sessions, and a window's app quits." },
     About {
         name: "new",
-        usage: "dry new <kind> [--folder <path>] [--json]\n       dry new --engine <name> [--say <words>] [--folder <path>] [--json]",
+        usage: "dry new <kind> [--folder <path>] [--json]\n       dry new --engine <name> [--say <words>] [--folder <path>] [--mode <name>] [--json]",
         does: "start a session (shell, claude, codex) or an instance (--engine helper), and print its id",
-        more: "A session is a program in a terminal the host runs; its kinds are those the host lists (`dry ls --json`, under `kinds`). It starts in --folder, or in the home folder.\nAn instance is an agent with a run: --engine names its engine (helper, builder, designer, or one of your own from personal/engines or state/engines), --say its first words. Without --say it waits for them (`dry send`).\nOn stdout: the new id, alone. With --json: {\"done\":\"...\",\"id\":\"shell-1\"}.",
+        more: "A session is a program in a terminal the host runs; its kinds are those the host lists (`dry ls --json`, under `kinds`). It starts in --folder, or in the home folder.\nAn instance is an agent with a run: --engine names its engine (helper, builder, designer, coder, or one of your own from personal/engines or state/engines), --say its first words. Without --say it waits for them (`dry send`). The engine coder is a program with its own tools, claude: it can do here what you can do in a terminal, and dry's folder limits do not hold it. It asks you before it does something; --mode names another of its own ways (acceptEdits, plan, auto).\nOn stdout: the new id, alone. With --json: {\"done\":\"...\",\"id\":\"shell-1\"}.",
     },
     About {
         name: "ls",
@@ -87,7 +87,13 @@ const ALL: &[About] = &[
         name: "web",
         usage: "dry web status [--json]\n       dry web fetch [--json]",
         does: "the page this machine's server answers a phone's browser with: say which is kept, or fetch it once",
-        more: "The phone that scans the QR picture of `dry pair --qr` opens a page of this machine's own server: the app, built for a browser. The app does not carry that page; `dry web fetch` fetches it once from the app's published site and keeps it in state/web/.\nfetch: reads the site's web.json (the build's version, the protocol it speaks, and every file's size and SHA-256), then every file; one whose size or hash differs is not kept, and the build is put in place only when all of it is in, so a half fetch is never served and the build kept before stays until then. Each step is said on stderr as it happens; on stdout, what is kept now. About 8 MiB travel. A host that runs here serves the new build from its next request; this command needs none.\nstatus: which page is served, its version and size, or why none: the folder the environment variable DRY_WEB names (for building the page: DRY_WEB=dist), else the fetched build, else none. With no host, what one started now would serve.\nThe site fetched from is the app's own, over https; DRY_WEB_FROM names another (plain http only from this machine itself, as http://127.0.0.1:8000/).\nWith --json: {\"done\":\"...\"}.",
+        more: "The phone that scans the QR picture of `dry pair --qr` opens a page of this machine's own server: the app, built for a browser. The app does not carry that page; `dry web fetch` fetches it once from the app's published site and keeps it in state/web/.\nfetch: reads the site's web.json (the build's version, the protocol it speaks, and every file's size and SHA-256), then every file; one whose size or hash differs is not kept, and the build is put in place only when all of it is in, so a half fetch is never served and the build kept before stays until then. Each step is said on stderr as it happens; on stdout, what is kept now. About 8 MiB travel. A host that runs here serves the new build from its next request; this command needs none.\nstatus: which page is served, its version and size, or why none: the folder the environment variable DRY_WEB names (for building the page: DRY_WEB=dist), else the build made with this program (the folder web beside it, by scripts/page.sh), else the fetched build, else none. With no host, what one started now would serve.\nThe site fetched from is the app's own, over https; DRY_WEB_FROM names another (plain http only from this machine itself, as http://127.0.0.1:8000/).\nWith --json: {\"done\":\"...\"}.",
+    },
+    About {
+        name: "mission",
+        usage: "dry mission new <what you want> [--folder <name>] [--ask] [--fetch] [--beyond]\n       dry mission ls | show <name> [<agent>]\n       dry mission say <name> <words> [--to <agent>] | answer <name> <number> <answer>\n       dry mission stop <name>|every | go-on <name> [--fetch] [--beyond] | open <name> | close <name>",
+        does: "a super agent and its team make what you want, feature by feature, until you stop it",
+        more: "new: in the mission's folder they may write, run commands and start servers without asking; nothing outside it, nothing sent anywhere, no push. It uses the plan of the model's program until you stop it. --folder: a folder beside the agents' own; one with a GOAL.md goes on with its list. --ask: every command waits for your yes instead. --fetch: it may fetch packages. --beyond: it goes on where the plan is used up, and more is paid for.\nshow: what is wanted, its ideas, who works on what, what it asks, and where this computer cannot hold commands to the folder, why each one asks; with an agent's name, what was said in its chat.\nsay: heard before the next step of whoever it is for. stop: every process it began ends, and it goes on where it was with go-on. open, close: start or end what was made; open says the address it is seen at.\nWith --json: {\"done\":\"...\"}.",
     },
     About {
         name: "call",
@@ -115,8 +121,9 @@ What went wrong is a sentence on stderr, and the exit code says which kind:
   2  timed out
   3  no host runs the state here
 
-With no host: new, send, key, wait and call start one in the background (as `dry serve --detached`) and say so
-on stderr; every other command refuses, with exit code 3 (but web, which needs none).
+With no host: new, send, key, wait, mission and call start one in the background (as `dry serve --detached`) and say so
+on stderr; every other command refuses, with exit code 3 (but web, which needs none), and so do mission ls, show, stop
+and close, which only look or end.
 
 With no command, dry opens its window. Its own flags: --page <name>, --check, --tools, --call <tool> '<json>',
 --copy-to database|files. Those work on the files of state/ with no host.
@@ -197,9 +204,9 @@ mod tests {
         for code in ["  0  done", "  1  refused or failed, or called wrong", "  2  timed out", "  3  no host runs the state here"] {
             assert!(all.contains(code), "{code}");
         }
-        assert!(all.contains("new, send, key, wait and call start one in the background"));
+        assert!(all.contains("new, send, key, wait, mission and call start one in the background"));
         assert_eq!(names()[..3], ["serve", "quit", "new"]);
-        assert_eq!(names().len(), 18);
+        assert_eq!(names().len(), 19);
     }
 
     #[test]

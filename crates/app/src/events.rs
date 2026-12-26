@@ -21,7 +21,6 @@ use std::time::Duration;
 use chrono::Timelike as _;
 use dry_core::ui::Data;
 use dry_core::{Event, Record};
-use engine::{Plan, Standing};
 use gpui::{App, Global, Task};
 use web_time::Instant;
 
@@ -307,24 +306,14 @@ pub fn agent(before: Option<&chat::View>, now: &chat::View, works: bool, cx: &mu
     if works && new.into_iter().any(|message| message.role != engine::Role::Person) {
         tell(Event::UsingTool, cx);
     }
-    if let (Some(before), Some(now)) = (&before.plan, &now.plan) {
-        tell_all(&went_on(before, now), cx);
-    }
 }
 
-/// What got done between two looks at a plan: one event for the items, and
-/// one for the phases, however many.
-fn went_on(before: &Plan, now: &Plan) -> Vec<Event> {
-    let mut events = Vec::new();
-    let was = |name: &str| before.steps.iter().find(|step| step.name == name);
-    let is_new = |step: &engine::Step, item: &str| was(&step.name).is_none_or(|was| !was.items.iter().any(|(known, done)| known == item && *done));
-    if now.steps.iter().any(|step| step.items.iter().any(|(item, done)| *done && is_new(step, item))) {
-        events.push(Event::ItemDone);
-    }
-    if now.steps.iter().any(|step| step.standing == Standing::Done && was(&step.name).is_none_or(|was| was.standing != Standing::Done)) {
-        events.push(Event::PhaseDone);
-    }
-    events
+/// What got done between two looks at the missions, each as how many of its ideas are made and whether nothing is left
+/// of it: one event for the ideas, and one for the missions, however many. Of one that was not seen before nothing is new.
+pub fn went_on(before: &[(String, usize, bool)], now: &[(String, usize, bool)]) -> Vec<Event> {
+    let is_new = |is: &dyn Fn(&(String, usize, bool), &(String, usize, bool)) -> bool| now.iter().any(|one| before.iter().any(|was| was.0 == one.0 && is(was, one)));
+    let (made, over) = (is_new(&|was, one| one.1 > was.1), is_new(&|was, one| one.2 && !was.2));
+    [(made, Event::ItemDone), (over, Event::PhaseDone)].into_iter().filter(|(is_so, _)| *is_so).map(|(_, event)| event).collect()
 }
 
 /// How a request ended: well, stopped by the person, or with an error.
@@ -340,7 +329,6 @@ pub fn ending(went_well: bool, was_stopped: bool) -> Event {
 mod tests {
     use std::cell::RefCell;
 
-    use engine::Step;
     use gpui::TestAppContext;
 
     use super::*;
@@ -410,16 +398,15 @@ mod tests {
     }
 
     #[test]
-    fn an_item_ticked_and_a_phase_done_are_told_once() {
-        let step = |standing: Standing, done: bool| Step { name: "build".into(), description: String::new(), standing, items: vec![("store.py".into(), done)], summary: None };
-        let plan = |standing: Standing, done: bool| Plan { steps: vec![step(standing, done)], word: chat::Word::NotAsked };
-        let (begun, ticked, over) = (plan(Standing::Now, false), plan(Standing::Now, true), plan(Standing::Done, true));
-        assert_eq!(went_on(&begun, &ticked), [Event::ItemDone]);
-        assert_eq!(went_on(&ticked, &over), [Event::PhaseDone]);
-        assert_eq!(went_on(&begun, &over), [Event::ItemDone, Event::PhaseDone]);
-        assert_eq!(went_on(&over, &over), []);
-        // The next request begins a new plan: nothing in it is done.
-        assert_eq!(went_on(&over, &begun), []);
+    fn an_idea_that_was_made_and_a_mission_with_nothing_left_are_told_once() {
+        let now = |made: usize, is_over: bool| vec![("shop".to_string(), made, is_over)];
+        assert_eq!(went_on(&now(0, false), &now(1, false)), [Event::ItemDone]);
+        assert_eq!(went_on(&now(1, false), &now(1, true)), [Event::PhaseDone]);
+        assert_eq!(went_on(&now(0, false), &now(1, true)), [Event::ItemDone, Event::PhaseDone]);
+        assert_eq!(went_on(&now(1, true), &now(1, true)), []);
+        // Taken up again, or seen for the first time: nothing got done now.
+        assert_eq!(went_on(&now(1, true), &now(1, false)), []);
+        assert_eq!(went_on(&[], &now(1, true)), []);
     }
 
     #[test]

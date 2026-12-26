@@ -11,17 +11,16 @@
 //! A tool here only reads its input and puts the request on the desk. What may be done, and what
 //! asks first, is the app's to decide, so no tool here can go round it.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::poll_fn;
 use std::pin::pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::task::Poll;
 
 use engine::format::block;
 use engine::inference::Asked;
-use engine::tool::{Artifact, Call, Part, Tool};
+use engine::tool::{Artifact, Call, Does, Part, Tool};
 use engine::{Said, Store};
 use futures_channel::{mpsc, oneshot};
 use serde_json::Value;
@@ -44,6 +43,8 @@ pub enum Wish {
     /// The app's own tools: each on a line, or the ones `about` matches, whole.
     Tools { about: String },
     Call { tool: String, with: Value },
+    /// A tool of the person's own (`own.rs`), with what it is given by name. `by`: whose call it is.
+    Own { tool: String, with: Value, by: String },
     /// What the window shows now.
     Viewport,
     /// All of a page, however long: the one shown when no name is given; as wide as the window
@@ -304,30 +305,6 @@ pub enum Target {
 pub struct Request {
     pub wish: Wish,
     pub answer: Answer,
-    /// The item of a quest whose work this is, by its job and number. Several may be at work on one quest.
-    pub by: Option<(String, usize)>,
-}
-
-thread_local! {
-    /// The item whose work goes on at this moment. All turns of a quest go on by turns on one thread.
-    static BY: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
-}
-
-/// The item whose work this is asked in.
-pub(crate) fn by() -> Option<(String, usize)> {
-    BY.with_borrow(Clone::clone)
-}
-
-/// This work, done as this item's: whatever it asks of the app is asked for that one.
-pub(crate) async fn done_by<T>(by: (String, usize), work: impl Future<Output = T>) -> T {
-    let (mut work, mut by) = (pin!(work), Some(by));
-    poll_fn(|cx| {
-        BY.with_borrow_mut(|now| std::mem::swap(now, &mut by));
-        let came = work.as_mut().poll(cx);
-        BY.with_borrow_mut(|now| std::mem::swap(now, &mut by));
-        came
-    })
-    .await
 }
 
 /// Takes the one answer. Let go without one, the tool hears that the app did not answer.
@@ -412,9 +389,9 @@ impl Desk {
         self.files.lock().unwrap().clone()
     }
 
-    pub(crate) fn ask(&self, wish: Wish) -> Asked<'static, Result<Said, String>> {
+    pub fn ask(&self, wish: Wish) -> Asked<'static, Result<Said, String>> {
         let (answer, waited) = oneshot::channel();
-        let put = self.put.as_ref().is_some_and(|desk| desk.unbounded_send(Request { wish, answer: Answer(answer), by: by() }).is_ok());
+        let put = self.put.as_ref().is_some_and(|desk| desk.unbounded_send(Request { wish, answer: Answer(answer) }).is_ok());
         Box::pin(async move {
             if !put {
                 return Err("no app is open behind this chat".to_string());
@@ -430,19 +407,19 @@ impl Desk {
             Ok(wish) => desk.ask(wish),
             Err(why) => Box::pin(async move { Err(why) }),
         });
-        Part::Tool(Tool { name: name.into(), description: description.into(), args: args.iter().map(|arg| arg.to_string()).collect(), call })
+        Part::Tool(Tool::new(name, description, args, call))
     }
 }
 
 /// The artifact `app`: what the app is made of and keeps, listed, read, made, changed and removed.
 pub fn app(desk: &Desk) -> Artifact {
     let parts = vec![
-        desk.tool("list", "The names of a kind (page, theme, key, agent, skill, phase and more), and how one is written; or of the records of an object, by its name. Without a kind: every kind.", &["kind"], |input| Ok(Wish::List { kind: input.trim().to_string() })),
-        desk.tool("read", "One thing as its text, e.g. read(page, home). Read one of the same kind before you write one: the text you give back has the same form.", &["kind", "name"], |input| {
+        desk.tool("list", "The names of a kind (page, theme, key, agent, skill, phase and more), and how one is written; or of the records of an object, by its name. Without a kind: every kind.", &["kind?"], |input| Ok(Wish::List { kind: input.trim().to_string() })).that(Does::Looks),
+        desk.tool("read", "One thing as its text, e.g. app.read(page, home). Read one of the same kind before you write one: the text you give back has the same form.", &["kind", "name"], |input| {
             let [kind, name] = parts(input, "read(page, home)")?;
             Ok(Wish::Read { kind: kind.text, name: name.text })
-        }),
-        desk.tool("create", "Makes a new one from its text, e.g. create(page, notes, text), the text as a block. A record's text is one `value: words` a line.", &["kind", "name", "text"], |input| {
+        }).that(Does::Looks),
+        desk.tool("create", "Makes a new one from its text, e.g. app.create(list, films, text), the text as a block: a list is all of what the person keeps, its page too. A record's text is one `value: words` a line.", &["kind", "name", "text"], |input| {
             let [kind, name, text] = parts(input, "create(page, notes, the text)")?;
             Ok(Wish::Create { kind: kind.text, name: name.text, text: as_file(&text) })
         }),
@@ -450,11 +427,11 @@ pub fn app(desk: &Desk) -> Artifact {
             let [kind, name, text] = parts(input, "update(page, notes, the text)")?;
             Ok(Wish::Update { kind: kind.text, name: name.text, text: as_file(&text) })
         }),
-        desk.tool("delete", "Removes one, e.g. delete(page, notes). What the app ships stays.", &["kind", "name"], |input| {
+        desk.tool("delete", "Removes one, e.g. app.delete(page, notes). What the app ships stays.", &["kind", "name"], |input| {
             let [kind, name] = parts(input, "delete(page, notes)")?;
             Ok(Wish::Delete { kind: kind.text, name: name.text })
         }),
-        desk.tool("set", "Changes one value and leaves the rest, by its address, e.g. set(theme/Sea#dark.color-accent, #112233), set(agent/chat#skills, brief) or set(preference/font, Amarante). Without a value, its own is taken away.", &["address", "value"], |input| {
+        desk.tool("set", "Changes one value and leaves the rest, by its address, e.g. app.set(theme/Sea#dark.color-accent, #112233), app.set(agent/chat#description, Writes letters) or app.set(preference/font, Amarante). Without a value, its own is taken away.", &["address", "value?"], |input| {
             let given = block::parts(input, 2).map_err(|problem| problem.to_string())?;
             let address = given[0].text.trim().to_string();
             if address.is_empty() {
@@ -462,17 +439,26 @@ pub fn app(desk: &Desk) -> Artifact {
             }
             Ok(Wish::Set { address, value: given.get(1).map(|value| value.text.trim().to_string()) })
         }),
-        desk.tool("tools", "The app's other tools, a line each; with a tool's name or a word, the ones it matches, with their arguments.", &["about"], |input| Ok(Wish::Tools { about: input.trim().to_string() })),
-        desk.tool("call", "Calls one of the app's other tools with its arguments as JSON, e.g. call(set_preferences, {\"page\": \"home\"}) shows a page.", &["tool", "arguments"], called),
+        desk.tool("tools", "The app's other tools, a line each; with a tool's name or a word, the ones it matches, with their arguments.", &["about?"], |input| Ok(Wish::Tools { about: input.trim().to_string() })).that(Does::Looks),
+        desk.tool("call", "Calls one of the app's other tools with its arguments as JSON, e.g. app.call(set_preferences, {\"page\": \"home\"}) shows a page.", &["tool", "arguments?: object"], called),
     ];
-    Artifact { name: "app".into(), description: "What the app is made of and keeps. The person is asked before anything is written or removed.".into(), parts, context: None }
+    Artifact { name: "app".into(), description: "What the app is made of and keeps. The person is asked before anything is written or removed.".into(), parts, context: Some(Arc::new(|| NOW.read().unwrap_or_else(PoisonError::into_inner).clone())) }
+}
+
+/// What the app shows and what the person keeps in it, as it read its state last: a line each, the
+/// same for every agent.
+static NOW: RwLock<String> = RwLock::new(String::new());
+
+/// The app says it each time it reads its state.
+pub fn now(told: String) {
+    *NOW.write().unwrap_or_else(PoisonError::into_inner) = told;
 }
 
 /// The artifact `screen`: pictures of what the app shows.
 pub fn screen(desk: &Desk) -> Artifact {
     let parts = vec![
-        desk.tool("viewport", "A picture of what the window shows now, and an outline of it in words.", &[], |_| Ok(Wish::Viewport)),
-        desk.tool("page", "A picture of a whole page, however long, and its outline. Without a name, the page shown; with a width in px, as a window that wide shows it: page(home, 390) is a phone.", &["name", "width"], whole_page),
+        desk.tool("viewport", "A picture of what the window shows now, and an outline of it in words.", &[], |_| Ok(Wish::Viewport)).that(Does::Looks),
+        desk.tool("page", "A picture of a whole page, however long, and its outline. Without a name, the page shown; with a width in px, as a window that wide shows it: screen.page(home, 390) is a phone.", &["name?", "width?: number"], whole_page).that(Does::Looks),
     ];
     Artifact { name: "screen".into(), description: "Looks at the app: you see the picture with your next prompt.".into(), parts, context: None }
 }
@@ -512,8 +498,13 @@ const MOST_WIDE: f32 = 2560.;
 /// The input's parts, the last one whole: a text may have commas of its own. One may be empty only
 /// when it was written so, as a block or in quotes.
 pub(crate) fn parts<const N: usize>(input: &str, example: &str) -> Result<[block::Part; N], String> {
+    parts_but(input, None, example)
+}
+
+/// The same, where the one at `empty` may be left out between its commas.
+pub(crate) fn parts_but<const N: usize>(input: &str, empty: Option<usize>, example: &str) -> Result<[block::Part; N], String> {
     let found = block::parts(input, N).map_err(|problem| problem.to_string())?;
-    let is_complete = found.iter().all(|part| part.exact || !part.text.is_empty());
+    let is_complete = found.iter().enumerate().all(|(n, part)| part.exact || !part.text.is_empty() || Some(n) == empty);
     let found = if is_complete { found } else { Vec::new() };
     found.try_into().map_err(|_| format!("write it with {N} parts: {example}"))
 }

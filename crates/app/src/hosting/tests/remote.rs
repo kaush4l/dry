@@ -81,7 +81,7 @@ fn a_phone_is_let_in_as_the_card_said_changed_on_the_mac_replaced_by_the_next_an
     host.look();
     // A session with a terminal the test holds: no program, so every byte
     // typed into it is one a device sent.
-    let session = Session { id: "shell-24101".into(), number: 24101, kind: "shell".into(), mode: Mode::Native, folder: scratch.work(), ran: true, state: State::Running };
+    let session = Session { id: "shell-24101".into(), number: 24101, kind: "shell".into(), mode: Mode::Native, folder: scratch.work(), ran: true, run: None, state: State::Running };
     documents::write(&scratch.store(), &session).unwrap();
     terminals::open("shell-24101", 80, 24);
     terminals::feed("shell-24101", b"$ on the mac\r\n");
@@ -169,7 +169,7 @@ fn an_ordinary_device_follows_the_switches_beside_a_remote_control_and_is_never_
     network::keep_wish(&scratch.store(), &network::Wish { port: 0, ..network::Wish::default() }).unwrap();
     let host = scratch.host(nobody());
     host.look();
-    let session = Session { id: "shell-24201".into(), number: 24201, kind: "shell".into(), mode: Mode::Native, folder: scratch.work(), ran: true, state: State::Running };
+    let session = Session { id: "shell-24201".into(), number: 24201, kind: "shell".into(), mode: Mode::Native, folder: scratch.work(), ran: true, run: None, state: State::Running };
     documents::write(&scratch.store(), &session).unwrap();
     terminals::open("shell-24201", 80, 24);
 

@@ -205,7 +205,7 @@ mod tests {
     /// A shelf with one session kept as running, under `id`.
     fn kept(id: &str, number: u32, state: State) -> InMemory {
         let shelf = InMemory::new();
-        let session = Session { id: id.into(), number, kind: "shell".into(), mode: Mode::Native, folder: "/tmp".into(), ran: true, state };
+        let session = Session { id: id.into(), number, kind: "shell".into(), mode: Mode::Native, folder: "/tmp".into(), ran: true, run: None, state };
         documents::write(shelf.open().unwrap().as_ref(), &session).unwrap();
         shelf
     }

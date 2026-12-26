@@ -152,7 +152,7 @@ async fn first_hello(opened: ServiceResponse<BoxBody>) -> Welcome {
 fn every_change() -> Vec<(&'static str, TestRequest, &'static str)> {
     let typing = "it types nothing, and sizes, stops and removes no session";
     let opening = "it opens no session";
-    let steering = "it says nothing to an instance, and stops none";
+    let steering = "it says nothing to an instance, and stops neither one nor a mission";
     vec![
         ("keys", post("/v1/sessions/shell-3/keys", json!({ "bytes": "bHMK" })), typing),
         ("size", post("/v1/sessions/shell-3/size", json!({ "columns": 100, "lines": 30 })), typing),
@@ -177,6 +177,9 @@ fn every_look() -> Vec<(&'static str, TestRequest)> {
         ("a session's output", get("/v1/sessions/shell-3/output")),
         ("the instances", get("/v1/instances")),
         ("one instance", get("/v1/instances/i1")),
+        ("its artifacts", get("/v1/instances/i1/artifacts")),
+        ("its pictures", get("/v1/instances/i1/pictures")),
+        ("one picture", get("/v1/instances/i1/pictures/k1")),
         ("the stream of changes", get("/v1/events")),
     ]
 }
@@ -301,6 +304,10 @@ fn a_watch_only_device_is_refused_keys_size_stop_open_start_say_and_answer_each_
         // It sees everything a device sees.
         for (what, request) in every_look() {
             assert_eq!(call_service(&app, with(watching, request).to_request()).await.status(), 200, "{what}");
+        }
+        // Nobody else sees any of it.
+        for (what, request) in every_look() {
+            assert_eq!(call_service(&app, with("no-device's-token", request).to_request()).await.status(), 401, "{what}");
         }
 
         // The other two are as they were: the controlling one does all of
@@ -476,9 +483,10 @@ fn neither_grant_lets_a_device_name_a_command_a_program_or_a_folder_call_a_tool_
         }
         let no_kind = with(controlling, post("/v1/sessions", json!({ "kind": "sh -c 'rm -rf ~'" })));
         assert_eq!(said(call_service(&app, no_kind.to_request()).await).await.0, 400);
-        // An instance is started by its engine's name, with words: no folder.
-        let folder = with(controlling, post("/v1/instances", json!({ "engine": "helper", "folder": "/etc" })));
-        assert!(reached(call_service(&app, folder.to_request()).await.status().as_u16()));
+        // An instance is started by its engine's name, with words. With a folder, only the remote control's reaches
+        // the app at all, which takes one for a program with its own tools and no other (`serve/clients.rs`).
+        let folder = with(watching, post("/v1/instances", json!({ "engine": "coder", "folder": "/etc" })));
+        assert_eq!(call_service(&app, folder.to_request()).await.status(), 403);
         assert!(server.still.acted().iter().all(|action| !format!("{action:?}").contains("/etc")), "a folder a device named reached the instances");
 
         for token in [watching, controlling] {
@@ -724,4 +732,18 @@ fn a_local_program_reads_what_the_open_code_carries_and_the_remote_device_with_i
         assert_eq!((listed["devices"][1]["remote"].as_bool(), listed["devices"][1]["grant"].as_str(), listed["devices"][1]["name"].as_str()), (Some(true), Some("watch"), Some("phone")));
         assert!(!listed.to_string().contains("hash"), "nothing of a token is told");
     });
+}
+
+/// A phone pairs through the proxy in front, whose certificate its browser knows; another dry checks the pin of this
+/// server's own key, so the link asked for by address leads here.
+#[test]
+fn a_link_leads_to_the_proxy_in_front_unless_the_address_was_asked_for() {
+    let server = server(true);
+    let shared = Shared::new("Studio Mac", server.still.clone(), server.devices.clone(), server.owner.clone()).shown_at("192.168.1.20", dry_core::remote::Pin([7; 32])).behind(Some("den.example.ts.net".into()));
+    shared.listens_on(8443);
+    for (grant, by_name, leads_to) in [(None, false, ("den.example.ts.net", 443)), (Some(Grant::Control), true, ("den.example.ts.net", 443)), (Some(Grant::Control), false, ("192.168.1.20", 8443))] {
+        shared.door().open_as(100, [1; 6], grant, by_name);
+        let invite = shared.invite(100).unwrap();
+        assert_eq!((invite.address.as_str(), invite.port), leads_to);
+    }
 }

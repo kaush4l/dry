@@ -70,6 +70,8 @@ impl Jobs {
         // An instance the person stopped keeps no MCP server running. One
         // it needs later is started again then (`instances/serving.rs`).
         serving::stop_those_stopped(wholes);
+        serving::end_those_done(wholes);
+        serving::tell(wholes);
         let to_do = jobs(wholes, &passed_by(&self.busy, &self.not_kept));
         // A job whose run now wants something else is stopped: its command is
         // killed, or its model call is cut off and the connection closed. The

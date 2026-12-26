@@ -279,6 +279,10 @@ pub(super) fn close(stream: &MediaStream) {
     stream.get_tracks().iter().for_each(|track| track.unchecked_into::<MediaStreamTrack>().stop());
 }
 
+pub(super) fn was_allowed() -> bool {
+    ALLOWED.with(|allowed| *allowed.borrow())
+}
+
 /// The person allowed the microphone to this page.
 pub(super) fn is_allowed() {
     ALLOWED.with(|allowed| *allowed.borrow_mut() = true);

@@ -15,12 +15,13 @@
 //! ```
 //!
 //! A line of `## mcp` is a server: its name, and the one shell command
-//! that starts it, in the instance's work folder. Two lines may sit inside it:
+//! that starts it, in the instance's work folder. Three lines may sit inside it:
 //!
 //! | line     | says | left out |
 //! |----------|------|----------|
 //! | `tools`  | which of the server's tools the model is offered wherever no phase says otherwise: names as the server has them, or `*` for all | none of them |
 //! | `passes` | the *names* of environment variables the server is given, beside the few plain ones every command gets. Never a value: a key stays in the person's environment | none |
+//! | `ends` | `when-done`: it is ended, with all it started, as soon as the run has answered and waits for the person; the next thing they say starts it anew. For one that starts large programs | it runs until the run is stopped or removed |
 //!
 //! Few tools on purpose: a server may have fifty, and each one's
 //! description is sent with every request. So a server's tool reaches the
@@ -74,7 +75,10 @@ pub const START: &str = "mcp-server";
 pub const ALL: &str = "*";
 
 /// What a server has, for the reader's messages.
-const SETTINGS: &str = "tools, passes";
+const SETTINGS: &str = "tools, passes, ends";
+
+/// The one thing `ends` may say.
+const WHEN_DONE: &str = "when-done";
 
 /// One MCP server, as an engine's file names it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -90,6 +94,9 @@ pub struct Server {
     /// as the server has them, or `*`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// It is ended when the run is done, not only when it is stopped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ends_when_done: bool,
 }
 
 impl Server {
@@ -130,7 +137,7 @@ pub(super) fn read(file: &str, section: &Section, problems: &mut Vec<String>) ->
             problems.push(format!("{at}: `{name}` needs the command that starts it: `- {name}: python3 server.py`"));
             continue;
         };
-        let mut server = Server { name: name.clone(), command: command.clone(), passes: Vec::new(), tools: Vec::new() };
+        let mut server = Server { name: name.clone(), command: command.clone(), passes: Vec::new(), tools: Vec::new(), ends_when_done: false };
         let mut given: Vec<&str> = Vec::new();
         for inside in &line.inside {
             let at = format!("{file}, line {}", inside.number);
@@ -142,6 +149,8 @@ pub(super) fn read(file: &str, section: &Section, problems: &mut Vec<String>) ->
             match inside.key.as_str() {
                 "tools" => server.tools = named(inside),
                 "passes" => server.passes = passes_of(inside, &at, problems),
+                "ends" if inside.value.as_deref() == Some(WHEN_DONE) => server.ends_when_done = true,
+                "ends" => problems.push(format!("{at}: `ends` is `{WHEN_DONE}`, or left out")),
                 other => problems.push(format!("{at}: `{other}` is not something a server has ({SETTINGS})")),
             }
         }
@@ -484,8 +493,8 @@ You add.
     fn an_engine_file_names_its_servers_each_with_its_command() {
         let engine = engine(PHASED);
         assert_eq!(engine.mcp.len(), 2);
-        assert_eq!(engine.mcp[0], Server { name: "calc".into(), command: "python3 tools/calc.py".into(), passes: vec![], tools: vec!["echo".into()] });
-        assert_eq!(engine.mcp[1], Server { name: "issues".into(), command: "issues-server --stdio".into(), passes: vec!["ISSUES_TOKEN".into(), "ISSUES_HOST".into()], tools: vec![] });
+        assert_eq!(engine.mcp[0], Server { name: "calc".into(), command: "python3 tools/calc.py".into(), passes: vec![], tools: vec!["echo".into()], ends_when_done: false });
+        assert_eq!(engine.mcp[1], Server { name: "issues".into(), command: "issues-server --stdio".into(), passes: vec!["ISSUES_TOKEN".into(), "ISSUES_HOST".into()], tools: vec![], ends_when_done: false });
         // A phase's line names a server's tool, or all of them.
         assert_eq!(engine.phases[0].tools, Some(vec!["read".to_string(), "calc.add".to_string()]));
         assert_eq!(engine.phases[1].tools, Some(vec!["calc.*".to_string(), "issues.search".to_string()]));
@@ -502,7 +511,8 @@ You add.
         assert_eq!(problems("- calc\n"), ["adder, line 7: `calc` needs the command that starts it: `- calc: python3 server.py`"]);
         assert_eq!(problems("- calc: a\n- calc: b\n"), ["adder, line 8: the server `calc` is here twice"]);
         assert_eq!(problems("- my.calc: a\n"), ["adder, line 7: `my.calc`: a server's name has no dot, since its tools are named `server.tool`"]);
-        assert_eq!(problems("- calc: a\n  - env: X\n"), ["adder, line 8: `env` is not something a server has (tools, passes)"]);
+        assert_eq!(problems("- calc: a\n  - env: X\n"), ["adder, line 8: `env` is not something a server has (tools, passes, ends)"]);
+        assert_eq!(problems("- calc: a\n  - ends: soon\n"), ["adder, line 8: `ends` is `when-done`, or left out"]);
         assert_eq!(problems("- calc: a\n  - tools: add\n  - tools: echo\n"), ["adder, line 9: `tools` is here twice under `calc`"]);
         // A value where a name belongs is a mistake, and the value is not said back.
         let leaked = problems("- calc: a\n  - passes: GOOD, KEY=sk-secret\n");

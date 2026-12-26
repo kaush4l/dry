@@ -782,11 +782,12 @@ mod tests {
     /// Opens a terminal in which a new size and a Ctrl-C both have to arrive.
     fn a_new_size_and_ctrl_c_arrive(test: &str) {
         let mut bench = Bench::new(test);
-        // (Both come only to a program whose controlling terminal this is.)
-        let terminal = bench.open(&["/bin/sh", "-c", "trap 'echo sized; stty size' WINCH; echo ready; while :; do sleep 0.05; done"]);
+        // (Both come only to a program whose controlling terminal this is. It waits for no other program: a shell that is
+        // told to stop in the moment in which one it waits for ends by itself takes that for its answer, and goes on.)
+        let terminal = bench.open(&["/bin/sh", "-c", "trap 'stty size; echo sized' WINCH; echo ready; while :; do :; done"]);
         bench.take_until(terminal, b"ready");
         assert_eq!(bench.ask(Ask::Resize { terminal, columns: 101, lines: 33 }), Answer::Resized);
-        bench.take_until(terminal, b"sized\r\n33 101");
+        bench.take_until(terminal, b"33 101\r\nsized");
         bench.type_in(terminal, "\x03");
         assert_eq!(bench.take_to_the_end(terminal).2, Ended::Signal);
     }

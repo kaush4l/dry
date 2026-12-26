@@ -7,6 +7,10 @@
 //! SQLite          agents.db in that folder           agents.db in its IndexedDB, one for all tabs
 //! ```
 //!
+//! What a person writes (`records::EVERY`: agents, roles, skills …) goes, on a computer, to their personal
+//! folder while there is one, `personal/roles/lead.md`, whichever of the two the rest is in, and stays there
+//! when the place changes. Without that folder it is with the rest.
+//!
 //! The folder is the app's `state/chat/`, or the lane's `app/`. Which of the two is one line of
 //! `store.md` there, `store: markdown` or `store: sqlite`. With none, a computer keeps Markdown, and
 //! a browser SQLite: two tabs cannot share files without losing what one of them wrote. When the
@@ -18,52 +22,57 @@ use std::sync::Arc;
 use engine::store::carry;
 #[cfg(target_family = "wasm")]
 use engine::store::sqlite::shared;
-use engine::{ArtifactSpec, EngineSpec, Error, Files, Kind, Layered, Markdown, Memory, Message, Note, Phase, Record, ResponseSpec, Skill, Sqlite, Store, read};
+use engine::{ArtifactSpec, EngineSpec, Error, Files, Kind, Layered, Markdown, Memory, Message, Note, Record, ResponseSpec, Skill, Sqlite, Store, read};
+#[cfg(not(target_family = "wasm"))]
+use engine::{Disk, Owned};
 use serde::{Deserialize, Serialize};
 
-use crate::{Settings, job, quest, roles, values};
+use crate::{Settings, job, mission, own, quest, roles, values};
 
 pub(crate) const SHIPPED: &[(&str, &str)] = &[
     ("agents/builder/agent.md", include_str!("../shipped/agents/builder/agent.md")),
     ("agents/chat/agent.md", include_str!("../shipped/agents/chat/agent.md")),
-    ("agents/lead/agent.md", include_str!("../shipped/agents/lead/agent.md")),
-    ("artifacts/team.md", include_str!("../shipped/artifacts/team.md")),
+    ("agents/developer/agent.md", include_str!("../shipped/agents/developer/agent.md")),
     ("artifacts/workspace.md", include_str!("../shipped/artifacts/workspace.md")),
-    ("cycles/quest.md", include_str!("../shipped/cycles/quest.md")),
+    ("cycles/mission.md", include_str!("../shipped/cycles/mission.md")),
     ("cycles/request.md", include_str!("../shipped/cycles/request.md")),
-    ("phases/build.md", include_str!("../shipped/phases/build.md")),
-    ("phases/check.md", include_str!("../shipped/phases/check.md")),
-    ("phases/design.md", include_str!("../shipped/phases/design.md")),
-    ("phases/review.md", include_str!("../shipped/phases/review.md")),
-    ("phases/skeleton.md", include_str!("../shipped/phases/skeleton.md")),
-    ("phases/work.md", include_str!("../shipped/phases/work.md")),
     ("responses/React.md", include_str!("../shipped/responses/React.md")),
     ("roles/app.md", include_str!("../shipped/roles/app.md")),
     ("roles/builder.md", include_str!("../shipped/roles/builder.md")),
     ("roles/designer.md", include_str!("../shipped/roles/designer.md")),
+    ("roles/lead.md", include_str!("../shipped/roles/lead.md")),
     ("roles/super-agent.md", include_str!("../shipped/roles/super-agent.md")),
-    ("roles/summary.md", include_str!("../shipped/roles/summary.md")),
     ("roles/tester.md", include_str!("../shipped/roles/tester.md")),
-    ("shapes/once.md", include_str!("../shipped/shapes/once.md")),
-    ("shapes/round-by-round.md", include_str!("../shipped/shapes/round-by-round.md")),
-    ("shapes/side-by-side.md", include_str!("../shipped/shapes/side-by-side.md")),
-    ("skills/app-change.md", include_str!("../shipped/skills/app-change.md")),
-    ("skills/brief.md", include_str!("../shipped/skills/brief.md")),
+    ("roles/worker.md", include_str!("../shipped/roles/worker.md")),
+    ("skills/app-agents.md", include_str!("../shipped/skills/app-agents.md")),
+    ("skills/app.md", include_str!("../shipped/skills/app.md")),
     ("skills/bun-app.md", include_str!("../shipped/skills/bun-app.md")),
     ("skills/change-code.md", include_str!("../shipped/skills/change-code.md")),
-    ("skills/developer.md", include_str!("../shipped/skills/developer.md")),
+    ("skills/design.md", include_str!("../shipped/skills/design.md")),
+    ("skills/elements.md", include_str!("../shipped/skills/elements.md")),
+    ("skills/files.md", include_str!("../shipped/skills/files.md")),
+    ("skills/health.md", include_str!("../shipped/skills/health.md")),
+    ("skills/live.md", include_str!("../shipped/skills/live.md")),
+    ("skills/live-goal.md", include_str!("../shipped/skills/live-goal.md")),
+    ("skills/look-back.md", include_str!("../shipped/skills/look-back.md")),
+    ("skills/machines.md", include_str!("../shipped/skills/machines.md")),
+    ("skills/manage.md", include_str!("../shipped/skills/manage.md")),
+    ("skills/memory.md", include_str!("../shipped/skills/memory.md")),
+    ("skills/mission.md", include_str!("../shipped/skills/mission.md")),
     ("skills/python-app.md", include_str!("../shipped/skills/python-app.md")),
-    ("skills/reply-elements.md", include_str!("../shipped/skills/reply-elements.md")),
-    ("skills/show-design.md", include_str!("../shipped/skills/show-design.md")),
-    ("skills/skeleton.md", include_str!("../shipped/skills/skeleton.md")),
-    ("skills/strategies.md", include_str!("../shipped/skills/strategies.md")),
-    ("skills/team.md", include_str!("../shipped/skills/team.md")),
+    ("skills/story.md", include_str!("../shipped/skills/story.md")),
+    ("skills/theme.md", include_str!("../shipped/skills/theme.md")),
+    ("skills/try-it.md", include_str!("../shipped/skills/try-it.md")),
     ("skills/web-app.md", include_str!("../shipped/skills/web-app.md")),
+    ("skills/write-code.md", include_str!("../shipped/skills/write-code.md")),
 ];
+
+/// Phases that a person wrote, from when work went in those: nothing reads them, and they are not lost.
+const PHASES: Kind = Kind::many("phases").with_text("text");
 
 /// Every kind of record the chat keeps: what is carried when the place changes. A kind left out
 /// would stay behind.
-const KINDS: [Kind; 12] = [EngineSpec::KIND, roles::KIND, quest::KIND, quest::FORGOTTEN, job::KIND, Skill::KIND, ArtifactSpec::KIND, Phase::KIND, engine::cycle::KIND, quest::shape::KIND, ResponseSpec::KIND, Settings::KIND];
+const KINDS: [Kind; 15] = [EngineSpec::KIND, roles::KIND, mission::KIND, mission::FORGOTTEN, quest::KIND, quest::FORGOTTEN, quest::trace::KIND, job::KIND, Skill::KIND, ArtifactSpec::KIND, PHASES, engine::cycle::KIND, ResponseSpec::KIND, own::Own::KIND, Settings::KIND];
 
 /// The database's name.
 const DATABASE: &str = "agents.db";
@@ -109,12 +118,21 @@ struct Home {
     files: Arc<dyn Files>,
     #[cfg(not(target_family = "wasm"))]
     folder: std::path::PathBuf,
+    /// The person's own, there or not.
+    #[cfg(not(target_family = "wasm"))]
+    personal: Option<std::path::PathBuf>,
 }
 
 /// The chat's data: on a computer, what is kept in the folder `folder` over what ships.
 #[cfg(not(target_family = "wasm"))]
 pub fn kept(folder: impl Into<std::path::PathBuf>) -> Arc<dyn Store> {
     Home::of(folder.into()).store()
+}
+
+/// The same, where what a person writes is in the folder `personal` from the moment there is one.
+#[cfg(not(target_family = "wasm"))]
+pub fn kept_beside(folder: impl Into<std::path::PathBuf>, personal: impl Into<std::path::PathBuf>) -> Arc<dyn Store> {
+    Home { personal: Some(personal.into()), ..Home::of(folder.into()) }.store()
 }
 
 /// Reads the database all tabs share, and carries there, once, what this browser keeps in files: in
@@ -173,10 +191,19 @@ pub fn place() -> Result<Place, Error> {
     Home::of_page().choice().map(|choice| choice.data_is_in)
 }
 
+/// The agent `lead` shipped until 2026-12-25, for teams. What was said to it stays the person's: with a chat of its own
+/// it is an agent of theirs from now on, that works as the builder does, in the folder it had.
+fn with_the_lead(store: &Arc<dyn Store>) -> Result<(), Error> {
+    const LEAD: &str = "lead";
+    let is_left = store.record(EngineSpec::KIND, LEAD)?.is_none() && !store.messages(LEAD)?.is_empty();
+    let Some(builder) = store.shipped(EngineSpec::KIND, "builder")?.filter(|_| is_left) else { return Ok(()) };
+    store.write(EngineSpec::KIND, LEAD, &builder.with("folder", "dev/lead").with("description", "Does work with several parts, to its end.").values())
+}
+
 impl Home {
     #[cfg(not(target_family = "wasm"))]
     fn of(folder: std::path::PathBuf) -> Home {
-        Home { files: Arc::new(engine::Disk(folder.clone())), folder }
+        Home { files: Arc::new(Disk(folder.clone())), folder, personal: None }
     }
 
     #[cfg(target_family = "wasm")]
@@ -197,7 +224,11 @@ impl Home {
             })
         });
         // The page still opens, and everything asked of it says what is wrong.
-        opened.unwrap_or_else(|problem| Arc::new(Closed(problem)))
+        let store = opened.unwrap_or_else(|problem| Arc::new(Closed(problem)));
+        if let Err(problem) = with_the_lead(&store) {
+            eprintln!("chat: the chat with the agent lead is kept, and could not be opened: {problem}");
+        }
+        store
     }
 
     fn choice(&self) -> Result<Choice, Error> {
@@ -230,7 +261,13 @@ impl Home {
     }
 
     fn open(&self, place: Place) -> Result<Arc<dyn Store>, Error> {
-        Ok(over_shipped(self.bare(place)?))
+        let kept = self.bare(place)?;
+        #[cfg(not(target_family = "wasm"))]
+        let kept = match self.personal.clone() {
+            Some(personal) => Arc::new(Owned { own: Box::new(move || personal.is_dir().then(|| Arc::new(Markdown::new(Arc::new(Disk(personal.clone())))) as Arc<dyn Store>)), kinds: &crate::records::KINDS, rest: kept }),
+            None => kept,
+        };
+        Ok(over_shipped(kept))
     }
 
     /// What is kept in a place, with nothing that ships under it.
@@ -415,8 +452,31 @@ mod tests {
 
         let back = keep_in(&scratch.0, Place::Markdown).unwrap();
         assert_eq!(words(&back), ["in files", "in the database"]);
-        assert_eq!(agents::agents(&back), ["ada", "builder", "chat", "lead"]);
+        assert_eq!(agents::agents(&back), ["ada", "builder", "chat", "developer"]);
         assert!(!scratch.0.join("agents/builder").exists(), "what ships is not carried: it would stay as it is today");
+    }
+
+    #[test]
+    fn a_chat_with_the_agent_that_led_teams_opens_and_one_that_was_never_talked_with_is_no_more() {
+        let scratch = Scratch::new("the-lead");
+        assert_eq!(agents::agents(&kept(&scratch.0)), ["builder", "chat", "developer"]);
+        std::fs::create_dir_all(scratch.0.join("agents/lead")).unwrap();
+        Markdown::new(Arc::new(engine::Disk(scratch.0.clone()))).append("lead", &[Message::now(engine::Role::Person, "a shop")]).unwrap();
+        let store = kept(&scratch.0);
+        assert_eq!(agents::agents(&store), ["builder", "chat", "developer", "lead"]);
+        assert_eq!((agents::agent(&store, "lead").unwrap().folder.as_deref(), store.messages("lead").unwrap().len()), (Some("dev/lead"), 1));
+        // Removed, it stays so.
+        agents::delete(&store, "lead").unwrap();
+        assert_eq!(agents::agents(&kept(&scratch.0)), ["builder", "chat", "developer"]);
+    }
+
+    /// Phases a person wrote are read by nothing now, and are carried all the same.
+    #[test]
+    fn what_a_person_kept_from_before_goes_along_to_another_place() {
+        let scratch = Scratch::new("phases");
+        kept(&scratch.0).write(PHASES, "outline", &values(&[("description", "Mine."), ("text", "Write one.")])).unwrap();
+        let there = keep_in(&scratch.0, Place::Sqlite).unwrap();
+        assert_eq!(there.record(PHASES, "outline").unwrap().unwrap().values()[1].1, "Write one.");
     }
 
     #[test]
@@ -483,10 +543,10 @@ mod tests {
 
         let next = kept(&scratch.0);
         assert_eq!((words(&next), next.messages("ada").unwrap().len()), (vec![], 0));
-        assert_eq!(agents::agents(&next), ["builder", "chat", "lead"]);
+        assert_eq!(agents::agents(&next), ["builder", "chat", "developer"]);
         keep_in(&scratch.0, Place::Sqlite).unwrap();
         let back = keep_in(&scratch.0, Place::Markdown).unwrap();
-        assert_eq!((words(&back), agents::agents(&back)), (vec![], vec!["builder".to_string(), "chat".to_string(), "lead".to_string()]));
+        assert_eq!((words(&back), agents::agents(&back)), (vec![], vec!["builder".to_string(), "chat".to_string(), "developer".to_string()]));
         assert!(scratch.0.join("history/chat.jsonl").exists(), "the old files stay where they are");
     }
 

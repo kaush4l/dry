@@ -116,6 +116,10 @@ pub struct Session {
     /// its kind's `resume`, when the kind has one.
     #[serde(default)]
     pub ran: bool,
+    /// The instance whose program's own session goes on in this terminal,
+    /// for one that was opened from a run (`goes_on`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     /// How it stands now.
     pub state: State,
 }
@@ -206,7 +210,7 @@ pub fn start(store: &dyn Store, kind: &str, folder: Option<&str>) -> Result<Sess
 #[cfg(all(test, target_family = "wasm"))]
 pub fn one_from_before(store: &dyn Store) -> String {
     let number = documents::next_number(store).unwrap();
-    let session = Session { id: format!("shell-{number}"), number, kind: "shell".into(), mode: Mode::Embedded, folder: embedded::folder(None).unwrap(), ran: false, state: State::Asked };
+    let session = Session { id: format!("shell-{number}"), number, kind: "shell".into(), mode: Mode::Embedded, folder: embedded::folder(None).unwrap(), ran: false, run: None, state: State::Asked };
     documents::write(store, &session).unwrap();
     session.id
 }
@@ -247,9 +251,34 @@ pub fn start_in(store: &dyn Store, kind: &str, mode: Option<&str>, folder: Optio
         Mode::Native | Mode::Connect => host::folder_for_a_terminal(folder)?,
     };
     let number = documents::next_number(store)?;
-    let session = Session { id: format!("{}-{number}", kind.name), number, kind: kind.name, mode, folder, ran: false, state: State::Asked };
+    let session = Session { id: format!("{}-{number}", kind.name), number, kind: kind.name, mode, folder, ran: false, run: None, state: State::Asked };
     documents::write(store, &session)?;
     Ok(session)
+}
+
+/// Go on with a run in a terminal: the program's own session, in the run's
+/// folder, once the run rests. The terminal it had before is opened again.
+/// Said to again, the run goes on from there, once the terminal ended.
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+pub fn goes_on(store: &dyn Store, run: &str) -> Result<Session, String> {
+    let there = crate::instances::in_a_terminal(store, run)?;
+    let of_the_run = |session: &Session| session.run.as_deref() == Some(run);
+    if let Some(before) = documents::all(store, &mut Vec::new()).into_iter().find(of_the_run) {
+        opened(store, &before.id)?;
+        return read(store, &before.id);
+    }
+    let kind = self::kind(there.line.first().map(String::as_str).unwrap_or_default())?;
+    let folder = there.folder.to_string_lossy().to_string();
+    let number = documents::next_number(store)?;
+    let session = Session { id: format!("{}-{number}", kind.name), number, kind: kind.name, mode: Mode::Native, folder, ran: false, run: Some(run.to_string()), state: State::Asked };
+    documents::write(store, &session)?;
+    Ok(session)
+}
+
+/// The terminal a run goes on in now: two at once would write one session.
+pub fn has_it(store: &dyn Store, run: &str) -> Option<String> {
+    let is_open = |session: &Session| session.run.as_deref() == Some(run) && matches!(session.state, State::Asked | State::Running);
+    documents::all(store, &mut Vec::new()).into_iter().find(is_open).map(|session| session.id)
 }
 
 /// The mode by its name, or the one sessions have here when none is named.
@@ -403,7 +432,7 @@ mod tests {
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn a_session_left_running_is_closed_at_the_next_start_and_one_asked_for_waits() {
         let store = Database::in_memory();
-        let session = |id: &str, number: u32, state: State| Session { id: id.into(), number, kind: "shell".into(), mode: host::MODE, folder: "/home/ada".into(), ran: true, state };
+        let session = |id: &str, number: u32, state: State| Session { id: id.into(), number, kind: "shell".into(), mode: host::MODE, folder: "/home/ada".into(), ran: true, run: None, state };
         // Nothing kept, or nothing alive: nothing to look at again.
         assert_eq!(left_behind(&store), Ok(false));
         documents::write(&store, &session("shell-1", 1, State::Ended(Ended::Code(0)))).unwrap();
@@ -453,7 +482,7 @@ mod tests {
     #[cfg_attr(target_family = "wasm", wasm_bindgen_test::wasm_bindgen_test)]
     fn a_session_kept_by_hand_is_read_back_and_shown_wherever_the_app_runs() {
         let store = Database::in_memory();
-        let kept = Session { id: "claude-4".into(), number: 4, kind: "claude".into(), mode: Mode::Native, folder: "/home/ada".into(), ran: true, state: State::Ended(Ended::Code(0)) };
+        let kept = Session { id: "claude-4".into(), number: 4, kind: "claude".into(), mode: Mode::Native, folder: "/home/ada".into(), ran: true, run: None, state: State::Ended(Ended::Code(0)) };
         documents::write(&store, &kept).unwrap();
         assert_eq!(read(&store, "claude-4"), Ok(kept.clone()));
         assert_eq!(all(&store, &mut Vec::new()), [kept]);
@@ -539,7 +568,7 @@ mod tests {
         fn a_session_on_another_dry_left_running_is_asked_for_again_and_never_closed() {
             let store = Database::in_memory();
             // (An id no other test has: what a far session's document says is noted by its id.)
-            let far = Session { id: "shell-20101".into(), number: 20101, kind: "shell".into(), mode: Mode::Connect, folder: "notes".into(), ran: true, state: State::Running };
+            let far = Session { id: "shell-20101".into(), number: 20101, kind: "shell".into(), mode: Mode::Connect, folder: "notes".into(), ran: true, run: None, state: State::Running };
             let here = Session { id: "shell-20102".into(), number: 20102, mode: Mode::Native, ..far.clone() };
             documents::write(&store, &far).unwrap();
             documents::write(&store, &here).unwrap();
@@ -558,7 +587,7 @@ mod tests {
         #[test]
         fn a_session_on_another_dry_is_only_forgotten_here_and_one_that_runs_here_has_no_there() {
             let store = Database::in_memory();
-            let far = Session { id: "shell-20103".into(), number: 20103, kind: "shell".into(), mode: Mode::Connect, folder: "notes".into(), ran: true, state: State::Running };
+            let far = Session { id: "shell-20103".into(), number: 20103, kind: "shell".into(), mode: Mode::Connect, folder: "notes".into(), ran: true, run: None, state: State::Running };
             documents::write(&store, &far).unwrap();
             assert_eq!(remove(&store, "shell-20103"), Ok("shell-20103: forgotten here. It still runs where it ran: attach to it again to see it".to_string()));
             assert!(all(&store, &mut Vec::new()).is_empty());

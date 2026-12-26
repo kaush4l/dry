@@ -1,14 +1,16 @@
-One engine's page: where the work with it is done. On top, the engine
-this page shows, by its name and what it is for: the helper, until another
-is picked. Then the box that starts a run of it with its first words, in
-one press, which is all a person needs to say. What need not be chosen
-stands behind one "more": a tile for every engine there is, where a press
-on another shows that one here instead, and the box that starts a run in a
-folder of your own. Then its runs, newest first, a tile each, the open one marked; then the open run
-itself: what was said and done in it, oldest first, and what it changed.
-The right column is the open run's: its question when it asks one, its
-panel with the box for what to tell it next and the phase of its work,
-the artifacts it keeps in front of itself, and the model it asks.
+One engine's page: where the work with it is done. On top, what the open
+run drew last, while it draws. Then the engine this page shows, by its
+name and what it is for: the helper, until another is picked. Then the
+box that starts a run of it with its first words, in one press, which is
+all a person needs to say. What need not be chosen stands behind one
+"more": a tile for every engine there is, where a press on another shows
+that one here instead, and the box that starts a run in a folder of your
+own. Then its runs, newest first, a tile each, the open one marked; then
+the open run itself: what was said and done in it, oldest first, and
+what it changed. The right column is the open run's: its question when
+it asks one, its panel with the box for what to tell it next and the
+phase of its work, the artifacts it keeps in front of itself, and the
+model it asks.
 
 Nothing here names an engine. Which one is shown is a preference
 (`set-preferences` with `engine`), and it follows the run that is opened,
@@ -21,6 +23,7 @@ engine at once, is on the dashboard; models are kept on the page Models.
 - engine-heading: home-engine
 - add-model
 - new-run-form: new-run
+- own-run-form: own-run
 - collapsible: {home.more}
   - grid
     - thing-tile: engine-tiles
@@ -32,6 +35,8 @@ engine at once, is on the dashboard; models are kept on the page Models.
   - thing-tile: engine-runs
     - empty: {home.no-run}
       - about: {home.type-above}
+- grid
+  - earlier-picture: earlier-pictures
 - turn-line: turns
 - label.heading: {home.changed}
   - about: {home.about-changed}

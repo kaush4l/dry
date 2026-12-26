@@ -30,6 +30,16 @@ impl Stop {
         Stop::default()
     }
 
+    /// The same flag, where somebody else has it already.
+    pub fn by(flag: Arc<AtomicBool>) -> Stop {
+        Stop { flag }
+    }
+
+    /// The flag itself, for who knows no `Stop`.
+    pub fn flag(&self) -> Arc<AtomicBool> {
+        self.flag.clone()
+    }
+
     /// Set the flag: what is running stops as soon as it looks.
     pub fn stop(&self) {
         // (`Ordering::SeqCst`: every thread sees the change in the same order;

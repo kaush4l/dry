@@ -3,9 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use chat::job::{self, Item, State};
-use chat::quest::{self, Turn as Work};
-use chat::{Request, Stop, Wish};
+use chat::{Request, Wish};
 use gpui::{Task, TestAppContext};
 use serde_json::{Value, json};
 
@@ -69,15 +67,6 @@ impl Trial {
         Trial { root, files }
     }
 
-    /// A quest whose first item is worked on in this window.
-    fn quest(&self, wants: &str) -> (Who, Stop) {
-        let name = quest::give(&self.files, wants, &[]).unwrap().name;
-        let items = vec![Item::new("Make the page", &[1], "designer", &[], "it is there")];
-        let job = job::start(&self.files, &name, wants, items, &[], &quests::sample::roles()).unwrap().name;
-        quest::change(&self.files, &name, |quest| Ok(quest.turns.push(Work { job: job.clone(), item: 1, ..Work::default() }))).unwrap();
-        (Who::Quest { item: Some((job, 1)), name: name.clone() }, quests::works_on_it_in_a_test(&name))
-    }
-
     /// The chat of this agent has a request that runs.
     fn chat(&self, agent: &str, cx: &mut TestAppContext) -> Who {
         Who::Chat { agent: agent.into(), request: cx.update(|cx| ink::begins(&self.files, agent, cx)) }
@@ -87,11 +76,6 @@ impl Trial {
     fn ends(who: &Who, cx: &mut TestAppContext) {
         let Who::Chat { request, .. } = who else { panic!("no chat: {who:?}") };
         cx.update(|cx| ink::ends(*request, cx));
-    }
-
-    fn closes(&self, who: &Who, state: State) {
-        let Who::Quest { item: Some((job, n)), .. } = who else { panic!("no item: {who:?}") };
-        job::change(&self.files, job, |job| Ok(job.items[n - 1].state = state)).unwrap();
     }
 
     /// What `who` hears of a page they make or change.
@@ -135,58 +119,37 @@ fn waits(who: &Who) -> Option<String> {
 }
 
 #[gpui::test]
-async fn the_chat_waits_for_the_item_that_changes_the_app_and_writes_over_nothing(cx: &mut TestAppContext) {
+async fn a_chat_waits_for_the_one_that_changes_the_app_and_writes_over_nothing(cx: &mut TestAppContext) {
     let trial = Trial::new("waits", cx);
-    let ((quest, _going), chat) = (trial.quest("Waits test"), trial.chat("turn-ada", cx));
-    now(trial.writes(&quest, true, "notes", "One", Says::Yes, cx)).await.unwrap();
-    // One of them wants the page that the quest goes on with, and then another page.
+    let (first, chat) = (trial.chat("turn-one", cx), trial.chat("turn-ada", cx));
+    now(trial.writes(&first, true, "notes", "One", Says::Yes, cx)).await.unwrap();
+    // One of them wants the page that the first goes on with, and then another page.
     let same = trial.writes(&chat, false, "notes", "Mine", Says::Yes, cx);
-    let Who::Quest { name, .. } = &quest else { panic!() };
-    assert_eq!(waits(&chat).unwrap(), format!("Waits for the task {name}, which changes the app now"));
-    now(trial.writes(&quest, false, "notes", "Two", Says::Yes, cx)).await.unwrap();
+    assert_eq!(waits(&chat).unwrap(), "Waits for the chat with turn-one, which changes the app now");
+    now(trial.writes(&first, false, "notes", "Two", Says::Yes, cx)).await.unwrap();
     looks_again(cx);
-    assert!(!same.is_ready(), "the item is not closed yet");
-    trial.closes(&quest, State::NotTried { by: "tester".into(), why: "a test".into() });
+    assert!(!same.is_ready(), "the first is not done yet");
+    Trial::ends(&first, cx);
     looks_again(cx);
     let refused = now(same).await.unwrap_err();
-    assert!(refused.contains(&format!("while this waited, the quest {name} changed the same thing")), "{refused}");
+    assert!(refused.contains("while this waited, the chat with turn-one changed the same thing"), "{refused}");
     assert_eq!(waits(&chat), None);
     // It is the chat's turn now: read again, it is changed, and nobody else changes the app meanwhile.
     now(trial.writes(&chat, false, "notes", "Mine", Says::Yes, cx)).await.unwrap();
-    let (other, _going) = trial.quest("Waits test, the second");
+    let other = trial.chat("turn-two", cx);
     let another = trial.writes(&other, true, "plans", "Three", Says::Yes, cx);
     assert!(!another.is_ready());
-    let Who::Quest { name, item: Some((job, n)) } = &other else { panic!() };
-    assert_eq!(quest_waits(name, &key(job, *n), english()).unwrap(), "Waits for the chat with turn-ada, which changes the app now");
-    assert_eq!(quest_waits(name, &key(job, n + 1), english()), None, "another item of it does not wait");
+    assert_eq!(waits(&other).unwrap(), "Waits for the chat with turn-ada, which changes the app now");
     Trial::ends(&chat, cx);
     looks_again(cx);
     assert!(now(another).await.unwrap().ends_with("(This waited until the chat with turn-ada was done changing the app.)"));
 }
 
 #[gpui::test]
-async fn a_quest_that_is_stopped_or_an_item_that_is_stuck_lets_the_next_one_change_the_app(cx: &mut TestAppContext) {
-    let trial = Trial::new("stopped", cx);
-    let ((one, going), (two, _going)) = (trial.quest("Stopped test"), trial.quest("Stuck test"));
-    now(trial.writes(&one, true, "one", "One", Says::Yes, cx)).await.unwrap();
-    let next = trial.writes(&two, true, "two", "Two", Says::Yes, cx);
-    assert!(!next.is_ready());
-    going.now();
-    looks_again(cx);
-    now(next).await.unwrap();
-    let chat = trial.chat("turn-bob", cx);
-    let last = trial.writes(&chat, true, "three", "Three", Says::Yes, cx);
-    assert!(!last.is_ready());
-    trial.closes(&two, State::Stuck { why: "a test".into() });
-    looks_again(cx);
-    now(last).await.unwrap();
-}
-
-#[gpui::test]
 async fn a_question_nobody_answers_holds_up_nobody(cx: &mut TestAppContext) {
     let trial = Trial::new("asks", cx);
-    let ((quest, _going), chat) = (trial.quest("Asks test"), trial.chat("turn-cy", cx));
-    let asked = trial.writes(&quest, true, "one", "One", Says::Nothing, cx);
+    let (first, chat) = (trial.chat("turn-one", cx), trial.chat("turn-cy", cx));
+    let asked = trial.writes(&first, true, "one", "One", Says::Nothing, cx);
     now(trial.writes(&chat, true, "two", "Two", Says::Yes, cx)).await.unwrap();
     assert!(!asked.is_ready());
 }
@@ -194,8 +157,8 @@ async fn a_question_nobody_answers_holds_up_nobody(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn one_who_is_stopped_while_they_wait_waits_no_more(cx: &mut TestAppContext) {
     let trial = Trial::new("let-go", cx);
-    let ((quest, _going), chat) = (trial.quest("Let go test"), trial.chat("turn-di", cx));
-    now(trial.writes(&quest, true, "one", "One", Says::Yes, cx)).await.unwrap();
+    let (first, chat) = (trial.chat("turn-one", cx), trial.chat("turn-di", cx));
+    now(trial.writes(&first, true, "one", "One", Says::Yes, cx)).await.unwrap();
     let waiting = trial.writes(&chat, true, "two", "Two", Says::Yes, cx);
     assert!(waits(&chat).is_some());
     drop(waiting);
@@ -236,13 +199,13 @@ async fn is_held_after(trial: &Trial, wish: Wish, cx: &mut TestAppContext) -> bo
     if let Err(why) = now(Trial::wishes(&who, wish, Says::Yes, cx)).await {
         panic!("{said}: {why}");
     }
-    let (other, _going) = trial.quest("Held test");
+    let other = trial.chat("turn-gil", cx);
     let waiting = Trial::wishes(&other, Wish::Set { address: "projects/dry#title".into(), value: Some(said) }, Says::Yes, cx);
     let is_held = !waiting.is_ready();
     Trial::ends(&who, cx);
     looks_again(cx);
     now(waiting).await.unwrap();
-    trial.closes(&other, State::Stuck { why: "a test".into() });
+    Trial::ends(&other, cx);
     is_held
 }
 
@@ -279,11 +242,11 @@ async fn a_question_that_is_asked_anew_holds_up_nobody_and_its_yes_takes_the_tur
     let trial = Trial::new("anew", cx);
     let store = crate::store::Files::new(&trial.root);
     let mine = |title: &str| crate::tools::call(&store, "set", json!({ "address": "projects/dry#title", "value": title })).unwrap();
-    let ((quest, _going), chat) = (trial.quest("Anew test"), trial.chat("turn-gus", cx));
+    let (first, chat) = (trial.chat("turn-one", cx), trial.chat("turn-gus", cx));
     let answers = Arc::new(Mutex::new((0, Vec::new())));
     let asked = || answers.lock().unwrap().1.len();
     let set = |title: &str| Wish::Set { address: "projects/dry#title".into(), value: Some(title.into()) };
-    let heard = Trial::wishes(&quest, set("Theirs"), Says::By(answers.clone()), cx);
+    let heard = Trial::wishes(&first, set("Theirs"), Says::By(answers.clone()), cx);
     assert_eq!(asked(), 1);
     mine("Mine");
     answers.lock().unwrap().0 = 1;
@@ -301,7 +264,7 @@ async fn a_question_that_is_asked_anew_holds_up_nobody_and_its_yes_takes_the_tur
     let chat = trial.chat("turn-gus", cx);
     let waiting = trial.writes(&chat, true, "three", "Three", Says::Yes, cx);
     assert!(!waiting.is_ready());
-    trial.closes(&quest, State::Stuck { why: "a test".into() });
+    Trial::ends(&first, cx);
     looks_again(cx);
     now(waiting).await.unwrap();
 }
@@ -310,10 +273,10 @@ async fn a_question_that_is_asked_anew_holds_up_nobody_and_its_yes_takes_the_tur
 #[gpui::test]
 async fn a_yes_that_changes_nothing_any_more_lets_go_of_the_turn(cx: &mut TestAppContext) {
     let trial = Trial::new("nothing", cx);
-    let ((quest, _going), chat) = (trial.quest("Nothing test"), trial.chat("turn-hal", cx));
+    let (first, chat) = (trial.chat("turn-one", cx), trial.chat("turn-hal", cx));
     let answers = Arc::new(Mutex::new((0, Vec::new())));
     let set = Wish::Set { address: "projects/dry#title".into(), value: Some("Same".into()) };
-    let heard = Trial::wishes(&quest, set, Says::By(answers.clone()), cx);
+    let heard = Trial::wishes(&first, set, Says::By(answers.clone()), cx);
     crate::tools::call(&crate::store::Files::new(&trial.root), "set", json!({ "address": "projects/dry#title", "value": "Same" })).unwrap();
     answers.lock().unwrap().0 = 1;
     looks_again(cx);
@@ -331,15 +294,15 @@ fn long(tenth: &str) -> String {
 #[gpui::test]
 async fn a_page_corrected_further_down_than_is_shown_is_not_written_over_by_who_waited(cx: &mut TestAppContext) {
     let trial = Trial::new("further-down", cx);
-    let ((quest, _going), chat) = (trial.quest("Further down test"), trial.chat("turn-ivy", cx));
+    let (first, chat) = (trial.chat("turn-one", cx), trial.chat("turn-ivy", cx));
     let (kind, name) = ("page".to_string(), "notes".to_string());
     let writes = |text: String| Wish::Update { kind: kind.clone(), name: name.clone(), text };
-    now(Trial::wishes(&quest, Wish::Create { kind: kind.clone(), name: name.clone(), text: long("Wrnog") }, Says::Yes, cx)).await.unwrap();
+    now(Trial::wishes(&first, Wish::Create { kind: kind.clone(), name: name.clone(), text: long("Wrnog") }, Says::Yes, cx)).await.unwrap();
     // It rewrites every line, from what it read before.
     let rewritten = long("Row 10, wrnog").replace("Line", "Row");
     let waiting = Trial::wishes(&chat, writes(rewritten.clone()), Says::Yes, cx);
-    now(Trial::wishes(&quest, writes(long("Right")), Says::Yes, cx)).await.unwrap();
-    trial.closes(&quest, State::Stuck { why: "a test".into() });
+    now(Trial::wishes(&first, writes(long("Right")), Says::Yes, cx)).await.unwrap();
+    Trial::ends(&first, cx);
     looks_again(cx);
     let refused = now(waiting).await.unwrap_err();
     assert!(refused.contains("changed the same thing") && refused.contains("read it again"), "{refused}");
@@ -370,36 +333,5 @@ async fn a_request_in_another_pane_ends_nobody_elses_turn(cx: &mut TestAppContex
         now(waiting).await.unwrap();
         assert_eq!(ink::at_work(&trial.files), [other]);
         Trial::ends(&second, cx);
-    }
-}
-
-/// It is made, and nobody can try it before the person answers: whoever is next changes the app meanwhile. An answer takes
-/// nothing back, since what is tried changes nothing.
-#[gpui::test]
-async fn an_item_that_waits_for_the_person_to_be_tried_holds_up_nobody(cx: &mut TestAppContext) {
-    let trial = Trial::new("untried", cx);
-    let made = || State::ToBeTried { did: "made".into() };
-    let at = |second: u32| format!("2026-12-24T10:00:{second:02}Z");
-    for is_answered in [false, true] {
-        let ((quest, _going), chat) = (trial.quest("Untried test"), trial.chat("turn-max", cx));
-        let Who::Quest { name, item: Some((job, n)) } = &quest else { panic!() };
-        let asked = |second: u32, question: fn(&str, usize, &str, &str) -> asks::Question| {
-            let answered = (second < 10 || is_answered).then(|| asks::Answered { with: Some(0), at: at(second + 1) });
-            let question = asks::Question { at: at(second), answered, ..question(job, *n, "Make the page", "a test") };
-            quest::change(&trial.files, name, |quest| Ok(quest.questions.push(question))).unwrap();
-        };
-        now(trial.writes(&quest, true, &format!("one-{is_answered}"), "One", Says::Yes, cx)).await.unwrap();
-        let waiting = trial.writes(&chat, true, &format!("two-{is_answered}"), "Two", Says::Yes, cx);
-        // (It was asked about before it was made, and that was answered.)
-        asked(1, asks::Question::stuck);
-        quest::change(&trial.files, name, |quest| Ok(quest.turns[0].ended = Some(at(10)))).unwrap();
-        trial.closes(&quest, made());
-        looks_again(cx);
-        assert!(!waiting.is_ready(), "it is to be tried first");
-        asked(11, asks::Question::untried);
-        looks_again(cx);
-        now(waiting).await.unwrap();
-        Trial::ends(&chat, cx);
-        trial.closes(&quest, State::Stuck { why: "a test".into() });
     }
 }

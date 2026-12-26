@@ -249,7 +249,7 @@ fn served() -> Served {
 /// Start a server on this port with these parts.
 fn serve(port: u16, identity: &Identity, app: &Arc<FarApp>, devices: &Arc<MemoryDevices>) -> Listening {
     let setup = Setup { listen: IpAddr::V4(Ipv4Addr::LOCALHOST), port, name: "Studio Mac".into(), identity: identity.clone(), local: None, web: None };
-    start_with_sessions(setup, Arc::new(Still::new(vec![])), devices.clone(), Arc::new(Fixed { may_start: false }), Arc::new(Behind(app.clone()))).unwrap()
+    start_with_sessions(setup, Arc::new(Still::new(vec![])), devices.clone(), Arc::new(Fixed { may_start: false }), Arc::new(Behind(app.clone())), Arc::new(dry_server::NoThinks), Arc::new(dry_server::NoVoices)).unwrap()
 }
 
 fn now() -> u64 {

@@ -149,6 +149,11 @@ impl Typed {
         Typed { kept: self.kept.clone(), hears: Some(hears) }
     }
 
+    /// The same things kept, heard by nobody: what is the person's own, in a reply, acts as on a page.
+    pub fn unheard(&self) -> Typed {
+        Typed { kept: self.kept.clone(), hears: None }
+    }
+
     /// Who hears what a button says.
     pub fn hears(&self) -> Option<Hears> {
         self.hears.clone()

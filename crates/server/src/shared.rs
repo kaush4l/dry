@@ -25,9 +25,11 @@ use crate::grants::{self, Allowed, Global, Wants};
 use crate::local::{Asked, Local, is_local};
 use crate::pairing::Door;
 use crate::sessions::{NoSessions, Sessions};
+use crate::thinks::{NoThinks, Thinks};
+use crate::voice::{NoVoices, Voices};
 use crate::wake::Wake;
 use dry_core::instances::Instances;
-use dry_core::remote::{Code, Grant, Invite, Pin, Problem};
+use dry_core::remote::{Code, Grant, Invite, Pin, Problem, PushTo};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -44,6 +46,10 @@ pub struct Shared {
     pub owner: Arc<dyn Owner>,
     /// The app's sessions: none until `with_sessions` gives them.
     pub sessions: Arc<dyn Sessions>,
+    /// What thinks on this machine, for its paired devices: nothing until `with_thinks`.
+    pub thinks: Arc<dyn Thinks>,
+    /// What listens and speaks here for them: nothing until `with_voices`.
+    pub voices: Arc<dyn Voices>,
     /// Told each time a session's program wrote, its screen changed size
     /// or it ended; and whenever `looked` is. A stream of one session's
     /// output waits on it, and so does a wait.
@@ -70,6 +76,8 @@ pub struct Shared {
     /// The name the home network knows this machine by, `studio.local`,
     /// while the server listens there and the machine has one.
     named: Option<String>,
+    /// The name a proxy in front answers to at port 443 (`names.rs`, `in_front`).
+    front: Option<String>,
     /// The one folder the app's page is answered from (`static_files.rs`);
     /// `None`: no file is served at all. The app may give another while
     /// the server listens (a build it just fetched).
@@ -92,6 +100,15 @@ pub trait Owner: Send + Sync {
     /// the owner passes the word on to whoever can. An owner that hosts
     /// nothing has nothing to stop, which is what this default does.
     fn quit(&self) {}
+    /// The key a browser is to take this app's notices by. An owner that
+    /// sends none says so.
+    fn push_key(&self) -> Result<String, Problem> {
+        Err(Problem::new(Code::NotFound, "This server sends no notices."))
+    }
+    /// Where a device takes notices from now on; `None`: nowhere.
+    fn push_to(&self, _device: &str, _to: Option<PushTo>) -> Result<(), Problem> {
+        Err(Problem::new(Code::NotFound, "This server sends no notices."))
+    }
     /// Whether a device with no grant may answer an instance's question
     /// now: the person's switch. An owner with no such switch lets them, as
     /// every server did before the switch was asked here; the app that
@@ -118,7 +135,7 @@ impl Owner for Fixed {
 impl Shared {
     pub fn new(name: &str, instances: Arc<dyn Instances + Send + Sync>, devices: Arc<dyn Devices>, owner: Arc<dyn Owner>) -> Shared {
         let sessions: Arc<dyn Sessions> = Arc::new(NoSessions);
-        Shared { name: name.to_string(), instances, devices, owner, sessions, fed: Wake::new(), looked: Wake::new(), door: Mutex::new(Door::default()), local: None, port: AtomicU16::new(0), shown_at: None, named: None, web: RwLock::new(None) }
+        Shared { name: name.to_string(), instances, devices, owner, sessions, thinks: Arc::new(NoThinks), voices: Arc::new(NoVoices), fed: Wake::new(), looked: Wake::new(), door: Mutex::new(Door::default()), local: None, port: AtomicU16::new(0), shown_at: None, named: None, front: None, web: RwLock::new(None) }
     }
 
     /// The same, with the app's sessions; from now on the app tells `fed`
@@ -127,6 +144,18 @@ impl Shared {
         let fed = self.fed.clone();
         sessions.watch(Arc::new(move || fed.tell()));
         self.sessions = sessions;
+        self
+    }
+
+    /// The same, with what listens and speaks on this machine.
+    pub fn with_voices(mut self, voices: Arc<dyn Voices>) -> Shared {
+        self.voices = voices;
+        self
+    }
+
+    /// The same, with what thinks on this machine.
+    pub fn with_thinks(mut self, thinks: Arc<dyn Thinks>) -> Shared {
+        self.thinks = thinks;
         self
     }
 
@@ -160,6 +189,17 @@ impl Shared {
     /// The name the home network knows this machine by, if it has one.
     pub fn named(&self) -> Option<&str> {
         self.named.as_deref()
+    }
+
+    /// The same, with a proxy in front that answers to this name.
+    pub fn behind(mut self, front: Option<String>) -> Shared {
+        self.front = front;
+        self
+    }
+
+    /// The name of the proxy in front, if there is one.
+    pub fn front(&self) -> Option<&str> {
+        self.front.as_deref()
     }
 
     /// The same, answering the app's page from this folder; `None`, from none.
@@ -196,6 +236,10 @@ impl Shared {
         let port = self.port.load(Ordering::SeqCst);
         let door = self.door();
         let open = door.opened(now)?;
+        // (Not for a remote control's code asked for by address: another dry checks the pin, and a proxy has a key of its own.)
+        if let Some(front) = self.front.as_ref().filter(|_| port != 0 && (open.by_name || open.grants.is_none())) {
+            return Some(Invite { address: front.clone(), port: crate::hosts::HTTPS, code: open.code.clone(), pin: *pin });
+        }
         let address = match (&self.named, open.by_name) {
             (Some(name), true) => name.clone(),
             _ => address.clone(),

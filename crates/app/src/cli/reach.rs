@@ -18,7 +18,8 @@
 //! meant. A command that only looks, stops or removes has nothing to look
 //! at without a host (a screen is in a host's memory), and starting one
 //! would start every session the state still asks for, which nobody asked
-//! of `dry ls`. No command works on the files itself: a host that came
+//! of `dry ls`, or of `dry mission show`: the missions that were at work
+//! would go on, and use the plan. No command works on the files itself: a host that came
 //! later, or runs already, would not know.
 //!
 //! A tool that switches the host's server on or off moves it to another
@@ -52,6 +53,9 @@ pub enum WithNone {
 /// The one rule: the commands that make or drive something start a host.
 pub fn with_none(command: &Command) -> WithNone {
     match command {
+        // A mission that is only looked at, or stopped, has no use of a host that would let the others go on.
+        Command::Call { tool, .. } if matches!(tool.as_str(), "missions" | "stop_mission") => WithNone::Refuses,
+        Command::Call { tool, arguments, .. } if tool == "run_made" && arguments["open"] == "off" => WithNone::Refuses,
         Command::New { .. } | Command::Send { .. } | Command::Key { .. } | Command::Wait { .. } | Command::Call { .. } => WithNone::Starts,
         _ => WithNone::Refuses,
     }
@@ -162,10 +166,10 @@ mod tests {
     #[test]
     fn the_commands_that_make_or_drive_start_a_host_and_every_other_refuses() {
         let rule = |words: &[&str]| with_none(&parse(words).unwrap());
-        for starts in [&["new", "shell"][..], &["new", "--engine", "helper"], &["send", "shell-1", "ls"], &["key", "shell-1", "enter"], &["wait", "shell-1", "--ended"], &["call", "serve"]] {
+        for starts in [&["new", "shell"][..], &["new", "--engine", "helper"], &["send", "shell-1", "ls"], &["key", "shell-1", "enter"], &["wait", "shell-1", "--ended"], &["call", "serve"], &["mission", "new", "A shop"], &["mission", "go-on", "a-shop"], &["mission", "open", "a-shop"]] {
             assert_eq!(rule(starts), WithNone::Starts, "{starts:?}");
         }
-        for refuses in [&["ls"][..], &["read", "shell-1"], &["stop", "shell-1"], &["rm", "shell-1"], &["follow", "shell-1"], &["events"], &["pair"], &["devices"]] {
+        for refuses in [&["ls"][..], &["read", "shell-1"], &["stop", "shell-1"], &["rm", "shell-1"], &["follow", "shell-1"], &["events"], &["pair"], &["devices"], &["mission", "ls"], &["mission", "show", "a-shop"], &["mission", "stop", "every"], &["mission", "close", "a-shop"], &["call", "missions"]] {
             assert_eq!(rule(refuses), WithNone::Refuses, "{refuses:?}");
         }
     }

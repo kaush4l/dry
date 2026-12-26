@@ -9,6 +9,7 @@ use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use dry_core::ui::{Icon, icon, word};
 
 use super::graph::{self, Card, Drawing, Line};
+use super::run::Run;
 use crate::chat::ink::Ink;
 use crate::components::Typed;
 use crate::text::{InStyle as _, sign};
@@ -73,13 +74,13 @@ fn names(steps: &[Step]) -> Vec<&str> {
     names
 }
 
-pub fn draw(id: &str, part: &Part, kept: &mut Typed, ink: &Ink, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn draw(id: &str, part: &Part, _: &Run, kept: &mut Typed, ink: &Ink, window: &mut Window, cx: &mut App) -> AnyElement {
     let steps = read(&part.text).unwrap_or_default();
     let now = super::walked(id, part, kept, cx);
     let at = now.read(cx).parse::<usize>().ok().filter(|at| (1..=steps.len()).contains(at));
     let names = names(&steps);
     let place = |name: &str| names.iter().position(|one| *one == name).unwrap_or_default();
-    let mut cards: Vec<Card> = names.iter().map(|name| Card { title: name.to_string(), lines: Vec::new() }).collect();
+    let mut cards: Vec<Card> = names.iter().map(|name| Card { title: name.to_string(), ..Card::default() }).collect();
     let mut lines = Vec::new();
     for (number, step) in steps.iter().enumerate() {
         // One that stays where it is is a line in its box.

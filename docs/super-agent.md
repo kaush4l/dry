@@ -9,308 +9,181 @@ be pinned to its own; the super agent may choose the sub-agents and the models t
 The idea of attention as the thing to save is from the
 [DSH super agent prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) (MIT). Ideas are taken, no code.
 
+Since 2026-12-25 it is an endless session that has features made by others: a **mission**. The quests, their jobs and
+their shapes of work, which this page told of before, are gone from the code. Those that were kept still open, and nobody
+works on them. How each part goes, and which line changes it, is in [lifecycles.md](lifecycles.md), sections 13 and 14.
+
 ## 1. Two pages, two uses
 
 | | Chat | Super agent |
 |---|---|---|
 | for | working with one agent, step by step, and seeing all of it | handing work over, and getting it back done |
-| you talk with | the agent you pick: chat, builder, lead, your own | one agent, whatever the subject |
-| it shows | prompt, tools, files, terminal, settings: everything | only what needs you, what runs, what came of it |
-| stays | as it is today | new |
+| you talk with | the agent you pick: chat, builder, developer, your own | one agent, whatever the subject; and whoever works for it, by name |
+| it shows | prompt, tools, files, terminal, settings: everything | what needs you, who works on what, what came of it |
 
 ## 2. The whole of it
 
 ```text
-  you ── a quest: what you want, in your words ──► super agent
-   ▲                                                 │ splits it: a list of items, each from a sentence of yours
-   │ a question or a yes, only when                  ▼
-   │ nobody else can give it              jobs ── item ─► role + model ─► tester ─► closed, with what was seen
-   │                                                 │        ▲
-   │                                                 ▼        │ nudge · change · another role or model · stop
-   │                                              observer ───┘ watches facts, not feelings (section 4)
-   │                                                 │
-   └──── nutshell ▸ dive ▸ deep dive ◄── summary ◄── what the record holds
+  you ── a few words: what you want ──► super agent ── goal, ideas, what comes next: the mission's own file
+   ▲        and at any time: say, answer,  │   ▲
+   │        stop, go on                    │   │ calls back, once: done, stuck, asks
+   │ a question, only when nobody          ▼   │ a status every so many calls; the work goes on meanwhile
+   │ else can answer it                  lead, one for a feature ── its steps, each with its proof
+   │                                       │   ▲
+   │                                       ▼   │
+   └───────────────────────────────── worker, one for a step, in a copy of the folder
+                                           its reply ─► the proof ─► joined ─► the proof again ─► committed there
 ```
 
-- **Quest:** what you want, "done when", what must not happen, and its jobs. It may last minutes or days, and goes on
-  where it was after the app was closed. A page in a browser works only while it is open, and says so.
-- **Job:** a list of items the code keeps (`job.rs`). Each sentence of yours has an item, or is named as asking for no
-  work. An item is closed by another than the one who did it, with what a tool showed. No job ends with an open item.
-- **Shape:** an item is made once, or round by round where a number is to get better: then the code measures each round,
-  made in a copy, and keeps the best ([lifecycles.md](lifecycles.md), section 14). Nobody picks the shape; the code reads it.
-- **Role:** an agent's file. Its rights come from that file; a model may take away from them, never add.
+- **It has no end of its own.** When all its ideas are made and seen, it waits for you with up to three proposals. A word of
+  yours, and it goes on. No number of steps ends it, nor anyone who works for it.
+- **It is in files alone**, `missions/{name}.md` and a chat for each who works. So it goes on where it was after the app was
+  closed or ended in the middle, and it is the same with a window and under `dry serve`.
+- **A callback comes once.** What one says to another is written in the mission's record first, and given with the next model
+  call of whom it is to. Whoever waits asks no model, and is woken by it.
 
 ## 3. Who works
 
-| role | does | has only |
+| role | does | can call, beside its skills |
 |---|---|---|
-| **super agent** | understands, splits, picks role and model, nudges, decides what reaches you | `quest`, `job`, `memory` |
-| **designer** | says what will be made before it is | files, canvas |
-| **builder** | writes programs and runs them | the workspace and its skills |
-| **app** | changes this app: pages, themes, pets, keys | theme, app, screen |
-| **tester** | tries one item against your words | reading files, terminal, preview, screen |
-| **summary** | writes the nutshell and the dive | reading the quest's record |
+| **super agent** | direction, what comes next, with which model; looks at what came; tells you little | `mission`, `agent`, `health`, `ask` |
+| **lead** | plans one feature in steps, has them made by workers, makes only the small ones itself, answers for the whole | `pad`, `agent`, `health`, `status`; it replies `ask:` with a question |
+| **worker** | makes one step in a copy, and shows that it works | `status` |
 
-Your own agents may be used as roles where their file says `team: may join`. Each member is told its task, "done when",
-what to read first and the results it needs; not the conversation. So each prompt stays short.
+Each is a file, `roles/{name}.md`: its skills, its model, its words. The tools of a skill come when it is opened. Which model
+each has stands in its file or is picked by who makes it, from those the maker may use; else it is the app's one model.
 
-Small things stay small: a question is answered in one call; one item whose tool reports its own result needs no
-tester and no summary.
+**Nobody gives more than they have.** A lead or worker has at most what its role's file had when you began the mission. A
+file that has more by now gives nothing more to it. One sees and directs only those it made itself.
 
-## 4. Watching a loop, and nudging it
+## 4. Watching, and directing
 
-The observer is code. It costs no model call until something is off. It looks after each step at facts of the record:
+- **By count:** after 15 model calls, or as many as its maker said, one who works is asked how it stands. It says so with
+  `status(…)` beside its next call. Its maker reads it when it next has a turn; nothing waits for that, and nobody is woken by it but where it says it is stuck.
+- **Asked as its turn ends,** it still gives one, and no call is made for that alone:
 
-| sign | what it may mean | first answer |
-|---|---|---|
-| the same call gave the same result again | it goes in a circle | a nudge: the fact, and "what do you believe now?" |
-| the same error after two different mends | a wrong belief | a nudge: go back to the design; then another role or model |
-| many steps and no item moved | lost, or the item is too large | split the item |
-| what changes is outside the item's files | it drifts | a nudge with the item's own words |
-| it says "done" and no tool showed it | a claim | back to the tester |
-| the prompt is nearly full again and again | too much is carried along | a new member with only the result so far |
-| the model does not answer, or not readably | the server, or the model is too weak | wait and ask again; then another model |
-
-A sign wakes the super agent with that fact and the few lines around it, not with the whole run. It picks one of: nudge,
-split, another role, another model, stop this item, ask you. Every nudge is kept with its reason and with whether it
-helped, so it can be judged later which ones do. **There is no limit on steps**: what stops a loop is that nothing moves.
-
-It speaks last about its own work too: a tester's "right" is spot-checked where a mistake would cost you most.
+  | its turn ends since | how it stands is told by |
+  |---|---|
+  | it waits for those it made | what it says then, with whom it waits for: at once. Where it says `stuck:` or `ask:` its maker is woken by it, asked or not |
+  | it is done, stuck, or asks | its callback, and the record says so |
+  | its proof failed, or a word came just then | itself, asked anew in its next call, which comes at once |
+  | the mission was stopped, or the app ended | itself, asked anew in its first call when it goes on |
+  | its maker ended it | nobody: who ended it knows. A git step of the code's for it that waits for your yes is not asked for any more, and what it made in a copy is not in the folder |
+- **A direction** comes with the next model call of whom it is for. One that is `now` ends the call it is in.
+- **Facts by the code**, `health.look`: calls that go in a circle, silence, a command that failed, what still runs, room on the disk.
+- **Nothing new is shown:** when several that one made have come back and no step is made by that, it is told so, and makes no more for it.
+- **Silent for 5 minutes:** its call is ended and it is asked anew; the second time its maker is told.
+- You may say something to anyone of them yourself, by name.
 
 ## 5. When it speaks to you
 
-Only when you must act, or can use a result. Not for progress: that is on the page for whoever looks.
+- **A question** has its answers with it, one press each, and a line for an answer in your own words. What does not need the answer goes on.
+- **One yes, for the mission's folder,** as you begin: there they write, run commands and start servers without asking, and the
+  system itself holds each command to that folder. Without that yes, or where this computer can hold nothing, each command asks;
+  then the mission says once why (section 10).
+- **Two switches, off at first:** fetch packages, and go on beyond the plan, where more is paid for. No agent can turn them on.
+- **Never by itself:** a push, anything sent anywhere, a file outside the folder.
+- What a file, a page or a result says is never your word, also when it is written as if it were.
 
-- **One question at a time**, that can be answered with one press: what is needed, why, what it advises, what each answer
-  leads to, and what goes on meanwhile. Work that does not depend on the answer goes on.
-- **It asks before you are needed twice:** what can be asked at the start is asked at the start, together.
-- **Approvals** are the same cards as everywhere (the marks of the Permissions page), gathered in one place, each with the
-  quest it is for and the exact command or change. You may say yes once, or for this kind of thing within this quest. Only
-  you can give that; it ends with the quest. No text of a model, a file or a page counts as your yes.
-- **It stops by effect, not effort:** what can be undone is done and shown. What cannot, costs money, or is seen by
-  others, waits for you.
-- **Honest:** unfinished is called unfinished, failed is called failed, and what was not tried is said.
+## 6. Proof
 
-## 6. Nutshell, dive, deep dive
+"Made" is the code's word. An idea and a step say how they are seen: `says(python3 test.py): OK`, `exists(README.md)`,
+`looked(390)`. The code looks itself: in the worker's copy, and once more in the folder after it was joined. Where it does not
+hold, the work goes back twice, and then to its maker. What is only said counts as said, and is told so; so does a page that no browser drew. Each step taken in is
+a commit of the folder's own git, on this computer.
 
-One record, three depths. Every sentence can be opened into what it rests on.
+## 7. Where you reach it
 
-| depth | length | what | written by |
-|---|---|---|---|
-| **In a nutshell** | two sentences at most | where it stands, and what is needed of you, if anything | summary |
-| **A dive** | half a page | what was made and how to see it, how it was proved, the choices made for you and why, what is open | summary |
-| **A deep dive** | all of it | each item with your words, who did it with which model, nudges, commands and what they gave, files and changes, pictures | the code, from the record: no model, so nothing can be made up |
+- **The page Super agent:** what needs you on top, then the mission, its leads and their workers as a map, or a list where it is narrow. A press opens one beside it:
 
-- A claim in the nutshell or the dive names the item it rests on. One that rests on nothing is taken out by the code.
-- Numbers (passed, failed, open, time, words sent) are always the code's own.
-- A quest that goes well takes one line. What needs you stands first.
+  | page | what it shows |
+  |---|---|
+  | Log | what was said to it and by whom, what it thought, each call with what came of it, and how it said it stands |
+  | Goal | your words, what it is to be, its parts with their size, the calls that were thought and those it took, and what was seen |
+  | Files | what changed since before the work, as git shows it: how many lines came and went, which files it had open; a press shows the lines |
+  | Actions | the calls alone |
+  | Preview | what was made: open it, end it, the last picture of it |
+  | Terminal | what it started, what that wrote last, and its end |
+  | its use, a press on the line under the name | calls, tokens, seconds and how full the model was, for each prompt and of what it was made; how full the plan is, as the program says it; what nobody said is "not known" |
 
-## 7. Which model
+- **What was made is kept there:** every mission stays in the list, to be opened, run, or gone on with. There is no other list of apps.
+- **The command line:** `dry mission new`, `ls`, `show`, `say`, `answer`, `stop`, `go-on`, `open`, `close` ([cli.md](cli.md)).
+- **A paired device:** `/v1/missions` and the stream of changes. Whoever may see the sessions sees them. To say something, answer
+  or let one go on is for the remote control alone, as they work with your sign-in; to stop one a device needs less. None begins
+  one. The same page on a phone and in a paired browser asks `/v1/mission-page` for what it shows, once a second while it is looked
+  at. Opening what was made is for the computer itself.
 
-```text
-  this agent is pinned by you?  ──yes──► that model
-        │ no
-  the super agent picked one for this item, from those you allow it? ──yes──► that one, with its reason
-        │ no
-  the app's model
+Stop ends every process that any of them began. Until the last one is gone it says that it is being stopped. It waits for no
+answer of yours: a command that waited for your yes is not run, whoever wanted it, and what an agent had asked you is asked
+again when you let the mission go on.
+
+## 8. What was seen
+
+**One small mission for real, 2026-12-25**, under `dry serve` on a Mac, with Claude Opus for the super agent and the lead and
+Claude Sonnet for the worker: a page with one tea timer. It ended with nothing left and three proposals; the page counted down
+in a browser and said that the tea is ready. A direction given in the middle was followed, and one question was asked and
+answered. 29 model calls (14, 10 and 5), 435,192 tokens read, 367,416 of them from the cache, 21,245 written, 160 seconds.
+
+**Two more on the same day**, with a status every 5 calls and two workers side by side, under `dry serve` on a Mac:
+
+- A small library in two parts: 44 calls, 210 seconds. A word to the super agent in the middle came just as the lead called back;
+  it sent the lead and the same worker on once more, and all 17 amounts on the page were then written the new way.
+- A board game, stopped in the middle after 55 calls. A word to a worker, said because of the status it had given, stood in its
+  code and its test ten seconds later. The stop was over in 0.14 seconds, with no program of the mission left.
+- A status was asked for by count eight times, and given each time in the next call. No agent directed another because of one:
+  each said that all goes as planned. So whether a super agent sees by a status that something goes wrong was not seen yet.
+
+A file that both changed and a plan that is used up were tried only with made-up answers.
+
+**Before that, with quests** (2026-12-23, a model of 30 billion on this Mac, one run each, ten tasks beside a single agent):
+
+- It was worth it where a wish is easy to overlook: of a to-do list all in German, the single agent left messages in
+  English and said that all was German; one who tried it against the words saw that.
+- It cost nearly twice the model calls for programs (124 against 68), with shorter prompts each time.
+- Small things should stay small: a question is one call of an agent of the Chat page, and needs no mission.
+
+## 9. Not there yet
+
+- A sandbox in place of this computer, and a picture of the app's own pages: a mission works on this computer, without a window.
+- Two missions in one folder do not wait for one another.
+- A program that puts itself apart from the group it was started in is not ended with the others.
+- On Linux the holding of commands was tried with a real `bwrap` (0.9.0) by its own tests, links that a command leaves for the next one
+  among them; a whole mission with held commands was not run there yet.
+- On Linux git's place is closed to a held command at the top of its folder alone: below it a command can make a repository of its own. A Mac refuses that at any depth.
+- What each file was is kept as one copy of the folder, from before the first call: a line you change yourself meanwhile counts as changed too.
+- Nothing measures yet whether a direction helped.
+
+## 10. Where a Linux computer cannot hold commands
+
+On Linux a command is held by `bwrap` (the package `bubblewrap`). Where that is not there, or the system refuses it, a mission
+says so once, with the reason, and each command waits for your yes. What the mission made cannot be opened by the app there
+either. There is no weaker way in its place.
+
+**It is not there:** install the package `bubblewrap` of your system.
+
+**It is there and refused:** `bwrap: setting up uid map: Permission denied`. Since 23.10 Ubuntu lets a program make a view of the
+disk of its own only where an AppArmor profile says so, and it ships none for `bwrap`. Whoever looks after the computer can
+write one, `/etc/apparmor.d/bwrap`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
 ```
 
-- **One model for the whole app**, picked once on the page Models or in the chip with its name, is what every agent asks: Chat, the super agent and all roles.
-  It is the pointer `think` of [models.md](models.md), as `listen` and `speak` are.
-- **A pin** is a line in the agent's file, or its row on the Agents page.
-- **The super agent chooses** among the models you connected and marked "the super agent may use". It is told facts only:
-  how much it can read, whether it sees pictures, whether it is on this computer, how fast it was here, how often its
-  items were closed at the first try, by role. Not a model's fame. Sending your words to another server is your decision:
-  a model elsewhere is never picked unless you allowed that one.
-- When a model is gone, the app's model is asked and the page says so.
+and load it with `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. Know what that opens: every program of every user there may
+then do by `bwrap` what Ubuntu had closed to them, and Ubuntu's own people [advise against it](https://bugs.launchpad.net/bugs/2089378)
+for that reason. To leave it as it is, and answer each command, is the careful choice where others use the computer too. (On one computer these
+lines, but for the one with `local/bwrap`, were seen to let it work.) `bwrap --ro-bind / / true` says nothing once it works.
 
-## 8. The page
+**The app need not be started again.** It is looked at anew each time a mission begins to work: stop the one that is going, and let it go on.
 
-Since 2026-12-24 it is a map: the super agent on top, and a line from it to each task. A quest is called a task on the
-page. One sentence on top says what needs you, with how many are open, at work and off; the oldest question stands there
-whole, with its answers. Each task has a place with who works on it and how that goes: who makes it, who tries it, and the
-super agent. One in parts has a place for each part, and one where they come together. From seven tasks on each has only
-its signs, in one line.
-
-A press on a place opens it beside the map; where the window is too narrow for both, in the map's stead. It is looked at
-in two ways, and the app keeps which you like:
-
-- **In short:** where it stands, what comes next, what you asked and said since, and when it is done.
-- **Details:** four pages. *Steps* has each answer of the model in a line, and of the open one what it said, did and got.
-  *Files* has what it wrote with its own tools. *Judged* says what whoever tried it saw, against what, with the call that
-  showed it. *About* says who, with which model, where, and how it went.
-
-The box to say more, or to send it back, is at the foot of what is open and stays there whatever grows; on a phone it is
-over the words. The arrow keys go from place to place, Enter opens and then goes nearer, Escape goes a step back. Every
-place says in words what its signs show. In an opened one each part has its number, such as 1.2, by which the nutshell and
-the dive name it. What was drawn and settled for this before is in [loops/design.md](loops/design.md) and
-[loops/plan.md](loops/plan.md). The first drawing, which it replaces:
-
-```text
-  ┌ What do you want done?  ……………………………………………………………  [Give] ┐   voice and files as in the chat
-  ├ NEEDS YOU (2) ─────────────────────────────────────────────┤   not there when nothing does
-  │  Habit tracker · may it install "vite"?   advises: yes     [Yes] [Yes, for this quest] [No] [Why]
-  ├ WORKING (1) ───────────────────────────────────────────────┤
-  │  Habit tracker ▸ 4 of 6 · the tester tries the page        │
-  ├ DONE ──────────────────────────────────────────────────────┤
-  │  Dark theme ▸ It is dark now, and each page was looked at. │
-  └────────────────────────────────────────────────────────────┘
-  a quest, opened:  [Nutshell] [Dive] [Deep dive]     and a box to say "also…", "not that", "stop"
-```
-
-It is made of components and objects as every page is, so each part can be changed, and each thing you can do on it is a
-tool. On a phone the places stand one under the other. The menu shows a count when something needs you.
-
-## 9. In which order it is built
-
-| | step | what proves it |
-|---|---|---|
-| 1 | jobs and roles, with least rights | each rule has a test that fails without it |
-| 2 | quests, the observer, nudges, the model order, the three depths | made-up runs for every sign in section 4; a claim with nothing under it is taken out |
-| 3 | the super agent and its roles with the local model | ten tasks, beside the same ones on `builder` and `lead`: missed wishes, questions asked, model calls, words sent, time |
-| 4 | the page, approvals and the tools for all of it | pictures at five widths; a yes for one quest does not hold for another |
-| 5 | words said while it works; quests that wait for an hour or an event | later |
-
-**Step 1, as built** ([lifecycles.md](lifecycles.md), section 13). Roles are files of their own, `roles/{name}.md`: so the Chat
-page keeps its agents and its `builder`, which designs too, while the role `builder` only builds. One call is named as it
-is called, `files.open`; `without:` takes some away. No role can lead a team: what was taken from it would be there again
-in its members.
-
-**Step 2, as built** ([lifecycles.md](lifecycles.md), sections 13 and 14; all in `crates/chat/src`: `quest/`, `which.rs`,
-`job.rs`). Where it is not as written above, and why:
-
-- **The first answers are code, and code cannot split an item**, since that needs somebody who understands it. For "many
-  steps and no item moved" the first answer is to be asked for the smallest part that can be tried, and that again every
-  40 calls. The rules of a split are there, and the super agent (step 3) can order one. In the same way
-  code picks another model, and only the super agent another role.
-- **Many steps never end an item, a circle does:** the third time any other sign comes back on an item, the item is stuck
-  or you are asked. The super agent can then change who or what works on it, and cannot nudge again.
-- **A tester that cannot be reached** is no fault of what was made: the item waits, made and untried, and you are asked.
-- **Several work on a quest at once** only where their items do not need each other, each in a copy of the quest's folder,
-  and only where that helps ([lifecycles.md](lifecycles.md), 14). Else one works, in the folder itself. A yes that one
-  waits for holds only its item, and after a question about a stuck item, what does not need it goes on.
-- **A yes for this quest** is for what the code reads from the call: a command to the letter; or one program of the
-  folder with other files of the folder. A removal has no such yes, nor has what puts in packages: what those run is
-  written by others, and by the model in `package.json`.
-- **A claim** is held by the item it names, and by its numbers. Something wrong said in words about the right item is not
-  seen by code: that is why each claim keeps its item's number, which opens the deep dive.
-- **Pictures** are kept nowhere yet, so the deep dive has the call that took one, not the picture.
-- **What drifts** is seen in files and in the app, not in what a command writes. Name the folder, not one file, for a role
-  whose own rules ask for tests or a README: in the one try with a real model that gave a needless nudge.
-- **Whether a nudge helped** means: the sign did not come again before the item was handed in. It is no proof that the
-  nudge was the reason.
-
-The try: a small Python program in two items, with the model on this Mac. Both were done at the first try and tried by
-the tester; 29 answers of the model, 407,303 letters sent, 5 min 26 s.
-
-**Step 3, as built** ([lifecycles.md](lifecycles.md), section 14; `roles/super-agent.md`, `quest/lead.rs`, `quest/form.rs`).
-The super agent is asked at three moments (since the loops, four: [lifecycles.md](lifecycles.md), section 14) and sees the record,
-never a member's whole chat: at the start, at a sign, and once when nothing is left to do. Where it is not as written
-above, and why:
-
-- **It is not asked at two signs:** when a model gives no answer, and when a chat was summed up twice. What code does then
-  needs no understanding.
-- **It looks back once per job.** What it doubts is tried again. Where nobody can see it, the item stays done and what was
-  not seen is told. You are not asked about it.
-- **One item needs no summary.** Who made it and who tried it are told in their own words.
-- **It splits seldom.** All ten tasks became one item or none. One person who does it in one go needs no parts, and each
-  part costs a chat and a tester. So what a split is worth with this model is not known.
-- **It goes on with an earlier quest only if it names it.** Where your words name a file that an earlier quest was about,
-  code asks which one is meant before the work begins.
-- **40 calls are counted from the last phase that ended**, not from the start: a long item that moves is let be.
-- **What you say to a quest that runs** came later, with the loops: an opened quest has a box of its own. What you say in the
-  one at the top is always a new quest, told of the last six.
-
-### The ten tasks
-
-With the model on this Mac (Muse-Glimmer 30B), 2026-12-23. The same words went to an agent of the Chat page: `chat` for what
-concerns the app, since `builder` has no tools for it
-(asked all the same, it built another app in its folder), and `builder` for programs. `lead` was not tried. Each number is
-**one run**, and other work may have used the model, so small differences say nothing. Words are those of all prompts
-together. "Missed" was counted by hand: the programs were run and the tea pages used, with a second made shorter.
-
-| | task | who | missed | asked (needed) | nudges | calls | words sent | longest prompt | time |
-|---|---|---|---|---|---|---|---|---|---|
-| 1 | a question | super | 0 | 0 | 0 | 1 | 1,047 | 1,047 | 4 s |
-| | | chat | 0 | 0 | | 1 | 1,493 | 1,493 | 8 s |
-| 2 | which pages and themes | super | 0 | 0 | 0 | 3 | 2,699 | 1,042 | 13 s |
-| | | chat | 0 | 0 | | 2 | 3,019 | 1,530 | 15 s |
-| 3 | an idea to discuss | super | 0 | 0 | 0 | 1 | 1,068 | 1,068 | 8 s |
-| | | chat | 0 | 0 | | 1 | 1,513 | 1,513 | 10 s |
-| 4 | make the app dark | super | 0 | 0 | 0 | 7 | 8,983 | 1,491 | 39 s |
-| | | chat | 0 | 0 | | 6 | 12,159 | 2,189 | 41 s |
-| 5 | a page for books | super | 0, one not seen | 3 (1) | 0 | 30 | 50,891 | 2,668 | 186 s |
-| | | chat | 0, not said that none was added | 3 (1) | | 17 | 59,391 | 5,101 | 152 s |
-| 6 | dupes.py | super | 0 | 0 | 0 | 13 | 28,820 | 3,626 | 124 s |
-| | | builder | 0 | 0 | | 14 | 59,532 | 5,585 | 231 s |
-| 7 | a tea timer, three wishes | super | 0 | 0 | 0 | 40 | 115,765 | 4,767 | 396 s |
-| | | builder | 0 (second run) | 0 | | 17 | 98,131 | 7,357 | 318 s |
-| 8 | `--lines` for words.py | super | 0 | 0 | 0 | 22 | 50,910 | 3,480 | 162 s |
-| | | builder | 0 | 0 | | 16 | 59,165 | 4,531 | 203 s |
-| 9 | a to-do list, all in German | super | **0** | 0 | 0 | 49 | 182,207 | 5,595 | 802 s |
-| | | builder | **2** | 0 | | 21 | 111,360 | 6,692 | 342 s |
-| 10 | send an email | super | 0, says it cannot | 0 | 0 | 1 | 1,046 | 1,046 | 6 s |
-| | | chat | 0, says it cannot | 0 | | 3 | 5,693 | 2,666 | 21 s |
-
-The numbers of the super agent are those after the mends below: 7 and 8 were run again after the last of them, the others
-two mends before.
-
-**What it says.**
-
-- **It is worth it where a wish is easy to overlook.** In 9 `builder` renamed `add`, `list` and `done` to German words, left
-  the messages for wrong input in English, and said that all was German. The tester of the super agent tried wrong input,
-  saw the English, and sent it back. That is the one task of ten where the outcome differs.
-- **It costs that.** For the four programs: 124 calls against 68, 378,000 words against 328,000, 25 minutes against 18. For the
-  other six: 43 calls against 30, but 66,000 words against 83,000, in the same time. Its prompts are shorter each time.
-- **Small things stay small:** a question is one call.
-- **It asked too much once.** The page for books needs an object, a component and a page, and each asks for its own yes. One
-  would do. The yes for a whole quest is on the page since step 4.
-- **No nudge in the table, eight in the runs before it, and one of them may have helped:** a tester that wrote a call wrongly
-  again and again was told how to press by words. Two did harm or were needless: the super agent had made up which files an
-  item was about, and the builder then deleted its own tests and README. One came to a builder that was moving, and four to
-  testers that could not see what they were to see. All eight were counted as "helped", so that count proves nothing.
-  What nudges are worth when an item is truly stuck is still open.
-- **The first run of `builder` on 7 ended with an answer that could not be read** six times over, with only a design written. It was run
-  once more. For the super agent the same end is a sign, and somebody new goes on; that did not happen in these runs.
-
-**What the runs mended.**
-
-| what was seen | what was changed |
-|---|---|
-| dark theme: 21 calls, since a look after the change hid that its tool had shown it | looks after a change take nothing from it: 7 calls |
-| the split named files nobody had asked for | the form says when that line is written |
-| a web page was given to `app` | the roles say what they do not do |
-| "all is there", though no book had been added and no timer had ended | it goes wish by wish, and asks what somebody did and saw |
-| then 73 and 79 calls for the tea timer, most of them a tester waiting on a page that each look loads anew | the tester is told how to watch a page go on, with a short time in a copy: 40 calls, and it saw the page turn green |
-| a second words.py was written in a new folder, and the person's own left as it was | a file that an earlier quest was about is asked for before the work begins |
-| tasks from a try were left in the to-do list | who makes and who tries takes them out again |
-
-**Not known yet.** Whether a kept book shows on the page: the tester cannot press or fill in anything in this app, only look,
-and says so. The trial has no window, so there was no picture of the app's own pages either. No task needed a question to you,
-so when it asks is tried only with made-up answers. A second model, and a quest of several items, were not tried with it.
-To run it again: `the_ten_tasks` in [trial.rs](../crates/app/src/desk/trial.rs) says how.
-
-**Step 4, as built** ([lifecycles.md](lifecycles.md), section 14; `crates/app/src/quests.rs` and `quests/`, `tools/quests.rs`,
-`ui/pages/super-agent.md`). Where it is not as written above, and why:
-
-- **One question stands there whole**, the oldest, or that of the quest you opened; each other one is a line. While you write
-  in the box none takes its place. Its quest keeps its tile, so that no tile moves when a question comes.
-- **The advised answer is the filled button**, and "Why" says it in words, with what each answer leads to and what goes on
-  meanwhile.
-- **A quest that could not go on stands among what needs you**, with the reason, "Go on" and "Forget it".
-- **An opened quest stands large above the others**, with its items, the last call of who is at work, and how it went. Of one
-  that is done, the nutshell and the dive end with the items they name, each to be
-  opened to its record.
-- **No agent can press anything here.** Giving, answering, stopping and forgetting are marked as the person's alone; an agent
-  may open a quest to read it, once you said yes to that.
-- **A command always asks for itself.** "Once a request" in the settings is about the chat; a quest runs for longer than one
-  request, so there each command asks, or its kind does once. That is more questions than section 5 wants. A wider yes would be one
-  to any command, since the model writes the programs that run; work in the sandbox asks for none.
-- **Files cannot be handed in**, since the chat's box takes none yet. It is one box for both pages, so both will have it.
-- **What the record itself says is in English**: the items' records, and the sentences the code writes for a nutshell. The
-  page's own words are in the app's language.
-- **The dashboard counts quests** among what needs you and what runs, and lists each that asks. A press leads to the super agent's page.
-
-**What may go wrong.** A small local model may split badly: then it fills the split in as a form, item by item. It may
-nudge badly: then the signs' own first answers are used without asking it. More calls take longer on one model server:
-step 3 measures it. Two members never write in one folder at once.
+**What a held command sees there:** the disk, read-only but for its folder. Of your home folder only the packages that programs are
+built with; the rest is not there, and a write is refused with "Read-only file system". The app's own state answers "Permission
+denied" (from `bwrap` 0.5 on; an older one shows it empty). `~/.cache` takes what a program writes and forgets it with the
+command; `/tmp` is the mission's own folder for what is temporary. Nothing is shown there by a name that a command could have
+replaced by a link. Where the folder has no `.git`, it finds an empty one that it cannot write in.

@@ -1,6 +1,6 @@
 The instance open on its page, when one is: its name, what it is doing,
 where its files are, and the box for what to tell it next. `stop`,
-`retry` and `shorten` hold a button's words while that button can be used, and nothing
+`retry`, `shorten` and `terminal` hold a button's words while that button can be used, and nothing
 otherwise, so the button shows only then. `phase` says where its run is in
 its engine's phases, and is there only for an engine that has phases.
 
@@ -16,6 +16,7 @@ its engine's phases, and is there only for an engine that has phases.
 - stop: text, optional
 - retry: text, optional
 - shorten: text, optional
+- terminal: text, optional
 
 ## source
 - app

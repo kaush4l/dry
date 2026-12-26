@@ -1,17 +1,16 @@
-//! swap.rs: another model thinks from now on. The chat's next request and each quest at work go on with it; where
+//! swap.rs: another model thinks from now on. The chat's next request and each mission at work go on with it; where
 //! that is not what the person may have in mind, they are asked once, before anything changes. A run of an engine
 //! keeps the model it began with, and the page Models says so, with the press that moves it.
 //!
 //! ```text
-//!   pick ──► no quest at work, or nothing to ask about ──────────────────────► it thinks now. Back to …
-//!       └──► quests at work, and the new one is elsewhere, holds much less,
+//!   pick ──► no mission at work, or nothing to ask about ──────────────────────► it thinks now. Back to …
+//!       └──► missions at work, and the new one is elsewhere, holds much less,
 //!            or cannot be asked now ──► asked ──► with it, or they keep the old one (models/kept-for.json)
 //! ```
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
-use chat::{Choices, Settings};
+use chat::Settings;
 use dry_core::models::Role;
 use dry_core::ui::{Language, Word, word};
 use engine::inference::length;
@@ -24,7 +23,7 @@ use super::{called, current, file, keys, think};
 use crate::chat::ink::{self, Ink};
 use crate::store::Store;
 
-/// Which quests keep which model, until they end.
+/// Which missions keep which model, until they are forgotten or the person says otherwise.
 const KEPT_FOR: &str = "models/kept-for.json";
 
 /// Why the person is asked before the quests at work go on with another.
@@ -65,7 +64,11 @@ fn concern(from: &Settings, to: &Settings) -> Option<Concern> {
 pub fn to(id: &str, cx: &mut App) {
     let now = current(cx);
     if now.picks.think.as_deref() == Some(id) {
-        return;
+        // (A page may only have gone with its computer's until now.)
+        if let Err(problem) = crate::with_store(cx, |store| super::paired::is_picked_here(store)).and_then(|kept| kept) {
+            crate::report(&problem);
+        }
+        return crate::have_kept(cx);
     }
     // A program is not begun before the person has seen its line.
     if now.wants_yes(id) {
@@ -122,7 +125,7 @@ fn ask_what_it_holds(id: &str, cx: &mut App) {
             let holds = listed.unwrap_or_default().into_iter().find(|one| one.name == settings.model).and_then(|one| one.holds);
             let Some(holds) = holds else { return };
             length::forget(&settings.base, &settings.model);
-            let kept = crate::with_store(cx, |store| file::keep_says(store, &id, holds)).and_then(|kept| kept);
+            let kept = crate::with_store(cx, |store| file::keep(store, &id, "says_holds", &holds.to_string())).and_then(|kept| kept);
             if kept == Ok(true)
                 && let Err(problem) = crate::reload(cx)
             {
@@ -132,13 +135,13 @@ fn ask_what_it_holds(id: &str, cx: &mut App) {
     );
 }
 
-// ── Quests that keep the one before ──────────────────────────────────────
+// ── Missions that keep the one before ─────────────────────────────────────
 
 fn kept_for(store: &dyn Store) -> BTreeMap<String, String> {
     store.read_bytes(KEPT_FOR).ok().flatten().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
 
-/// These quests keep `model` from now on; none: whichever thinks. One that keeps an older one keeps that.
+/// These missions keep `model` from now on; none: whichever thinks. One that keeps an older one keeps that.
 fn keep_for(store: &dyn Store, quests: &[String], model: Option<&str>) -> Result<(), String> {
     let before = kept_for(store);
     let mut kept = before.clone();
@@ -158,28 +161,23 @@ fn write(store: &dyn Store, before: &BTreeMap<String, String>, kept: &BTreeMap<S
     store.write_bytes(KEPT_FOR, &serde_json::to_vec_pretty(kept).map_err(|problem| problem.to_string())?)
 }
 
-/// What each quest that is not done yet asks; what was kept for one that ended is let go of.
-pub fn for_quests(unfinished: &[String], choices: &Choices, cx: &App) -> impl Fn(&str) -> Choices + use<> {
-    let kept = crate::with_store(cx, |store| {
-        let before = kept_for(store);
-        let kept = before.iter().filter(|(quest, _)| unfinished.contains(quest)).map(|(quest, model)| (quest.clone(), model.clone())).collect();
-        if let Err(problem) = write(store, &before, &kept) {
-            crate::report(&problem);
-        }
-        kept
-    });
-    let (kept, choices) = (kept.unwrap_or_default(), Arc::new(choices.clone()));
-    move |quest| kept.get(quest).map_or_else(|| (*choices).clone(), |model| choices.led_by(model))
+/// What this mission asks: whichever thinks, or the model the person said it keeps.
+#[cfg(all(unix, not(target_os = "ios")))]
+pub fn for_mission(store: &dyn Store, mission: &str, choices: chat::Choices) -> chat::Choices {
+    match kept_for(store).get(mission) {
+        Some(model) => choices.led_by(model),
+        None => choices,
+    }
 }
 
-/// Which quests keep this model.
+/// Which missions keep this model.
 pub fn who_keeps(store: &dyn Store, model: &str) -> Vec<String> {
     kept_for(store).into_iter().filter(|(_, kept)| kept == model).map(|(quest, _)| quest).collect()
 }
 
 // ── Said and asked ───────────────────────────────────────────────────────
 
-/// How many quests go on with whichever thinks: `2 quests at work go on with it too`.
+/// How many missions go on with whichever thinks: `2 quests at work go on with it too`.
 pub fn quests_go_along(say: &Language) -> Option<String> {
     counted(crate::quests::at_work().len(), word::MODELS_ONE_QUEST_GOES_ALONG, word::MODELS_QUESTS_GO_ALONG, say)
 }

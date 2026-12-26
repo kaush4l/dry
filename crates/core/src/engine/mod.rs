@@ -55,7 +55,7 @@ pub mod wire;
 pub use artifact::{Artifact, ArtifactTool, Clock, Outside, Seen};
 pub use card::{Card, Takes};
 pub use endpoint::{ASKED, DEFAULT_MOST, Endpoint, Program, split};
-pub use file::Engine;
+pub use file::{Engine, ITS_OWN};
 pub use shorten::Limits;
 pub use remembering::{InMemory, MOST_ORIGINAL, Original, Originals, Remembering, RememberingMachine};
 pub use run::{Answer, Asking, Call, Heard, KeyAs, Notes, Raw, Request, Run, Step, Turn, Used, Want};
@@ -122,6 +122,8 @@ impl Agent {
         };
         for name in &engine.tools {
             match name.as_str() {
+                // No tool of a host's: it says whose tools there are.
+                ITS_OWN => {}
                 // `app` is the two tools that reach every tool of the app's (`app.rs`).
                 app::APP => {
                     take(declaration::APP_TOOLS.name, app::APP, &mut cards, &mut absent);
@@ -265,6 +267,9 @@ impl Agent {
                 }
                 if run.stopped {
                     return Err("The run is stopped. Say something to it first.".to_string());
+                }
+                if self.engine.has_its_own() {
+                    return Err("Its program keeps the run itself, and shortens it by itself when it has to.".to_string());
                 }
                 if !shorten::can_shorten(run) {
                     return Err("There is nothing to shorten yet.".to_string());
@@ -445,6 +450,10 @@ impl Agent {
         }
         if self.absent.contains(&call.name) {
             return Some(format!("{} is not available on this host.", call.name));
+        }
+        // One of the program's own: it knows them, and does them itself.
+        if self.engine.has_its_own() {
+            return None;
         }
         Some(format!("There is no tool named {}. The tools are: {}.", call.name, names()))
     }

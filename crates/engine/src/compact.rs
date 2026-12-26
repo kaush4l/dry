@@ -38,19 +38,16 @@ impl Length {
         Length { tokens: tokens_of(text), window, is_counted: false }
     }
 
+    /// How many of so many characters there are to a token here.
+    pub fn per_token(&self, characters: usize) -> f32 {
+        characters as f32 / self.tokens.max(1) as f32
+    }
+
     /// Whether it fills this share of the window, in percent. Never where the window is not known.
     pub fn is_nearly_full(&self, share: usize) -> bool {
         self.window.is_some_and(|window| self.tokens * 100 >= window * share)
     }
 
-    /// `under 20% of 65536 tokens`, or `under 5000 tokens` where the window is not known: words that
-    /// stay the same for many steps.
-    pub fn roughly(&self) -> String {
-        match self.window.filter(|window| *window > 0) {
-            Some(window) => format!("under {}% of {window} tokens", (self.tokens * 10 / window + 1) * 10),
-            None => format!("under {} tokens", (self.tokens / 5000 + 1) * 5000),
-        }
-    }
 }
 
 /// `5120 tokens of 65536`
@@ -64,8 +61,10 @@ impl fmt::Display for Length {
     }
 }
 
+/// A letter outside the plain ones is a token more often, or several.
 fn tokens_of(text: &str) -> usize {
-    text.chars().count().div_ceil(CHARACTERS)
+    let plain = text.chars().filter(char::is_ascii).count();
+    plain.div_ceil(CHARACTERS) + (text.len() - plain).div_ceil(2)
 }
 
 /// Whether taking so many characters out of the prompt would make room for more than the next few
@@ -76,7 +75,7 @@ pub fn is_worth(cycle: &Request, characters: usize, window: usize) -> bool {
 
 /// Whether the model can read this question, with as much room left to answer it as any prompt has.
 pub fn can_be_asked(cycle: &Request, question: &str, window: usize) -> bool {
-    question.chars().count() * 100 <= window * cycle.shorten_at
+    question.chars().count() * 100 <= window * cycle.prompt
 }
 
 /// Whether, after a summary up to `failed` that did not come, another up to `covered` is worth
@@ -115,13 +114,10 @@ pub fn question(cycle: &Request, quest: &str, before: Option<&str>, lines: &[Str
     fill(&cycle.text, &[("{summary-so-far}", &before), ("{messages}", &lines.join("\n")), ("{asked}", quest)])
 }
 
-/// What the model is told of a prompt that is nearly full though nothing can be summed up: `held` is
-/// each thing it can close, with its characters.
-pub fn filled(cycle: &Request, mut held: Vec<(String, usize)>) -> String {
-    held.sort_by_key(|(_, characters)| std::cmp::Reverse(*characters));
-    let named: Vec<String> = held.iter().take(cycle.named).map(|(close, characters)| format!("{close} frees {characters} characters")).collect();
-    let named = if named.is_empty() { "nothing that is open: its instructions, tools and last messages".to_string() } else { named.join("; ") };
-    fill(&cycle.nearly_full, &[("{filled}", &named)])
+/// What could make room, in words: `takes` is each thing that can leave the prompt, with its tokens.
+pub fn filled(named: usize, takes: &[(String, usize)]) -> String {
+    let named: Vec<String> = takes.iter().take(named).map(|(what, tokens)| format!("{what} frees {tokens} tokens")).collect();
+    if named.is_empty() { "nothing that is open: its instructions, tools and last messages fill it".to_string() } else { named.join("; ") }
 }
 
 #[cfg(test)]
@@ -152,13 +148,6 @@ mod tests {
         assert!(ends(&messages, 6).is_empty(), "one more message is no reason for another");
         messages.extend(said("mtmt"));
         assert_eq!(ends(&messages, 6).last(), Some(&7));
-    }
-
-    #[test]
-    fn a_length_is_told_in_words_that_stay_for_many_steps() {
-        let told = |tokens, window| Length::counted(tokens, window).roughly();
-        assert_eq!((told(9130, Some(65536)), told(13000, Some(65536))), ("under 20% of 65536 tokens".to_string(), "under 20% of 65536 tokens".to_string()));
-        assert_eq!((told(0, Some(1000)), told(999, Some(1000)), told(5120, None)), ("under 10% of 1000 tokens".into(), "under 100% of 1000 tokens".into(), "under 10000 tokens".into()));
     }
 
     #[test]

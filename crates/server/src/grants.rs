@@ -16,12 +16,14 @@
 //!
 //! | what is asked                                  | `watch` | `control` | no grant: the switch |
 //! |------------------------------------------------|---------|-----------|----------------------|
-//! | see the sessions: list, screen, output         | yes     | yes       | `may_see_sessions`   |
+//! | see the sessions (list, screen, output), the missions | yes     | yes       | `may_see_sessions`   |
 //! | type into a session, size, stop, remove it     | no      | yes       | `may_type`           |
 //! | open a session, or an ended one again          | no      | yes       | `may_open_sessions`  |
 //! | start an instance                              | no      | yes       | `may_start`          |
-//! | say to an instance, stop it, try again, shorten | no     | yes       | always, as before    |
+//! | say to an instance, stop it or a mission, try again, shorten | no     | yes       | always, as before    |
 //! | answer an instance's question                  | no      | yes       | `may_answer`         |
+//! | see which programs here can think              | yes     | yes       | always               |
+//! | work as you: let a program of yours think, start a run whose program has its own tools, speak to it or to a mission | no | yes | never |
 //!
 //! Seeing the instances is not in the table: every paired device does, as
 //! before, a watching one too. And nothing here can be widened by a
@@ -62,12 +64,17 @@ pub enum Wants {
     SteerInstances,
     /// Answer an instance's question with a yes or a no.
     Answer,
+    /// Have done here what the person could do in a terminal: a program of
+    /// theirs asked, with their sign-in; a run, in a folder of theirs, whose
+    /// program has its own tools.
+    WorkAsYou,
 }
 
 /// What an action on the instances asks for. Every action is named, so a
 /// new one cannot be added without saying here which row it belongs to.
 pub fn wanted_by(action: &Action) -> Wants {
     match action {
+        Action::Start { begin, .. } if !begin.is_empty() => Wants::WorkAsYou,
         Action::Start { .. } => Wants::StartInstances,
         Action::Allow { .. } => Wants::Answer,
         Action::Say { .. } | Action::Stop { .. } | Action::Again { .. } | Action::Shorten { .. } => Wants::SteerInstances,
@@ -83,13 +90,14 @@ pub struct Allowed {
     pub start_instances: bool,
     pub steer_instances: bool,
     pub answer: bool,
+    pub work_as_you: bool,
 }
 
 /// What a device let in to watch may do: see, and nothing else.
-const WATCH: Allowed = Allowed { see_sessions: true, type_into_sessions: false, open_sessions: false, start_instances: false, steer_instances: false, answer: false };
+const WATCH: Allowed = Allowed { see_sessions: true, type_into_sessions: false, open_sessions: false, start_instances: false, steer_instances: false, answer: false, work_as_you: false };
 
 /// What a device let in as the remote control may do: all of it.
-const CONTROL: Allowed = Allowed { see_sessions: true, type_into_sessions: true, open_sessions: true, start_instances: true, steer_instances: true, answer: true };
+const CONTROL: Allowed = Allowed { see_sessions: true, type_into_sessions: true, open_sessions: true, start_instances: true, steer_instances: true, answer: true, work_as_you: true };
 
 /// What a device with this grant may do. The one rule: a grant is all that
 /// counts for a device that has one, and `global` (the person's switches)
@@ -110,6 +118,8 @@ pub fn allowed(grant: Option<Grant>, global: impl FnOnce() -> Global) -> Allowed
                 // No switch ever stood before these: a paired device steers.
                 steer_instances: true,
                 answer: global.may_answer,
+                // Nor is there one for this: only a grant given on this machine lets a device.
+                work_as_you: false,
             }
         }
     }
@@ -125,6 +135,7 @@ impl Allowed {
             Wants::StartInstances => self.start_instances,
             Wants::SteerInstances => self.steer_instances,
             Wants::Answer => self.answer,
+            Wants::WorkAsYou => self.work_as_you,
         }
     }
 
@@ -160,8 +171,9 @@ fn watch_only(wants: Wants) -> Problem {
         Wants::TypeIntoSessions => "it types nothing, and sizes, stops and removes no session",
         Wants::OpenSessions => "it opens no session",
         Wants::StartInstances => "it starts no instance",
-        Wants::SteerInstances => "it says nothing to an instance, and stops none",
+        Wants::SteerInstances => "it says nothing to an instance, and stops neither one nor a mission",
         Wants::Answer => "it answers no question",
+        Wants::WorkAsYou => "it has nothing done here in your name",
     };
     Problem::new(Code::WatchOnly, format!("This device was let in to watch only: {tried}. On the server's own machine it can be made the remote control."))
 }
@@ -174,6 +186,7 @@ fn switched_off(wants: Wants) -> Problem {
         Wants::OpenSessions => Problem::new(Code::OpeningOff, "Opening a session from another device is switched off on the server."),
         Wants::StartInstances => Problem::new(Code::StartOff, "Starting an instance from another device is switched off on the server."),
         Wants::Answer => Problem::new(Code::AnswerOff, "Answering an instance's question from another device is switched off on the server."),
+        Wants::WorkAsYou => Problem::new(Code::ControlOnly, "This works with all the rights you have on the server's machine, so only its remote control may ask for it. A device is made that on the server's own machine."),
         // No switch refuses this, so it is never sent; the line keeps the
         // table whole.
         Wants::SteerInstances => Problem::new(Code::Internal, "Steering an instance has no switch: this refusal should not be seen."),
@@ -183,8 +196,9 @@ fn switched_off(wants: Wants) -> Problem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dry_core::instances::Begin;
 
-    const ALL_WANTS: [Wants; 6] = [Wants::SeeSessions, Wants::TypeIntoSessions, Wants::OpenSessions, Wants::StartInstances, Wants::SteerInstances, Wants::Answer];
+    const ALL_WANTS: [Wants; 7] = [Wants::SeeSessions, Wants::TypeIntoSessions, Wants::OpenSessions, Wants::StartInstances, Wants::SteerInstances, Wants::Answer, Wants::WorkAsYou];
 
     /// Every setting of the five switches: 32 of them.
     fn every_global() -> Vec<Global> {
@@ -198,7 +212,7 @@ mod tests {
 
     /// What a device with this grant may do, under these switches, in the
     /// order of `ALL_WANTS`.
-    fn row(grant: Option<Grant>, global: Global) -> [bool; 6] {
+    fn row(grant: Option<Grant>, global: Global) -> [bool; 7] {
         ALL_WANTS.map(|wants| allowed(grant, || global).may(wants))
     }
 
@@ -235,14 +249,14 @@ mod tests {
     #[test]
     fn a_watching_devices_whole_row_is_see_and_nothing_else() {
         for global in every_global() {
-            assert_eq!(row(Some(Grant::Watch), global), [true, false, false, false, false, false], "{global:?}");
+            assert_eq!(row(Some(Grant::Watch), global), [true, false, false, false, false, false, false], "{global:?}");
         }
     }
 
     #[test]
     fn a_controlling_device_may_do_all_of_it_whatever_the_switches_say() {
         for global in every_global() {
-            assert_eq!(row(Some(Grant::Control), global), [true; 6], "{global:?}");
+            assert_eq!(row(Some(Grant::Control), global), [true; 7], "{global:?}");
         }
     }
 
@@ -277,23 +291,34 @@ mod tests {
     }
 
     #[test]
+    fn only_the_remote_control_has_things_done_as_the_person_whatever_the_switches_say() {
+        for global in every_global() {
+            let may = |grant| allowed(grant, || global).work_as_you;
+            assert_eq!([may(None), may(Some(Grant::Watch)), may(Some(Grant::Control))], [false, false, true], "{global:?}");
+        }
+        assert_eq!(asks(None, Global::default, Wants::WorkAsYou).unwrap_err().code, Code::ControlOnly);
+    }
+
+    #[test]
     fn each_switch_moves_its_own_cell_of_a_device_without_a_grant_and_no_other() {
         let off = Global::default();
-        assert_eq!(row(None, off), [false, false, false, false, true, false]);
+        assert_eq!(row(None, off), [false, false, false, false, true, false, false]);
         let see = Global { may: May { see_sessions: true, ..May::default() }, ..off };
-        assert_eq!(row(None, see), [true, false, false, false, true, false]);
+        assert_eq!(row(None, see), [true, false, false, false, true, false, false]);
         let typing = Global { may: May { type_into_sessions: true, ..May::default() }, ..off };
-        assert_eq!(row(None, typing), [false, true, false, false, true, false]);
+        assert_eq!(row(None, typing), [false, true, false, false, true, false, false]);
         let open = Global { may: May { open_sessions: true, ..May::default() }, ..off };
-        assert_eq!(row(None, open), [false, false, true, false, true, false]);
-        assert_eq!(row(None, Global { may_start: true, ..off }), [false, false, false, true, true, false]);
-        assert_eq!(row(None, Global { may_answer: true, ..off }), [false, false, false, false, true, true]);
+        assert_eq!(row(None, open), [false, false, true, false, true, false, false]);
+        assert_eq!(row(None, Global { may_start: true, ..off }), [false, false, false, true, true, false, false]);
+        assert_eq!(row(None, Global { may_answer: true, ..off }), [false, false, false, false, true, true, false]);
     }
 
     #[test]
     fn every_action_on_the_instances_has_its_row() {
         let id = || "i1".to_string();
-        assert_eq!(wanted_by(&Action::Start { engine: "helper".into(), words: None }), Wants::StartInstances);
+        assert_eq!(wanted_by(&Action::Start { engine: "helper".into(), words: None, begin: Default::default() }), Wants::StartInstances);
+        let theirs = Begin::in_folder("~/notes");
+        assert_eq!(wanted_by(&Action::Start { engine: "helper".into(), words: None, begin: theirs }), Wants::WorkAsYou, "in a folder of the person's");
         assert_eq!(wanted_by(&Action::Allow { id: id(), call: "call-1".into(), yes: true }), Wants::Answer);
         assert_eq!(wanted_by(&Action::Allow { id: id(), call: "call-1".into(), yes: false }), Wants::Answer, "a no is an answer too");
         for steers in [Action::Say { id: id(), words: "hi".into() }, Action::Stop { id: id() }, Action::Again { id: id() }, Action::Shorten { id: id() }] {
@@ -347,7 +372,7 @@ mod tests {
         assert_eq!(sentences[0], "This device was let in to watch only: it types nothing, and sizes, stops and removes no session. On the server's own machine it can be made the remote control.");
         sentences.sort();
         sentences.dedup();
-        assert_eq!(sentences.len(), 5, "each thing has its own sentence");
+        assert_eq!(sentences.len(), 6, "each thing has its own sentence");
         assert_eq!(asks(Some(Grant::Watch), Global::default, Wants::SeeSessions), Ok(()));
         for wants in ALL_WANTS {
             assert_eq!(asks(Some(Grant::Control), Global::default, wants), Ok(()), "{wants:?}");

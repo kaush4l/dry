@@ -1,0 +1,11 @@
+# Ten small requests, and what a right first answer to each opens beside its goal; `reply`: it answers at once.
+reply: What is a palindrome?
+reply: Thanks, that is all for today.
+theme: Make the app dark green.
+app: I want to keep a list of the plants I water, with a page for it.
+python-app | files: Write a script that prints how many words a text file has, and try it on notes.txt.
+files | change-code: What does the file todo.txt in your folder say?
+live: Let us play a guessing game with a score that goes up here in the chat.
+memory: What did I tell you last week about my sister's birthday?
+web-app: Build me a small web page that converts miles to kilometres.
+app-agents: Make me an agent that only corrects my spelling.

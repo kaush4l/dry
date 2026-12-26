@@ -26,7 +26,7 @@
 //! An id is checked before it is put in a path (`session_id`): another id
 //! would change the path, so it is refused here, before anything is sent.
 
-use crate::actions::problem_in;
+use dry_core::remote::problem_in;
 use crate::calls::{self, Reply, sentence_for};
 use crate::connect::pinned_agent;
 use crate::pairing::SavedPairing;

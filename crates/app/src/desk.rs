@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 use crate::sessions::work as sessions;
 use crate::store::Store;
 use crate::tools::may::Marks;
-use crate::tools::model;
+use crate::tools::{model, own};
 use crate::{kinds, picture, view};
 use turn::Who;
 
@@ -47,6 +47,25 @@ pub enum Came {
     Work(Machine, Work),
     /// Of the places it has to work in (`sessions/work/environments.rs`).
     Env(Env),
+    /// A tool of the person's own is to run (`tools/own.rs`), for whoever this is.
+    Own(own::Ready, String),
+}
+
+impl Came {
+    /// A tool of the person's own that may run; else what they are to be shown first, in words.
+    #[cfg(all(unix, not(target_os = "ios")))]
+    pub fn into_ready(self) -> Result<Result<own::Ready, String>, String> {
+        match self {
+            Came::Own(ready, _) => Ok(Ok(ready)),
+            Came::Asks(question) => {
+                let runs = question.shown["it runs"].as_str().or(question.shown["it starts"].as_str()).unwrap_or_default();
+                let with = &question.shown["with"]["with"];
+                Ok(Err(if with.is_null() || with == &json!({}) { runs.to_string() } else { format!("{runs}\n{with}") }))
+            }
+            Came::Said(Err(why)) => Err(why),
+            _ => Err("this is no tool of the person's own".to_string()),
+        }
+    }
 }
 
 /// What the person is shown before something is done.
@@ -75,6 +94,9 @@ pub fn run(wish: &Wish, allowed: Option<bool>, cx: &mut App) -> Came {
     if let Wish::Env(env) = wish {
         return Came::Env(env.clone());
     }
+    if let Some((with, by)) = own_of(wish) {
+        return crate::with_store(cx, |store| of_the_persons(store, with, by, allowed)).unwrap_or_else(|problem| Came::Said(Err(problem)));
+    }
     let shot = match wish {
         Wish::Viewport => Some(Shot::Viewport),
         Wish::WholePage { name, width } => Some(Shot::WholePage { name: name.clone(), width: *width }),
@@ -94,6 +116,44 @@ pub fn run(wish: &Wish, allowed: Option<bool>, cx: &mut App) -> Came {
         }
     }
     came
+}
+
+/// What a wish for a tool of the person's own gives it, and whose it is, by whichever way it is called.
+fn own_of(wish: &Wish) -> Option<(Value, String)> {
+    match wish {
+        Wish::Own { tool, with, by } => Some((json!({ "tool": tool, "with": with }), by.clone())),
+        Wish::Call { tool, with } if dry_core::ui::keys::as_called(tool.trim()) == own::RUN => Some((with.clone(), "a chat".to_string())),
+        _ => None,
+    }
+}
+
+/// One of the person's own tools, to run where it holds nobody up; or what stands before it.
+pub(crate) fn of_the_persons(store: &dyn Store, with: Value, by: String, allowed: Option<bool>) -> Came {
+    match model::may_run(store, with, allowed) {
+        Ok(Ok(ready)) => Came::Own(ready, by),
+        Ok(Err(call)) => Came::Asks(Question { tool: call.name, shown: call.with, mark: call.id }),
+        Err(why) => Came::Said(Err(why)),
+    }
+}
+
+/// Runs it on a thread of its own, and ends it when nobody waits for the answer any more.
+pub(crate) async fn runs(ready: own::Ready, by: String, answer: &mut Answer) -> Result<String, String> {
+    /// Sets it when it is let go of, before the end or after it.
+    struct Ends(model::Until);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let ends = Ends(Default::default());
+    let (tell, told) = futures_channel::oneshot::channel();
+    let until = ends.0.clone();
+    #[cfg(target_family = "wasm")]
+    let _ = tell.send(ready.run(&by, &until));
+    #[cfg(not(target_family = "wasm"))]
+    std::thread::spawn(move || tell.send(ready.run(&by, &until)));
+    let came = answer.or_let_go(told).await.ok_or("the person stopped the request")?;
+    came.unwrap_or_else(|_| Err("it ended with no answer".to_string()))
 }
 
 /// Do a wish the person said yes to, as it was `shown` to them: when it would do something else by now, be it
@@ -135,6 +195,13 @@ pub async fn fulfil(wish: &Wish, who: &Who, answer: &mut Answer, ask: impl Async
     if is_new && (changes.is_none() || matches!(came, Came::Said(Err(_)))) {
         cx.update(|cx| turn::give_back(who, cx));
     }
+    if let (Came::Said(Ok(words)), Some(page)) = (&mut came, new_page(wish).filter(|_| matches!(who, Who::Chat { .. }))) {
+        let open = Wish::Call { tool: "set_preferences".to_string(), with: json!({ "page": page }) };
+        // (Where the person wants to be asked before a page is opened, it is not.)
+        if let Came::Said(Ok(_)) = cx.update(|cx| run(&open, None, cx)) {
+            words.push_str(". The page is open now, laid out by the app.");
+        }
+    }
     let and_waited = |words: String| match &waited {
         Some(other) => format!("{words}\n(This waited until {other} was done changing the app.)"),
         None => words,
@@ -147,7 +214,16 @@ pub async fn fulfil(wish: &Wish, who: &Who, answer: &mut Answer, ask: impl Async
         },
         Came::Work(machine, work) => sessions::does(machine, &work, who.whose(), answer, ask, cx).await.map(Said::from),
         Came::Env(env) => answer.or_let_go(sessions::environments::does(&env, ask, cx)).await.unwrap_or_else(|| Err(stopped())).map(Said::from),
+        Came::Own(ready, by) => runs(ready, by, answer).await.map(and_waited).map(Said::from),
         Came::Asks(_) => Err("the person was asked, and it asks again".to_string()),
+    }
+}
+
+/// The page a chat opens by itself once it is made: the one the app wrote for a new list.
+fn new_page(wish: &Wish) -> Option<&str> {
+    match wish {
+        Wish::Create { kind, name, .. } if kinds::named(kind).0.name == "list" => Some(name.trim()),
+        _ => None,
     }
 }
 
@@ -186,22 +262,7 @@ pub fn asked_in(store: &dyn Store, wish: &Wish) -> Option<Question> {
     if let Came::Asks(question) = in_store(store, wish, None) { Some(question) } else { None }
 }
 
-/// Whether a yes to this may hold for the next of its kind, for as long as a quest lasts. Never for a file the
-/// app ships: that is a change of the app itself.
-pub fn may_hold_for_more(store: &dyn Store, wish: &Wish) -> bool {
-    let (is_shipped, call) = match wish {
-        Wish::Create { kind, name, .. } | Wish::Update { kind, name, .. } => (kinds::is_shipped(kind, name), called(store, wish)),
-        Wish::Set { address, .. } => {
-            let (kind, name, _) = kinds::address(address);
-            (kinds::is_shipped(kind, name), called(store, wish))
-        }
-        Wish::Call { .. } => (false, called(store, wish)),
-        _ => return false,
-    };
-    !is_shipped && call.is_ok_and(|(tool, with)| model::may_hold_for_more(store, &tool, &with))
-}
-
-fn in_store(store: &dyn Store, wish: &Wish, allowed: Option<bool>) -> Came {
+pub(crate) fn in_store(store: &dyn Store, wish: &Wish, allowed: Option<bool>) -> Came {
     if let Wish::Tools { about } = wish {
         return Came::Said(Ok(model::listed(&Marks::read(store), about)));
     }
@@ -233,7 +294,7 @@ fn called(store: &dyn Store, wish: &Wish) -> Result<(String, Value), String> {
         Wish::Set { address, value } => ("set", json!({ "address": address, "value": value })),
         Wish::Delete { kind, name } => ("remove", json!({ "kind": kind, "name": name })),
         Wish::Call { tool, with } => (tool.as_str(), with.clone()),
-        Wish::Tools { .. } | Wish::Viewport | Wish::WholePage { .. } | Wish::Work(..) | Wish::Env(..) => return Err("not the store's to give".to_string()),
+        Wish::Own { .. } | Wish::Tools { .. } | Wish::Viewport | Wish::WholePage { .. } | Wish::Work(..) | Wish::Env(..) => return Err("not the store's to give".to_string()),
     };
     Ok((tool.to_string(), with))
 }
@@ -306,6 +367,7 @@ mod tests {
             Came::Look(shot) => Err(format!("looks: {shot:?}")),
             Came::Work(_, work) => Err(format!("works: {work:?}")),
             Came::Env(env) => Err(format!("goes: {env:?}")),
+            Came::Own(_, by) => Err(format!("runs for {by}")),
         }
     }
 
@@ -414,7 +476,7 @@ mod tests {
             }
         }
         assert!(said(&store, &Wish::List { kind: String::new() }).unwrap().contains("Only read: permissions, tool-marks"));
-        assert!(said(&store, &Wish::List { kind: String::new() }).unwrap().starts_with("Kinds: page, component, object, pet, theme, key, prompt, word, model, agent, role, skill, artifact, phase, response, cycle, shape, engine. Only app.set changes: preference. Only read: element.\nObjects whose"));
+        assert!(said(&store, &Wish::List { kind: String::new() }).unwrap().starts_with("Kinds: page, component, object, pet, theme, key, prompt, word, model, agent, role, skill, artifact, response, cycle, tool, engine, list. Only app.set changes: preference. Only read: element.\nObjects whose"));
     }
 
     #[test]
@@ -459,8 +521,8 @@ mod tests {
 
     /// Every example the skill gives is called as a model would call it, by a person who says yes.
     #[test]
-    fn every_example_of_the_skill_app_change_can_be_done() {
-        let skill = include_str!("../../chat/shipped/skills/app-change.md");
+    fn every_example_of_the_skills_of_the_app_can_be_done() {
+        let skill = concat!(include_str!("../../chat/shipped/skills/app.md"), "\n", include_str!("../../chat/shipped/skills/theme.md"));
         let (desk, mut wishes) = chat::desk::desk();
         let app = chat::desk::app(&desk);
         let store = Database::in_memory();
@@ -479,21 +541,25 @@ mod tests {
                 done.push(said.unwrap_or_else(|why| panic!("{call}\n{why}")));
             }
         }
-        assert_eq!(done.len(), 5, "{done:#?}");
+        assert_eq!(done.len(), 2, "{done:#?}");
         let preferences: dry_core::Preferences = state::read_or_new(&store, state::PREFERENCES);
         let (look, _) = state::read_themes(&store).0.with_preferences(&preferences, &[]);
         assert_eq!(look.picture(dry_core::id::PICTURE_BACKGROUND).unwrap().as_str(), "drawing-1");
     }
 
-    /// The skill's table of kinds is the declarations': when they differ, the right one is printed.
+    /// The skills' tables of kinds are the declarations', each kind in one of them: when they differ, the right
+    /// line is printed.
     #[test]
-    fn the_skill_app_change_has_every_kind_as_it_is_declared() {
+    fn the_skills_have_every_kind_as_it_is_declared() {
         use kinds::Does;
-        let lines: String = kinds::EVERY.iter().map(|kind| format!("| {} | {} |\n", kind.name, kind.about)).collect();
+        let skills = concat!(include_str!("../../chat/shipped/skills/app.md"), include_str!("../../chat/shipped/skills/app-agents.md"));
+        for kind in &kinds::EVERY {
+            let line = format!("| {} | {} |\n", kind.name, kind.about);
+            assert_eq!(skills.matches(&line).count(), 1, "in crates/chat/shipped/skills, app.md or app-agents.md is to have:\n{line}");
+        }
         let set: Vec<&str> = kinds::EVERY.iter().filter(|kind| kind.calls.contains(&Does::Set)).map(|kind| kind.name).collect();
-        let right = format!("{lines}\napp.set is for one of these: {}.\n", set.join(", "));
-        let skill = include_str!("../../chat/shipped/skills/app-change.md");
-        assert!(skill.contains(&format!("| --- | --- |\n{right}\n")), "the table in crates/chat/shipped/skills/app-change.md is to be:\n{right}");
+        let right = format!("app.set is for one of these: {}.\n", set.join(", "));
+        assert!(skills.contains(&right), "crates/chat/shipped/skills/app.md is to have:\n{right}");
         // And how one is written comes with the names of its kind.
         for kind in kinds::EVERY.iter().filter(|kind| kind.calls.contains(&Does::Save) && kind.name != "record") {
             let Came::Said(said) = in_store(&Database::in_memory(), &Wish::List { kind: kind.name.into() }, Some(true)) else { panic!("asks again") };
@@ -562,23 +628,21 @@ mod tests {
         type Holds = fn(&dyn Store, &dyn Fn(&str) -> String) -> bool;
         let asked: [(&str, Holds); 5] = [
             ("Make a skill called haiku that says how a haiku is written, and give it to the agent builder.", |_, now| {
-                now("skill/haiku#description") != "" && now("agent/builder#skills").contains("haiku") && now("agent/builder#skills").contains("show-design")
+                now("skill/haiku#description") != "" && now("agent/builder#skills").contains("haiku") && now("agent/builder#skills").contains("change-code")
             }),
             ("Make an agent called reader that only reads files: it must not be able to write, change or run anything.", |_, now| {
                 let tools = now("agent/reader#tools");
-                now("agent/reader#instructions") != "" && !tools.is_empty() && tools.split(',').all(|tool| ["files.open", "files.close"].contains(&tool.trim())) && now("agent/reader#artifacts") == ""
+                now("agent/reader#instructions") != "" && !tools.is_empty() && tools.split(',').all(|tool| ["files.open"].contains(&tool.trim())) && now("agent/reader#artifacts") == ""
             }),
             ("In the file of the request, the sentence `same-again` ends with the words try something else. Change the word else to new there.", |_, now| {
                 now("request#same-again") == "Once more will not change it: try something new."
             }),
             ("Make a theme called Dune from two colours: sand #E8D5B0 and rust #B4532A.", |_, now| now("theme/Dune").to_uppercase().contains("#E8D5B0") && now("theme/Dune").to_uppercase().contains("#B4532A")),
-            ("I changed the phase design and do not like it any more. Put it back as it came with the app.", |store, now| {
-                now("phase/design#description") != "Mine." && kinds::list(store, "phase").is_ok_and(|all| !all.contains(kinds::THEIRS))
-            }),
+            ("I changed the skill design and do not like it any more. Put it back as it came with the app.", |_, now| now("skill/design#description") != "Mine."),
         ];
         let store = Database::in_memory();
         let set = |address: &str, value: &str| crate::tools::call(&store, "set", json!({ "address": address, "value": value })).unwrap();
-        set("phase/design#description", "Mine.");
+        set("skill/design#description", "Mine.");
         let mut failed = Vec::new();
         for (words, holds) in asked {
             let sent = talk::Talk::new(&store).say("chat", words);
@@ -590,7 +654,7 @@ mod tests {
                 failed.push(words);
             }
         }
-        for (kind, name) in [("skill", "haiku"), ("agent", "builder"), ("agent", "reader"), ("cycle", "request"), ("theme", "Dune"), ("phase", "design")] {
+        for (kind, name) in [("skill", "haiku"), ("agent", "builder"), ("agent", "reader"), ("cycle", "request"), ("theme", "Dune"), ("skill", "design")] {
             println!("\n== {kind}/{name}\n{}", read(&store, kind, name).unwrap_or_else(|why| why));
         }
         assert!(failed.is_empty(), "{failed:?}");

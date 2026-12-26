@@ -45,13 +45,15 @@
 //! the agent kept with the instance says of itself.
 //!
 //! Ending: `stop` ends every server of one instance (the person stopped
-//! its run), and a host that quits ends them all (`dry_agent::piped::
+//! its run), `end_those_done` those whose engine says so once the run has
+//! answered, and a host that quits ends them all (`dry_agent::piped::
 //! kill_all`). Each is ended with everything it started.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use dry_core::engine::{Agent, Call, Heard, Run, Server, Turn, cut_to_most};
+use dry_core::engine::{Agent, Call, Heard, Request, Run, Server, Turn, cut_to_most};
+use dry_core::instances::Doing;
 use dry_core::machine::{Answer, Ask, Machine};
 use dry_core::mcp::{Client, Tool, through};
 
@@ -149,6 +151,9 @@ pub fn call(job: &Job, call: &Call, machine: &mut dyn Machine) -> Heard {
     };
     match through::call(machine, &server.name, client, tool, &call.with) {
         Ok(outcome) => {
+            if let Some(picture) = outcome.picture().filter(|picture| picture.len() <= MOST_OF_A_PICTURE) {
+                pictures().insert((job.id.clone(), call.id.clone()), picture);
+            }
             let said = outcome.said();
             let words = if said.is_empty() { "(the tool gave back nothing)".to_string() } else { said };
             Heard::CameBack { words: cut_to_most(words), failed: outcome.failed }
@@ -167,12 +172,36 @@ pub fn call(job: &Job, call: &Call, machine: &mut dyn Machine) -> Heard {
     }
 }
 
+/// The largest picture a model is shown, as it is sent.
+const MOST_OF_A_PICTURE: usize = 5 * 1024 * 1024;
+
+/// The pictures that calls gave back, by the instance and the call, until its model is told what came of them. A run
+/// keeps words alone.
+fn pictures() -> MutexGuard<'static, BTreeMap<(String, String), String>> {
+    static PICTURES: Mutex<BTreeMap<(String, String), String>> = Mutex::new(BTreeMap::new());
+    PICTURES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a session is asked, with each picture beside the words of the call that gave it: its model sees what it made.
+pub fn with_pictures(id: &str, request: &Request) -> Request {
+    let mut request = request.clone();
+    for result in request.body["results"].as_array_mut().into_iter().flatten() {
+        let call = result["id"].as_str().unwrap_or_default().to_string();
+        if let Some(picture) = pictures().remove(&(id.to_string(), call)) {
+            result["picture"] = picture.into();
+        }
+    }
+    request
+}
+
 /// End every server of one instance, and forget what was kept of them:
 /// the person stopped its run. One needed later is started again then.
 /// Gives how many programs were ended.
 pub fn stop(id: &str) -> usize {
     all().retain(|(of, _), _| of != id);
+    pictures().retain(|(of, _), _| of != id);
     dry_agent::session::end(id);
+    crate::tools::own::end(id);
     dry_agent::piped::kill_session(id)
 }
 
@@ -182,6 +211,33 @@ pub fn stop(id: &str) -> usize {
 pub fn stop_those_stopped(wholes: &[Whole]) {
     for stopped in wholes.iter().filter(|whole| whole.run.stopped) {
         stop(&stopped.instance.id);
+    }
+}
+
+/// End each server that is to end with the work (`- ends: when-done`), of every run that is done: it answered, and waits
+/// for the person. What it is asked next starts it again.
+pub fn end_those_done(wholes: &[Whole]) {
+    for (id, server) in ends_with_the_work(wholes) {
+        if all().remove(&(id.clone(), server.clone())).is_some() {
+            dry_agent::piped::kill_one(&id, &through::program(&server));
+        }
+    }
+}
+
+fn ends_with_the_work(wholes: &[Whole]) -> Vec<(String, String)> {
+    let done = wholes.iter().filter(|whole| !whole.run.turns.is_empty() && whole.shown().instance.doing == Doing::Waiting);
+    done.flat_map(|whole| {
+        let servers = whole.instance.agent.iter().flat_map(|agent| &agent.engine.mcp);
+        servers.filter(|server| server.ends_when_done).map(|server| (whole.instance.id.clone(), server.name.clone()))
+    })
+    .collect()
+}
+
+/// Tell each program that is in the middle of a call of its own what the
+/// person said meanwhile. What it was told already it is not told again.
+pub fn tell(wholes: &[Whole]) {
+    for one in wholes.iter().filter(|one| !one.instance.told.is_empty() && !one.run.stopped) {
+        dry_agent::session::say(&one.instance.id, &one.instance.told);
     }
 }
 
@@ -320,6 +376,7 @@ mod tests {
         MemoryMachine::default().with_programs(move |_, line| {
             let mut ended = None;
             let answer = server.hear(line, &mut |tool, given| match tool {
+                "add" if given["a"] == "draw" => Outcome::from_json(&json!({ "content": [{ "type": "image", "mimeType": "image/png", "data": "AAAA" }] })),
                 "add" => Outcome::ok((given["a"].as_i64().unwrap_or(0) + given["b"].as_i64().unwrap_or(0)).to_string()),
                 _ => {
                     ended = Some(Ended::Code(3));
@@ -347,6 +404,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_server_that_ends_with_the_work_does_and_only_once_the_run_has_answered() {
+        let written = ADDER.replace("  - tools: *", "  - tools: *\n  - ends: when-done\n- notes: python3 notes.py");
+        let mut agent = job("serving-ends", 1, true).agent;
+        agent.engine = Engine::read("adder", &written).unwrap();
+        let kept = json!({ "number": 1, "engine": "adder", "model": "local", "agent": agent });
+        let mut kept: crate::instances::Instance = serde_json::from_value(kept).unwrap();
+        kept.id = "helper-1".into();
+        let instance = |run: &Run| Whole { instance: kept.clone(), run: run.clone() };
+        let mut run = Run::new("adder");
+        assert_eq!(ends_with_the_work(&[instance(&run)]), [], "it was asked nothing yet");
+        run.turns.push(Turn::Person { words: "Add".into() });
+        assert_eq!(ends_with_the_work(&[instance(&run)]), [], "it is at work");
+        run.turns.push(Turn::Model(dry_core::engine::Answer { words: "5".into(), ..Default::default() }));
+        assert_eq!(ends_with_the_work(&[instance(&run)]), [("helper-1".to_string(), "calc".to_string())]);
+    }
+
+    #[test]
     fn a_server_is_started_at_the_first_need_and_its_tool_list_is_asked_for_once() {
         let (job, mut machine) = (job("serving-lazy", 1, true), machine());
         assert_eq!(starts(&machine), 0, "nothing starts before it is needed");
@@ -362,6 +436,18 @@ mod tests {
         assert_eq!(starts(&machine), 1);
         // A tool it does not have is said with those it has, and never sent to it.
         assert_eq!(calls(&job, &mut machine, "calc.fly", json!({})), ("The MCP server calc has no tool named fly. Its tools are: calc.add, calc.die.".into(), true));
+        stop(&job.id);
+    }
+
+    #[test]
+    fn a_picture_a_call_gives_back_goes_once_to_the_model_beside_its_words() {
+        let (job, mut machine) = (job("serving-picture", 1, true), machine());
+        assert_eq!(calls(&job, &mut machine, "calc.add", json!({ "a": "draw" })), ("(image content)".into(), false));
+        let asked = Request { path: String::new(), headers: Vec::new(), key: dry_core::engine::KeyAs::Bearer, body: json!({ "results": [{ "id": "a", "words": "(image content)" }, { "id": "b", "words": "5" }] }) };
+        assert_eq!(with_pictures("another", &asked), asked);
+        let sent = with_pictures(&job.id, &asked).body;
+        assert_eq!((&sent["results"][0]["picture"], &sent["results"][1]["picture"]), (&json!("data:image/png;base64,AAAA"), &json!(null)));
+        assert_eq!(with_pictures(&job.id, &asked), asked, "it is sent once");
         stop(&job.id);
     }
 

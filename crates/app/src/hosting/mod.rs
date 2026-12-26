@@ -35,6 +35,7 @@
 //! | `jobs.rs`     | the instances' slow steps, each on a thread of its own |
 //! | `computer.rs` | what only a computer runs: the terminals and the server |
 //! | `phone.rs`    | the same for a phone: nothing |
+//! | `missions.rs` | the missions: a thread for each, and what its agents ask of this computer |
 //! | `reach.rs`    | the sessions as a user lists, reads and types into them; a tool called for a user |
 //! | `wait.rs`     | whether what a user waits for is so yet: a text on a screen, quiet, an end, a reply |
 //!
@@ -59,6 +60,8 @@ mod jobs;
 #[cfg(not(target_os = "ios"))]
 pub mod local;
 mod lock;
+#[cfg(all(unix, not(target_os = "ios")))]
+pub mod missions;
 #[cfg(target_os = "ios")]
 mod phone;
 pub mod reach;

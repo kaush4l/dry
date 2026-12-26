@@ -15,7 +15,7 @@ use chrono::Timelike as _;
 
 use dry_core::ui::chart::{self, Chart};
 use dry_core::ui::reply::{Picture, cells};
-use dry_core::ui::{AlertLook, ButtonLook, Call, CardLook, Change, ChartLook, Element, InputLook, LabelLook, Measure, Node, NotificationLook, PageTitleLook, Part, Size, TagLook, TerminalLook, ThemeParts, TileLook, Words, icon, measure, pane, word};
+use dry_core::ui::{AlertLook, ButtonLook, Call, CardLook, Change, ChartLook, Element, InputLook, LabelLook, Measure, Node, NotificationLook, PageTitleLook, PickLook, Part, Size, TagLook, TerminalLook, ThemeParts, TileLook, Words, icon, measure, pane, word};
 use dry_core::{Region, id as token};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, Keystroke, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, div, px, relative};
@@ -78,13 +78,15 @@ use crate::components::{Typed, arrive};
 // left out of this list is a gap on the screen, which the gallery shows.
 gpui_kit_assets::icon_assets!(pub Icons, [
     Activity, ArrowLeft, ArrowUp, Bot, Calendar, Cat, Columns2, Cpu, Database, FileText, Keyboard, LayoutDashboard, MessageSquare, Palette, Server, Settings2, ShieldCheck, Smartphone, Sparkles, Terminal, Type,
-    Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, Close, Copy, Ear, EarOff, Ellipsis, File, Folder, Inbox, Info, Loader,
+    Check, ChevronDown, Eye, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleX, Close, Copy, Ear, EarOff, Ellipsis, File, Folder, Inbox, Info, Loader,
     Mic, MicOff, Minus, PanelBottom, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Square, Star, StarFill, TriangleAlert, Volume2, VolumeX,
 ]);
 
 /// Draw one element of the skeleton. Every element comes through here, so
 /// every one arrives the same way.
 pub fn draw(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut own = kept.unheard();
+    let kept = if dry_core::ui::reply::is_kept(&node.id) { &mut own } else { kept };
     // In a column an element has the column's width to fill; in a row (the
     // header, the footer) it sits beside others, as wide as it makes itself.
     let in_column = !matches!(node.region, Region::Header | Region::Footer);
@@ -146,8 +148,7 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::DescriptionList { holds } => description_list(&holds, kept, window, cx),
         Element::Dialog { text, title, holds } => dialog(id, shown(text.clone()), shown(title.unwrap_or(text)), holds, kept),
         Element::Empty { title, about, holds } => empty(shown(title), about.map(shown), &holds, kept, window, cx),
-        Element::ChangedLines { lines } => changed_lines(&lines, cx),
-        Element::Flow { steps, look } => signs::steps(&id, &steps, look, window, cx),
+        Element::ChangedLines { lines, numbers } => changed_lines(&lines, numbers.as_deref(), cx),
         Element::FolderPicker { hint, value } => folder_picker(id, hint.map(shown), value.map(shown), kept, window, cx),
         Element::Form { object, button, holds } => form(id, object, button.map(shown), &holds, kept, window, cx),
         Element::Grid { holds } => grid(&holds, kept, window, cx),
@@ -168,12 +169,13 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::PageTitle { about, look } => page_title(id, about.map(shown), themed(look, PageTitleLook::THEMES, "page-title", PageTitleLook::named, cx), cx),
         Element::Palette { hint } => palette(id, hint.map(shown), kept, cx),
         Element::Pagination { pages } => pagination(id, pages, kept, cx),
-        Element::Pick { text, about, sign, place, open, call, look } => {
-            let said = signs::Said { text: shown(text), about: about.map(shown), sign: sign.as_deref().map(str::to_string), place: place.map(shown), is_open: open.is_some() };
+        Element::Pick { text, about, sign, fold, deep, open, call, look } => {
+            let deep = deep.and_then(|deep| deep.parse().ok()).unwrap_or_default();
+            let said = signs::Said { text: shown(text), about: about.map(shown), sign: sign.as_deref().map(str::to_string), fold: fold.map(|fold| &*fold == "open"), deep, is_open: open.is_some() };
             signs::pick(id, said, look, call, kept, cx)
         }
-        // Only a map puts it in its place; anywhere else it is what it holds.
-        Element::Place { holds, .. } => stack(&holds, kept, window, cx).into_any_element(),
+        // Only a map puts it in its place; anywhere else it is a map of its own.
+        Element::Place { .. } => map::map(&id, std::slice::from_ref(node), kept, window, cx),
         Element::Popover { text, holds } => popover(id, shown(text), holds, kept),
         Element::Progress { percent } => progress(id, percent),
         Element::Qr { link } => qr(id, shown(link)),
@@ -209,7 +211,7 @@ fn library(node: &Node, kept: &mut Typed, window: &mut Window, cx: &mut App) -> 
         Element::Workspace { layout } => workspace(id, layout.as_deref(), kept, window, cx),
         Element::Chat => crate::chat::draw(&id, kept, window, cx),
         Element::Agents => crate::agents::draw(&id, kept, window, cx),
-        Element::QuestBox { hint, quest, item, button } => crate::quests::ask::draw(&id, crate::quests::ask::To { hint: hint.map(shown), quest, item, button: button.map(shown) }, kept, window, cx),
+        Element::QuestBox { hint, quest, item, question, button } => crate::quests::ask::draw(&id, crate::quests::ask::To { hint: hint.map(shown), quest, item, question, button: button.map(shown) }, kept, window, cx),
     }
 }
 
@@ -718,15 +720,26 @@ fn empty(title: SharedString, about: Option<SharedString>, holds: &[Node], kept:
 /// What changed in a text, a line under a line: each has its mark first,
 /// `+` for one added and `-` for one removed (core's `Diff::text`), and the
 /// theme's colour for it, so neither sign is the only one.
-fn changed_lines(lines: &str, cx: &App) -> AnyElement {
+fn changed_lines(lines: &str, numbers: Option<&str>, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let colour = |line: &str| match line.as_bytes().first() {
-        Some(b'+') => theme.success,
-        Some(b'-') => theme.danger,
-        _ => theme.muted_foreground,
-    };
-    let drawn = lines.lines().map(|line| div().w_full().text_color(colour(line)).child(SharedString::from(line.to_string())));
-    v_flex().w_full().min_w_0().in_style(&text::code(cx)).children(drawn).into_any_element()
+    let (quiet, note) = (theme.muted_foreground, style(text::NOTE_CODE, cx));
+    // Two columns of numbers, as wide as the longest of them.
+    let numbers: Vec<(&str, &str)> = numbers.unwrap_or_default().lines().map(|line| line.trim().split_once(' ').unwrap_or((".", "."))).collect();
+    let letters = numbers.iter().map(|(was, is)| was.len().max(is.len())).max().unwrap_or_default();
+    let wide = note.size.unwrap_or(body(cx)) * 0.66 * letters as f32 + px(6.);
+    let drawn = lines.lines().enumerate().map(|(at, line)| {
+        let colour = match line.as_bytes().first() {
+            Some(b'+') => Some(theme.success),
+            Some(b'-') => Some(theme.danger),
+            _ => None,
+        };
+        let is_left_out = line.starts_with('…');
+        let number = |of: &str| div().flex_none().w(wide).text_right().text_color(quiet.opacity(0.8)).child(if of == "." { String::new() } else { of.to_string() });
+        let both = numbers.get(at).filter(|_| !is_left_out).map(|(was, is)| [number(was), number(is)]);
+        let words = div().flex_1().min_w_0().when(is_left_out, |words| words.text_center()).text_color(colour.unwrap_or(quiet)).child(SharedString::from(line.to_string()));
+        h_flex().w_full().min_w_0().items_start().gap(px(8.)).when_some(colour, |line, colour| line.bg(colour.opacity(0.08))).children(both.into_iter().flatten()).child(words)
+    });
+    v_flex().w_full().min_w_0().in_style(&note).children(drawn).into_any_element()
 }
 
 /// A box for a folder's path and, where the system's folders can be
@@ -771,9 +784,10 @@ fn form(id: SharedString, keeps: Option<Call>, words: Option<SharedString>, hold
     for part in holds {
         form = form.child(field().label(shown(part.words.clone())).child(stack(&part.holds, kept, window, cx)));
     }
+    // (What it keeps is what its fields show: also in a reply the person presses this one for themselves.)
     let press = keeps.map(|call| {
         let words = words.unwrap_or_else(|| crate::chat::ink::language(cx).say(word::ELEMENTS_SAVE).into());
-        h_flex().child(button(format!("{id}, its button").into(), words, Presses { call: Some(call), say: None }, ButtonLook::Primary, Size::Medium, kept, cx))
+        h_flex().child(button(format!("{id}, its button").into(), words, Presses { call: Some(call), say: None }, ButtonLook::Primary, Size::Medium, &kept.unheard(), cx))
     });
     let refused = refusal(&id);
     let why = kept.find::<String>(&refused).map(|why| Alert::error(SharedString::from(refused), why.read(cx).clone()));
@@ -1014,7 +1028,6 @@ fn label(id: &SharedString, text: SharedString, about: Option<SharedString>, sta
         LabelLook::Figure => return figure(id, text, about, state, cx),
         LabelLook::Heading => return heading(text, about, cx),
         LabelLook::Name => return name(text, about, cx),
-        LabelLook::Moment => return moment(text, state, cx),
         LabelLook::Under => return under_words(id.clone(), text, about, cx),
         _ => {}
     }
@@ -1050,18 +1063,6 @@ fn name(text: SharedString, about: Option<SharedString>, cx: &App) -> AnyElement
 fn under_words(id: SharedString, text: SharedString, about: Option<SharedString>, cx: &App) -> AnyElement {
     let about = about.map(|about| div().w_full().in_style(&style(text::SMALL, cx)).text_color(cx.theme().muted_foreground).child(about));
     v_flex().w_full().min_w_0().gap(gap(cx) * 0.25).children(about).child(Label::new(text).id(id).min_w_0()).into_any_element()
-}
-
-/// What goes on just now, as high whatever it says: two lines where a place on the map has little room.
-fn moment(text: SharedString, state: Option<&str>, cx: &App) -> AnyElement {
-    const LINE: f32 = 1.45;
-    let small = style(text::SMALL, cx);
-    let colour = if state == Some("needs-you") { hsla(cx.global::<CurrentLook>().0.color(token::COLOR_WARNING)) } else { cx.theme().muted_foreground };
-    let stands = cx.try_global::<map::Moment>().copied().unwrap_or(map::Moment::OneLine);
-    let lines = if stands == map::Moment::OneLine { 1 } else { 2 };
-    let high = small.size.unwrap_or(body(cx)) * LINE * lines as f32;
-    let words = div().w_full().min_w_0().whitespace_normal().in_style(&small.times(1., LINE)).line_clamp(lines).text_ellipsis();
-    v_flex().w_full().h(high).when(stands == map::Moment::TwoAtFoot, |all| all.justify_end()).child(words.text_color(colour).child(text)).into_any_element()
 }
 
 /// Words that change from moment to moment, where nothing opens the rest of them: one line, cut where it is too long,
@@ -1261,6 +1262,7 @@ fn row(holds: &[Node], kept: &mut Typed, window: &mut Window, cx: &mut App) -> A
             let is_own = *look == LabelLook::Figure && words > 1;
             div().when_else(is_own, |place| place.flex_none().max_w_full(), |place| place.flex_1().min_w(px(NAMED))).child(drawn).into_any_element()
         }
+        Element::Pick { look: PickLook::Line | PickLook::Code, .. } if holds.len() > 1 => div().flex_1().min_w(px(NAMED)).child(drawn).into_any_element(),
         _ => drawn,
     };
     let drawn: Vec<AnyElement> = inside(holds, kept, window, cx).into_iter().zip(holds).map(|(drawn, node)| place(drawn, node)).collect();

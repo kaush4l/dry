@@ -76,6 +76,14 @@ impl Outcome {
         Outcome { content, failed: result["isError"].as_bool().unwrap_or(false) }
     }
 
+    /// The first picture it gives back, by an address that carries it (`data:image/png;base64,…`).
+    pub fn picture(&self) -> Option<String> {
+        self.content.iter().find_map(|part| match part {
+            Part::Other(other) if other["type"] == "image" => Some(format!("data:{};base64,{}", other["mimeType"].as_str()?, other["data"].as_str()?)),
+            _ => None,
+        })
+    }
+
     /// What it says, whether the call worked or not: its text parts, one
     /// after another, and a line naming each part that is not text.
     pub fn said(&self) -> String {
@@ -102,6 +110,7 @@ mod tests {
         assert_eq!(Outcome::of(Err("bad".into())), Outcome::failed("bad"));
         let image = json!({ "type": "image", "data": "AAAA", "mimeType": "image/png" });
         let shot = Outcome { content: vec![Part::Text("a page".into()), Part::Other(image.clone())], failed: false };
+        assert_eq!((shot.picture().as_deref(), Outcome::ok("5").picture()), (Some("data:image/png;base64,AAAA"), None));
         assert_eq!(shot.to_json(), json!({ "content": [{ "type": "text", "text": "a page" }, image], "isError": false }));
         for outcome in [Outcome::ok("5"), Outcome::failed("why"), shot, Outcome::default()] {
             assert_eq!(Outcome::from_json(&outcome.to_json()), outcome);

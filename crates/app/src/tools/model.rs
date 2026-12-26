@@ -59,6 +59,7 @@ use dry_core::ui::keys::as_called;
 use serde_json::{Value, json};
 
 use super::may::{self, Judged, Marks, May};
+use super::own;
 use super::trial::Trial;
 use super::{Entry, entry, takes};
 use crate::describe::{self, Description};
@@ -72,13 +73,17 @@ use crate::{host, sessions, state};
 /// called with.
 const TRIED: [&str; 3] = ["discard_ui", "place_component", "set_wallpaper"];
 
+/// Set when nobody waits for a call any more.
+pub type Until = std::sync::Arc<std::sync::atomic::AtomicBool>;
+
 /// What a card and a listing add for a tool that asks.
 const ASKS_FIRST: &str = "The person is asked before each call, and shown what it would change.";
 
 /// Do a model's call of the app's tools, and say what its run should
 /// hear. `None`: the call is not one of the app's tools, and is someone
 /// else's to do. `agent` and `run` are the instance's, as its job has them.
-pub fn work(store: &dyn Store, agent: &Agent, run: &Run, call: &Call) -> Option<Heard> {
+/// `id` and `stop`: the instance's, for what takes long.
+pub fn work(store: &dyn Store, agent: &Agent, run: &Run, call: &Call, id: &str, stop: &Until) -> Option<Heard> {
     let asked = app::asked(call)?;
     // The engine offers a model only what its file names; a call that
     // comes here without its card was offered by nobody.
@@ -93,11 +98,11 @@ pub fn work(store: &dyn Store, agent: &Agent, run: &Run, call: &Call) -> Option<
             match (allowed, &run.asking) {
                 // The yes is to what they were shown: when it would do something else by now, they are asked anew.
                 // Its mark is of the whole change, for what they were shown leaves out most of a long one.
-                (Some(true), Some(asked)) => match called(store, &tool, with.clone(), None) {
-                    Heard::Asks(now) if (&now.name, &now.with, &now.id) == (&asked.shown.name, &asked.shown.with, &asked.mark) => called(store, &tool, with, allowed),
+                (Some(true), Some(asked)) => match called_by(id, stop, store, &tool, with.clone(), None) {
+                    Heard::Asks(now) if (&now.name, &now.with, &now.id) == (&asked.shown.name, &asked.shown.with, &asked.mark) => called_by(id, stop, store, &tool, with, allowed),
                     heard => heard,
                 },
-                _ => called(store, &tool, with, allowed),
+                _ => called_by(id, stop, store, &tool, with, allowed),
             }
         }
     })
@@ -120,12 +125,20 @@ fn refused(why: String) -> Heard {
 /// the call asks. `allowed`: what the person answered about this call.
 /// (The chat page's model comes here too, by `desk.rs`.)
 pub fn called(store: &dyn Store, tool: &str, with: Value, allowed: Option<bool>) -> Heard {
+    called_by("a model", &Default::default(), store, tool, with, allowed)
+}
+
+/// The same, by whom it is and until `stop` is set: a tool of the person's own may take long, and keep a server.
+pub fn called_by(by: &str, stop: &Until, store: &dyn Store, tool: &str, with: Value, allowed: Option<bool>) -> Heard {
     let Ready { entry, with, judged, plan, asks } = match ready(store, tool, with) {
         Ok(ready) => ready,
         Err(why) => return refused(why),
     };
     let tool = entry.name;
     if !asks || allowed == Some(true) {
+        if tool == own::RUN {
+            return came(ready_to_run(store, &with, asks).and_then(|ready| ready.run(by, stop)));
+        }
         return came(done(store, tool, with));
     }
     // (The engine closes a call the person said no to; one that comes
@@ -139,6 +152,29 @@ pub fn called(store: &dyn Store, tool: &str, with: Value, allowed: Option<bool>)
         Ok(None) => came(done(store, tool, with)),
         Err(why) => refused(why),
     }
+}
+
+/// One of the person's own tools that may run now, or what they are to be asked first.
+pub fn may_run(store: &dyn Store, with: Value, allowed: Option<bool>) -> Result<Result<own::Ready, Call>, String> {
+    let Ready { entry, with, asks, plan, .. } = ready(store, own::RUN, with)?;
+    match allowed {
+        _ if !asks => ready_to_run(store, &with, false).map(Ok),
+        Some(true) => ready_to_run(store, &with, true).map(Ok),
+        Some(false) => Err("The person said no to this call.".to_string()),
+        None => {
+            let (shown, mark) = question(store, entry, &with, &plan)?.ok_or("there is nothing to ask")?;
+            Ok(Err(Call { id: mark, name: own::RUN.to_string(), with: shown }))
+        }
+    }
+}
+
+/// `is_let`: the person has said yes to it just now.
+fn ready_to_run(store: &dyn Store, with: &Value, is_let: bool) -> Result<own::Ready, String> {
+    let ready = own::Ready::of(store, with)?;
+    if is_let {
+        ready.let_run(store)?;
+    }
+    Ok(ready)
 }
 
 /// Whether this call may run where nobody can be asked: an agent's own program, by `dry mcp`.
@@ -193,6 +229,8 @@ fn persons(tool: &str) -> String {
 /// Whether this call asks the person first (the table at the top).
 fn asks(store: &dyn Store, marks: &Marks, judged: &Judged, tool: &str, with: &Value, plan: &Plan) -> bool {
     match (judged.may, starts(store, tool, with)) {
+        // The yes is to the tool's file, and stands until that is changed.
+        (May::Asks, _) if tool == own::RUN => !own::Ready::of(store, with).is_ok_and(|ready| ready.is_let_run(store)),
         // However freely it is let run: an agent does not widen itself, nor another.
         _ if !plan.gains.is_empty() => true,
         // The person wants to be asked, wherever its program would run.
@@ -211,18 +249,20 @@ fn asks(store: &dyn Store, marks: &Marks, judged: &Judged, tool: &str, with: &Va
 fn is_in_a_folder_of_theirs(store: &dyn Store, tool: &str, with: &Value) -> bool {
     match tool {
         // (A folder that is not text is refused by the tool itself.)
-        "start_instance" => with["folder"].as_str().is_some_and(|folder| !folder.trim().is_empty()),
-        "say_to_instance" => crate::instances::read(store, with["id"].as_str().unwrap_or_default()).map_or(true, |one| one.instance.works_in.is_some()),
+        "start_instance" | "start_run" => with["folder"].as_str().is_some_and(|folder| !folder.trim().is_empty()) || has_its_own(store, with),
+        "say_to_instance" => crate::instances::read(store, with["id"].as_str().unwrap_or_default()).map_or(true, |one| one.instance.works_in.is_some() || one.has_its_own(store)),
         _ => false,
     }
 }
 
-/// Whether the person's yes to this call may hold for the next of its kind. Not where a press on what it
-/// keeps would call what asks, nor where an agent could do more after it, nor for keys, nor for a change that waits: what that is stands nowhere in the call.
-pub fn may_hold_for_more(store: &dyn Store, tool: &str, with: &Value) -> bool {
-    let plan = kinds::asked(store, tool, with).ok().flatten().and_then(|asked| asked.planned(store).ok()).unwrap_or_default();
-    let has_keys = plan.presses.iter().any(|press| matches!(press.at, At::Key(..)));
-    tool != "confirm_ui" && !has_keys && plan.gains.is_empty() && !hands_over_what_asks(store, &Marks::read(store), &plan)
+/// Whether the engine a call would start lets a program work with its own tools, with all the person's rights here.
+/// Left out, it is the one the home page shows.
+fn has_its_own(store: &dyn Store, with: &Value) -> bool {
+    let engine = match with["engine"].as_str() {
+        Some(engine) => engine.to_string(),
+        None => crate::board::home_engine(store, &crate::state::read_or_new(store, crate::state::PREFERENCES)),
+    };
+    crate::instances::engine_named(store, &engine).is_ok_and(|engine| engine.has_its_own())
 }
 
 /// Whether what this change keeps has a button, a route, a form or a
@@ -237,7 +277,7 @@ fn hands_over_what_asks(store: &dyn Store, marks: &Marks, plan: &Plan) -> bool {
         (with.is_null() && tool == "start_instance")
             || entry(tool).is_some() && (marks.judge(tool, with).may != May::Open || kinds::keeps_what_is_pressed(tool, with) || is_in_a_folder_of_theirs(store, tool, with) || starts(store, tool, with).is_some_and(|mode| RUN_COMMAND.asks(mode)))
     };
-    plan.presses.iter().any(|press| press.at != At::Shown && press.file == plan.file && asked_about(press))
+    plan.presses.iter().any(|press| press.at != At::Shown && plan.files.contains(&press.file) && asked_about(press))
 }
 
 /// The call run, on the real store or on a trial. A change that would wait
@@ -346,6 +386,7 @@ fn live_or_a_model(ui: &dry_core::ui::Ui, tool: &str, with: &Value) -> Result<()
         // A picture's bytes are of no use to it, and would fill all it can hold.
         "read" if !with["with_files"].is_null() => Err("read: the files beside a thing go to a person who copies it or sends it, not to a model. Leave `with_files` out: their names and sizes are told, and those not given to save stay as they are.".to_string()),
         // Which model is asked is the person's to choose, at the start too.
+        "start_instance" | "start_run" if ["mode", "its_model"].iter().any(|name| !with[*name].is_null()) => Err(format!("{tool}: how a program asks and which of its models it asks is the person's to choose. Leave `mode` and `its_model` out.")),
         "start_instance" if !with["model"].is_null() => Err("start_instance: which model an instance asks is the person's to choose. Leave `model` out, and it asks the one its engine names.".to_string()),
         _ => Ok(()),
     }
@@ -354,6 +395,9 @@ fn live_or_a_model(ui: &dry_core::ui::Ui, tool: &str, with: &Value) -> Result<()
 /// The mark (`Trial::mark`) of what this call would change of what the app is made of and keeps, as it is
 /// now, whether or not it asks; none for one that changes nothing of it, or that no model may make.
 pub fn would_change(store: &dyn Store, tool: &str, with: Value) -> Option<String> {
+    if tool == own::RUN {
+        return None;
+    }
     let Ready { entry, with, plan, .. } = ready(store, tool, with).ok()?;
     let (_, mark) = question(store, entry, &with, &plan).ok()??;
     Some(mark).filter(|mark| !mark.is_empty())
@@ -366,6 +410,10 @@ pub fn would_change(store: &dyn Store, tool: &str, with: Value) -> Option<String
 /// `Err`: the call cannot be done as it is, in a sentence for the model,
 /// and nobody is asked.
 fn question(store: &dyn Store, entry: &Entry, with: &Value, plan: &Plan) -> Result<Option<(Value, String)>, String> {
+    if entry.name == own::RUN {
+        let ready = own::Ready::of(store, with)?;
+        return Ok(Some((ready.shown(with), ready.mark())));
+    }
     if !TRIED.contains(&entry.name) && plan.steps.is_empty() && kinds::asked(store, entry.name, with).is_ok_and(|asked| asked.is_none()) {
         misshapen(entry, with)?;
         return Ok(Some((json!({ "does": first_sentence(&described(entry).description), "with": shown(with) }), String::new())));
@@ -566,6 +614,12 @@ pub fn offered_to(store: &dyn Store, engine: &dry_core::engine::Engine, offered:
 mod tests {
     use super::*;
     use crate::instances;
+
+    /// For an instance nobody stops.
+    fn work(store: &dyn Store, agent: &Agent, run: &Run, call: &Call) -> Option<Heard> {
+        super::work(store, agent, run, call, "helper-1", &Default::default())
+    }
+
     use crate::store::Database;
     use dry_core::engine::{Turn, Want};
 
@@ -580,6 +634,7 @@ mod tests {
         person("start_instance", json!({}));
         person("start_session", json!({ "kind": "shell" }));
         person("save", json!({ "kind": "theme", "name": "Night", "text": "dark color-accent: #223344" }));
+        person("save", json!({ "kind": "tool", "name": "bins", "text": kinds::named("tool").0.example.text }));
         person("save_ui", json!({ "kind": "page", "name": "notes", "text": "## content\n- label: Notes\n" }));
         person("save_ui", json!({ "kind": "page", "name": "notes", "text": "## content\n- label: Notes\n- button: Add\n" }));
         store
@@ -678,13 +733,15 @@ mod tests {
         vec![
             ("confirm_ui", json!({ "kind": "page", "name": "notes" })),
             ("discard_ui", json!({ "kind": "page", "name": "notes" })),
-            ("open_quest", json!({ "quest": "make-a-timer", "depth": "dive" })),
+            ("missions", json!({})),
+            ("open_quest", json!({ "quest": "make-a-timer", "page": "goal" })),
             ("place_component", json!({ "component": "tag", "data": { "text": "Hi" } })),
             ("read_session", json!({ "id": "shell-1" })),
             ("remove", json!({ "kind": "theme", "name": "Night" })),
             ("remove_session", json!({ "id": "shell-1" })),
             ("remove_theme", json!({ "theme": "Night" })),
             ("retry_instance", json!({ "id": "helper-1" })),
+            ("run_tool", json!({ "tool": "bins", "with": { "street": "High Street" } })),
             ("save", json!({ "kind": "pages", "name": "notes", "text": "## content\n- label: Other notes\n" })),
             ("save_data", json!({ "place": "projects", "values": { "title": "Mine" } })),
             ("save_keys", json!({ "text": "My keys.\n\n## keys\n- cmd-j: open-palette\n" })),
@@ -989,8 +1046,6 @@ mod tests {
             ("save_prompt", json!({ "text": "Mine.\n\n## prompt\n- text: $(id) `id`\n" }), "prompt.md, line 4: "),
             // A page that is right in itself, and calls a tool there is not.
             ("save_ui", json!({ "kind": "page", "name": "calls", "text": "## content\n- button: A\n  - call: no-tool\n" }), "pages/calls.md: a call to no_tool: no tool by that name"),
-            // What the app ships is not replaced, but for its pinned pages.
-            ("save_ui", json!({ "kind": "page", "name": "server", "text": "## content\n- label: Mine\n" }), "pages/server.md: `server` is a page the app ships: another name"),
         ];
         for (tool, with, starts) in broken {
             let (questions, came, failed) = call(&store, &agent, tool, with, true);
@@ -1070,7 +1125,7 @@ mod tests {
         let before = kept(&store);
         for page in ["dashboard", "home", "settings"] {
             let (questions, came, failed) = call(&store, &agent, "save_ui", json!({ "kind": "page", "name": page, "text": "" }), true);
-            assert!(questions.is_empty() && failed && came.starts_with(&format!("{page}: a pinned page")), "{page}: {came}");
+            assert!(questions.is_empty() && failed && came.starts_with(&format!("{page}: a page the app ships")), "{page}: {came}");
             let (questions, came, failed) = call(&store, &agent, "save_ui", json!({ "kind": "page", "name": page, "text": "## content\n- nothing-like-it: A\n" }), true);
             assert!(questions.is_empty() && failed && came.starts_with(&format!("pages/{page}.md, line 2: ")), "{page}: {came}");
             let (questions, came, failed) = call(&store, &agent, "reset_page", json!({ "page": page }), true);
@@ -1450,6 +1505,13 @@ mod tests {
         for id in [id.as_str(), "helper-99"] {
             assert_eq!(call(&store, &agent, "say_to_instance", json!({ "id": id, "words": "Write a file" }), false).0.len(), 1, "{id}");
         }
+        // A program with its own tools can do all the person can, in any folder.
+        let (questions, came, _) = call(&store, &agent, "start_instance", json!({ "engine": "coder" }), true);
+        assert_eq!(questions.len(), 1, "{came}");
+        let coder = came.split(':').next().unwrap();
+        assert_eq!(call(&store, &agent, "say_to_instance", json!({ "id": coder, "words": "Go on" }), false).0.len(), 1);
+        let (questions, came, failed) = call(&store, &agent, "start_instance", json!({ "engine": "coder", "mode": "acceptEdits" }), true);
+        assert!(questions.is_empty() && failed && came.contains("the person's to choose"), "{came}");
         // Nor by a button or a key it hands to the person, who is not asked at the press.
         let starts = |folder: &str| json!({ "kind": "page", "name": "board", "text": format!("## content\n- button: Go\n  - call: start-instance\n    - engine: helper\n{folder}") });
         assert!(call(&store, &agent, "save_ui", starts(""), true).0.is_empty());

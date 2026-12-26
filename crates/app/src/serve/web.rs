@@ -5,6 +5,7 @@
 //!
 //! ```text
 //!   DRY_WEB=dist ──────────────► that folder, as it is              (for building the page)
+//!   else web/ beside the program the build made with it, when it is whole    (scripts/page.sh)
 //!   else state/web/current/ ───► the build `dry web fetch` put there, when it is whole
 //!   else ──────────────────────► none: `/` says "dry web fetch", and nothing else is served
 //! ```
@@ -12,6 +13,7 @@
 //! | asked in this order | the folder | when |
 //! |---------------------|------------|------|
 //! | the environment variable `DRY_WEB` | the folder it names | it holds an `index.html`, and has nothing to do with the state folder |
+//! | the build beside the program | `web/`, in the program's own folder | as the fetched one: it is of the same code as the program, so it goes first |
 //! | the fetched build   | `state/web/current/` | `web.json` in it reads, and every file it lists is kept (`web_build::complete`) |
 //! | neither             | none       | |
 //!
@@ -45,11 +47,16 @@ pub const KEPT_IN: &str = "web";
 /// The build in use, in `KEPT_IN`.
 pub const CURRENT: &str = "current";
 
+/// The build made with the program, in the program's own folder.
+pub const BESIDE: &str = "web";
+
 /// Where the page for phones comes from now.
 #[derive(Clone, Debug, PartialEq)]
 pub enum From {
     /// The folder `DRY_WEB` names, served as it is.
     Named { folder: PathBuf },
+    /// The build made with this program, of the same code.
+    Beside { folder: PathBuf, build: Build },
     /// The build fetched into the state folder.
     Fetched { folder: PathBuf, build: Build },
     /// Nowhere, and why.
@@ -60,7 +67,7 @@ impl From {
     /// The folder the server is given; `None`: it serves no file.
     pub fn folder(&self) -> Option<PathBuf> {
         match self {
-            From::Named { folder } | From::Fetched { folder, .. } => Some(folder.clone()),
+            From::Named { folder } | From::Beside { folder, .. } | From::Fetched { folder, .. } => Some(folder.clone()),
             From::Nowhere { .. } => None,
         }
     }
@@ -79,11 +86,20 @@ pub fn named() -> Option<String> {
 /// Where the page for phones comes from, for the state folder `state` and
 /// what `DRY_WEB` is set to (`named`).
 pub fn from(state: &Path, named: Option<&str>) -> From {
+    let beside = std::env::current_exe().ok().and_then(|program| Some(program.parent()?.join(BESIDE)));
+    from_these(state, named, beside.as_deref())
+}
+
+fn from_these(state: &Path, named: Option<&str>, beside: Option<&Path>) -> From {
     if let Some(named) = named {
         return match usable(state, Path::new(named)) {
             Ok(folder) => From::Named { folder },
             Err(why) => From::Nowhere { why: format!("{NAMED_BY} names {named}, {why}") },
         };
+    }
+    // (One that is half there, or in reach of the state, is passed over: the build fetched before is a whole one.)
+    if let Some((folder, build)) = beside.filter(|folder| is_apart(state, folder)).and_then(|folder| Some((folder, web_build::complete(folder).ok()?))) {
+        return From::Beside { folder: folder.to_path_buf(), build };
     }
     let folder = current(state);
     if !folder.exists() {
@@ -103,16 +119,22 @@ fn usable(state: &Path, named: &Path) -> Result<PathBuf, String> {
     if !folder.is_dir() {
         return Err("which is no folder".to_string());
     }
-    // (Where the state folder really is; while it is not made yet, where
-    // it would be.)
-    let state = std::fs::canonicalize(state).or_else(|_| std::path::absolute(state)).map_err(|problem| format!("and the state folder is not found ({problem})"))?;
-    if folder.starts_with(&state) || state.starts_with(&folder) {
+    if !is_apart(state, &folder) {
         return Err("which holds this app's state or is inside it: every file of the folder would be sent to anyone who asks, so none is".to_string());
     }
     if found(&folder, INDEX).is_none() {
         return Err(format!("which holds no {INDEX}"));
     }
     Ok(folder)
+}
+
+/// Whether nothing of the state folder is under `folder`, nor the other way round.
+fn is_apart(state: &Path, folder: &Path) -> bool {
+    // (Where the state folder really is; while it is not made yet, where
+    // it would be.)
+    let state = std::fs::canonicalize(state).or_else(|_| std::path::absolute(state));
+    let folder = std::fs::canonicalize(folder);
+    matches!((state, folder), (Ok(state), Ok(folder)) if !folder.starts_with(&state) && !state.starts_with(&folder))
 }
 
 /// What `web_client` says: which page is in use, its version and size, or
@@ -129,6 +151,7 @@ pub fn said(state: &Path, named: Option<&str>) -> String {
             };
             format!("The page for phones is served from {} ({NAMED_BY}): {about}.", folder.display())
         }
+        From::Beside { folder, build } => format!("The page for phones is the build made with this program, in {}: version {}, {}.", folder.display(), build.version, build.said()),
         From::Fetched { folder, build } => {
             let kept: u64 = build.files.iter().filter_map(|file| std::fs::metadata(folder.join(web_build::kept_as(&file.path))).ok()).map(|about| about.len()).sum();
             format!("The page for phones is the build fetched into {}: version {}, {} ({} as kept, packed).", folder.display(), build.version, build.said(), mebibytes(kept))
@@ -236,6 +259,22 @@ pub(crate) mod tests {
         assert_eq!((served, build.version.as_str(), build.files.len()), (folder.clone(), "0.1.0", 1));
         let words = said(&scratch.state(), None);
         assert!(words.starts_with("The page for phones is the build fetched into ") && words.contains("web/current: version 0.1.0, 0.0 MiB in 1 file ("), "{words}");
+    }
+
+    #[test]
+    fn the_build_made_with_the_program_goes_before_the_fetched_one_when_it_is_whole() {
+        let scratch = Scratch::new("beside");
+        keep_a_build(&current(&scratch.state()), b"<!DOCTYPE html>old");
+        let beside = scratch.folder.join("program").join(BESIDE);
+        let now = || from_these(&scratch.state(), None, Some(&beside));
+        assert!(matches!(now(), From::Fetched { .. }), "none is beside it");
+        keep_a_build(&beside, b"<!DOCTYPE html>new");
+        assert!(matches!(now(), From::Beside { folder, .. } if folder == beside));
+        fs::remove_file(beside.join("index.html.gz")).unwrap();
+        assert!(matches!(now(), From::Fetched { .. }), "half of one is not served");
+        // (A program that is run from the folder of its own state.)
+        keep_a_build(&scratch.state().join(BESIDE), b"<!DOCTYPE html>");
+        assert!(matches!(from_these(&scratch.state(), None, Some(&scratch.state().join(BESIDE))), From::Fetched { .. }));
     }
 
     #[test]

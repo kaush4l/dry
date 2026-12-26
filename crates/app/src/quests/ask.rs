@@ -1,7 +1,7 @@
 //! ask.rs: the boxes on the super agent's page, the element `quest-box`. What is said in the one at the
-//! top is a quest. It is the chat's box (`chat/voice.rs`, `chat/voice_row.rs`), so it is dictated into,
+//! top begins a mission. It is the chat's box (`chat/voice.rs`, `chat/voice_row.rs`), so it is dictated into,
 //! listens for the wake word, and reads aloud what came of the last quest. The others are small, and each
-//! is of one quest, or of one item: what is said there is said to that.
+//! is of one quest, or of one item: what is said there is said to that, or answers what it asked.
 //!
 //! The page keeps a box by its element's id, which has the quest and the item in it. So its words stay
 //! where they are until they are sent, also when the quest ends meanwhile, and never go to another.
@@ -15,7 +15,6 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{Sizable, h_flex, v_flex};
 use serde_json::{Value, json};
 
-use super::Told;
 use crate::chat::ink::{self, Ink};
 use crate::chat::voice::{self, HasBox, Mender, Voice};
 use crate::chat::voice_row::{self, DrawsBox as _};
@@ -37,36 +36,45 @@ pub struct To {
     pub hint: Option<SharedString>,
     pub quest: Option<dry_core::ui::Words>,
     pub item: Option<dry_core::ui::Words>,
+    /// The question of that one which is answered here, by its number.
+    pub question: Option<dry_core::ui::Words>,
     pub button: Option<SharedString>,
 }
 
 /// The box, kept by the page under its element's id.
 pub fn draw(id: &str, to: To, kept: &mut Typed, window: &mut Window, cx: &mut App) -> AnyElement {
     if to.quest.is_some() {
-        let began = format!("{:?} {:?}", to.quest, to.item);
+        let began = format!("{:?} {:?} {:?}", to.quest, to.item, to.question);
         let more: Entity<More> = kept.get_or_make_from(id, &began, || cx.new(|cx| More::new(window, cx)));
         // (Its words are those of the language now.)
         crate::chat::ink::hint!(more.read(cx).said.clone(), to.hint.clone().unwrap_or_default(), window, cx);
         more.update(cx, |more, _| more.to = to);
         return div().w_full().child(more).into_any_element();
     }
+    if crate::follow::is_far(cx) {
+        let ink = Ink::of(cx);
+        return div().w_full().in_style(&ink.note).text_color(ink.soft).child(ink.say.say(word::QUESTS_FAR_BEGINS)).into_any_element();
+    }
     let kept: Entity<Ask> = kept.get_or_make(id, || cx.new(|cx| Ask::new(window, cx)));
     div().w_full().child(kept).into_any_element()
 }
 
-/// Give it by the tool, and show what it changed.
-fn give(with: Value, cx: &mut App) -> Result<(), String> {
-    crate::with_store(cx, |store| crate::tools::call(store, "give_quest", with.clone())).and_then(|said| said)?;
+/// Say it by the tool, and show what it changed.
+fn give(tool: &'static str, with: Value, cx: &mut App) -> Result<(), String> {
+    if let Some(done) = crate::follow::pressed_there(tool, &with, cx) {
+        return done;
+    }
+    crate::with_store(cx, |store| crate::tools::call(store, tool, with.clone())).and_then(|said| said)?;
     // From a turn of its own: it draws this page too.
     cx.defer(move |cx| {
-        if let Err(problem) = crate::show_change(&("give_quest".to_string(), with), cx) {
-            crate::report(&format!("give_quest: {problem}"));
+        if let Err(problem) = crate::show_change(&(tool.to_string(), with), cx) {
+            crate::report(&format!("{tool}: {problem}"));
         }
     });
     Ok(())
 }
 
-/// The box of one quest, or of one item of it.
+/// The box of one quest, of one item of it, or of what it asked.
 struct More {
     to: To,
     said: Entity<TextareaState>,
@@ -96,7 +104,11 @@ impl More {
             return;
         }
         let quest = self.to.quest.as_deref().unwrap_or_default();
-        self.problem = give(json!({ "wants": words, "quest": quest, "item": self.to.item.as_deref().unwrap_or_default() }), cx).err();
+        let (tool, with) = match self.to.question.as_deref() {
+            Some(question) => ("answer_mission", json!({ "mission": quest, "question": question, "answer": words })),
+            None => ("say_to_mission", json!({ "mission": quest, "words": words, "agent": self.to.item.as_deref().unwrap_or_default() })),
+        };
+        self.problem = give(tool, with, cx).err();
         // (What was refused stays there to be said otherwise.)
         if self.problem.is_none() {
             self.said.update(cx, |said, cx| said.set_value("", window, cx));
@@ -108,14 +120,13 @@ impl More {
 impl Render for More {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = Ink::of(cx);
-        // Words that were not sent say so, beside the button, where nothing moves for it.
+        // While words stand there that nobody has, the button is the one to press.
         let is_unsent = self.is_unsent(cx);
-        let unsent = is_unsent.then(|| div().flex_1().min_w_0().in_style(&ink.note).child(ink.say.say(word::QUESTS_UNSENT)));
         let give = self.to.button.clone().map(|label| Button::new("give").label(label).small().when(is_unsent, |button| button.primary()).on_click(cx.listener(|more, _, window, cx| more.send(window, cx))));
         v_flex()
             .w_full()
             .gap(ink.gap[1])
-            // The arrows move in its words, and no loop is gone to by them (`tasks/map.rs`). Enter sent them, and is
+            // The arrows move in its words, and no loop is gone to by them (`loops.rs`). Enter sent them, and is
             // no letter of them.
             .on_key_down(|key: &KeyDownEvent, _, cx| {
                 if matches!(key.keystroke.key.as_str(), "left" | "right" | "up" | "down" | "enter") {
@@ -123,8 +134,7 @@ impl Render for More {
                 }
             })
             .when_some(self.problem.clone(), |column, problem| column.child(div().in_style(&ink.note).text_color(ink.warn).child(problem)))
-            .child(Textarea::new(&self.said))
-            .child(h_flex().w_full().justify_end().gap(ink.gap[1]).children(unsent).children(give))
+            .child(h_flex().w_full().items_center().gap(ink.gap[1]).child(div().flex_1().min_w_0().child(Textarea::new(&self.said))).children(give))
     }
 }
 
@@ -132,8 +142,6 @@ struct Ask {
     said: Entity<TextareaState>,
     voice: Voice,
     problem: Option<String>,
-    /// What came of the quest that ended last.
-    told: Option<String>,
 }
 
 impl Ask {
@@ -159,17 +167,10 @@ impl Ask {
         .detach();
         cx.observe_global_in::<crate::voice::CurrentVoice>(window, |ask, window, cx| ask.follow_choices(window, cx)).detach();
         cx.observe_global::<crate::bridge::CurrentLook>(|_, cx| cx.notify()).detach();
-        cx.observe_global::<Told>(|ask, cx| {
-            let told = cx.global::<Told>().0.clone();
-            ask.replied(&told, cx);
-            ask.told = Some(told);
-            cx.notify();
-        })
-        .detach();
         cx.on_release(|ask, cx| ask.voice.unmark(cx)).detach();
         let models = cx.try_global::<CurrentModels>().cloned().unwrap_or_default().0;
         let voice = Voice::new(sources::listener(models.clone()), sources::speaker(models), voice::chosen(cx), cx);
-        Ask { said, voice, problem: None, told: None }
+        Ask { said, voice, problem: None }
     }
 }
 
@@ -205,10 +206,9 @@ impl HasBox for Ask {
         &self.said
     }
 
-    /// By the tool that gives a quest, as a press of any other button.
+    /// By the tool that begins a mission, as a press of any other button.
     fn say(&mut self, words: String, cx: &mut Context<Self>) -> bool {
-        let with = json!({ "wants": words });
-        self.problem = give(with, cx).err();
+        self.problem = give("begin_mission", json!({ "wants": words }), cx).err();
         cx.notify();
         self.problem.is_none()
     }
@@ -224,7 +224,7 @@ impl HasBox for Ask {
     }
 
     fn last_reply(&self) -> Option<String> {
-        self.told.clone()
+        None
     }
 }
 
@@ -233,6 +233,8 @@ impl Render for Ask {
         self.put_what_changed(window, cx);
         let ink = Ink::of(cx);
         crate::chat::ink::hint!(self.said, ink.say.say(word::QUESTS_SAY), window, cx);
+        let is_empty = self.said.read(cx).value().is_empty();
+        let is_first = super::NOTHING.load(std::sync::atomic::Ordering::Relaxed);
         let give = voice_row::sends("give", ink.say.say(word::QUESTS_GIVE)).on_click(cx.listener(|ask, _, window, cx| ask.send(window, cx)));
         v_flex()
             .w_full()
@@ -245,6 +247,8 @@ impl Render for Ask {
             .when_some(self.problem.clone(), |column, problem| column.child(div().in_style(&ink.note).text_color(ink.warn).child(problem)))
             .children(self.voice_lines(&ink, cx))
             .child(self.composer(div().into_any_element(), give, &ink, window, cx))
-            .when(self.said.read(cx).value().is_empty(), |column| column.child(self.tries(&ink, cx)))
+            // (To send it is the yes to this, so it stands beside the button and not behind it.)
+            .when(!is_empty || is_first, |column| column.child(div().in_style(&ink.note).child(ink.say.say(word::QUESTS_BEGIN_YES))))
+            .when(is_empty && is_first, |column| column.child(self.tries(&ink, cx)))
     }
 }

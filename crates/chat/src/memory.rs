@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use engine::Store;
-use engine::tool::{Artifact, Part, Tool, at_once};
+use engine::tool::{Artifact, Live, Part, Tool, at_once};
 
 use crate::agents::{Note, set_note};
 use crate::desk::parts;
@@ -25,18 +25,41 @@ pub fn artifact(files: &Arc<dyn Store>, agent: &str) -> Artifact {
             set_note(&files, &agent, about, &after).map_err(|problem| problem.to_string())?;
             Ok(format!("kept; {} of {MOST} characters used", after.chars().count()))
         });
-        Part::Tool(Tool { name: name.into(), description: description.into(), args: vec!["about".into(), "text".into()], call })
+        Part::Tool(Tool::new(name, description, &["about: notes | person", "text"], call))
     };
     let parts = vec![
-        tool("add", "Remembers one thing in a short sentence, about `notes` or `person`: add(person, prefers short answers).", added),
-        tool("remove", "Forgets the line that holds these words: remove(notes, sh test.sh). To change a line, remove it and add the new one.", removed),
+        tool("add", "Remembers one thing in a short sentence, about `notes` or `person`: memory.add(person, prefers short answers).", added),
+        tool("remove", "Forgets the line that holds these words: memory.remove(notes, sh test.sh). To change a line, remove it and add the new one.", removed),
     ];
     let (files, agent) = (files.clone(), agent.to_string());
     // One that cannot be read says why, not that there is nothing yet.
-    let read = move |note| files.note(&agent, note).unwrap_or_else(|problem| problem.to_string());
-    let context = move || shown(&read(Note::Work), &read(Note::Person));
-    let description = "What you remember from one chat to the next. Keep what will still be true and useful then: in `notes`, what you learned about the work and where things are; in `person`, what they like and how they want things done. Not what is said or being done now: that is in the history.";
+    let context = Remembered { files, agent };
+    let description = "What you remember from one chat to the next. Keep what will still be true and useful then: in `notes`, what you learned about the work and where things are; in `person`, what they like and how they want things done. Not what is said or being done now.";
     Artifact { name: "memory".into(), description: description.into(), parts, context: Some(Arc::new(context)) }
+}
+
+/// The two notes of one agent, as they are now.
+struct Remembered {
+    files: Arc<dyn Store>,
+    agent: String,
+}
+
+impl Remembered {
+    fn read(&self) -> [String; 2] {
+        [Note::Work, Note::Person].map(|note| self.files.note(&self.agent, note).unwrap_or_else(|problem| problem.to_string()))
+    }
+}
+
+impl Live for Remembered {
+    fn context(&self) -> String {
+        let [work, person] = self.read();
+        shown(&work, &person)
+    }
+
+    /// What it remembers is for every chat, whether its tools are open or not.
+    fn stands(&self) -> bool {
+        self.read().iter().any(|note| !note.trim().is_empty())
+    }
 }
 
 fn about_of(word: &str) -> Result<Note, String> {

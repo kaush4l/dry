@@ -5,10 +5,12 @@ quest read aloud, in its nutshell. What is said here is one quest, in the
 person's own words. With a `quest`, it is a
 smaller box for what the person says to that one: to all of it, or about one
 `item`, which is sent back with those words. It keeps its words until they are
-sent, also when what is around it changes.
+sent, also when what is around it changes. With a `question` of that one, by
+its number, they are the answer to it.
 
 ## data
 - hint: text, optional
 - quest: text, optional
 - item: text, optional
+- question: text, optional
 - button: text, optional

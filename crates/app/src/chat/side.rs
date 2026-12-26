@@ -23,7 +23,7 @@ use gpui_component::{Disableable, Selectable as _, Sizable, h_flex, v_flex};
 use super::draw::{Room, on_say};
 use super::ink::Ink;
 use super::project::{Asks, Entry, Open, Project, Run};
-use super::{Page, Tab, plan};
+use super::{Page, Tab, size};
 use crate::panes;
 use crate::sessions::work::Stands;
 use crate::terminal;
@@ -59,7 +59,6 @@ impl Page {
         let all = [
             (Tab::Chat, word::CHAT_TAB_CHAT, self.room == Room::One),
             (Tab::Design, word::CHAT_TAB_DESIGN, !view.canvas.is_empty()),
-            (Tab::Work, word::CHAT_TAB_WORK, view.plan.is_some()),
             (Tab::Preview, word::CHAT_TAB_PREVIEW, self.has_preview()),
             (Tab::Files, word::CHAT_TAB_FILES, has_project && !is_whole),
             (Tab::Terminal, word::CHAT_TAB_TERMINAL, has_project && !is_whole),
@@ -88,9 +87,7 @@ impl Page {
         let mut row: Vec<AnyElement> = Vec::new();
         for (tab, label) in self.tabs_there(view) {
             let name = ink.say.say(label);
-            // Where the messages are not beside it, the tab says how far the work is.
-            let at = view.plan.as_ref().filter(|_| tab == Tab::Work && self.room == Room::One).and_then(|plan| plan::at(plan, ink.say));
-            let button = Button::new(SharedString::from(format!("tab-{name}"))).label(at.unwrap_or_else(|| name.to_string())).small().on_click(cx.listener(move |page, _, _, cx| page.pick_tab(tab, cx)));
+            let button = Button::new(SharedString::from(format!("tab-{name}"))).label(name).small().on_click(cx.listener(move |page, _, _, cx| page.pick_tab(tab, cx)));
             row.push(if shown == tab { button.ghost().selected(true) } else { button.ghost() }.into_any_element());
         }
         if self.is_whole() {
@@ -138,14 +135,12 @@ impl Page {
     pub(super) fn pane(&mut self, tab: Tab, view: &View, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match tab {
             Tab::Chat => div().into_any_element(), // (`chat_screen` draws the messages)
-            Tab::Work => {
-                let phases = view.plan.as_ref().map(|plan| plan::phases(plan, ink));
-                v_flex().id("pane").flex_1().min_h_0().overflow_y_scroll().p(ink.inset[2]).gap(ink.gap[2]).children(phases).into_any_element()
-            }
             Tab::Design => {
                 // (Pressed while the agent works, a button could not be heard.)
                 let on_say = self.running.is_none().then(|| on_say(cx));
-                let canvas = crate::canvas::draw(&view.canvas, &mut self.set, on_say, window, cx);
+                let has_story = view.canvas.iter().any(|part| part.kind == "story");
+                let run = if has_story { crate::canvas::run::Run::of(view, self.is_busy_here()) } else { Default::default() };
+                let canvas = crate::canvas::draw(&view.canvas, &run, &mut self.set, on_say, window, cx);
                 v_flex().id("pane").flex_1().min_h_0().overflow_y_scroll().p(ink.inset[2]).child(canvas).into_any_element()
             }
             Tab::Prompt => self.sent(view, ink, cx),
@@ -329,7 +324,7 @@ impl Page {
             .pl(ink.inset[0] + ink.inset[1] * path.matches('/').count() as f32)
             .child(ink.icon(icon, ink.soft))
             .child(ink.code(name_of(&path).to_string()).flex_1().min_w_0().truncate())
-            .children((!is_folder).then(|| ink.note(plan::size(entry.size))))
+            .children((!is_folder).then(|| ink.note(size::size(entry.size))))
             .on_click(cx.listener(move |page, _, window, cx| match is_folder {
                 true => page.unfold_folder(&path, cx),
                 false => page.open_file(&path, window, cx),

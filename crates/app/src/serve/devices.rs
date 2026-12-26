@@ -179,11 +179,17 @@ fn seen_times(store: &dyn Store) -> BTreeMap<String, u64> {
     serde_json::from_slice(&bytes).unwrap_or_default()
 }
 
-/// Keep the devices in `store`.
+/// Keep the devices in `store`. Where the notices of one that is in it no
+/// longer went is forgotten in the same act.
 fn keep(store: &dyn Store, devices: &[Device]) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(devices).map_err(|e| e.to_string())?;
     // The hashes are not the tokens, but they are no one else's to read.
-    store.write_private(DEVICES, &bytes)
+    store.write_private(DEVICES, &bytes)?;
+    // (The device is out all the same; nothing is sent to one that is not in the list.)
+    if let Err(problem) = super::push::keep_only(store, devices) {
+        report(&format!("where the notices of a removed device went was not forgotten: {problem}"));
+    }
+    Ok(())
 }
 
 /// Remove the device with this id from the list, or say there is none.
@@ -344,6 +350,30 @@ mod tests {
         assert_eq!(forget_in(store.as_ref(), "d1"), Ok("d1: removed; it can no longer reach this server".into()));
         assert!(lines(store.as_ref()).is_empty());
         assert_eq!(forget_in(store.as_ref(), "d1"), Err("d1: no paired device by that id".into()));
+    }
+
+    /// Whichever way a device goes, where its notices went is kept no longer than it is.
+    #[test]
+    fn a_device_that_goes_takes_its_push_address_with_it() {
+        let shelf = Arc::new(InMemory::new());
+        let (wake, _woken) = channel();
+        let devices = KeptDevices::new(shelf.clone(), wake);
+        let (key, secret) = ("BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "BTBZMqHH6r4Tts7J_aSIgg");
+        for device in [device("d1", "aaa"), device("d2", "bbb"), device("d3", "ccc"), remote("d4", "ddd", Grant::Watch)] {
+            let to = dry_core::remote::PushTo { endpoint: format!("https://web.push.apple.com/{}", device.id), p256dh: key.into(), auth: secret.into() };
+            let id = device.id.clone();
+            devices.add(device).unwrap();
+            super::super::push::keep(shelf.open().unwrap().as_ref(), &id, Some(to)).unwrap();
+        }
+        let kept = || String::from_utf8(shelf.open().unwrap().read_bytes("server/push.json").unwrap().unwrap()).unwrap();
+        let there = || ["d1", "d2", "d3", "d4"].into_iter().filter(|id| kept().contains(&format!("apple.com/{id}"))).collect::<Vec<_>>();
+        assert_eq!(there(), ["d1", "d2", "d3", "d4"]);
+        forget_in(shelf.open().unwrap().as_ref(), "d1").unwrap();
+        assert_eq!(there(), ["d2", "d3", "d4"], "removed on the page");
+        devices.forget("d2").unwrap();
+        assert_eq!(there(), ["d3", "d4"], "it unpaired itself");
+        devices.replace_remote(remote("d5", "eee", Grant::Watch)).unwrap();
+        assert_eq!(there(), ["d3"], "another is the remote control now");
     }
 
     #[test]

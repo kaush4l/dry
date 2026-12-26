@@ -5,6 +5,7 @@ use chat::canvas::Part;
 use gpui::{AnyElement, App, Window};
 
 use super::graph::{self, Card, Drawing, Line};
+use super::run::Run;
 use crate::chat::ink::Ink;
 use crate::components::Typed;
 
@@ -67,7 +68,7 @@ fn points_to(kind: &str) -> Option<&str> {
     kind.split_once("->").map(|(_, name)| name.split(',').next().unwrap_or(name).trim())
 }
 
-pub fn draw(id: &str, part: &Part, kept: &mut Typed, ink: &Ink, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn draw(id: &str, part: &Part, _: &Run, kept: &mut Typed, ink: &Ink, window: &mut Window, cx: &mut App) -> AnyElement {
     let objects = read(&part.text).unwrap_or_default();
     let mut lines = Vec::new();
     for (from, object) in objects.iter().enumerate() {
@@ -77,7 +78,7 @@ pub fn draw(id: &str, part: &Part, kept: &mut Typed, ink: &Ink, window: &mut Win
             lines.extend(to.map(|to| Line { from, to, words: field.clone(), number: None }));
         }
     }
-    let cards = objects.into_iter().map(|object| Card { title: object.name, lines: object.fields.into_iter().map(|(field, kind)| (field, kind.replace("->", "→"))).collect() }).collect();
+    let cards = objects.into_iter().map(|object| Card { title: object.name, lines: object.fields.into_iter().map(|(field, kind)| (field, kind.replace("->", "→"))).collect(), ..Card::default() }).collect();
     graph::draw(id, &Drawing { cards, lines, marked: None }, kept, ink, window, cx)
 }
 

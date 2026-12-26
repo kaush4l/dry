@@ -24,7 +24,7 @@
 
 use std::collections::BTreeMap;
 
-use dry_core::instances::{Instances, Who};
+use dry_core::instances::{Begin, Instances, Who};
 
 use super::before::Changed;
 
@@ -39,6 +39,8 @@ pub struct KnownHere {
     /// Where its tools take effect: on this machine, or in a Linux
     /// machine of its own inside a page. The panel's words follow it.
     pub mode: dry_core::machine::Mode,
+    /// Whether its program's own session can go on in a terminal.
+    pub has_a_terminal: bool,
     /// The files it changed, or why they cannot be shown.
     pub changed: Result<Vec<Changed>, String>,
 }
@@ -51,10 +53,17 @@ pub trait Steered: Instances {
     fn may_start(&self) -> bool;
 
     /// Start a new instance of the engine named, asking the model named
-    /// when one is, and working in the person's folder named when one is
-    /// (both only here: a far server picks its own). Says what was done, or
-    /// why it cannot be.
-    fn start(&self, engine: &str, model: Option<&str>, folder: Option<&str>) -> Result<String, String>;
+    /// when one is (only here: a far server picks its own), begun with what
+    /// the person chose, and told its first words when there are any: they
+    /// go with the start, as a far server's new run is known here only
+    /// later. Says what was done, or why it cannot be.
+    fn start(&self, engine: &str, model: Option<&str>, words: Option<&str>, begin: &Begin) -> Result<String, String>;
+
+    /// Where the pictures of this one, which runs on a far server, are asked for.
+    fn pictures_of(&self, id: &str) -> Option<super::pictures::Place> {
+        let _ = id;
+        None
+    }
 
     /// Whether the instances are kept in this app's own store, so the
     /// endpoint files there are the ones a new one asks. Not so for a far

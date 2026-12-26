@@ -12,6 +12,12 @@
 //! and each fits whatever theme is shown.
 
 pub mod pick;
+// (A browser's page has one thread, so there a pick is any other press.)
+#[cfg(not(target_family = "wasm"))]
+pub mod wear;
+
+/// The tool that puts one on.
+pub const TOOL: &str = "set_wallpaper";
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -212,7 +218,7 @@ pub fn painted(name: &str, tones: Tones, (width, height): (u32, u32)) -> RgbImag
     let near = [beside(tones.accent, 0.), beside(tones.accent, 0.09), beside(tones.accent, -0.1)];
     // Every measure is of the picture's height, so a small one is the large one seen from afar.
     let size = height as f32;
-    RgbImage::from_fn(width, height, |across, down| {
+    let at = |across: u32, down: u32| {
         let (x, y) = (across as f32 / width as f32, down as f32 / size);
         let colour = match name {
             "dawn" => dawn(back, &near, x, y),
@@ -222,9 +228,36 @@ pub fn painted(name: &str, tones: Tones, (width, height): (u32, u32)) -> RgbImag
         };
         // A grain too fine to see, without which a slow change of colour shows as bands.
         let grain = (across.wrapping_mul(7919) ^ down.wrapping_mul(104_729)).wrapping_mul(2_654_435_761) >> 24;
-        Rgb(colour.map(|part| (part * 255. + grain as f32 / 255.).clamp(0., 255.) as u8))
-    })
+        colour.map(|part| (part * 255. + grain as f32 / 255.).clamp(0., 255.) as u8)
+    };
+    let row = |down: usize, row: &mut [u8]| {
+        for (across, pixel) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            *pixel = at(across as u32, down as u32);
+        }
+    };
+    let mut picture = RgbImage::new(width, height);
+    in_rows(&mut picture, width as usize * 3, &row);
+    picture
 }
+
+/// Each row of `picture` painted, `wide` bytes long: by every processor at once, since a large one is
+/// millions of pixels and none asks for another.
+fn in_rows(picture: &mut [u8], wide: usize, row: &(impl Fn(usize, &mut [u8]) + Sync)) {
+    let painters = if cfg!(target_family = "wasm") { 1 } else { std::thread::available_parallelism().map_or(1, usize::from) };
+    let rows = (picture.len() / wide).div_ceil(painters);
+    let paint = |first: usize, part: &mut [u8]| part.chunks_exact_mut(wide).enumerate().for_each(|(at, bytes)| row(first + at, bytes));
+    if painters == 1 || picture.len() < SMALL {
+        return paint(0, picture);
+    }
+    std::thread::scope(|threads| {
+        for (at, part) in picture.chunks_mut(rows * wide).enumerate() {
+            threads.spawn(move || paint(at * rows, part));
+        }
+    });
+}
+
+/// A picture of fewer bytes is painted sooner than threads are begun for it.
+const SMALL: usize = 100_000;
 
 fn dawn(back: Parts, near: &[Parts; 3], x: f32, y: f32) -> Parts {
     let sky = mix(back, near[0], 0.10 + 0.34 * y * y);

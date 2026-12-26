@@ -11,6 +11,8 @@
 //!                 │               `gone`     for each one no longer listed
 //!                 │               `session`  for each session that is new, or whose card changed
 //!                 │               `session_gone` for each one no longer listed
+//!                 │               `mission`  for each mission that is new, or whose record changed
+//!                 │               `mission_gone` for each one that was forgotten
 //!                 │               `hello`    again, whole, when a switch of the person's changed
 //!                 │               `bye`      when the device was removed; the stream ends
 //!                 └── watch ◄──── `: ping`   after 15 s of quiet
@@ -54,6 +56,7 @@
 
 use crate::devices::Device;
 use crate::guard::Caller;
+use crate::missions::name_of;
 use crate::shared::Shared;
 use actix_web::rt::time::sleep;
 use actix_web::web::{Bytes, Data};
@@ -64,6 +67,7 @@ use futures_util::Stream;
 use futures_util::future::select;
 use futures_util::stream::unfold;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::pin::pin;
 use std::time::Duration;
@@ -73,6 +77,9 @@ pub const TICK: Duration = Duration::from_millis(250);
 
 /// How many quiet ticks make a ping: 60 × 250 ms = 15 s.
 pub const QUIET_TICKS: u32 = 60;
+
+/// Every how many ticks the missions are looked at: 4 × 250 ms = 1 s.
+const MISSIONS_EVERY: u32 = 4;
 
 /// What one client's stream has sent so far. Plain data.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -94,6 +101,9 @@ pub struct Watch {
     /// Each session sent, by id, as its card was.
     #[serde(default)]
     pub sessions: BTreeMap<String, SessionCard>,
+    /// Each mission sent, by name, as it was. (A `hello` says none: they come at the next look.)
+    #[serde(default)]
+    pub missions: BTreeMap<String, Value>,
     /// Each instance sent, by id, with the version it had.
     pub sent: BTreeMap<String, u64>,
     /// The growing answer last sent of each instance that has one, by id.
@@ -122,6 +132,8 @@ pub struct Tick {
 pub struct Terminals {
     pub may: May,
     pub cards: Vec<SessionCard>,
+    /// The missions, none for who may not see the sessions; `None`: not looked at now.
+    pub missions: Option<Vec<Value>>,
 }
 
 /// What a local program may do with the sessions: all of it.
@@ -133,7 +145,7 @@ impl Terminals {
     /// otherwise. `local`: a program on this machine, told whole paths.
     pub fn seen_as(shared: &Shared, may: May, local: bool) -> Terminals {
         let cards = if may.see_sessions { shared.sessions.list(local) } else { Vec::new() };
-        Terminals { may, cards }
+        Terminals { may, cards, missions: None }
     }
 }
 
@@ -177,7 +189,7 @@ pub fn hello(hash: &str, name: &str, may_start: bool, instances: &dyn Instances,
     }
     let sessions = terminals.cards.iter().map(|card| (card.id.clone(), card.clone())).collect();
     let welcome = Welcome { protocol: PROTOCOL, name: name.to_string(), may_start, instances: shown, sessions: terminals.cards.clone(), may: terminals.may };
-    let watch = Watch { hash: hash.to_string(), name: name.to_string(), may_start, local: false, may: terminals.may, sessions, sent, growing, seen_version, quiet: 0, ended: false };
+    let watch = Watch { hash: hash.to_string(), name: name.to_string(), may_start, local: false, may: terminals.may, sessions, missions: BTreeMap::new(), sent, growing, seen_version, quiet: 0, ended: false };
     (Event::Hello(welcome), watch)
 }
 
@@ -200,6 +212,9 @@ pub fn next(watch: &Watch, still_paired: bool, may_start: bool, instances: &dyn 
     let mut events = if version == watch.seen_version { Vec::new() } else { changes(&mut after, instances) };
     events.extend(grown(&mut after, instances.growing()));
     events.extend(sessions_changed(&mut after, &terminals.cards));
+    if let Some(missions) = &terminals.missions {
+        events.extend(missions_changed(&mut after, missions));
+    }
     after.seen_version = version;
     if !events.is_empty() {
         after.quiet = 0;
@@ -285,6 +300,23 @@ fn sessions_changed(watch: &mut Watch, now: &[SessionCard]) -> Vec<Event> {
     events
 }
 
+/// The events for the missions as they are `now`: one for each that is not as it was sent, and one for each forgotten.
+fn missions_changed(watch: &mut Watch, now: &[Value]) -> Vec<Event> {
+    let mut events = Vec::new();
+    let gone: Vec<String> = watch.missions.keys().filter(|name| !now.iter().any(|mission| name_of(mission) == **name)).cloned().collect();
+    for name in gone {
+        watch.missions.remove(&name);
+        events.push(Event::MissionGone(Gone { id: name }));
+    }
+    for mission in now {
+        if watch.missions.get(name_of(mission)) != Some(mission) {
+            watch.missions.insert(name_of(mission).to_string(), mission.clone());
+            events.push(Event::Mission(mission.clone()));
+        }
+    }
+    events
+}
+
 /// Whether two cards of one session say the same, the count of what its
 /// screen showed aside: that grows with every byte its program writes.
 fn same_but_version(sent: &SessionCard, now: &SessionCard) -> bool {
@@ -310,6 +342,8 @@ struct StreamState {
     watch: Watch,
     /// The opening text (`retry` and `hello`), until it is sent.
     opening: Option<String>,
+    /// Ticks since the missions were looked at: their records are files, read less often than what is held.
+    since: u32,
     /// How often the host had looked when this stream last did: a look
     /// since then ends its wait at once.
     looked: u64,
@@ -334,7 +368,7 @@ pub fn stream(shared: Data<Shared>, caller: Caller) -> impl Stream<Item = Result
     // (Read after the hello was made: a look between the two only makes
     // the first tick come at once, and find nothing new.)
     let looked = shared.looked.count();
-    let first = StreamState { shared, watch, opening: Some(opening), looked };
+    let first = StreamState { shared, watch, opening: Some(opening), since: MISSIONS_EVERY, looked };
     // (`unfold`: a stream made by calling `next_chunk` again and again, each
     // time with the state the last call handed back, until it gives `None`.)
     unfold(first, next_chunk)
@@ -364,7 +398,12 @@ async fn next_chunk(mut state: StreamState) -> Option<(Result<Bytes, actix_web::
         // The device as the list has it now: gone, or with another grant.
         let device = if state.watch.local { None } else { state.shared.devices.find(&state.watch.hash) };
         let still_paired = state.watch.local || device.is_some();
-        let (may_start, terminals) = told(&state.shared, device.as_ref(), state.watch.local);
+        let (may_start, mut terminals) = told(&state.shared, device.as_ref(), state.watch.local);
+        state.since += 1;
+        if state.since >= MISSIONS_EVERY {
+            state.since = 0;
+            terminals.missions = Some(if terminals.may.see_sessions { state.shared.sessions.missions() } else { Vec::new() });
+        }
         let (tick, watch) = next(&state.watch, still_paired, may_start, state.shared.instances.as_ref(), &terminals);
         state.watch = watch;
         let text = text(&tick);
@@ -395,6 +434,25 @@ mod tests {
         let watch = started(&still);
         assert_eq!(watch.sent.get("i1"), Some(&1));
         assert_eq!(watch.seen_version, 1);
+    }
+
+    #[test]
+    fn a_mission_is_told_when_its_record_changed_and_when_it_is_forgotten_and_not_between() {
+        let still = Still::new(vec![asking()]);
+        let looks = |missions: Option<Vec<Value>>| Terminals { missions, ..Terminals::default() };
+        let shop = |stands: &str| serde_json::json!({ "name": "shop", "stands": stands });
+        let mut watch = started(&still);
+        for (now, told) in [
+            (Some(vec![shop("at work")]), vec![Event::Mission(shop("at work"))]),
+            (Some(vec![shop("at work")]), vec![]),
+            (None, vec![]),
+            (Some(vec![shop("stopped")]), vec![Event::Mission(shop("stopped"))]),
+            (Some(vec![]), vec![Event::MissionGone(Gone { id: "shop".into() })]),
+        ] {
+            let (tick, after) = next(&watch, true, false, &still, &looks(now));
+            assert_eq!(tick.events, told);
+            watch = after;
+        }
     }
 
     #[test]
@@ -527,7 +585,7 @@ mod tests {
     const SEEING: May = May { see_sessions: true, type_into_sessions: false, open_sessions: false };
 
     fn seeing(cards: Vec<SessionCard>) -> Terminals {
-        Terminals { may: SEEING, cards }
+        Terminals { may: SEEING, cards, missions: None }
     }
 
     #[test]
@@ -585,7 +643,7 @@ mod tests {
         assert_eq!((&welcome.sessions, welcome.may, &welcome.instances), (&cards, SEEING, &vec![asking()]));
         assert_eq!(next(&watch, true, false, &still, &seeing(cards.clone())).0, Tick::default());
         // Another switch moves: a hello again, which says so.
-        let typing = Terminals { may: May { type_into_sessions: true, ..SEEING }, cards: cards.clone() };
+        let typing = Terminals { may: May { type_into_sessions: true, ..SEEING }, cards: cards.clone(), missions: None };
         let (tick, watch) = next(&watch, true, false, &still, &typing);
         assert!(matches!(tick.events.as_slice(), [Event::Hello(welcome)] if welcome.may.type_into_sessions), "{tick:?}");
         // Switched off again: a hello with no session in it, and none after.

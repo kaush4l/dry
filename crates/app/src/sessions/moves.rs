@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn the_moves_make_the_terminals_as_the_documents_say() {
-        let session = |id: &str, state: State| Session { id: id.into(), number: 1, kind: "shell".into(), mode: Mode::Native, folder: "/tmp".into(), ran: true, state };
+        let session = |id: &str, state: State| Session { id: id.into(), number: 1, kind: "shell".into(), mode: Mode::Native, folder: "/tmp".into(), ran: true, run: None, state };
         let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<String>>();
         // Asked for, and no terminal: started. Running with one: left alone.
         let kept = [session("shell-1", State::Asked), session("shell-2", State::Running)];

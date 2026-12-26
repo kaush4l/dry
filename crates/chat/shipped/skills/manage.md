@@ -1,0 +1,12 @@
+---
+description: make agents that work for you: how to give out work, watch it, direct it and end it
+---
+- A goal stands alone: whoever gets it knows nothing of what was said to you. Say what is to be there, in which files by their path in the folder, what to read first, and what must stay as it is.
+- Give the item's number to agent.make: its "seen when" is then proved by the code, and it is ticked by nobody else.
+- What two workers must agree on, names and the form of the data, stands in a file of the folder before either begins.
+- A status comes by itself every so many calls, and the work goes on. Answer only when something is to change: agent.say, one direction, with the reason. A worker that does well needs nothing from you.
+- Going wrong: agent.look(name) shows its last calls. A suggestion first; `now` when it does harm or wastes its calls; agent.stop when its goal is no longer wanted.
+- Called back as stuck: read why. Change the goal, the size or the model, not only the words. The same thing given again comes back the same.
+- Two may change one file: lines in different places are joined by the code. Where both changed the same lines, the worker gets both ways and makes one of them; you hear of it only if it cannot.
+- Another changed a file since you opened it: your write is refused and you see it as it is now. Write yours into that.
+- Say the size and the calls you expect; beside it stands what it took. Learn from the difference for the next.

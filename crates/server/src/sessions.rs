@@ -61,6 +61,7 @@ use actix_web::web::{self, Data, Path, Payload};
 use actix_web::{HttpRequest, HttpResponse};
 use dry_core::remote::{Code, Done, Keys, ListedSessions, MOST_KEYS, May, OpenAsk, Opened, Painted, Problem, ScreenText, SessionCard, Size, Until, Waited, session_id};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -106,6 +107,23 @@ pub trait Sessions: Send + Sync {
     fn open_again(&self, id: &str) -> Result<String, Problem>;
     /// Ask for the session to be removed; what was done.
     fn remove(&self, id: &str) -> Result<String, Problem>;
+    /// Every mission, as the app gives it to a program: whole, with its `name`.
+    fn missions(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    /// What the person's own tools that stand on the dashboard say, a record each, in this language.
+    fn own_tools(&self, _language: &str) -> Vec<Value> {
+        Vec::new()
+    }
+    /// What the app's page of the missions shows, with what whoever asks has open there: `quest`, `item`, `page`,
+    /// `step`, `file`, `all` and `language`.
+    fn mission_page(&self, _asked: &BTreeMap<String, String>) -> Result<Value, Problem> {
+        Err(Problem::new(Code::NotFound, "This app has no page of missions."))
+    }
+    /// What was said in the chat of one agent of a mission, oldest first.
+    fn mission_log(&self, _mission: &str, agent: &str) -> Result<Vec<Value>, Problem> {
+        Err(Problem::new(Code::NotFound, format!("{agent}: nobody by that name works on it")))
+    }
     /// Call one of the app's tools by name; its own words, or its refusal.
     fn call(&self, tool: &str, arguments: Value) -> Result<String, String>;
     /// Have the host look at what was written, and call `then` once it
@@ -472,6 +490,7 @@ pub mod fixture {
         pub asked: Vec<String>,
         /// What a call of a tool answers.
         pub tool_says: Result<String, String>,
+        pub missions: Vec<Value>,
         /// How many looks were asked for.
         pub looks: usize,
         /// The function `watch` was given.
@@ -481,7 +500,7 @@ pub mod fixture {
     impl Scripted {
         /// One running session, `shell-3`, 20 by 4, with every switch off.
         pub fn new() -> Scripted {
-            let state = State { may: May::default(), screen: Some(Screen::new(20, 4)), fed: Vec::new(), let_go: 0, ended: false, asked: Vec::new(), tool_says: Ok("done".into()), looks: 0, hook: None };
+            let state = State { may: May::default(), screen: Some(Screen::new(20, 4)), fed: Vec::new(), let_go: 0, ended: false, asked: Vec::new(), tool_says: Ok("done".into()), missions: Vec::new(), looks: 0, hook: None };
             Scripted { state: Mutex::new(state) }
         }
 
@@ -635,6 +654,22 @@ pub mod fixture {
             self.known(id)?;
             self.note(format!("remove {id}"));
             Ok(format!("{id}: removed"))
+        }
+
+        fn own_tools(&self, language: &str) -> Vec<Value> {
+            vec![serde_json::json!({ "id": "bins", "says": language })]
+        }
+
+        fn mission_page(&self, asked: &BTreeMap<String, String>) -> Result<Value, Problem> {
+            Ok(serde_json::json!({ "asked": asked }))
+        }
+
+        fn missions(&self) -> Vec<Value> {
+            self.state.lock().unwrap().missions.clone()
+        }
+
+        fn mission_log(&self, _mission: &str, _agent: &str) -> Result<Vec<Value>, Problem> {
+            Ok(["first", "second"].map(|words| serde_json::json!({ "words": words })).to_vec())
         }
 
         fn call(&self, tool: &str, arguments: Value) -> Result<String, String> {

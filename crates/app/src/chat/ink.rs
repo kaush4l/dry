@@ -93,13 +93,12 @@ pub fn running_in(store: &dyn crate::store::Store, say: &'static Language) -> Ve
 }
 
 fn running_of(say: &'static Language, is_of_them: impl Fn(&AtWork) -> bool) -> Vec<Running> {
-    let at = chrono::Local::now();
     let of = |one: &AtWork| {
         let moment = moments().request(one.request);
-        let needs = one.asks.is_some() || moment.as_ref().is_some_and(|moment| crate::moments::is_quiet(moment, at));
+        let needs = one.asks.is_some() || moment.as_ref().is_some_and(crate::moments::is_quiet);
         let doing = match (&one.asks, moment) {
             (Some(tool), _) => say.fill(word::RUNNING_ASKS, &[("what", tool)]),
-            (None, Some(moment)) => crate::moments::now(&moment, at, one.model.as_deref(), say),
+            (None, Some(moment)) => crate::moments::now(&moment, one.model.as_deref(), say),
             (None, None) => say.say(word::QUESTS_GETS_READY).to_string(),
         };
         Running {
@@ -141,9 +140,18 @@ pub fn begins(files: &Arc<dyn Store>, agent: &str, cx: &mut App) -> usize {
     request
 }
 
-/// This request has ended, and no other with it: what it held, its place and the yes given to it, goes too.
+/// This request has ended, and no other with it: what it held, its place, the yes given to it and
+/// the servers of the person's tools that were started for it, goes too.
 pub fn ends(request: usize, cx: &mut App) {
-    all_at_work().retain(|one| one.request != request);
+    let over = {
+        let mut at_work = all_at_work();
+        let over = at_work.iter().find(|one| one.request == request).map(|one| one.agent.clone());
+        at_work.retain(|one| one.request != request);
+        over.filter(|agent| !at_work.iter().any(|one| one.agent == *agent))
+    };
+    if let Some(agent) = over {
+        crate::tools::own::end(&agent);
+    }
     sessions::work::ends(request, cx);
     cx.set_global(Working);
 }
@@ -165,7 +173,7 @@ pub fn files() -> Arc<dyn Store> {
 pub fn files_in(folder: &std::path::Path) -> Arc<dyn Store> {
     static KEPT: Mutex<BTreeMap<std::path::PathBuf, Arc<dyn Store>>> = Mutex::new(BTreeMap::new());
     let whole = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
-    KEPT.lock().unwrap_or_else(PoisonError::into_inner).entry(whole).or_insert_with(|| chat::kept(folder.join("chat"))).clone()
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner).entry(whole).or_insert_with(|| chat::kept_beside(folder.join("chat"), crate::store::personal::of(folder))).clone()
 }
 
 /// The first line that says anything, with `…` when there is more.

@@ -281,6 +281,7 @@ mod tests {
         assert_eq!(presets().iter().map(|preset| preset.name.as_str()).collect::<Vec<_>>(), ["claude", "codex", "copilot", "fm"]);
         assert_eq!(texts.count(), presets().len());
         assert_eq!(shipped_endpoint("fm").and_then(|fm| fm.holds), Some(8_192));
+        assert!(presets().iter().all(|preset| !preset.only_steps), "each can be picked to think");
         assert!(check_is_new("fm").is_ok() && check_is_new("kokoro").is_err());
     }
 

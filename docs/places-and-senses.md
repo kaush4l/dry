@@ -167,6 +167,7 @@ what each system tells): the page is Settings, Permissions.
   `scripts/app.sh` builds. The system tells no app what you said about devices nearby, and the row says so.
 - **A browser:** the microphone by `navigator.permissions`; where the browser does not tell, the row says that. The
   storage by `persisted`, with a button that asks to keep it. Taking back is said in words: a page cannot open those settings.
+  The notices come from the computer the page is paired with, and are turned on and off here.
 - **Not listed:** a camera, and the rest of the screen. The app uses neither.
 - **A model as the source** has its place (`Source::Model`, by its name) and none uses it yet ([models.md](models.md)).
 - **The marks:** *freely*, *asks*, *never*, for each tool an agent may call, kept as `marks` in the preferences only where

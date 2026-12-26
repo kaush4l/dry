@@ -154,7 +154,7 @@ started beside the host, not by it.
 | quitting leaves nothing running | a test sends the stop and counts threads and the port |
 | the Mac app is unchanged | its tests pass as they are; `cargo run -p dry -- --check` |
 | it builds for the board | `cargo build -p dry-host --target aarch64-unknown-linux-musl`, with zig as the C compiler |
-| it runs on the board | by hand: copy the one file to the VENTUNO Q, start it beside the NPU model server, pair the Mac app, ask one question |
+| it runs on the board | by hand: copy the one file to the Linux board, start it beside the NPU model server, pair the Mac app, ask one question |
 
 ## For the owner to settle
 

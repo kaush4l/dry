@@ -79,11 +79,29 @@ impl Mirror {
             Event::Hello(welcome) => self.welcomed(welcome),
             Event::Instance(shown) => self.replace(shown),
             Event::Gone(gone) => self.shown.retain(|shown| shown.instance.id != gone.id),
-            // A server's sessions are not mirrored yet: nothing changes.
-            Event::Session(_) | Event::SessionGone(_) => return,
+            // A server's sessions and missions are not mirrored yet: nothing changes.
+            Event::Session(_) | Event::SessionGone(_) | Event::Mission(_) | Event::MissionGone(_) => return,
             Event::Bye(problem) => self.refused(problem),
         }
         self.version += 1;
+    }
+
+    /// Take one event as it came on the stream. One this version does not
+    /// know is skipped; one that does not read, or that the reader dropped
+    /// as too long, becomes a note, and the stream goes on. Says whether
+    /// the device was removed, which ends the stream.
+    pub fn took(&mut self, name: &str, data: &str) -> bool {
+        match Event::read(name, data) {
+            Ok(Some(event)) => self.heard(event),
+            Ok(None) => {}
+            Err(why) => self.refused(Problem::new(Code::Unknown, why)),
+        }
+        self.is_removed()
+    }
+
+    /// Whether the server removed this device: it is not asked again.
+    pub fn is_removed(&self) -> bool {
+        matches!(self.link, Link::Removed { .. })
     }
 
     /// The connection dropped; the client tries again. What was shown stays

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::{Answer, Desk, Request, Target, Wish, Work, desk};
 
 const HOME: &str = "/home/user";
-const MOST_SECONDS: u64 = 120;
+const MOST_SECONDS: u64 = 600;
 /// As in `unkernel/tools.js`.
 const MOST_BACK: usize = 16 * 1024;
 /// How wide a page is shown when nothing is said.
@@ -138,7 +138,7 @@ fn end_of(words: String) -> String {
 #[cfg(target_os = "macos")]
 fn fenced(here: &str, script: &str) -> Command {
     let only_here = format!(
-        "(version 1)(allow default)(deny network*)(allow network* (local ip \"localhost:*\"))(allow network* (remote ip \"localhost:*\"))(deny file-write*)(allow file-write* (subpath \"{here}\") (subpath \"/dev\"))"
+        "(version 1)(allow default)(deny network*)(allow network-bind (local ip \"localhost:*\"))(allow network-inbound (local ip \"localhost:*\"))(allow network-outbound (remote ip \"localhost:*\"))(deny file-write*)(allow file-write* (subpath \"{here}\") (subpath \"/dev\"))"
     );
     let mut fenced = Command::new("sandbox-exec");
     fenced.args(["-p", &only_here, "sh", "-c", script]);
@@ -164,7 +164,15 @@ fn fenced(here: &str, script: &str) -> Command {
 
 /// To a command and all that it started: whether any of it is still there. (`0` asks only that.)
 fn signal(name: &str, group: u32) -> bool {
-    Command::new("kill").args([format!("-{name}"), "--".into(), format!("-{group}")]).stderr(Stdio::null()).status().is_ok_and(|ended| ended.success())
+    Command::new("kill").args([format!("-{name}"), "--".into(), format!("-{group}")]).stderr(Stdio::null()).status().is_ok_and(|came| came.success())
+}
+
+/// Ends a command, whose shell is gone, with all it started. Once is not enough: what the shell began just as it was
+/// killed is missed, and would still write in a folder that another command has by then.
+fn end_all(group: u32) {
+    while signal("KILL", group) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 impl Machine {
@@ -208,7 +216,9 @@ impl Machine {
             Work::Resume { folder, name } => self.signalled(folder, name, "CONT", "goes on"),
             Work::Stop { folder, name } => {
                 let said = self.signalled(folder, name, "KILL", "stopped")?;
-                self.known(folder, name)?.child.wait().map_err(problem)?;
+                let child = &mut self.known(folder, name)?.child;
+                child.wait().map_err(problem)?;
+                end_all(child.id());
                 Ok(said)
             }
             Work::Preview { folder, port, path, width } => {
@@ -287,6 +297,9 @@ impl Machine {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
+        if code.is_none() {
+            end_all(child.id());
+        }
         self.is_over(child.id());
         let words = end_of(self.read_back(&written));
         match code {
@@ -487,5 +500,18 @@ mod tests {
         drop(machine);
         assert!((0..100).any(|_| !signal("0", left) || { std::thread::sleep(Duration::from_millis(20)); false }), "what was left behind is ended");
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_command_that_is_ended_ends_with_all_it_was_just_beginning() {
+        for n in 0..150 {
+            // (It is always beginning something, and what it began is still there when it is looked for.)
+            let mut child = Command::new("sh").args(["-c", "while :; do sleep 0.1 & sleep 0.001; done"]).process_group(0).spawn().unwrap();
+            std::thread::sleep(Duration::from_millis(5 + n % 11));
+            signal("KILL", child.id());
+            child.wait().unwrap();
+            end_all(child.id());
+            assert!(!signal("0", child.id()), "after {n}");
+        }
     }
 }

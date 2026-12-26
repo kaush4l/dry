@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use engine::format::block;
 use engine::inference::Asked;
-use engine::tool::{Artifact, Call, Live, Part, Tool};
+use engine::tool::{Artifact, Call, Does, Live, Part, Tool};
 use engine::{Picture, Said};
 use serde::Deserialize;
 
@@ -33,12 +33,12 @@ struct Seen {
 /// is none to ask, so an agent gets the page's text, and hears what it cannot see.
 pub(crate) fn artifact(home: &Home) -> Artifact {
     let parts = vec![
-        tool(home, "look", "Opens a page of the app you run and shows it: look(/) as wide as a desk's screen, look(/, 390) as a phone. When you run several servers, name the port: look(:8001/).", &["path", "width"], looked),
-        tool(home, "press", "Presses a button, link or box on that page, by its words or a CSS selector: press(Add), press(#add).", &["what"], |input| match unquoted(input).trim() {
+        tool(home, "look", "Opens a page of the app you run and shows it: preview.look(/) as wide as a desk's screen, preview.look(/, 390) as a phone. When you run several servers, name the port: look(:8001/).", &["path", "width?: number"], looked).that(Does::Looks),
+        tool(home, "press", "Presses a button, link or box on that page, by its words or a CSS selector: preview.press(Add), preview.press(#add).", &["what"], |input| match unquoted(input).trim() {
             "" => Err("say what to press: press(Add)".to_string()),
             what => Ok(Work::Press { folder: String::new(), on: target(what) }),
         }),
-        tool(home, "fill", "Fills in a field on that page, by its label or a CSS selector: fill(#name, Read a book).", &["what", "text"], |input| {
+        tool(home, "fill", "Fills in a field on that page, by its label or a CSS selector: preview.fill(#name, Read a book).", &["what", "text"], |input| {
             let [what, text] = parts(input, "fill(#name, Read a book)")?;
             Ok(Work::Fill { folder: String::new(), on: target(&what.text), text: text.lines() })
         }),
@@ -53,7 +53,7 @@ fn about(home: &Home) -> String {
     if home.machine() == Machine::Computer { fetched } else { drawn }.to_string()
 }
 
-/// Says nothing in # Context: only what it is differs, by the place.
+/// Says nothing in # Open: only what it is differs, by the place.
 struct Shows(Home);
 
 impl Live for Shows {
@@ -76,7 +76,7 @@ fn tool(home: &Home, name: &str, description: &str, args: &[&str], work: fn(&str
         Ok(work) => Box::pin(seen(home.ask(in_folder(work, home.folder())))),
         Err(why) => Box::pin(async move { Err(why) }),
     });
-    Part::Tool(Tool { name: name.into(), description: description.into(), args: args.iter().map(|arg| arg.to_string()).collect(), call })
+    Part::Tool(Tool::new(name, description, args, call))
 }
 
 /// Which folder it is, only the engine's own `Home` knows.

@@ -1028,6 +1028,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "calls"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cast"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1704,6 +1711,7 @@ name = "dry-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "calls",
  "serde",
  "serde_json",
  "similar 3.3.0",
@@ -1834,6 +1842,7 @@ name = "engine"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "calls",
  "chrono",
  "engine-macros",
  "js-sys",

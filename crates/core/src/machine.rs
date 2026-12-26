@@ -65,7 +65,7 @@
 //! the three file tools, written for a `Folder`, work on any machine.
 //! `MemoryMachine` is the class the tests use.)
 
-mod bytes;
+pub(crate) mod bytes;
 pub mod piped;
 pub mod terminals;
 

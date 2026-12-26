@@ -43,10 +43,13 @@ The design below is complete enough to build from. I did not edit any file. Fact
 | method, path | token | request | 200 answer |
 |---|---|---|---|
 | `GET /v1/hello` | no | – | `{"protocol":1,"name":"Studio Mac","paired":false,"may_start":false}` (`paired` is true when a valid token was sent) |
-| `POST /v1/pair` | no | `{"code":"ABC234","device":"Kaush's iPhone"}` | `{"token":"<64 hex>","device":"d3","name":"Studio Mac","protocol":1}` |
+| `POST /v1/pair` | no | `{"code":"ABC234","device":"Anna's iPhone"}` | `{"token":"<64 hex>","device":"d3","name":"Studio Mac","protocol":1}` |
 | `POST /v1/unpair` | yes | `{}` | `{"done":"This device is forgotten."}` |
 | `GET /v1/instances` | yes | – | `{"instances":[Summary…],"may_start":false}` |
 | `GET /v1/instances/{id}` | yes | – | `Shown` = `{"instance":Summary,"run":Run}` |
+| `GET /v1/instances/{id}/pictures` | yes | – | the pictures its run wrote in its folder: `[{"key","name","at"}…]`, oldest first |
+| `GET /v1/instances/{id}/pictures/{key}` | yes | – | one of them, with its `bytes` as base64 |
+| `GET /v1/instances/{id}/artifacts` | yes | – | `Seen`: the texts it keeps in front of itself, its plan among them. Not a terminal's screen nor what else runs |
 | `GET /v1/events` | yes | – | `text/event-stream` (below) |
 | `POST /v1/instances/{id}/say` | yes | `{"words":"also fix the tests"}` | `{"done":"Said."}` |
 | `POST /v1/instances/{id}/stop` | yes | `{}` | `{"done":"Stopped."}` |
@@ -54,6 +57,8 @@ The design below is complete enough to build from. I did not edit any file. Fact
 | `POST /v1/instances` | yes | `{"engine":"helper","words":"optional first message"}` | `Done`, or `403 start_off`. A client never names a folder: the Mac makes a new one. |
 
 `{id}` must match `[a-z0-9-]{1,40}`, otherwise `400`. POSTs must carry `content-type: application/json`; actix's `web::Json` already returns 400 otherwise.
+
+The missions' routes (`/v1/missions`, one of them, what was said in a chat of it; `say`, `answer`, `stop`, `go-on`), and who may use which: [crates/server/src/missions.rs](../../crates/server/src/missions.rs).
 
 ### Event stream (`GET /v1/events`)
 ```text

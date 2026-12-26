@@ -5,7 +5,8 @@ opens the thing it names, where the work is done.
 It is two columns (`columns`). The narrow one is read first, and is on the
 left in a wide window and on top in a narrow one: the time and the day,
 three figures (how many things need you, how many run, the memory the
-Linux machines use), then a tile for each thing that needs you. The wide
+Linux machines use), then a tile for each thing that needs you, then what
+the person's own tools say (`own-tools`). The wide
 one is a section for each kind of thing: a heading with its count on the
 same line, then a grid of tiles, all of one size, as many in a line as
 fit. Every tile is the one component `thing-tile`, so all of them are
@@ -33,6 +34,7 @@ object of tiles has the same values (`run-tiles`, `session-tiles`,
       - thing-tile: waiting
         - empty: {dashboard.nothing-needs-you}
     - waiting-card: notices
+    - own-tool-card: own-tools
   - column: wide
     - label.heading: {dashboard.runs}
       - about: {dashboard.about-runs}

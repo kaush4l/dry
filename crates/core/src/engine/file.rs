@@ -42,7 +42,8 @@
 //! to how many letters each result (`shorten.rs`); left out, it is as above.
 //! `## tools` may also name `app`, for the two tools
 //! that reach the app's own tools, or one of those directly, as
-//! `app.save-theme` (`app.rs`). A file is read in three parts:
+//! `app.save-theme` (`app.rs`), and `its-own`: the model is a program that
+//! does the work with its own tools (`ITS_OWN`). A file is read in three parts:
 //!
 //! ```text
 //!   the file ─┬─ above `## instructions` ─┬─ the phase sections ──► phase::read   (a goal is prose)
@@ -59,6 +60,12 @@ use serde::{Deserialize, Serialize};
 
 /// The heading the prompt starts under.
 const INSTRUCTIONS: &str = "## instructions";
+
+/// The one word in `## tools` that lets a program work with the tools it
+/// brings itself, as it does in a terminal. Without it, a program is given
+/// the tools the file names and has no others. The tools named beside it are
+/// given to it besides.
+pub const ITS_OWN: &str = "its-own";
 
 /// One engine, read from its file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,6 +144,13 @@ impl Engine {
             return Err(problems);
         }
         Ok(Engine { name: name.to_string(), about: outline.about, model, tools, instructions: instructions.trim().to_string(), phases, mcp, request })
+    }
+}
+
+impl Engine {
+    /// Whether its model works with the tools it brings itself.
+    pub fn has_its_own(&self) -> bool {
+        self.tools.iter().any(|tool| tool == ITS_OWN)
     }
 }
 

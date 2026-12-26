@@ -26,7 +26,7 @@ No command reads or writes the state's files itself. A host does not notice what
 | `dry serve [--detached]` | be the host, with no window, until Ctrl-C or `dry quit` | (is one) | – |
 | `dry quit` | ask the host to stop, with all it runs | `POST /v1/quit` | – |
 | `dry new <kind> [--folder <path>]` | start a session: `shell`, `claude` or `codex`; prints its id | tool `start_session` | `{"done":"…","id":"shell-1"}` (`Opened`) |
-| `dry new --engine <name> [--say <words>] [--folder <path>]` | start an instance: `helper`, `builder` or `designer`; prints its id | tools `start_instance`, `say_to_instance` | the same |
+| `dry new --engine <name> [--say <words>] [--folder <path>] [--mode <name>]` | start an instance: `helper`, `builder`, `designer` or `coder`, a program with its own tools (`--mode`: how it asks before it does something); prints its id | tools `start_instance`, `say_to_instance` | the same |
 | `dry ls` | the sessions and the instances, one a line | `GET /v1/sessions`, `GET /v1/instances` | `{"sessions":[SessionCard],"kinds":[…],"instances":[Summary]}` |
 | `dry send <id> <text> [--no-return]` | type the text and a Return into a session; say the words to an instance | `POST /v1/sessions/{id}/keys`; tool `say_to_instance` | `{"done":"Typed."}` (`Done`) |
 | `dry key <id> <key>...` | press named keys in a session | `POST /v1/sessions/{id}/keys` | `{"done":"Typed."}` |
@@ -40,8 +40,9 @@ No command reads or writes the state's files itself. A host does not notice what
 | `dry pair --qr [--watch \| --control] [--address]` | the same, with the link as a QR picture; `--watch` or `--control` makes it the code of this machine's one remote control. Then waits until a device pairs (exit code 0) or the code is gone (2) | tool `pair_device` with `as`, then `GET /v1/pairing`, then `GET /v1/devices` twice a second | the same, and for a remote control's code `"grant"` and `"until"`; with `--json` nothing is waited for |
 | `dry devices` | the paired devices; the remote control is marked, with what it may do | `GET /v1/devices` | `{"devices":[{"id","name","paired","seen"}]}`, the remote control also `"remote":true,"grant":"watch"` |
 | `dry devices rm <id>` | remove a paired device | tool `forget_device` | `{"done":"d1: removed; it can no longer reach this server"}` |
-| `dry web status` | which page this machine's server answers a phone's browser with (the app, built for a browser): its version and size, or why none | tool `web_client` when a host runs; with none, read from `state/web/` and `DRY_WEB` here | `{"done":"…"}` |
+| `dry web status` | which page this machine's server answers a phone's browser with (the app, built for a browser): its version and size, or why none. The folder `DRY_WEB` names, else `web/` beside the program (`scripts/page.sh` builds both from one code), else the fetched one | tool `web_client` when a host runs; with none, read here | `{"done":"…"}` |
 | `dry web fetch` | fetch that page once from the app's published site into `state/web/`: `web.json` first, then every file, each kept only when its size and SHA-256 are the listed ones; put in place when all are in. Each step on stderr as it happens | nobody for the fetch (this program does it, and needs no host); then tool `web_client`, so a running host serves it at once | `{"done":"7.7 MiB in 3 files, checked: …"}` |
+| `dry mission new <what you want>`, `ls`, `show`, `say`, `answer`, `stop`, `go-on`, `open`, `close` | what a super agent has made for you, feature by feature ([lifecycles.md](lifecycles.md), 14). `new` with `--folder <name>`, `--ask` (each command waits for your yes), `--fetch`, `--beyond`; `show <name> <agent>` is what was said in that chat; `open` says the address it is seen at, and `stop` comes back once all that ran has ended | tools `begin_mission`, `missions`, `say_to_mission`, `answer_mission`, `stop_mission`, `go_on_with_mission`, `run_made` | `{"done":"…"}` |
 | `dry call <tool> ['<json>']` | any of the app's tools (`dry --tools` lists them) | `POST /v1/call` | `{"done":"…"}` |
 | `dry help [<command>]` | the list, or one command's help; `--help` on any command is the same | – | – |
 
@@ -74,7 +75,7 @@ The window's own flags (`--page`, `--check`, `--tools`, `--call`, `--copy-to`) a
 
 One rule, for every command:
 
-- `new`, `send`, `key`, `wait` and `call` **start a host in the background**, as `dry serve --detached` does, and say so in one line on stderr. They make or drive something, and that needs a host.
+- `new`, `send`, `key`, `wait`, `mission` and `call` **start a host in the background**, as `dry serve --detached` does, and say so in one line on stderr. They make or drive something, and that needs a host. (`mission ls`, `show`, `stop` and `close` do not: they are of the next kind.)
 - Every other command **refuses**, with exit code 3 and the sentence that says what to run. A command that only looks, stops or removes has nothing to look at without a host, and starting one would start every session the state still asks for.
 - `web` is the one command that needs none: `dry web fetch` does the fetch itself, and `dry web status` then says what a host started now would serve.
 
@@ -215,7 +216,7 @@ Paired: d2  Sam's phone  paired 17 Dec, 21:04; last seen 17 Dec, 21:04  [remote 
 
 (Made-up values again, and for the same reason: its test runs it against a host that listens on this machine alone, reads the printed picture back into the link's squares, pairs a phone with it, then a second one in its place, and removes that one with `dry devices rm`.)
 
-The link names the machine by its name on the home network (`/usr/sbin/scutil --get LocalHostName`, then `.local`), which stays the same when the router gives it another address; `--address` names the address instead, for a phone that does not find the name. The code and the pin are after the `#`: a browser sends neither to a server. What a paired device may do is changed on this machine only, `dry call grant_device '{"id":"d2","grant":"control"}'`, and counts from that device's next request; `dry devices rm d2` cuts it off.
+The link names the machine by its name on the home network (`/usr/sbin/scutil --get LocalHostName`, then `.local`), which stays the same when the router gives it another address; `--address` names the address instead, for a phone that does not find the name. On a computer that is no Mac the name is the one you give it in `DRY_NAME`, whole: `DRY_NAME=den.local dry serve …`, or its name on your own private network. Without it there is none, and a request that names one is refused (`host_refused`). A phone keeps the page on its home screen as an app, and takes notices for it, only where the certificate is one that browsers know. For that, have something in front that has one, and name it in `DRY_FRONT`: `tailscale serve --bg --https=443 https+insecure://127.0.0.1:8443`, and `DRY_FRONT=den.example.ts.net dry serve …`. What such a proxy passes on is never taken for this machine's own, whatever name it carries: it must be paired. The links then lead there (another dry is linked with `--control --address`, since the pin is of dry's own key). The code and the pin are after the `#`: a browser sends neither to a server. What a paired device may do is changed on this machine only, `dry call grant_device '{"id":"d2","grant":"control"}'`, and counts from that device's next request; `dry devices rm d2` cuts it off.
 
 ## What is not built, and what to know
 

@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use crate::Document;
 
 /// One record: its id, unique in its place, and its words, by name.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Record {
     pub id: String,
     pub values: Vec<(String, String)>,

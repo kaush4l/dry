@@ -165,7 +165,7 @@ mod tests {
     use dry_core::machine::Ended;
 
     fn session(id: &str, mode: Mode, state: State) -> Session {
-        Session { id: id.into(), number: 1, kind: "shell".into(), mode, folder: "/home/user".into(), ran: false, state }
+        Session { id: id.into(), number: 1, kind: "shell".into(), mode, folder: "/home/user".into(), ran: false, run: None, state }
     }
 
     #[test]

@@ -21,6 +21,7 @@ use crate::Error;
 use crate::inference::length::{self, From, Told};
 use crate::inference::line::Stand;
 use crate::inference::local::{UNSEEN, by};
+use crate::inference::session::Held;
 use crate::inference::trouble::short;
 use crate::inference::{Asked, Inference, Picture};
 
@@ -41,10 +42,13 @@ pub struct Program {
     pub picture_says: String,
     /// What it is given to count the tokens of its input; nothing: it cannot count.
     pub count: Vec<String>,
-    /// The variables of this app's that it does not get.
+    /// The variables of this app's that it does not get, and those it is given besides.
     pub without: Vec<String>,
+    pub with: Vec<(String, String)>,
     /// Nothing given to it leaves this computer.
     pub stays_here: bool,
+    /// Who holds it open in a session, where it can be: then it is asked so (`session.rs`).
+    pub held: Option<Held>,
 }
 
 impl Program {
@@ -105,6 +109,10 @@ impl Inference for ByProgram {
 
     fn window(&self) -> Option<usize> {
         Some(self.holds().length().tokens)
+    }
+
+    fn longest_answer(&self) -> Option<usize> {
+        Some(self.max_tokens as usize)
     }
 
     fn about(&self) -> Vec<(String, String)> {
@@ -233,6 +241,7 @@ mod run {
         program.without.iter().for_each(|variable| {
             command.env_remove(variable);
         });
+        command.envs(program.with.iter().map(|(name, value)| (name, value)));
         let mut child = command.spawn().map_err(not_started)?;
         let mut input = child.stdin.take();
         // (Each on a thread of its own: one that writes much before it has read all would wait for ever.)

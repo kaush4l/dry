@@ -19,6 +19,7 @@
 
 mod agents;
 mod key;
+mod lists;
 mod plain;
 mod theme;
 mod ui;
@@ -200,8 +201,8 @@ pub struct Plan {
     pub refused: Option<String>,
     /// A person's change that waits until they confirm it: what is written meanwhile, and said.
     pub waits: Option<(Step, String)>,
-    /// The file it keeps, where one is pressed: `pages/home.md`.
-    pub file: String,
+    /// The files it keeps, where one is pressed: `pages/home.md`.
+    pub files: Vec<String>,
     /// What a press on what is kept would call.
     pub presses: Vec<Press>,
     /// What an agent could do then and cannot now, a line each.
@@ -495,8 +496,8 @@ pub static EVERY: [Kind; 21] = [
         set_by: None,
         example: Example {
             name: "reader",
-            text: "---\ndescription: Reads files and says what is in them.\ntools: files.open, files.close\nskills: brief\n---\nOpen what the person names, and say in two sentences what it holds.\n",
-            key: Some(("tools", "files.open", "files.fly")),
+            text: "---\ndescription: Reads files and says what is in them.\ntools: files.open\nskills: look-back\n---\nOpen what the person names, and say in two sentences what it holds.\n",
+            key: Some(("tools", "files.open, files.edit", "files.fly")),
             wrong: "---\ntools: no-such-tool\n---\nHello.\n",
         },
     },
@@ -526,7 +527,7 @@ pub static EVERY: [Kind; 21] = [
     },
     Kind {
         name: "skill",
-        about: "what an agent can read when it needs it; it has those its line `skills` names",
+        about: "what an agent opens when it needs it: how a thing is done, and by its line `tools` what does it; it has those its line `skills` names",
         kept: "chat/skills/{name}.md",
         calls: &[List, Read, Save, Set, Remove],
         see: May::Open,
@@ -567,33 +568,9 @@ pub static EVERY: [Kind; 21] = [
         set_by: None,
         example: Example {
             name: "desk",
-            text: "---\ndescription: Where letters are written.\ntools: files\nskills: brief\n---\nLetters are in the folder letters.\n",
-            key: Some(("tools", "files.open", "files.fly")),
+            text: "---\ndescription: Where letters are written.\ntools: files\nskills: write-code\n---\nLetters are in the folder letters.\n",
+            key: Some(("tools", "files.open, files.edit", "files.fly")),
             wrong: "---\ntools: files\n---\nIt says not what it is for.\n",
-        },
-    },
-    Kind {
-        name: "phase",
-        about: "one stage of an agent's work: its goal, and what is ticked before it ends",
-        kept: "chat/phases/{name}.md",
-        calls: &[List, Read, Save, Set, Remove],
-        see: May::Open,
-        change: May::Asks,
-        is_pressed: false,
-        ships: || agents::ships("phase"),
-        theirs: |store| agents::theirs(store, "phase"),
-        list: |store, _| agents::list(store, "phase"),
-        read: |store, name| agents::read(store, "phase", name),
-        plan: |store, name, want| agents::plan(store, "phase", name, want),
-        used_by: NONE,
-        is_over: false,
-        gives_rights: true,
-        set_by: None,
-        example: Example {
-            name: "outline",
-            text: "---\ndescription: Say what will be in it, before it is written.\noptional: on\n---\nWrite the headings alone.\n\n- [ ] each heading says something\n",
-            key: Some(("optional", "off", "perhaps")),
-            wrong: "---\noptional: on\n---\n- [ ] it says not what it is\n",
         },
     },
     Kind {
@@ -622,7 +599,7 @@ pub static EVERY: [Kind; 21] = [
     },
     Kind {
         name: "cycle",
-        about: "the numbers and the sentences of work that goes round. There are two: `request`, from what a person says to the reply, and `quest`, how a quest is watched. A key left out is as built in",
+        about: "the numbers and the sentences of work that goes round. There are two: `request`, from what a person says to the reply, and `mission`, how one is managed. A key left out is as built in",
         kept: "chat/cycles/{name}.md",
         calls: &[List, Read, Save, Set, Remove],
         see: May::Open,
@@ -645,27 +622,27 @@ pub static EVERY: [Kind; 21] = [
         },
     },
     Kind {
-        name: "shape",
-        about: "how the work on an item of a quest goes: its numbers, and what who makes it is told. There are three: `once`, `round-by-round` and `side-by-side`; the code reads from the item which it has. A key left out is as built in",
-        kept: "chat/shapes/{name}.md",
+        name: "tool",
+        about: "a tool of the person's own: `runs`, a command that finds what the tool takes in its variables, or `server`, what starts an MCP server; an agent has it by its line `tools`, as one of the app's",
+        kept: "chat/tools/{name}.md",
         calls: &[List, Read, Save, Set, Remove],
         see: May::Open,
-        change: May::Asks,
+        change: May::Person,
         is_pressed: false,
-        ships: || agents::ships("shape"),
-        theirs: |store| agents::theirs(store, "shape"),
-        list: |store, _| agents::list(store, "shape"),
-        read: |store, name| agents::read(store, "shape", name),
-        plan: |store, name, want| agents::plan(store, "shape", name, want),
-        used_by: agents::shape_used_by,
+        ships: Vec::new,
+        theirs: |store| agents::theirs(store, "tool"),
+        list: |store, _| agents::list(store, "tool"),
+        read: |store, name| agents::read(store, "tool", name),
+        plan: |store, name, want| agents::plan(store, "tool", name, want),
+        used_by: NONE,
         is_over: false,
         gives_rights: true,
         set_by: None,
         example: Example {
-            name: "round-by-round",
-            text: "---\nruns: 3\n---\n",
-            key: Some(("runs", "4", "0")),
-            wrong: "---\nruns: 0\n---\n",
+            name: "bins",
+            text: "---\ndescription: When the bins of a street are emptied.\ntakes: street, kind?: paper | glass\nruns: grep \"$street\" ~/bins.txt | grep \"$kind\"\ndoes: looks\n---\nGive the street as it is written on its sign.\n",
+            key: Some(("does", "changes", "maybe")),
+            wrong: "---\ndescription: Says nothing of what it runs.\n---\n",
         },
     },
     Kind {
@@ -691,6 +668,30 @@ pub static EVERY: [Kind; 21] = [
             text: "Reads the files in its folder.\n\n## tools\n- read\n\n## instructions\nRead what is asked for, and say what it holds.\n",
             key: None,
             wrong: "Reads.\n\n## colours\n- red\n\n## instructions\nRead.\n",
+        },
+    },
+    Kind {
+        name: "list",
+        about: "something the person keeps, such as films, with one call: what each one holds, as an object says it; the app writes the object, its card and its page",
+        kept: "objects/{name}/object.md",
+        calls: &[List, Read, Save, Remove],
+        see: May::Open,
+        change: May::Asks,
+        is_pressed: true,
+        ships: Vec::new,
+        theirs: lists::theirs,
+        list: |store, _| Ok(lists::list(store)),
+        read: lists::read,
+        plan: lists::plan,
+        used_by: lists::used_by,
+        is_over: false,
+        gives_rights: false,
+        set_by: None,
+        example: Example {
+            name: "films",
+            text: "Films to see.\n\n## data\n- title: text\n- seen: yes or no\n\n## page\n- order: title\n",
+            key: None,
+            wrong: "Films to see.\n\n## data\n- title: text\n\n## page\n- group: title\n",
         },
     },
     Kind {
@@ -742,7 +743,7 @@ pub fn is_hidden(tool: &str) -> bool {
 }
 
 /// Those known by their name alone, and the kind each is of: `request#shorten-at`.
-const ALONE: [(&str, &str); 2] = [("quest", "cycle"), ("request", "cycle")];
+const ALONE: [(&str, &str); 2] = [("mission", "cycle"), ("request", "cycle")];
 
 /// The kind called `name`, or that of the one known by this name, or that of the records of the object `name`,
 /// each with that name: `Pages` is `page`.
@@ -856,12 +857,6 @@ impl Kind {
         }
         Ok(plan)
     }
-}
-
-/// Whether the app ships one by this name.
-pub fn is_shipped(kind: &str, name: &str) -> bool {
-    let (kind, name) = one(kind, name);
-    (kind.ships)().contains(&name)
 }
 
 /// How a list ends that has things of the person's in it.
@@ -1067,7 +1062,9 @@ pub fn marks_of(tool: &str, with: &Value) -> Option<Vec<String>> {
         let name = name.map(str::trim).filter(|name| dry_core::ui::outline::is_name(&name.to_lowercase()))?;
         Some(named(name).0.name)
     };
-    let of = |verb: &str, kind: &str| Some(vec![format!("{verb} {kind}")]);
+    // (Who may not change a page changes none by a list.)
+    let made_of = |kind: &str| if kind == "list" { &lists::MADE_OF[..] } else { &[] };
+    let of = |verb: &str, kind: &str| Some([kind].iter().chain(made_of(kind)).map(|kind| format!("{verb} {kind}")).collect());
     match tool {
         // (Which kinds there are is no secret.)
         "list" if with["kind"].is_null() || text("kind").is_some_and(|kind| kind.trim().is_empty()) => Some(Vec::new()),
@@ -1083,7 +1080,7 @@ pub fn marks_of(tool: &str, with: &Value) -> Option<Vec<String>> {
         "save" => of("change", kind(text("kind"))?),
         // A page of the app's own is put back, never taken away: that has a tool of its own, and its mark.
         "remove" => match kind(text("kind"))? {
-            "page" if text("name").is_none_or(|name| is_a_hole(name) || crate::pages::pinned(name.trim())) => Some(vec!["reset_page".to_string()]),
+            "page" if text("name").is_none_or(|name| is_a_hole(name) || crate::pages::shipped(name.trim()).is_some()) => Some(vec!["reset_page".to_string()]),
             one => of("remove", one),
         },
         "save_ui" => {

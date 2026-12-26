@@ -1,5 +1,5 @@
 //! length.rs: how much a model holds, the prompt and its answer together, and who says so. The one place where
-//! that is decided, for every model.
+//! that is decided, for every model. How it is shared out between the two is in `cycles/request.md`.
 //!
 //! ```text
 //!   set by the person ──(never above what the model says of itself)──► that
@@ -75,12 +75,6 @@ impl Told {
             _ => Length { tokens: NOT_TOLD, from: From::Nobody },
         }
     }
-
-    /// The most a prompt may have, with the answer's place kept free; at least half is the prompt's.
-    pub fn window(self, answer: usize) -> usize {
-        let holds = self.length().tokens;
-        holds - answer.min(holds / 2)
-    }
 }
 
 /// What an entry of a server's list says that its model holds.
@@ -140,13 +134,6 @@ mod tests {
         assert_eq!(told(None, Some(65_536), Some(8_192)), (65_536, From::Server));
         assert_eq!(told(None, None, Some(8_192)), (8_192, From::File));
         assert_eq!(told(None, None, None), (32_768, From::Nobody));
-    }
-
-    #[test]
-    fn the_answers_place_is_kept_free() {
-        let small = Told { file: Some(8_192), ..Told::default() };
-        assert_eq!(small.window(2_048), 6_144);
-        assert_eq!(small.window(65_536), 4_096, "an answer may not take all of it");
     }
 
     #[test]

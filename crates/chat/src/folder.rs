@@ -4,8 +4,11 @@
 //! ```text
 //! files.open(app.py) ─► one look: is it there? a file, or a folder? ─► kept in `opened`
 //! before each prompt  ─► one look (Work::Look) ─► Looks, beside the desk
-//! # Context           ◄─ the last look: the entries, then each open file's text
+//! # Open           ◄─ the last look: the entries, then each open file's text
 //! ```
+//!
+//! What is opened is taken from what is free in the prompt, and refused where it does not fit; a file that
+//! was written and has no room there is not open, and its line says so.
 //!
 //! What is open is kept nowhere: it is read back from the history's `files.…` lines. What the person
 //! opens in the page's list is such a line too (`open_for`). The last look is kept while the app runs,
@@ -18,17 +21,20 @@
 //! these tools was called in its chat.
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use engine::element::{goal, skills};
 use engine::format::block;
 use engine::inference::Asked;
-use engine::tool::{Artifact, Call, Called, Live, Made, Part, Tool};
-use engine::{EngineSpec, Error, Message, ReactEngine, Role, Said, Store, Toolbox};
+use engine::command::is_named;
+use engine::tool::{Artifact, Call, Called, Does, Live, Made, Part, Tool};
+use engine::{EngineSpec, Error, Free, Message, ReactEngine, Role, Said, Store, Toolbox};
 use serde::Deserialize;
 
-use crate::desk::{Desk, Wish, Work, as_file, parts, unquoted};
+use crate::desk::{Desk, Wish, Work, as_file, parts, parts_but, unquoted};
 use crate::machine::{Known, Machine, Machines, inside};
 use crate::team::as_it_works;
 use crate::{Entry, Folder, agents, canvas, preview};
@@ -98,12 +104,12 @@ pub struct Run {
 
 /// What the machine answers to `Work::Runs`: those of the folder, and no other's.
 #[derive(Debug, Clone, Default, Deserialize)]
-pub(crate) struct Runs {
+pub struct Runs {
     #[serde(default)]
-    runs: Vec<Run>,
+    pub runs: Vec<Run>,
     /// The port that is this folder's own; none while no machine gave it one.
     #[serde(default)]
-    port: Option<u16>,
+    pub port: Option<u16>,
 }
 
 /// How each folder was at the last look, and why a later one failed.
@@ -117,12 +123,29 @@ struct Place {
     home: Home,
     /// What is open, the last opened last, and the folder it is in: in another, nothing is.
     opened: Arc<Mutex<(String, Vec<Open>)>>,
+    /// Every file it has read or written, open or not: only those does it write over.
+    known: Arc<Mutex<BTreeSet<String>>>,
+    /// The text of each as this engine read or wrote it last: where others work in the folder too, it may be another now.
+    read: Arc<Mutex<BTreeMap<String, String>>>,
+    room: Arc<Mutex<InPrompt>>,
+}
+
+/// What the prompt has room for: what an opened file is taken from, and the most the open ones may have
+/// in the next one.
+#[derive(Clone, Default)]
+struct InPrompt {
+    free: Free,
+    most: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct Open {
     path: String,
     is_folder: bool,
+    /// Its first and last line, where only a part of it is open.
+    lines: Option<(usize, usize)>,
+    /// Its text as it was when it was opened, where this engine opened it.
+    was: Option<String>,
 }
 
 /// The artifacts, each made for the agent whose folder it is in.
@@ -142,9 +165,32 @@ pub fn open_for(files: &Arc<dyn Store>, toolbox: &Toolbox, agent: &str, path: &s
     keep_for(files, toolbox, agent, "files.open", path, |path| format!("{opened} {path}, by the person"))
 }
 
-/// The person closes one: the same as the agent's own `files.close`.
+impl Open {
+    /// What of the file's text stands in the prompt.
+    fn seen<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        match self.lines {
+            Some((first, last)) => Cow::Owned(text.lines().skip(first - 1).take(last + 1 - first).collect::<Vec<_>>().join("\n")),
+            None => Cow::Borrowed(text),
+        }
+    }
+}
+
+/// `120-200`: the first and the last line of a part.
+fn lines_of(written: &str) -> Result<Option<(usize, usize)>, String> {
+    let written = written.trim().trim_start_matches("lines").trim();
+    if written.is_empty() {
+        return Ok(None);
+    }
+    let (first, last) = written.split_once(['-', '–']).unwrap_or((written, written));
+    match (first.trim().parse::<usize>(), last.trim().parse::<usize>()) {
+        (Ok(first), Ok(last)) if first > 0 && first <= last => Ok(Some((first, last))),
+        _ => Err(format!("{written} are no lines: files.open(app.py, 120-200)")),
+    }
+}
+
+/// The person closes one: the same as the agent's own `skills.close`.
 pub fn close_for(files: &Arc<dyn Store>, toolbox: &Toolbox, agent: &str, path: &str) -> Result<(), Error> {
-    keep_for(files, toolbox, agent, "files.close", path, |path| format!("closed {path}, by the person"))
+    keep_for(files, toolbox, agent, "skills.close", path, |path| format!("closed {path}; the person did"))
 }
 
 fn keep_for(files: &Arc<dyn Store>, toolbox: &Toolbox, agent: &str, call: &str, path: &str, came: impl Fn(&str) -> String) -> Result<(), Error> {
@@ -413,7 +459,7 @@ impl Look {
 
 impl Place {
     fn of(desk: &Desk, spec: &EngineSpec) -> Self {
-        let place = Place { desk: desk.clone(), agent: spec.name.clone(), home: Home::of(desk, spec), opened: Arc::default() };
+        let place = Place { desk: desk.clone(), agent: spec.name.clone(), home: Home::of(desk, spec), opened: Arc::default(), known: Arc::default(), read: Arc::default(), room: Arc::default() };
         if spec.folder.is_some() {
             place.use_it();
         }
@@ -470,9 +516,24 @@ impl Place {
     }
 
     /// One opened again is the last opened.
-    fn open(&self, path: &str, is_folder: bool) {
+    fn open(&self, path: &str, is_folder: bool, lines: Option<(usize, usize)>) {
         self.close(path);
-        self.in_this_folder().1.push(Open { path: path.to_string(), is_folder });
+        self.known.lock().unwrap().insert(path.to_string());
+        self.in_this_folder().1.push(Open { path: path.to_string(), is_folder, lines, was: None });
+    }
+
+    /// Room for a file of so many characters, in place of what it takes now. When there is not, it stays
+    /// as it was, open or not.
+    fn take(&self, path: &str, characters: usize) -> Result<(), String> {
+        let now = self.shown().get(path).copied().unwrap_or(0);
+        let free = self.room.lock().unwrap().free.clone();
+        free.give(now);
+        free.take(path, characters).inspect_err(|_| free.spend(now))
+    }
+
+    /// The open files whose text stands in the prompt, each with its characters.
+    fn shown(&self) -> BTreeMap<String, usize> {
+        fitting(&self.opened(), &self.last().0.files, self.room.lock().unwrap().most)
     }
 
     fn close(&self, path: &str) {
@@ -486,7 +547,8 @@ impl Place {
         let folders = opened.iter().filter(|open| open.is_folder).map(|open| open.path.clone());
         let holding = opened.iter().map(|open| open.path.as_str()).chain(also).flat_map(folders_above);
         let expanded: BTreeSet<String> = folders.chain(holding).collect();
-        let open = opened.iter().filter(|open| !open.is_folder).map(|open| open.path.clone()).collect();
+        let mut open: Vec<String> = opened.iter().filter(|open| !open.is_folder).map(|open| open.path.clone()).collect();
+        open.extend(also.filter(|also| !opened.iter().any(|open| open.path == *also)).map(str::to_string));
         let asked = self.home.ask(Work::Look { folder: self.folder(), expanded: expanded.into_iter().collect(), open, needs: also.map(str::to_string) });
         let place = self.clone();
         Box::pin(async move {
@@ -540,16 +602,9 @@ impl Place {
 
     fn files(&self) -> Artifact {
         let parts = vec![
-            self.tool("open", &["path"], "Opens a file: its text is in # Context from your next answer on, always as the file is then. Of a folder, lists what is in it.", |place, input| place.opens(input)),
-            self.tool("close", &["path"], "Closes one, to make room.", |place, input| {
-                let closed = place.path(input).map(|path| {
-                    place.close(&path);
-                    Said::from(format!("closed {path}"))
-                });
-                Box::pin(async move { closed })
-            }),
-            self.tool("write", &["path", "text"], "Writes a whole file, with the folders it needs, and opens it: write(app.py, the text as a block).", |place, input| place.writes(input)),
-            self.tool("edit", &["path", "old", "new"], "Changes one place in a file: old is text that the file holds once, to the letter; new goes in its place. edit(app.py, a block, a block).", |place, input| place.edits(input)),
+            self.tool("open", &["path", "lines?"], "Opens a file: its text is in # Open from your next answer on, always as the file is then. Of a long one, a part: files.open(app.py, 120-200). Of a folder, lists what is in it.", |place, input| place.opens(input)).that(Does::Looks),
+            self.tool("write", &["path", "text"], "Writes a whole file, with the folders it needs, and opens it: files.write(app.py, the text as a block).", |place, input| place.writes(input)),
+            self.tool("edit", &["path", "old?", "new"], "Changes one place in a file: old is text that the file holds once, to the letter; new goes in its place: files.edit(app.py, a block, a block). With no old, files.edit(app.py, , a block), new is added at the end: so a long file is written, a part in each answer.", |place, input| place.edits(input)),
         ];
         Artifact { name: "files".into(), description: self.about_files(), parts, context: Some(Arc::new(self.clone())) }
     }
@@ -576,11 +631,11 @@ impl Place {
         let named = |name: &str, description: &str, work: fn(&Place, &str) -> Asked<'static, Result<Said, String>>| self.tool(name, &["name"], description, work);
         let parts = vec![
             run,
-            self.tool("start", &["name", "command"], "Starts a command that goes on by itself, such as a server, under a name you give it: start(web, python3 -m http.server $PORT --bind 127.0.0.1). Let a server listen on $PORT: that port is your folder's own, and so is the name. It runs until you stop it, and # Context shows how it is.", |place, input| match parts(input, "start(web, python3 app.py)") {
+            self.tool("start", &["name", "command"], "Starts a command that goes on by itself, such as a server, under a name you give it: terminal.start(web, python3 -m http.server $PORT --bind 127.0.0.1). Let a server listen on $PORT: that port is your folder's own, and so is the name. It runs until you stop it, and # Open shows how it is.", |place, input| match parts(input, "start(web, python3 app.py)") {
                 Ok([name, command]) => place.home.ask(Work::Start { folder: place.folder(), name: name.text, command: command.lines().trim().to_string(), by: place.agent.clone() }),
                 Err(why) => failed(why),
             }),
-            named("output", "The last hundred lines that one wrote.", |place, name| place.of_run(name, |folder, name| Work::Output { folder, name })),
+            named("output", "The last hundred lines that one wrote.", |place, name| place.of_run(name, |folder, name| Work::Output { folder, name })).that(Does::Tidies),
             named("suspend", "Holds one where it is; resume lets it go on.", |place, name| place.of_run(name, |folder, name| Work::Suspend { folder, name })),
             named("resume", "Lets a suspended one go on.", |place, name| place.of_run(name, |folder, name| Work::Resume { folder, name })),
             named("stop", "Ends one. To start it anew after a change: stop it, then start it.", |place, name| place.of_run(name, |folder, name| Work::Stop { folder, name })),
@@ -614,20 +669,20 @@ impl Place {
                 work(&place, &input).await
             })
         });
-        Part::Tool(Tool { name: name.into(), description: description.into(), args: args.iter().map(|arg| arg.to_string()).collect(), call })
+        Part::Tool(Tool::new(name, description, args, call))
     }
 
     fn of_run(&self, name: &str, work: fn(String, String) -> Work) -> Asked<'static, Result<Said, String>> {
         match unquoted(name).trim() {
-            "" => failed("give the name it was started with; # Context lists them".to_string()),
+            "" => failed("give the name it was started with; # Open lists them".to_string()),
             name => self.home.ask(work(self.folder(), name.to_string())),
         }
     }
 
     fn opens(&self, input: &str) -> Asked<'static, Result<Said, String>> {
-        let path = match self.path(input) {
-            Ok(path) if path.is_empty() => return Box::pin(async { Ok(Said::from("your folder is always shown".to_string())) }),
-            Ok(path) => path,
+        let (path, lines) = match self.path_and_lines(input) {
+            Ok((path, _)) if path.is_empty() => return Box::pin(async { Ok(Said::from("your folder is always shown".to_string())) }),
+            Ok(read) => read,
             Err(why) => return failed(why),
         };
         let (place, looked) = (self.clone(), self.look(Some(&path)));
@@ -638,9 +693,40 @@ impl Place {
                 let there = if there.is_empty() { "nothing".to_string() } else { there.join(", ") };
                 return Err(format!("{path} is not there. Your folder has: {there}"));
             };
-            place.open(&path, seen.dir);
-            Ok(Said::from(if seen.dir { format!("{FOLDER_OPENED} {path}") } else { format!("opened {path}: its text is in # Context") }))
+            let file = look.files.iter().find(|file| file.path == path);
+            let text = file.map(|file| file.text.clone());
+            if let (Some(file), Some((first, last))) = (file.filter(|file| file.cut), lines)
+                && last > file.text.lines().count()
+            {
+                return Err(format!("only its first {} lines are read here. A command shows the others: sed -n '{first},{last}p' {path}", file.text.lines().count()));
+            }
+            let opened = Open { path: path.clone(), is_folder: seen.dir, lines, was: None };
+            let characters = text.as_ref().filter(|_| lines.is_some()).map_or(usize::try_from(seen.size).unwrap_or(usize::MAX), |text| opened.seen(text).chars().count());
+            if let Some(Err(why)) = (!seen.dir).then(|| place.take(&path, characters)) {
+                // (One that cannot be read has no parts to tell of.)
+                let text = text.filter(|text| lines.is_none() && !text.is_empty()).ok_or_else(|| why.clone())?;
+                return Ok(Said::from(format!("{path}{NOT_OPEN}{why}.\n{}", outline(&path, &text))));
+            }
+            let was = place.opened().into_iter().find(|open| open.path == path).and_then(|open| open.was);
+            place.open(&path, seen.dir, lines);
+            if seen.dir {
+                return Ok(Said::from(format!("{FOLDER_OPENED} {path}")));
+            }
+            let is_other = was.is_some() && was != text;
+            place.in_this_folder().1.last_mut().into_iter().for_each(|open| open.was = text.clone());
+            text.iter().for_each(|text| drop(place.read.lock().unwrap().insert(path.clone(), text.clone())));
+            let which = lines.map_or(path.clone(), |(first, last)| format!("{path}, lines {first} to {last}"));
+            Ok(Said::from(format!("opened {which}: its text{} is in # Open", if is_other { ", changed since you opened it before," } else { "" })))
         })
+    }
+
+    /// What `files.open` is given: a path, and perhaps which of its lines.
+    fn path_and_lines(&self, input: &str) -> Result<(String, Option<(usize, usize)>), String> {
+        // (A path may have a comma of its own.)
+        match block::unwrapped(input).rsplit_once(',') {
+            Some((path, lines)) if lines.trim().starts_with(|first: char| first.is_ascii_digit()) || lines.trim().starts_with("lines") => Ok((self.path(path)?, lines_of(lines)?)),
+            _ => Ok((self.path(input)?, None)),
+        }
     }
 
     fn writes(&self, input: &str) -> Asked<'static, Result<Said, String>> {
@@ -649,25 +735,132 @@ impl Place {
             Ok(read) => read,
             Err(why) => return failed(why),
         };
+        if self.is_unread(&path) {
+            return self.opens_unread(path);
+        }
+        if self.has_others() { self.written_where_it_is_the_same(path, text) } else { self.written(path, text) }
+    }
+
+    /// Whether somebody else may write in this folder at the same time: so it is with who leads a part of a mission.
+    fn has_others(&self) -> bool {
+        self.agent.contains('.') && crate::desk::main_of(&self.folder()) == self.folder()
+    }
+
+    /// Writes the file whole, but over nothing that another put there since it was read.
+    fn written_where_it_is_the_same(&self, path: String, text: String) -> Asked<'static, Result<Said, String>> {
         let place = self.clone();
+        let look = Work::Look { folder: self.folder(), expanded: folders_above(&path), open: vec![path.clone()], needs: Some(path.clone()) };
+        Box::pin(async move {
+            let look = place.home.ask(look).await.ok().and_then(|said| serde_json::from_str::<Look>(&said.words).ok());
+            let now = look.and_then(|look| look.files.into_iter().find(|file| file.path == path)).map_or(String::new(), |file| file.text);
+            let is_other = !now.is_empty() && place.read.lock().unwrap().get(&path) != Some(&now);
+            if !is_other {
+                return place.written(path, text).await;
+            }
+            let opened = place.opens(&path).await.map_or_else(|why| why, |said| said.words);
+            place.read.lock().unwrap().insert(path.clone(), now);
+            Err(format!("nothing was written: another has changed {path} since you read it. Now {opened}. Change your part of it with files.edit, or write it whole once more, with theirs in it"))
+        })
+    }
+
+    /// Whether there is something in this file that the agent has never seen.
+    fn is_unread(&self, path: &str) -> bool {
+        let is_there = self.is_in_use() && self.last().0.tree.iter().any(|seen| seen.path == path && !seen.dir && seen.size > 0);
+        is_there && !self.known.lock().unwrap().contains(path)
+    }
+
+    /// In place of writing over it, shows what is in it. Asked for once more, it is written.
+    fn opens_unread(&self, path: String) -> Asked<'static, Result<Said, String>> {
+        self.known.lock().unwrap().insert(path.clone());
+        let opened = self.opens(&path);
+        Box::pin(async move {
+            let said = opened.await.map_or_else(|why| why, |said| said.words);
+            Err(format!("nothing was written: {path} is there already, and you had not read it. Now {said}. Change it with files.edit, or write it whole once more"))
+        })
+    }
+
+    /// Writes a file and opens it, where the prompt has room for it.
+    fn written(&self, path: String, text: String) -> Asked<'static, Result<Said, String>> {
+        let (place, characters) = (self.clone(), text.chars().count());
+        let read = text.clone();
         let asked = self.home.ask(Work::Write { folder: self.folder(), path: path.clone(), text });
         Box::pin(async move {
-            let said = asked.await?;
-            place.open(&path, false);
+            let mut said = asked.await?;
+            place.read.lock().unwrap().insert(path.clone(), read);
+            match place.take(&path, characters) {
+                Ok(()) => place.open(&path, false, None),
+                Err(why) => {
+                    place.close(&path);
+                    place.known.lock().unwrap().insert(path.clone());
+                    said.words += &format!("{NOT_OPEN}{why}");
+                }
+            }
             Ok(said)
         })
     }
 
+    /// Adds to the end of a file, or makes it where there is none.
+    fn adds(&self, path: String, text: String) -> Asked<'static, Result<Said, String>> {
+        let place = self.clone();
+        let look = Work::Look { folder: self.folder(), expanded: folders_above(&path), open: vec![path.clone()], needs: Some(path.clone()) };
+        let asked = self.home.ask(look);
+        Box::pin(async move {
+            let look: Look = serde_json::from_str(&asked.await?.words).map_err(|problem| format!("what the machine said of {path} could not be read: {problem}"))?;
+            let is_new = !look.tree.iter().any(|seen| seen.path == path);
+            let whole = match look.files.into_iter().find(|file| file.path == path) {
+                _ if is_new => text,
+                Some(Text { problem: None, cut: false, text: before, .. }) => {
+                    let between = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
+                    format!("{before}{between}{text}")
+                }
+                Some(Text { problem: Some(problem), .. }) => return Err(format!("{path}: {problem}")),
+                _ => return Err(format!("{path} is too long to be added to so: do it with a command")),
+            };
+            let said = place.written(path, whole).await?;
+            Ok(Said { words: said.words + AT_THE_END, ..said })
+        })
+    }
+
     fn edits(&self, input: &str) -> Asked<'static, Result<Said, String>> {
-        let read = parts(input, "edit(app.py, the old text as a block, the new text as a block)").and_then(|[path, old, new]| Ok((self.file(&path.text)?, old.lines(), new.lines())));
+        let read = parts_but(input, Some(1), "edit(app.py, the old text as a block, the new text as a block)").and_then(|[path, old, new]| Ok((self.file(&path.text)?, old.lines(), new.lines(), as_file(&new))));
+        let read = match read {
+            Ok((path, old, new, added)) if old.is_empty() && !new.is_empty() => return self.adds(path, added),
+            read => read.map(|(path, old, new, _)| (path, old, new)),
+        };
         match read {
             Ok((_, old, new)) if old.is_empty() || old == new => failed("give the old text, then another in its place".to_string()),
-            Ok((path, old, new)) => self.home.ask(Work::Edit { folder: self.folder(), path, old, new }),
+            Ok((path, old, new)) => self.changes(path, old, new),
             Err(why) => failed(why),
         }
     }
+
+    /// Where the old text is not in the file, opens it: a model that never read it goes on guessing.
+    fn changes(&self, path: String, old: String, new: String) -> Asked<'static, Result<Said, String>> {
+        let place = self.clone();
+        Box::pin(async move {
+            let work = Work::Edit { folder: place.folder(), path: path.clone(), old: old.clone(), new: new.clone() };
+            let why = match place.home.ask(work).await {
+                Ok(said) => {
+                    place.read.lock().unwrap().get_mut(&path).into_iter().for_each(|text| *text = text.replacen(&old, &new, 1));
+                    return Ok(said);
+                }
+                Err(why) => why,
+            };
+            let is_open = place.opened().iter().any(|open| open.path == path);
+            match place.opens(&path).await {
+                Ok(_) if !is_open && place.opened().iter().any(|open| open.path == path) => Err(format!("{why}. Its text is in # Open now")),
+                _ => Err(why),
+            }
+        })
+    }
 }
 
+/// What the line of a file begins its last part with that was written and not opened.
+const NOT_OPEN: &str = ". It is not open: ";
+/// And that of one that was added to, which opened it as writing it whole does.
+const AT_THE_END: &str = " (added at its end)";
+/// The most lines of an outline.
+const MOST_OUTLINE: usize = 60;
 const FOLDER_OPENED: &str = "opened the folder";
 
 fn failed(why: String) -> Asked<'static, Result<Said, String>> {
@@ -703,7 +896,7 @@ impl Live for Place {
         // The list has every size in it. It stands after the texts, so that a file written leaves the
         // texts before it as the model's server has them.
         let opened: Vec<Open> = self.opened().into_iter().filter(|open| !open.is_folder).collect();
-        said.extend(texts(&opened, &look.files));
+        said.extend(texts(&opened, &look.files, self.room.lock().unwrap().most));
         if look.asleep {
             said.push("\nThe machine does not run yet; what you wrote waits for it here. It starts with your first command, by itself.".to_string());
         }
@@ -721,9 +914,53 @@ impl Live for Place {
     }
 
     fn held(&self) -> Vec<(String, usize)> {
-        let (look, opened) = (self.last().0, self.opened());
-        let shown = fitting(&opened, &look.files);
-        shown.into_iter().map(|(path, characters)| (format!("files.close({path})"), characters)).collect()
+        self.shown().into_iter().map(|(path, characters)| (path, characters)).collect()
+    }
+
+    fn fits(&self, characters: Option<usize>) {
+        self.room.lock().unwrap().most = characters;
+    }
+
+    /// Not known where nothing of it was seen yet, nor where it may be in a folder within it, which may not have been
+    /// looked into. (None that is made anew by a tool has it.)
+    fn has(&self, file: &str) -> Option<bool> {
+        let (look, problem) = self.last();
+        if !self.is_in_use() || problem.is_some() || look.used {
+            return None;
+        }
+        if look.tree.iter().any(|seen| !seen.dir && is_named(&seen.path, file)) {
+            return Some(true);
+        }
+        let is_made = |path: &str| path.starts_with('.') || ["__pycache__", "node_modules", "venv", "target"].contains(&path);
+        (!look.tree.is_empty() && !look.tree.iter().any(|seen| seen.dir && !is_made(&seen.path))).then_some(false)
+    }
+
+    fn is_brought(&self) {
+        self.use_it();
+    }
+
+    fn stands(&self) -> bool {
+        !self.opened().is_empty()
+    }
+
+    fn closes(&self, name: &str) -> bool {
+        let Ok(path) = self.path(name) else { return false };
+        let is_open = self.opened().iter().any(|open| open.path == path);
+        let was = self.shown().get(&path).copied().unwrap_or(0);
+        self.close(&path);
+        let free = self.room.lock().unwrap().free.clone();
+        free.give(was);
+        is_open
+    }
+
+    fn close_all(&self) -> Vec<String> {
+        let shown: usize = self.shown().values().sum();
+        self.room.lock().unwrap().free.give(shown);
+        std::mem::take(&mut self.in_this_folder().1).into_iter().map(|open| open.path).collect()
+    }
+
+    fn takes_from(&self, free: &Free) {
+        self.room.lock().unwrap().free = free.clone();
     }
 
     fn replay(&self, messages: &[Message]) {
@@ -736,13 +973,32 @@ impl Live for Place {
         if since.is_some() {
             self.in_this_folder().1.clear();
         }
-        for called in Called::done(messages, "files") {
+        for message in messages {
+            if goal::change(message) == Some(goal::Change::Cleared) {
+                self.close_all();
+            }
+            if let Some(skills::Change::Closed(names)) = skills::change(message) {
+                names.iter().filter_map(|name| self.path(name).ok()).for_each(|path: String| self.close(&path));
+            }
+            let Some(called) = Called::done_in(message, "files") else { continue };
+            if called.name == "open" {
+                let Ok((path, lines)) = self.path_and_lines(&called.input) else { continue };
+                if !path.is_empty() && !called.result.contains(NOT_OPEN) {
+                    self.open(&path, called.result.starts_with(FOLDER_OPENED), lines);
+                }
+                continue;
+            }
             // The path of `write` is the first of its parts; the others have only a path.
             let Some(path) = block::parts(&called.input, 2).ok().and_then(|parts| self.path(&parts[0].text).ok()) else { continue };
             match called.name.as_str() {
-                "open" if path.is_empty() => {}
-                "open" => self.open(&path, called.result.starts_with(FOLDER_OPENED)),
-                "write" => self.open(&path, false),
+                "write" | "edit" if called.result.contains(NOT_OPEN) => {
+                    self.close(&path);
+                    self.known.lock().unwrap().insert(path);
+                }
+                "write" => self.open(&path, false, None),
+                // Only what adds to the end opens its file; any other leaves it as it was.
+                "edit" if called.result.ends_with(AT_THE_END) => self.open(&path, false, None),
+                // (In a history from before 2026-12-25.)
                 "close" => self.close(&path),
                 _ => {}
             }
@@ -758,13 +1014,14 @@ impl Live for Place {
     }
 }
 
-/// The open files whose text there is room for, the last opened first, each with its characters.
-fn fitting(opened: &[Open], files: &[Text]) -> BTreeMap<String, usize> {
-    let mut room = MOST_OPEN;
+/// The open files whose text there is room for, the last opened first, each with its characters. `most`:
+/// what this prompt has for them, where the window is known.
+fn fitting(opened: &[Open], files: &[Text], most: Option<usize>) -> BTreeMap<String, usize> {
+    let mut room = most.unwrap_or(MOST_OPEN);
     let mut shown = BTreeMap::new();
     for open in opened.iter().rev() {
         let Some(file) = files.iter().find(|file| file.path == open.path && file.problem.is_none()) else { continue };
-        let length = file.text.chars().count();
+        let length = open.seen(&file.text).chars().count();
         if length <= room {
             room -= length;
             shown.insert(open.path.clone(), length);
@@ -773,9 +1030,27 @@ fn fitting(opened: &[Open], files: &[Text]) -> BTreeMap<String, usize> {
     shown
 }
 
+/// What a long file is made of, for whoever cannot have it whole: the lines that begin a part of it, by their
+/// numbers. What such a line is differs by the language: here, one with no space before it, or that names a
+/// function.
+fn outline(path: &str, text: &str) -> String {
+    let begins = |line: &&str| {
+        let bare = line.trim_start();
+        let names_one = ["fn ", "pub fn ", "async fn ", "pub async fn ", "def ", "async def ", "function ", "class "].iter().any(|word| bare.starts_with(word));
+        let is_left = bare.len() == line.len() && !["//", "/*", "*", "use ", "import ", "from ", "}", ")", "]", "<!--", "\"\"\"", "#!", "#["].iter().any(|word| bare.starts_with(word));
+        !bare.is_empty() && (names_one || is_left)
+    };
+    let parts: Vec<(usize, &str)> = text.lines().enumerate().filter(|(_, line)| begins(line)).collect();
+    // Of too many, as many as are read at a glance, from the first to the last.
+    let every = parts.len().div_ceil(MOST_OUTLINE).max(1);
+    let line = |(n, line): &(usize, &str)| format!("{}: {}", n + 1, line.trim_end().chars().take(100).collect::<String>());
+    let lines: Vec<String> = parts.iter().step_by(every).map(line).collect();
+    format!("It has {} lines. files.open({path}, 1-80) opens a part. What begins where:\n{}", text.lines().count(), lines.join("\n"))
+}
+
 /// Each open file under its path, with its text when there is room for it.
-fn texts(opened: &[Open], files: &[Text]) -> Vec<String> {
-    let shown = fitting(opened, files);
+fn texts(opened: &[Open], files: &[Text], most: Option<usize>) -> Vec<String> {
+    let shown = fitting(opened, files, most);
     let mut said = Vec::new();
     for open in opened {
         let title = format!("\n### {}", open.path);
@@ -784,7 +1059,7 @@ fn texts(opened: &[Open], files: &[Text]) -> Vec<String> {
             continue;
         };
         if let Some(problem) = &file.problem {
-            said.push(format!("{title}\n({problem}. files.close({}) takes it off this list.)", open.path));
+            said.push(format!("{title}\n({problem}. skills.close({}) takes it off this list.)", open.path));
             continue;
         }
         if !shown.contains_key(&open.path) {
@@ -793,7 +1068,9 @@ fn texts(opened: &[Open], files: &[Text]) -> Vec<String> {
             continue;
         }
         let cut = if file.cut { "\n(the file goes on: this is only its beginning. Read the rest with a command.)" } else { "" };
-        said.push(format!("{title}\n{}{cut}", block::write(file.text.strip_suffix('\n').unwrap_or(&file.text))));
+        let text = open.seen(&file.text);
+        let part = open.lines.map_or(String::new(), |(first, last)| format!("\n(lines {first} to {last} of {})", file.text.lines().count()));
+        said.push(format!("{title}{part}\n{}{cut}", block::write(text.strip_suffix('\n').unwrap_or(&text))));
     }
     said
 }
@@ -819,6 +1096,10 @@ impl Live for Ready {
             return here;
         }
         format!("{here}\nStarted with terminal.start:\n{}", runs.iter().map(told).collect::<Vec<_>>().join("\n"))
+    }
+
+    fn stands(&self) -> bool {
+        !self.0.runs().runs.is_empty()
     }
 
     fn replay(&self, messages: &[Message]) {

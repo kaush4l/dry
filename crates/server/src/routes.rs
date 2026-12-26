@@ -7,6 +7,9 @@
 //! | `POST /v1/unpair`               | yes   | `{}`     | `Done`                |
 //! | `GET  /v1/instances`            | yes   | –        | `Listed`              |
 //! | `GET  /v1/instances/{id}`       | yes   | –        | `Shown`               |
+//! | `GET  /v1/instances/{id}/pictures` | yes | –       | the pictures its run made: a list of `Drawn`, without the bytes |
+//! | `GET  /v1/instances/{id}/pictures/{key}` | yes | – | one of them, whole |
+//! | `GET  /v1/instances/{id}/artifacts` | yes | –      | the texts it keeps in front of itself: `Seen` |
 //! | `GET  /v1/events`               | yes   | –        | the stream of changes (`events.rs`) |
 //! | `POST /v1/instances/{id}/say`   | yes   | `Words`  | `Done`                |
 //! | `POST /v1/instances/{id}/stop`  | yes   | `{}`     | `Done`                |
@@ -18,7 +21,7 @@
 //!
 //! The sessions' routes are in `sessions.rs`, and the four more a local
 //! program alone may use (`/v1/call`, `/v1/wait`, `/v1/pairing`,
-//! `/v1/devices`) in `calls.rs`; all are in the one table below. A local program may also read what a device
+//! `/v1/devices`) in `calls.rs`, the missions' in `missions.rs`; all are in the one table below. A local program may also read what a device
 //! reads here (`/v1/instances`, `/v1/instances/{id}`, `/v1/events`), as the
 //! person whose machine it is. What it does, it does by calling a tool.
 //!
@@ -70,13 +73,17 @@
 use crate::calls;
 use crate::devices::{Device, clean_name, next_id};
 use crate::events;
-use crate::grants::{self, Wants};
+use crate::grants;
 use crate::guard::{self, Caller};
 use crate::hosts;
+use crate::missions;
 use crate::pairing;
+use crate::push;
 use crate::sessions;
 use crate::shared::{Shared, now, random};
 use crate::static_files;
+use crate::thinks;
+use crate::voice;
 use actix_web::body::BoxBody;
 use actix_web::dev::{ServiceFactory, ServiceRequest, ServiceResponse};
 use actix_web::http::StatusCode;
@@ -85,7 +92,7 @@ use actix_web::http::header::CACHE_CONTROL;
 use actix_web::rt::time::timeout;
 use actix_web::web::{self, Bytes, Data, Path, Payload};
 use actix_web::{App, HttpMessage, HttpRequest, HttpResponse};
-use dry_core::instances::{Action, Shown, Who};
+use dry_core::instances::{Action, Instances, Shown, Who};
 use dry_core::remote::{Answer, Code, Done, Hello, Listed, PROTOCOL, PairAsk, Paired, PairedAs, Problem, Start, Words, instance_id};
 use std::ops::Not;
 use futures_util::{Stream, StreamExt};
@@ -117,6 +124,9 @@ pub fn table(config: &mut web::ServiceConfig) {
         .route("/v1/instances", web::get().to(get_instances))
         .route("/v1/instances", web::post().to(post_start))
         .route("/v1/instances/{id}", web::get().to(get_instance))
+        .route("/v1/instances/{id}/artifacts", web::get().to(get_artifacts))
+        .route("/v1/instances/{id}/pictures", web::get().to(get_pictures))
+        .route("/v1/instances/{id}/pictures/{key}", web::get().to(get_picture))
         .route("/v1/events", web::get().to(get_events))
         .route("/v1/instances/{id}/say", web::post().to(post_say))
         .route("/v1/instances/{id}/stop", web::post().to(post_stop))
@@ -126,6 +136,10 @@ pub fn table(config: &mut web::ServiceConfig) {
         .route("/v1/quit", web::post().to(post_quit))
         .configure(sessions::table)
         .configure(calls::table)
+        .configure(missions::table)
+        .configure(thinks::table)
+        .configure(voice::table)
+        .configure(push::table)
         // Whatever no route took: a file of the app's page, when the
         // server was given a folder of them, else `404 not_found` as ever.
         .default_service(web::to(static_files::serve));
@@ -191,6 +205,31 @@ async fn get_instances(request: HttpRequest, shared: Data<Shared>) -> HttpRespon
 
 async fn get_instance(request: HttpRequest, shared: Data<Shared>, id: Path<String>) -> HttpResponse {
     answer(instance(&request, &shared, &id))
+}
+
+async fn get_artifacts(request: HttpRequest, shared: Data<Shared>, id: Path<String>) -> HttpResponse {
+    let seen = |instances: &dyn Instances, id: &str| Ok(instances.artifacts(id));
+    answer(in_its_folder(&request, &shared, &id, seen).await)
+}
+
+async fn get_pictures(request: HttpRequest, shared: Data<Shared>, id: Path<String>) -> HttpResponse {
+    let drawn = |instances: &dyn Instances, id: &str| Ok(instances.drawn(id));
+    answer(in_its_folder(&request, &shared, &id, drawn).await)
+}
+
+async fn get_picture(request: HttpRequest, shared: Data<Shared>, path: Path<(String, String)>) -> HttpResponse {
+    let (id, key) = path.into_inner();
+    let one = move |instances: &dyn Instances, id: &str| instances.drawn_one(id, &key).ok_or_else(|| Problem::new(Code::NotFound, "That picture is not there."));
+    answer(in_its_folder(&request, &shared, &id, one).await)
+}
+
+/// What is asked of an instance's folder, by who may read the instance.
+/// Its folder is looked through on a thread kept for work that waits.
+async fn in_its_folder<T: Send + 'static>(request: &HttpRequest, shared: &Shared, id: &str, ask: impl FnOnce(&dyn Instances, &str) -> Result<T, Problem> + Send + 'static) -> Result<T, Problem> {
+    let shown = instance(request, shared, id)?;
+    let instances = shared.instances.clone();
+    let asked = web::block(move || ask(instances.as_ref(), &shown.instance.id)).await;
+    asked.unwrap_or_else(|_| Err(Problem::new(Code::Internal, "The folder could not be looked through.")))
 }
 
 async fn get_events(request: HttpRequest, shared: Data<Shared>) -> HttpResponse {
@@ -376,11 +415,12 @@ fn act(request: &HttpRequest, shared: &Shared, id: &str, action: impl FnOnce(Str
 
 /// Start a new instance, when this device may: by its grant, or, without
 /// one, while the server's switch allows it. The server makes its folder;
-/// a device never names one.
+/// only the remote control may name one of the person's.
 fn start(request: &HttpRequest, shared: &Shared, asked: Start) -> Result<Done, Problem> {
     let device = guard::device(request, shared.devices.as_ref())?;
-    shared.asks(&device, Wants::StartInstances)?;
-    let done = shared.instances.act_from(Action::Start { engine: asked.engine, words: asked.words }, &sent_by(&device))?;
+    let action = Action::Start { engine: asked.engine, words: asked.words, begin: asked.begin };
+    shared.asks(&device, grants::wanted_by(&action))?;
+    let done = shared.instances.act_from(action, &sent_by(&device))?;
     Ok(Done { done })
 }
 

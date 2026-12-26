@@ -160,7 +160,7 @@ pub fn lines(from: &Sources) -> Vec<Line> {
     // What the open instance's panel and the open session's line offer
     // now: each button there is, by the words it has while it can be used.
     for (panel, kind, buttons) in [
-        (from.instance, word::PALETTE_OPEN_INSTANCE, &[("stop", "stop_instance"), ("retry", "retry_instance"), ("shorten", "shorten_instance")][..]),
+        (from.instance, word::PALETTE_OPEN_INSTANCE, &[("stop", "stop_instance"), ("retry", "retry_instance"), ("shorten", "shorten_instance"), ("terminal", "open_in_terminal")][..]),
         (from.session, word::PALETTE_OPEN_SESSION, &[("stop", "stop_session")][..]),
     ] {
         let Some(panel) = panel else { continue };
@@ -535,7 +535,7 @@ mod tests {
             ["Dashboard", "Home", "Chat", "Super agent", "Agents", "Models", "Instance", "Server", "Workspace", "Settings", "Settings / Every part", "Settings / Keys", "Settings / Pairing", "Settings / Permissions", "Settings / State", "Put Dashboard back as shipped", "Put Home back as shipped", "Put Settings back as shipped"]
         );
         assert!(!lines.iter().any(|line| line.words("name").contains("Gallery")), "the gallery is opened by its name alone");
-        assert_eq!(named("start an instance"), ["New helper", "New builder", "New designer"]);
+        assert_eq!(named("start an instance"), ["New helper", "New builder", "New designer", "New coder"]);
         let kinds: Vec<String> = loaded.data.records("session-kinds").iter().map(|kind| format!("New {}", kind.words("name"))).collect();
         assert!(!kinds.is_empty() && named("start a session") == kinds, "{kinds:?}");
         assert_eq!(named("variation"), ["Light", "Dark"]);

@@ -19,7 +19,8 @@
 //! (Java: `Remote` is a class implementing the interface `Instances`. The
 //! mirror is a plain object behind a lock, shared with the two threads.)
 
-use crate::actions::post_for;
+use dry_core::remote::{post_for, problem_in};
+use crate::calls;
 use crate::connect::pinned_agent;
 use crate::pairing::SavedPairing;
 use crate::threads::{ServerLink, listen, send};
@@ -45,6 +46,7 @@ pub struct Remote {
     stopping: Arc<AtomicBool>,
     /// The agent both loops send through, kept to shut it down on `stop`.
     agent: Agent,
+    line: Line,
     listener: JoinHandle<()>,
     sender: JoinHandle<()>,
 }
@@ -69,6 +71,7 @@ impl Remote {
         let mirrored = Arc::new(Mirrored::new(Mirror::new(&saved.to()), changed));
         let stopping = Arc::new(AtomicBool::new(false));
         let line = ServerLink { agent: agent.clone(), to: saved.to(), token: saved.token };
+        let kept_line = Line(line.clone());
         let (outbox, inbox) = channel();
 
         // (Each thread gets its own handles to the shared parts: `clone` on
@@ -93,7 +96,12 @@ impl Remote {
                 return Err(format!("The client's sending thread could not start: {problem}"));
             }
         };
-        Ok(Remote { mirrored, outbox, stopping, agent, listener, sender })
+        Ok(Remote { mirrored, outbox, stopping, agent, line: kept_line, listener, sender })
+    }
+
+    /// To ask the server something, once, on a thread that may wait.
+    pub fn line(&self) -> Line {
+        self.line.clone()
     }
 
     /// The whole mirror as it is now: for a debug view, or to save.
@@ -114,6 +122,28 @@ impl Remote {
         // which nothing in the loops does; there is nothing more to stop.)
         let _ = self.listener.join();
         let _ = self.sender.join();
+    }
+}
+
+/// The way to the server, to read what the stream does not tell.
+// (Cloned into a thread of its own: a clone goes to the same server.)
+#[derive(Clone)]
+pub struct Line(ServerLink);
+
+impl Line {
+    /// What the server has at `path`. It waits for the network.
+    pub fn read<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, String> {
+        let reply = calls::get(&self.0.agent, &self.0.to, path, Some(&self.0.token))?;
+        if reply.status != 200 {
+            return Err(problem_in(&reply).error);
+        }
+        serde_json::from_str(&reply.body).map_err(|problem| format!("{} sent something else than was asked: {problem}", self.0.to))
+    }
+
+    /// Has the server do what `path` is for, or says why it did not. It waits for the network.
+    pub fn send(&self, path: &str, body: &serde_json::Value) -> Result<(), String> {
+        let reply = calls::post(&self.0.agent, &self.0.to, path, Some(&self.0.token), body)?;
+        if reply.status == 200 { Ok(()) } else { Err(problem_in(&reply).error) }
     }
 }
 

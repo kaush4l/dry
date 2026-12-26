@@ -582,13 +582,11 @@ const COUNT: &str = "count ";
 
 /// Read each count written in `words` into `placed`, and say what is wrong with one. Whether there was one.
 fn counts(words: &str, placed: &mut Placed, number: usize, scope: &Scope, problems: &mut Problems) -> bool {
-    // (In a reply a brace may be anything the model writes.)
-    if scope.reply {
-        return false;
-    }
     let mut is_one = false;
     for written in values_in(words) {
         match count(written, scope) {
+            // (In a reply a brace may be anything the model writes.)
+            None | Some(Err(_)) if scope.reply => continue,
             None => continue,
             Some(Ok(count)) => placed.counts.push((written.to_string(), count)),
             Some(Err(problem)) => problems.add(number, problem),
@@ -687,8 +685,8 @@ impl Ui {
     /// Read `files` beside what is read already: a name it has is taken. A
     /// file with a mistake is left out, and every mistake is said. `root` is
     /// where the files are, as a problem names them: `ui/`. Of what is saved
-    /// while the app runs (no `root`), a page named as a pinned one
-    /// (`PINNED`) is the person's own content for it: read well, it takes
+    /// while the app runs (no `root`), a page named as a shipped one
+    /// is the person's own content for it: read well, it takes
     /// the shipped one's place in the order; with a mistake it is left out
     /// as any file is, so the shipped one still shows.
     pub fn add(&mut self, root: &str, files: &[File]) -> Vec<String> {
@@ -760,10 +758,10 @@ impl Ui {
                 problems.push(format!("{path}: a page added while the app runs has no folder: a name without `/`"));
                 continue;
             }
-            // A pinned page's own file is shown in place of the shipped
-            // one, where that one is; any other shipped name is taken.
+            // The person's own file is shown in place of the shipped one,
+            // where that one is.
             let shipped = self.pages[..ships].iter().position(|page| page.name == name);
-            if shipped.is_some() && !(root.is_empty() && PINNED.contains(&name)) {
+            if shipped.is_some() && !root.is_empty() {
                 problems.push(taken(&path, name, "a page"));
                 continue;
             }
@@ -810,6 +808,8 @@ impl Ui {
 /// What a file may use where a line is.
 struct Scope<'a> {
     contracts: &'a [Contract],
+    /// What a component put there may use: every element, also in a reply.
+    every: &'a [Contract],
     /// The components, on a page; none inside a component.
     components: &'a [Component],
     objects: &'a [Object],
@@ -1052,7 +1052,7 @@ pub fn component(file: &str, name: &str, text: &str, contracts: &[Contract], wor
             problems.add(section.number, format!("`## {}`: a component has only `## layout`; the page says what it shows", section.name));
             continue;
         }
-        let scope = Scope { contracts, components: &[], objects: &[], given: Record::Any, reply: false };
+        let scope = Scope { contracts, every: contracts, components: &[], objects: &[], given: Record::Any, reply: false };
         component.layout = elements(&section.lines, "{at}", "", &scope, &mut problems);
         component.lines = section.lines;
     }
@@ -1267,7 +1267,7 @@ pub fn page(file: &str, name: &str, text: &str, ui: &Ui) -> Result<Vec<Placed>, 
     let (mut outline, mut problems) = read(file, last(name), text);
     worded(&mut outline, &ui.words, &mut problems);
     let mut page = Vec::new();
-    let scope = Scope { contracts: &ui.contracts, components: &ui.components, objects: &ui.objects, given: Record::None, reply: false };
+    let scope = Scope { contracts: &ui.contracts, every: &ui.contracts, components: &ui.components, objects: &ui.objects, given: Record::None, reply: false };
     for section in &outline.sections {
         // Read by `api`.
         if section.name == API {
@@ -1297,7 +1297,7 @@ pub const API: &str = "api";
 pub fn api(file: &str, name: &str, text: &str) -> Result<Vec<Route>, Vec<String>> {
     let (outline, mut problems) = read(file, last(name), text);
     let mut routes: Vec<Route> = Vec::new();
-    let scope = Scope { contracts: &[], components: &[], objects: &[], given: Record::None, reply: false };
+    let scope = Scope { contracts: &[], every: &[], components: &[], objects: &[], given: Record::None, reply: false };
     for line in outline.sections.iter().filter(|section| section.name == API).flat_map(|section| &section.lines) {
         if !is_name(&line.key) {
             problems.add(line.number, format!("`{}`: a route's name is lower-case words with dashes between", line.key));
@@ -1429,7 +1429,7 @@ fn records(line: &Line, id: &str, region: &str, component: &Component, scope: &S
     }
     // Its layout, read for what this page shows in it.
     let mut its = Problems { file: &component.file, found: Vec::new() };
-    let shown = Scope { contracts: scope.contracts, components: &[], objects: scope.objects, given: Record::Of(object), reply: false };
+    let shown = Scope { contracts: scope.every, every: scope.every, components: &[], objects: scope.objects, given: Record::Of(object), reply: false };
     let layout = elements(&component.lines, "{at}", "", &shown, &mut its);
     for problem in its.found {
         problems.add(line.number, format!("{} cannot show {}: {problem}", component.name, object.name));
@@ -1875,7 +1875,7 @@ pub fn frame_list(shows: &str, ui: &Ui) -> Result<Vec<Placed>, Vec<String>> {
     }
     let line = Line { key: component.to_string(), value: Some(object.to_string()), word: None, number: 0, inside: Vec::new() };
     let mut problems = Problems { file: "the frame", found: Vec::new() };
-    let scope = Scope { contracts: &ui.contracts, components: &ui.components, objects: &ui.objects, given: Record::None, reply: false };
+    let scope = Scope { contracts: &ui.contracts, every: &ui.contracts, components: &ui.components, objects: &ui.objects, given: Record::None, reply: false };
     let placed = elements(&[line], &format!("{FRAME}/{shows}"), "left", &scope, &mut problems);
     if problems.found.is_empty() { Ok(placed) } else { Err(problems.found) }
 }
@@ -1887,7 +1887,7 @@ pub fn frame_list(shows: &str, ui: &Ui) -> Result<Vec<Placed>, Vec<String>> {
 /// drawn by the app (its split tree is no page), so it asks for these as
 /// the frame asks for its own (`FRAME_LISTS`), and the build checks that
 /// each component fits its object.
-pub const PANE_LISTS: [(&str, &str); 8] = [
+pub const PANE_LISTS: [(&str, &str); 9] = [
     ("pane-tab", "pane-tabs"),
     ("pane-mark", "panes"),
     ("pane-empty", "pane-empty"),
@@ -1896,6 +1896,7 @@ pub const PANE_LISTS: [(&str, &str); 8] = [
     ("question-card", "question"),
     ("instance-panel", "instance"),
     ("artifact-card", "artifacts"),
+    ("newest-picture-card", "newest-picture"),
 ];
 
 /// The component `component` once for each record of `object`, read as a
@@ -1917,22 +1918,68 @@ pub fn listed(under: &str, component: &str, object: &str, ui: &Ui) -> Result<Vec
     }
     let line = Line { key: component.to_string(), value: Some(object.to_string()), word: None, number: 0, inside: Vec::new() };
     let mut problems = Problems { file: "the workspace", found: Vec::new() };
-    let scope = Scope { contracts: &ui.contracts, components: &ui.components, objects: &ui.objects, given: Record::None, reply: false };
+    let scope = Scope { contracts: &ui.contracts, every: &ui.contracts, components: &ui.components, objects: &ui.objects, given: Record::None, reply: false };
     let placed = elements(&[line], under, "content", &scope, &mut problems);
     if problems.found.is_empty() { Ok(placed) } else { Err(problems.found) }
 }
 
 /// The elements on `lines`, a chat's reply: read as a page's are, but only
-/// those named `may` may be there, and no component or object. Their ids
-/// start with `{at}`: where the reply is shown, only the app knows. (The
-/// build compiles this file too and reads no reply, hence `allow`.)
+/// those named `may` may be there, and of the components and objects those of
+/// `own`: what the person keeps. Their ids start with `{at}`: where the reply is
+/// shown, only the app knows. (The build compiles this file too and reads no
+/// reply, hence `allow`.)
 #[allow(dead_code)]
-pub fn reply(lines: &[Line], may: &[&str], ui: &Ui) -> Result<Vec<Placed>, Vec<String>> {
-    let contracts: Vec<Contract> = may.iter().filter_map(|name| ui.contracts.iter().find(|contract| contract.name == *name)).cloned().collect();
-    let scope = Scope { contracts: &contracts, components: &[], objects: &[], given: Record::None, reply: true };
+pub fn reply(lines: &[Line], may: &[&str], ui: &Ui, own: &Own) -> Result<Vec<Placed>, Vec<String>> {
+    let form = (!own.objects.is_empty()).then_some(FORM);
+    let named = |name: &str| ui.contracts.iter().find(|contract| contract.name == name);
+    let contracts: Vec<Contract> = may.iter().copied().chain(form).filter_map(named).cloned().collect();
+    let scope = Scope { contracts: &contracts, every: &ui.contracts, components: &own.components, objects: &own.objects, given: Record::None, reply: true };
     let mut problems = Problems { file: "the reply", found: Vec::new() };
     let placed = elements(lines, "{at}", "content", &scope, &mut problems);
+    for one in everything(&placed).into_iter().filter(|one| one.element == FORM && one.fills.is_none()) {
+        problems.add(one.number, format!("a form adds to what the person keeps: `- {FORM}: {}`; to ask for anything else, write an input", own.objects[0].name));
+    }
     if problems.found.is_empty() { Ok(placed) } else { Err(problems.found) }
+}
+
+/// The element that keeps what is typed in it.
+#[allow(dead_code)]
+pub const FORM: &str = "form";
+
+/// What the person keeps, as a reply may show it: their own objects, and their
+/// own components that show at least one of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Own {
+    pub components: Vec<Component>,
+    pub objects: Vec<Object>,
+}
+
+#[allow(dead_code)]
+impl Own {
+    /// Those of `ui` that do not ship. One the app fills while it runs is not kept by anybody.
+    pub fn of(ui: &Ui, shipped: &Ui) -> Own {
+        let objects: Vec<Object> = ui.objects.iter().filter(|object| !object.live && !shipped.objects.iter().any(|known| known.name == object.name)).cloned().collect();
+        let theirs = ui.components.iter().filter(|component| !shipped.components.iter().any(|known| known.name == component.name));
+        let mut own = Own { components: Vec::new(), objects };
+        own.components = theirs.filter(|component| own.objects.iter().any(|object| component.shows(object, ui, &own.objects))).cloned().collect();
+        own
+    }
+
+    /// The components that show the object of this name.
+    pub fn that_show(&self, object: &str, ui: &Ui) -> Vec<&str> {
+        let Some(object) = self.objects.iter().find(|known| known.name == object) else { return Vec::new() };
+        self.components.iter().filter(|component| component.shows(object, ui, &self.objects)).map(|component| component.name.as_str()).collect()
+    }
+}
+
+#[allow(dead_code)]
+impl Component {
+    fn shows(&self, object: &Object, ui: &Ui, objects: &[Object]) -> bool {
+        let mut its = Problems { file: &self.file, found: Vec::new() };
+        let scope = Scope { contracts: &ui.contracts, every: &ui.contracts, components: &[], objects, given: Record::Of(object), reply: false };
+        elements(&self.lines, "{at}", "", &scope, &mut its);
+        its.found.is_empty()
+    }
 }
 
 /// What the gallery, `page`, does not show yet: every look and every size
@@ -2477,7 +2524,7 @@ mod tests {
         );
     }
 
-    /// What is added beside what ships takes a name of its own.
+    /// What is added beside what ships takes a name of its own, but for a page.
     #[test]
     fn a_name_that_ships_is_taken() {
         let mut ui = ui();
@@ -2488,9 +2535,10 @@ mod tests {
             [
                 "objects/things.md: `things` is an object the app ships: another name",
                 "components/tagged.md: `tagged` is a component the app ships: another name",
-                "pages/notes.md: `notes` is a page the app ships: another name",
             ]
         );
+        // A page of the person's stands in the place of the one by its name, and there is one still.
+        assert_eq!(ui.pages.iter().filter(|page| &*page.name == "notes").count(), 1);
     }
 
     /// A theme's `components.md` names elements and looks they have.

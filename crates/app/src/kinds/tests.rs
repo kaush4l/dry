@@ -192,7 +192,7 @@ fn shipped_in(folder: &str) -> BTreeSet<String> {
 fn every_shipped_file_is_in_the_app_and_in_the_list() {
     let folders = [
         ("agent", "crates/chat/shipped/agents"), ("role", "crates/chat/shipped/roles"), ("skill", "crates/chat/shipped/skills"), ("artifact", "crates/chat/shipped/artifacts"),
-        ("phase", "crates/chat/shipped/phases"), ("response", "crates/chat/shipped/responses"), ("cycle", "crates/chat/shipped/cycles"), ("shape", "crates/chat/shipped/shapes"), ("engine", "engines"),
+        ("response", "crates/chat/shipped/responses"), ("cycle", "crates/chat/shipped/cycles"), ("engine", "engines"),
         ("page", "ui/pages"), ("component", "ui/components"), ("object", "ui/objects"), ("element", "ui/elements"), ("pet", "pets"), ("theme", "themes"), ("model", "models"), ("word", "ui/words"),
     ];
     let store = Database::in_memory();
@@ -213,9 +213,9 @@ fn every_shipped_file_is_in_the_app_and_in_the_list() {
     let (keys, prompt) = (include_str!("../../../../ui/keys.md"), include_str!("../../../../ui/prompt.md"));
     assert!((named("key").0.ships)().iter().all(|chord| keys.contains(&format!("- {chord}:"))));
     assert_eq!((named("prompt").0.read)(&store, "").unwrap().text, prompt);
-    // And no kind is without a place in this test: the one left is the person's alone.
-    let tested: Vec<&str> = folders.iter().map(|(kind, _)| *kind).chain(["key", "prompt", "record"]).collect();
-    assert_eq!(EVERY.iter().map(|kind| kind.name).filter(|name| !tested.contains(name)).collect::<Vec<_>>(), ["preference"]);
+    // And no kind is without a place in this test: the two left are the person's alone.
+    let tested: Vec<&str> = folders.iter().map(|(kind, _)| *kind).chain(["key", "list", "prompt", "record"]).collect();
+    assert_eq!(EVERY.iter().map(|kind| kind.name).filter(|name| !tested.contains(name)).collect::<Vec<_>>(), ["preference", "tool"]);
 }
 
 #[test]
@@ -242,6 +242,83 @@ fn every_kind_outlives_a_copy_of_the_state_between_the_two_stores() {
             assert_ne!(read_back(store, kind).ok(), read_back(&Database::in_memory(), kind).ok(), "{}: as it ships", kind.name);
         }
     }
+}
+
+const FILMS: &str = "Films to see.\n\n## data\n- title: text\n- year: number, optional\n- seen: yes or no\n";
+
+/// One call makes three ordinary files, which show and change what is in the list; read back, it is what was given.
+#[test]
+fn a_list_is_an_object_a_card_and_a_page_written_by_the_app() {
+    let store = Database::in_memory();
+    let list = |text: &str| call(&store, "save", json!({ "kind": "list", "name": "films", "text": text }));
+    let read = |address: &str| call(&store, "read", json!({ "address": address }));
+    list(FILMS).unwrap();
+    assert_eq!(read("list/films").unwrap(), FILMS);
+    assert_eq!(read("object/films").unwrap(), FILMS);
+    assert!(notes(&store).is_empty(), "{:?}", notes(&store));
+    for title in ["Heat", "Alien"] {
+        call(&store, "save_data", json!({ "place": "films", "values": { "title": title } })).unwrap();
+    }
+    let loaded = state::load(&store, &[]);
+    let drawn = format!("{:?}", loaded.ui.page("films").unwrap().fill(&loaded.data).nodes);
+    // The newest on top, a switch for what is yes or no, the name of nothing where a year is not given.
+    assert!(drawn.find("Alien").unwrap() < drawn.find("Heat").unwrap(), "{drawn}");
+    assert!(drawn.contains("Switch") && drawn.contains("Number") && !drawn.contains("Year: "), "{drawn}");
+
+    // How they stand is the list's to say too, and one more value is asked for and shown in all three.
+    let more = FILMS.replace("- seen", "- city: text, optional\n- seen") + "\n## page\n- order: year, highest first\n- only: seen = no\n";
+    list(&more).unwrap();
+    assert_eq!(read("list/films").unwrap(), more);
+    assert!(read("component/films-card").unwrap().contains("{city}") && read("page/films").unwrap().contains("- only: seen = no"));
+    assert_eq!(loaded.data.records("films").len(), state::load(&store, &[]).data.records("films").len());
+
+    // It never writes over what is not its own: a card somebody changed, or a page that was there.
+    let card = read("component/films-card").unwrap().replace("- card:", "- card.outlined:");
+    call(&store, "save", json!({ "kind": "component", "name": "films-card", "text": card })).unwrap();
+    call(&store, "confirm_ui", json!({ "kind": "component", "name": "films-card" })).unwrap();
+    let why = list(FILMS).unwrap_err();
+    assert!(why.contains("would be lost") && why.contains("component/films-card"), "{why}");
+    assert_eq!(read("component/films-card").unwrap(), card);
+    let why = call(&store, "save", json!({ "kind": "list", "name": "projects", "text": FILMS })).unwrap_err();
+    assert!(why.contains("object/projects"), "{why}");
+
+    // Taken away with its files; what was in it is not.
+    call(&store, "remove", json!({ "kind": "list", "name": "films" })).unwrap();
+    assert!(["list/films", "object/films", "component/films-card", "page/films"].iter().all(|address| read(address).is_err()));
+    list(FILMS).unwrap();
+    assert_eq!(state::load(&store, &[]).data.records("films").len(), 2);
+}
+
+/// Who may not write a page, a card or an object writes none by a list; and what is typed is of the value's kind.
+#[test]
+fn a_list_is_no_way_round_the_marks_of_what_it_is_made_of() {
+    let new = chat::Wish::Create { kind: "list".into(), name: "films".into(), text: FILMS.into() };
+    for made_of in ["page", "component", "object"] {
+        let store = Database::in_memory();
+        assert!(crate::desk::asked_in(&store, &new).is_some());
+        call(&store, "set_mark", json!({ "tool": format!("change {made_of}"), "mark": "never" })).unwrap();
+        assert!(crate::desk::asked_in(&store, &new).is_none(), "{made_of}");
+        let said = tools::model::called(&store, "save", json!({ "kind": "list", "name": "films", "text": FILMS }), Some(true));
+        assert!(matches!(said, dry_core::engine::Heard::CameBack { failed: true, .. }), "{made_of}");
+    }
+    let store = Database::in_memory();
+    call(&store, "save", json!({ "kind": "list", "name": "films", "text": FILMS })).unwrap();
+    let keep = |year: &str| call(&store, "save_data", json!({ "place": "films", "values": { "title": "Heat", "year": year } }));
+    assert!(keep("last year").unwrap_err().contains("is not a number"));
+    keep("1995").unwrap();
+}
+
+/// Another page that shows the list holds it: it is not taken away, nor is a value of it that the page shows.
+#[test]
+fn a_list_that_another_page_shows_stays() {
+    let store = Database::in_memory();
+    call(&store, "save", json!({ "kind": "list", "name": "films", "text": FILMS })).unwrap();
+    call(&store, "save", json!({ "kind": "page", "name": "seen", "text": "Seen.\n\n## content\n- films-card: films\n  - only: seen = yes\n  - empty: None\n" })).unwrap();
+    let why = call(&store, "remove", json!({ "kind": "list", "name": "films" })).unwrap_err();
+    assert!(why.contains("pages/seen.md"), "{why}");
+    let why = call(&store, "save", json!({ "kind": "list", "name": "films", "text": FILMS.replace("- seen: yes or no\n", "") })).unwrap_err();
+    assert!(why.contains("pages/seen.md"), "{why}");
+    assert_eq!(call(&store, "read", json!({ "address": "list/films" })).unwrap(), FILMS);
 }
 
 /// The names of the mistakes there can be in a declaration.
@@ -306,7 +383,7 @@ fn a_themes_pictures_are_named_with_their_size_and_given_only_when_asked_for() {
 fn what_is_used_or_shipped_is_not_taken_away() {
     let store = Database::in_memory();
     let remove = |kind: &str, name: &str| call(&store, "remove", json!({ "kind": kind, "name": name }));
-    for (kind, name) in [("theme", "Terminal"), ("component", "project-card"), ("object", "projects"), ("pet", "cat"), ("page", "gallery")] {
+    for (kind, name) in [("theme", "Terminal"), ("component", "project-card"), ("object", "projects"), ("pet", "cat"), ("page", "settings/keys")] {
         assert!(remove(kind, name).unwrap_err().contains("the app ships; it stays"), "{kind}: {:?}", remove(kind, name));
     }
     // (A pinned page goes back to the one that ships.)
@@ -425,7 +502,7 @@ fn what_is_refused_leaves_the_store_byte_for_byte() {
         std::fs::write(folder.0.join("chat/store.md"), format!("---\nstore: {place}\ndata_is_in: {place}\n---\n")).unwrap();
         let store = Files::new(&folder.0);
         store.agents().unwrap().append("chat", &[engine::Message::now(engine::Role::Person, "hello")]).unwrap();
-        for kind in EVERY.iter().filter(|kind| kind.gives_rights) {
+        for kind in EVERY.iter().filter(|kind| kind.gives_rights && kind.change != May::Person) {
             let (of, name) = named_for(kind);
             let changed = kind.example.text.replacen(": ", ":  ", 1) + "\nMore.\n";
             let given = |text: &str| json!({ "kind": of, "name": name, "text": text });
@@ -437,7 +514,7 @@ fn what_is_refused_leaves_the_store_byte_for_byte() {
             };
             refused("save", given(kind.example.text));
             save(&store, kind, kind.example.text).unwrap();
-            if !["cycle", "shape", "response"].contains(&kind.name) {
+            if !["cycle", "response"].contains(&kind.name) {
                 refused("save", given(&changed));
             }
             if let Some((key, value, _)) = kind.example.key {
@@ -465,31 +542,34 @@ fn what_gives_an_agent_more_is_always_asked_about_and_named() {
     let folder = Folder::new("gains");
     let (files, database) = (Files::new(&folder.0), Database::in_memory());
     for store in [&files as &dyn Store, &database] {
-        for kind in EVERY.iter().filter(|kind| kind.gives_rights) {
+        for kind in EVERY.iter().filter(|kind| kind.gives_rights && kind.change != May::Person) {
             mark(store, &format!("change {}", kind.name), "freely");
             mark(store, &format!("remove {}", kind.name), "freely");
         }
         let set = |address: &str, value: Option<&str>| call(store, "set", json!({ "address": address, "value": value })).unwrap_or_else(|why| panic!("{address}: {why}"));
         let now = |address: &str| call(store, "read", json!({ "address": address })).unwrap();
-        // The person takes the terminal out of the chat; and wants to see a design before anything is built.
+        // The person takes the terminal out of the chat; and has an agent's file from when one could be seen in phases.
         set("agent/chat#tools", Some("theme, app, screen, live, files"));
+        set("agent/builder#phases", Some("design, build"));
         set("agent/builder#ask", Some("design"));
-        let with_terminal = now("agent/chat").replace("live, files", "live, files, terminal");
+        set("role/builder#artifacts", Some("workspace"));
+        let with_terminal = now("agent/chat").replacen("live, files", "live, files, terminal", 1);
         let cases = [
-            ("remove", json!({ "kind": "agent", "name": "chat" }), "the agent chat could call env, terminal"),
+            ("remove", json!({ "kind": "agent", "name": "chat" }), "the agent chat could call canvas, env, preview, terminal"),
             ("set", json!({ "address": "agent/chat#tools", "value": "theme, app, screen, live, files, terminal" }), "the agent chat could call env, terminal"),
             ("save", json!({ "kind": "agent", "name": "chat", "text": with_terminal }), "the agent chat could call env, terminal"),
             ("set", json!({ "address": "agent/chat#artifacts", "value": "workspace" }), "the agent chat could call env, preview, terminal"),
-            ("remove", json!({ "kind": "agent", "name": "builder" }), "the agent builder could go on after the phase design without your word"),
+            ("remove", json!({ "kind": "agent", "name": "builder" }), "the agent builder could work without waiting for your word after design"),
             ("set", json!({ "address": "artifact/workspace#tools", "value": "files, terminal, preview, canvas" }), "the role builder could call canvas"),
             ("set", json!({ "address": "role/tester#tools", "value": "files" }), "the role tester could call files.edit, files.write"),
+            ("set", json!({ "address": "skill/theme#tools", "value": "theme, terminal" }), "the role app could call env, terminal"),
+            ("set", json!({ "address": "role/app#skills", "value": "theme, app, files" }), "the role app could call env, files, terminal"),
             ("save", json!({ "kind": "agent", "name": "new", "text": "---\ntools: terminal\n---\nHi.\n" }), "the agent new could call env, terminal"),
             ("save", json!({ "kind": "engine", "name": "new", "text": named("engine").0.example.text }), "the engine new could call read"),
         ];
         for (tool, with, gives) in cases {
             let asked = question(store, tool, with.clone());
             assert!(asked.contains("it would give") && asked.contains(gives), "{tool} {with}: {asked}");
-            assert!(!tools::model::may_hold_for_more(store, tool, &with), "{tool} {with}");
             // (A phone gives no program of another the tools, so the question is not there.)
             #[cfg(not(target_os = "ios"))]
             assert!(tools::model::runs_unasked(store, tool, &with).unwrap_err().contains("nobody can be asked"), "{tool} {with}");
@@ -517,21 +597,23 @@ fn no_model_chooses_the_model_of_an_agent_nor_the_programs_of_an_engine() {
         let said = asked_by_a_model(&store, tool, with.clone(), Some(true)).unwrap();
         assert!(said.contains("is the person's to"), "{tool} {with}: {said}");
     };
-    set("agent/lead#model", "large");
+    set("agent/developer#model", "large");
     let engine = |more: &str| format!("Reads.\n\n{more}## tools\n- read\n\n## instructions\nRead.\n");
     call(&store, "save", json!({ "kind": "engine", "name": "mine", "text": engine("## model\n- large\n\n## mcp\n- calc: python3 calc.py\n  - tools: add\n\n") })).unwrap();
     refused("set", json!({ "address": "agent/chat#model", "value": "large" }));
-    refused("set", json!({ "address": "agent/lead#model" }));
-    refused("remove", json!({ "kind": "agent", "name": "lead" }));
+    refused("set", json!({ "address": "agent/developer#model" }));
+    refused("remove", json!({ "kind": "agent", "name": "developer" }));
     refused("set", json!({ "address": "role/builder#model", "value": "large" }));
     refused("save", json!({ "kind": "agent", "name": "new", "text": "---\nmodel: large\n---\nHi.\n" }));
     refused("save", json!({ "kind": "engine", "name": "new", "text": engine("## model\n- large\n\n") }));
     refused("save", json!({ "kind": "engine", "name": "new", "text": engine("## mcp\n- calc: python3 calc.py\n  - tools: add\n\n") }));
     refused("save", json!({ "kind": "engine", "name": "mine", "text": engine("") }));
+    let tool = json!({ "kind": "tool", "name": "bins", "text": named("tool").0.example.text });
+    assert!(asked_by_a_model(&store, "save", tool, Some(true)).unwrap().contains("It is the person's own to do"), "nor makes a tool that runs one");
     // What the person chose may stand where something else is changed.
     let as_it_is = engine("## model\n- large\n\n## mcp\n- calc: python3 calc.py\n  - tools: add\n\n").replace("Reads.", "Reads all.");
     assert!(question(&store, "save", json!({ "kind": "engine", "name": "mine", "text": as_it_is })).contains("Reads all."));
-    assert!(question(&store, "set", json!({ "address": "agent/lead#description", "value": "Leads." })).contains("Leads."));
+    assert!(question(&store, "set", json!({ "address": "agent/developer#description", "value": "Leads." })).contains("Leads."));
 }
 
 /// Who names it is said, and it stays; an agent of one's own goes with its chat, one that ships keeps it.
@@ -541,19 +623,18 @@ fn what_an_agent_names_is_not_taken_from_under_it() {
     let (files, database) = (Files::new(&folder.0), Database::in_memory());
     for store in [&files as &dyn Store, &database] {
         let remove = |kind: &str, name: &str| call(store, "remove", json!({ "kind": kind, "name": name }));
-        for name in ["skill", "phase", "artifact", "agent"] {
+        for name in ["skill", "artifact", "agent"] {
             save(store, named(name).0, named(name).0.example.text).unwrap();
         }
         let set = |address: &str, value: &str| call(store, "set", json!({ "address": address, "value": value }));
         set("agent/reader#skills", "letters").unwrap();
-        set("agent/reader#phases", "outline").unwrap();
         set("role/tester#artifacts", "desk").unwrap();
-        for (kind, name, who) in [("skill", "letters", "the agent reader"), ("phase", "outline", "the agent reader"), ("artifact", "desk", "the role tester")] {
+        for (kind, name, who) in [("skill", "letters", "the agent reader"), ("artifact", "desk", "the role tester")] {
             let why = remove(kind, name).unwrap_err();
             assert!(why.contains("it is used") && why.contains(who), "{why}");
             assert!(asked_by_a_model(store, "remove", json!({ "kind": kind, "name": name }), None).unwrap().contains(who));
         }
-        assert!(remove("skill", "brief").unwrap_err().contains("as the app ships it; it stays"));
+        assert!(remove("skill", "design").unwrap_err().contains("as the app ships it; it stays"));
         assert!(set("agent/reader#skills", "nobody").unwrap_err().contains("nobody"));
         let said = |agent: &str| store.agents().unwrap().messages(agent).unwrap().len();
         for agent in ["chat", "reader"] {
@@ -563,7 +644,7 @@ fn what_an_agent_names_is_not_taken_from_under_it() {
         assert_eq!((remove("agent", "chat"), said("chat")), (Ok("chat: as the app ships it again".into()), 1));
         assert!(question(store, "remove", json!({ "kind": "agent", "name": "reader" })).contains("what was said to it, 1 message"));
         assert_eq!((remove("agent", "reader"), said("reader")), (Ok("reader: removed, with its chat and its memory".into()), 0));
-        assert!(remove("skill", "letters").is_ok() && remove("phase", "outline").is_ok());
+        assert!(remove("skill", "letters").is_ok());
     }
 }
 
@@ -571,7 +652,7 @@ fn what_an_agent_names_is_not_taken_from_under_it() {
 #[test]
 fn nothing_a_model_writes_changes_an_agent_by_a_press() {
     let store = Database::in_memory();
-    for kind in EVERY.iter().filter(|kind| kind.gives_rights) {
+    for kind in EVERY.iter().filter(|kind| kind.gives_rights && kind.change != May::Person) {
         mark(&store, &format!("change {}", kind.name), "freely");
         let presses = [
             format!("- call: remove\n    - kind: {}\n    - name: x\n", kind.name),
@@ -645,150 +726,30 @@ fn a_record_that_ships_goes_back_to_what_ships() {
     }
 }
 
-/// The roles there are, each with the tools the app has.
-fn roles(agents: &std::sync::Arc<dyn engine::Store>) -> Vec<chat::roles::Role> {
-    let themes = std::sync::Arc::new(std::sync::Mutex::new(chat::Themes::of(Vec::new())));
-    chat::roles::roles(agents, &crate::chat::toolbox(themes, &chat::Desk::closed(), &crate::genui::live::pieces(), &crate::canvas::canvases()))
-}
-
-/// A role or an agent that a quest has work for stays until the quest has ended: while it goes on, waits for
-/// the person or was stopped.
+/// A role, or an agent that may join, that works for a mission is not taken away from under it.
 #[test]
-fn what_a_quest_needs_is_not_removed_before_it_has_ended() {
-    use chat::job::{self, Item};
-    use chat::quest;
-    let folder = Folder::new("quest");
+fn who_works_for_a_mission_is_not_removed_before_their_part_is_done() {
+    use chat::mission::{self, Agent, May, Stands};
+    let folder = Folder::new("mission");
     for store in [&Files::new(&folder.0) as &dyn Store, &Database::in_memory()] {
         let agents = store.agents().unwrap();
         let writer = "---\ndescription: Writes.\ntools: files\n---\nWrite.\n";
         for (kind, name, text) in [("role", "writer", writer.to_string()), ("role", "idle", writer.to_string()), ("agent", "ada", writer.replace("---\nWrite", "team: may join\n---\nWrite"))] {
             call(store, "save", json!({ "kind": kind, "name": name, "text": text })).unwrap();
         }
-        let plan = |kind: &str, name: &str| named(kind).0.planned(store, name, &Want::Gone).unwrap();
-        let why = |kind: &str, name: &str| plan(kind, name).refused.unwrap_or_default();
-        assert_eq!((why("role", "writer"), why("agent", "ada")), (String::new(), String::new()), "no quest yet");
-
-        let name = quest::give(&agents, "Write a poem. Print it.", &[]).unwrap().name;
-        assert_eq!((why("role", "writer"), why("agent", "ada")), (String::new(), String::new()), "given, and nobody has an item yet");
-        let roles = roles(&agents);
-        let items = vec![Item::new("The poem", &[1], "writer", &[], "it rhymes"), Item::new("The print", &[2], "ada", &[1], "it is on paper")];
-        let job = job::start(&agents, &name, "Write a poem. Print it.", items, &[], &roles).unwrap().name;
-        let needed = |state: &str, item: &str| {
-            for (kind, who, item) in [("role", "writer", item), ("agent", "ada", "1.2")] {
-                let why = why(kind, who);
-                assert!(why.contains(&format!("the quest {name}")) && why.contains(item), "{state}: {who}: {why}");
-                assert!(call(store, "remove", json!({ "kind": kind, "name": who })).is_err() && asked_by_a_model(store, "remove", json!({ "kind": kind, "name": who }), Some(true)).unwrap().contains(&name), "{state}: {who}");
-            }
-            assert_eq!(why("role", "idle"), "", "{state}: nobody needs it");
-        };
-        needed("open", "has work for it (item 1.1)");
-        job::change(&agents, &job, |job| job.begin(1)).unwrap();
-        let turn = quest::Turn { job: job.clone(), item: 1, role: "writer".into(), chat: format!("{job}.1.1"), ..Default::default() };
-        quest::change(&agents, &name, |quest| Ok(quest.turns.push(turn))).unwrap();
-        needed("at work", "is worked on by it now (item 1.1)");
-        // Two at work side by side: who began first is at work as much as who began last.
-        let beside = quest::Turn { job: job.clone(), item: 2, role: "idle".into(), chat: format!("{job}.2.1"), ..Default::default() };
-        quest::change(&agents, &name, |quest| Ok(quest.turns.push(beside))).unwrap();
-        assert!(["writer", "idle"].iter().all(|who| why("role", who).contains("is worked on by it now")), "{}", why("role", "writer"));
-        quest::change(&agents, &name, |quest| Ok(drop(quest.turns.pop()))).unwrap();
-        quest::stop(&agents, &name, "").unwrap();
-        needed("stopped", "has work for it (item 1.1)");
-        quest::go_on(&agents, &name).unwrap();
-        quest::change(&agents, &name, |quest| Ok(quest.turns[0].ended = Some("then".into()))).unwrap();
-        job::change(&agents, &job, |job| job.did(1, "writer", "made")).unwrap();
-        needed("to be tried", "has work for it (item 1.1)");
-        // One that only tries what another made works too, and is needed for as long as it does.
-        let tries = quest::Turn { job: job.clone(), item: 1, is_trying: true, role: "idle".into(), chat: format!("{job}.1.2"), ..Default::default() };
-        quest::change(&agents, &name, |quest| Ok(quest.turns.push(tries))).unwrap();
-        assert!(why("role", "idle").contains("is worked on by it now"));
-        quest::change(&agents, &name, |quest| Ok(quest.turns[1].ended = Some("then".into()))).unwrap();
-        job::change(&agents, &job, |job| job.cannot_be_tried(1, "idle", "no paper")).unwrap();
-        needed("not tried, and it may be again", "has work for it (item 1.1)");
-        job::change(&agents, &job, |job| job.begin(2).and_then(|()| job.gave_up(2, "ada", "no printer"))).unwrap();
-        needed("stuck", "has work for it (item 1.1)");
-        quest::change(&agents, &name, |quest| Ok(quest.questions.push(quest::asks::Question::stuck(&job, 2, "The print", "no printer")))).unwrap();
-        needed("waits for the person", "has work for it (item 1.1)");
-        // A role of the person's over one that ships goes back to what ships: there is one by that name still.
-        call(store, "set", json!({ "address": "role/builder#description", "value": "Mine." })).unwrap();
-        job::change(&agents, &job, |job| Ok(job.items[0].role = "builder".into())).unwrap();
-        assert_eq!((why("role", "builder"), why("role", "writer")), (String::new(), String::new()));
-        job::change(&agents, &job, |job| Ok(job.items[0].role = "writer".into())).unwrap();
-        quest::end(&agents, &name).unwrap();
-        assert_eq!((why("role", "writer"), why("agent", "ada")), (String::new(), String::new()), "ended");
-
-        // Done, and not ended: it may be sent back still. Forgotten: nothing of it is left.
-        let other = quest::give(&agents, "Write a song.", &[]).unwrap().name;
-        let job = job::start(&agents, &other, "Write a song.", vec![Item::new("The song", &[1], "writer", &[], "it is sung")], &[], &roles).unwrap().name;
-        job::change(&agents, &job, |job| job.begin(1).and_then(|()| job.did(1, "writer", "made"))).unwrap();
-        job::change(&agents, &job, |job| Ok(job.items[0].state = job::State::Done { by: "idle".into(), saw: "it is sung".into(), showed: Vec::new(), did: "made".into() })).unwrap();
-        assert!(job::job(&agents, &job).unwrap().is_closed(1) && why("role", "writer").contains(&format!("the quest {other}")), "done: {}", why("role", "writer"));
-        quest::forget(&agents, &other).unwrap();
+        let why = |kind: &str, name: &str| named(kind).0.planned(store, name, &Want::Gone).unwrap().refused.unwrap_or_default();
+        let name = mission::begin(&agents, "Write a poem. Print it.", None, May::default(), Vec::new(), None).unwrap().name;
+        assert_eq!((why("role", "writer"), why("agent", "ada")), (String::new(), String::new()), "nobody has a part yet");
+        let one = |role: &str| Agent { name: format!("{role}-1"), role: role.into(), stands: Stands::Rests, ..Agent::default() };
+        mission::change(&agents, &name, |mission| Ok(mission.crew.extend([one("writer"), one("ada")]))).unwrap();
+        for (kind, who) in [("role", "writer"), ("agent", "ada")] {
+            assert!(why(kind, who).contains(&format!("the mission {name}")), "{who}: {}", why(kind, who));
+            assert!(call(store, "remove", json!({ "kind": kind, "name": who })).is_err());
+        }
+        assert_eq!(why("role", "idle"), "", "nobody needs it");
+        mission::change(&agents, &name, |mission| Ok(mission.crew.iter_mut().for_each(|one| one.stands = Stands::Done))).unwrap();
         assert!(call(store, "remove", json!({ "kind": "role", "name": "writer" })).is_ok() && call(store, "remove", json!({ "kind": "agent", "name": "ada" })).is_ok());
     }
-}
-
-/// Which shape an item has is read from it; until its quest has ended, the person's file for that shape stays.
-#[test]
-fn a_shape_a_quest_goes_by_is_not_put_back_before_it_has_ended() {
-    use chat::job::{self, InTurn, Item};
-    use chat::quest;
-    let folder = Folder::new("shape");
-    for store in [&Files::new(&folder.0) as &dyn Store, &Database::in_memory()] {
-        let agents = store.agents().unwrap();
-        let shapes = [("once", "text", "All of it."), ("round-by-round", "runs", "3"), ("side-by-side", "long-command", "20")];
-        for (shape, key, value) in shapes {
-            call(store, "set", json!({ "address": format!("shape/{shape}#{key}"), "value": value })).unwrap();
-        }
-        let used = || shapes.map(|(shape, ..)| named("shape").0.planned(store, shape, &Want::Gone).unwrap().refused.unwrap_or_default());
-        let begun = |items: Vec<Item>| {
-            let quest = quest::give(&agents, "Write a poem. Print it.", &[]).unwrap().name;
-            assert_eq!(used(), [""; 3], "given, and there is no item yet");
-            (job::start(&agents, &quest, "Write a poem. Print it.", items, &[], &roles(&agents)).unwrap().name, quest)
-        };
-        let two = |needs: &[usize]| vec![Item::new("The poem", &[1], "builder", &[], "it rhymes"), Item::new("The print", &[2], "builder", needs, "it is on paper")];
-
-        // One after another.
-        let (job, name) = begun(two(&[1]));
-        let [once, rounds, beside] = used();
-        assert!(once.contains(&format!("the quest {name} goes by it (item 1.1, 1.2)")) && (rounds.as_str(), beside.as_str()) == ("", ""), "{once}, {rounds}, {beside}");
-        assert!(call(store, "remove", json!({ "kind": "shape", "name": "once" })).is_err());
-        assert!(asked_by_a_model(store, "remove", json!({ "kind": "shape", "name": "once" }), Some(true)).unwrap().contains(&name));
-        assert_eq!(call(store, "read", json!({ "address": "shape/once#text" })), Ok("All of it.".into()));
-        // A change is taken: it counts from the next turn on.
-        call(store, "set", json!({ "address": "shape/once#text", "value": "All of it now." })).unwrap();
-        // One whose number is to get better.
-        job::change(&agents, &job, |job| Ok(job.items[1].rounds = Some(Default::default()))).unwrap();
-        let [once, rounds, beside] = used();
-        assert!(once.contains("(item 1.1)") && rounds.contains("(item 1.2)") && beside.is_empty(), "{once}, {rounds}, {beside}");
-        quest::end(&agents, &name).unwrap();
-        assert_eq!(used(), [""; 3], "ended");
-
-        // Neither needs the other: also before the second begins, unless they go in turn.
-        let (job, name) = begun(two(&[]));
-        let [once, rounds, beside] = used();
-        assert!([once, beside].iter().all(|why| why.contains("(item 2.1, 2.2)") || why.contains("(item 1.1, 1.2)")) && rounds.is_empty());
-        job::change(&agents, &job, |job| Ok(job.in_turn = Some(InTurn::Size))).unwrap();
-        assert_eq!(used()[2], "", "no copy is made in this job");
-        quest::end(&agents, &name).unwrap();
-        for (shape, ..) in shapes {
-            assert_eq!(call(store, "remove", json!({ "kind": "shape", "name": shape })), Ok(format!("{shape}: as the app ships it again")));
-        }
-    }
-}
-
-/// Whether one value is set or the text is given whole.
-#[test]
-fn a_shape_with_a_bad_value_is_refused_with_its_line() {
-    let folder = Folder::new("shape-line");
-    let store = Files::new(&folder.0);
-    let save = |name: &str, text: &str| call(&store, "save", json!({ "kind": "shape", "name": name, "text": text })).unwrap_err();
-    let set = |address: &str, value: &str| call(&store, "set", json!({ "address": address, "value": value })).unwrap_err();
-    assert_eq!(save("round-by-round", "---\nruns: 3\nagain: 0\n---\n"), "shapes/round-by-round.md:3: again: \"0\" is not a whole number from 1 to 20");
-    assert_eq!(save("side-by-side", "---\nmost-mb: much\n---\n"), "shapes/side-by-side.md:2: most-mb: \"much\" is not a whole number from 1 to 1000000");
-    assert!(save("once", "---\nruns: 3\n---\nAll of it.\n").starts_with("shapes/once.md:2: runs: unknown field"));
-    assert!(save("twice", "Do it.").contains("there are three shapes, once, round-by-round and side-by-side"));
-    assert_eq!(set("shape/round-by-round#runs", "90"), "shapes/round-by-round.md:3: runs: \"90\" is not a whole number from 1 to 50");
-    assert!(folder.files().keys().all(|file| !file.to_string_lossy().contains("shapes")), "nothing of it was kept");
 }
 
 #[test]
@@ -796,7 +757,7 @@ fn a_cycle_is_known_by_its_name_alone() {
     let store = Database::in_memory();
     assert_eq!(call(&store, "set", json!({ "address": "request#shorten-at", "value": "70" })), Ok("request: changed".into()));
     assert_eq!(call(&store, "read", json!({ "address": "cycle/request#shorten-at" })), Ok("70".into()));
-    assert!(call(&store, "read", json!({ "address": "quest" })).unwrap().contains("many: 40"));
+    assert!(call(&store, "read", json!({ "address": "mission" })).unwrap().contains("status-every: 15"));
     // It is judged as what it is, by a model too.
     assert_eq!(marks_of("set", &json!({ "address": "request#shorten-at", "value": "70" })), Some(vec!["change cycle".to_string()]));
     assert_eq!(marks_of("set", &json!({ "address": "request#shorten-at" })), Some(vec!["change cycle".to_string(), "remove cycle".to_string()]));
@@ -937,7 +898,7 @@ fn the_skill_says_of_which_kinds_what_ships_can_be_taken_away() {
     let goes = |kind: &&Kind| (kind.ships)().iter().any(|name| kind.planned(&store, name, &Want::Gone).is_ok_and(|plan| plan.refused.is_none() && !plan.steps.is_empty() && { let trial = tools::trial::Trial::over(&store); plan.keep(&trial).is_ok() && (kind.read)(&trial, name).is_err() }));
     let kinds: Vec<&str> = EVERY.iter().filter(goes).map(|kind| kind.name).collect();
     assert_eq!(kinds, ["key", "record"]);
-    let skill = include_str!("../../../chat/shipped/skills/app-change.md");
+    let skill = include_str!("../../../chat/shipped/skills/app.md");
     assert!(skill.contains("A record or a key that is still as it ships is taken away itself; any other stays."));
 }
 
@@ -947,8 +908,20 @@ fn what_the_calls_say_of_themselves_names_no_kind() {
     for tool in tools::list().iter().filter(|tool| ["list", "set", "remove"].contains(&tool.name)) {
         let said = std::iter::once(tool.description.to_string()).chain((tool.name == "list").then(|| tool.input_schema["properties"]["kind"]["description"].to_string().replace("an object's own name", ""))).collect::<String>();
         let words: BTreeSet<String> = said.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect();
-        for kind in &EVERY {
+        // (`list` is what the call itself is named.)
+        for kind in EVERY.iter().filter(|kind| kind.name != "list") {
             assert!(!words.contains(kind.name) && !words.contains(&format!("{}s", kind.name)), "{}: {}", tool.name, kind.name);
         }
     }
+}
+
+/// A model names a record as a person would: the app keeps it by a name of its own letters, and finds it by either.
+#[test]
+fn a_record_is_named_by_any_words() {
+    let store = Database::in_memory();
+    call(&store, "save", json!({ "kind": "list", "name": "films", "text": "Films.\n\n## data\n- title: text\n" })).unwrap();
+    call(&store, "save", json!({ "kind": "films", "name": "The Thing", "text": "title: The Thing" })).unwrap();
+    assert_eq!(read(&store, "films", "the-thing", None).unwrap(), "title: The Thing");
+    assert_eq!(read(&store, "films", "The Thing", None).unwrap(), "title: The Thing");
+    assert!(call(&store, "remove", json!({ "kind": "films", "name": "The Thing" })).is_ok() && read(&store, "films", "the-thing", None).is_err());
 }

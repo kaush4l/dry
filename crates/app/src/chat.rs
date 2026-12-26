@@ -8,7 +8,6 @@
 //! chat/draw.rs    the two screens
 //! chat/first.rs   what stands there before anything is said, or with no model to ask
 //! chat/steps.rs   one step of the agent's work, a line among the messages
-//! chat/plan.rs    its phases, beside them
 //! chat/project.rs its folder in the instance: the files, what goes on there, the app it serves
 //! chat/side.rs    how those are drawn
 //! chat/voice.rs   dictating into the box, replies read aloud, and the wake word
@@ -31,10 +30,11 @@
 mod draw;
 mod first;
 pub mod ink;
-pub mod plan;
+mod size;
 mod project;
 mod side;
 mod steps;
+pub use steps::step;
 pub(crate) mod voice;
 pub(crate) mod voice_row;
 
@@ -50,7 +50,8 @@ use dry_core::Event;
 use dry_core::ui::{measure, word};
 use engine::inference::{Asked, Inference};
 use engine::inference::line::Rank;
-use engine::{Error, Picture, Role, Store, Toolbox};
+use engine::tool::Made;
+use engine::{Error, Holds, Picture, Role, Store, Toolbox};
 use futures_channel::{mpsc, oneshot};
 use gpui::{AnyElement, AnyWindowHandle, App, AppContext, AsyncApp, Context, Entity, Image, ImageFormat, IntoElement, ParentElement, ScrollHandle, Styled, WeakEntity, Window, div, px};
 use gpui_component::input::{InputEvent, TextareaState};
@@ -96,8 +97,6 @@ pub fn draw(id: &str, kept: &mut Typed, window: &mut Window, cx: &mut App) -> An
 enum Tab {
     /// The messages themselves, where nothing fits beside them.
     Chat,
-    /// Its phases: only of an agent that has them.
-    Work,
     /// Its design canvas: only while there is something on it.
     Design,
     /// The app it serves.
@@ -132,6 +131,15 @@ struct Running {
     /// What the person said, and how many messages of theirs were kept before it.
     said: String,
     kept_before: usize,
+}
+
+/// What the person says while the agent works goes along: it is kept, and told to it with its next step.
+fn is_told(files: &Arc<dyn Store>, running: &Running, open: &str, said: &str) -> Result<bool, Error> {
+    let goes_along = running.agent == open && !running.stop.is_set();
+    if goes_along {
+        files.append(open, &[engine::Message::now(Role::Person, said)])?;
+    }
+    Ok(goes_along)
 }
 
 /// What the person is asked: which question it is, so that a press on one that is gone answers no other.
@@ -621,8 +629,18 @@ impl Page {
     /// Say this to the agent: what the person typed, or what a button in a reply says for them.
     /// False when it is not said: another request runs, or no model can be asked.
     fn say_to_the_agent(&mut self, said: String, cx: &mut Context<Self>) -> bool {
-        if self.running.is_some() {
-            return false;
+        if let Some(running) = &self.running {
+            let is_told = is_told(&self.files, running, &self.open, &said);
+            if let Err(problem) = &is_told {
+                self.problem = Some(problem.to_string());
+            }
+            let is_told = is_told.unwrap_or(false);
+            if let Some(view) = self.view.as_mut().filter(|_| is_told) {
+                view.history.push(chat::Shown { role: Role::Person, words: said, think: None, reply: None });
+                self.messages.scroll_to_bottom();
+            }
+            cx.notify();
+            return is_told;
         }
         if !self.settings.is_connected() {
             let now = current(cx);
@@ -658,7 +676,7 @@ impl Page {
         let job = move || async move {
             // Whoever looks sees at each moment what goes on, until this ends.
             let works = Arc::new(ink::moments().of_request(number, &name));
-            match chat::inference_as(&files, &choices, &name, works.stand(Rank::Person)) {
+            match chat::inference_as(&files, &choices, &name, works.stand(Rank::Person, |_| {})) {
                 Ok(inference) => chat::send_seen(&files, &tools, inference, &name, &said, &stop, Some(works)).await,
                 Err(error) => Sent { reply: Err(error), steps: Vec::new() },
             }
@@ -718,10 +736,15 @@ impl Page {
             return;
         }
         self.problem = self.stopped.get(&self.open).map(|stopped| stopped.problem.clone());
+        // Said in the moment in which it ended: nobody read that, so it is asked now.
+        let missed = sent.reply.is_ok().then(|| missed(&self.files, &self.open)).flatten();
         if let Ok(reply) = &sent.reply {
             self.replied(reply, cx);
         }
         self.last = Some(sent);
+        if let Some(missed) = missed {
+            self.say_to_the_agent(missed, cx);
+        }
         self.messages.scroll_to_bottom();
     }
 
@@ -733,8 +756,8 @@ impl Page {
         self.put_in_box(unsent, window, cx);
     }
 
-    /// What the agent that works has done until now, read from its files: its messages, its phases
-    /// and its folder. The model is asked nothing.
+    /// What the agent that works has done until now, read from its files: its messages and
+    /// its folder. The model is asked nothing.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let Some(running) = self.running.as_ref().filter(|running| running.agent == self.open && !self.is_following) else { return };
         let (files, tools, name, number) = (self.files.clone(), self.tools.clone(), running.agent.clone(), running.number);
@@ -748,7 +771,7 @@ impl Page {
             let (true, Ok(now)) = (still_runs, now) else { return };
             // The prompt's length and who answers stay as the last preview had them.
             let shown = match &page.view {
-                Some(view) => View { inference: view.inference.clone(), length: view.length.clone(), ..now },
+                Some(view) => View { inference: view.inference.clone(), length: view.length.clone(), holds: Holds { goal: now.holds.goal.clone(), open: now.holds.open.clone(), ..view.holds.clone() }, ..now },
                 None => now,
             };
             // Someone who scrolled up to read is left there.
@@ -807,6 +830,13 @@ impl HasBox for Page {
 /// How many messages of the person's an agent's chat keeps.
 fn said_by_the_person(files: &Arc<dyn Store>, agent: &str) -> usize {
     files.messages(agent).unwrap_or_default().iter().filter(|message| message.role == Role::Person).count()
+}
+
+/// What the person said last, where the request had ended by then.
+fn missed(files: &Arc<dyn Store>, agent: &str) -> Option<String> {
+    let messages = files.messages(agent).ok()?;
+    let ended = messages.iter().rposition(|message| message.role == Role::Ended)?;
+    messages[ended..].iter().rev().find(|message| message.role == Role::Person).map(|message| message.words.clone())
 }
 
 /// How far from their end the messages still follow the last one, in px: a line or two.
@@ -868,7 +898,7 @@ pub(crate) fn show_theme((theme, variation): (String, String), cx: &mut App) {
 /// The tools an agent may name; and their reply, live pieces and canvas, which may show the app's elements.
 pub fn toolbox(themes: Arc<Mutex<Themes>>, desk: &chat::Desk, pieces: &Arc<chat::live::Pieces>, canvases: &Arc<chat::canvas::Canvases>) -> Toolbox {
     let mut tools = chat::toolbox(themes, desk);
-    tools.parts.push(genui::tool().into());
+    tools.made.push(Made { name: "reply".into(), make: Arc::new(|spec| genui::tool(spec).into()) });
     // Before the one that draws nothing: the first of a name is taken.
     tools.made.insert(0, pieces.made());
     tools.made.insert(0, canvases.made(desk));

@@ -4,25 +4,68 @@
 //! what is for this computer goes to it directly, never through a proxy.
 
 use std::io::Read as _;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use super::address::is_here;
+use super::line::Turn;
 use super::trouble::Trouble;
 use super::{Exchange, Reply};
 
 /// How long an answer may take, and how long a server's list of models.
 const MOST_FOR_AN_ANSWER: Duration = Duration::from_secs(600);
 const MOST_FOR_A_LIST: Duration = Duration::from_secs(15);
+/// And how long it may take to count a prompt: every request waits for that, and without it the length is estimated.
+const MOST_FOR_A_COUNT: Duration = Duration::from_secs(5);
 
-pub async fn exchange(mut asked: Exchange) -> Result<Reply, Trouble> {
-    let address = asked.address.clone();
-    let broke = Trouble::NothingAnswers { address, why: "asking it broke off".into() };
-    on_a_thread(move || sent(&mut asked)).await.unwrap_or(Err(broke))
+fn most_for(asked: &Exchange) -> Duration {
+    match &asked.body {
+        None => MOST_FOR_A_LIST,
+        Some(_) if asked.path == super::local::COUNTS => MOST_FOR_A_COUNT,
+        Some(_) => MOST_FOR_AN_ANSWER,
+    }
 }
 
-fn sent(asked: &mut Exchange) -> Result<Reply, Trouble> {
+pub async fn exchange(asked: Exchange) -> Result<Reply, Trouble> {
+    let address = asked.address.clone();
+    let broke = Trouble::NothingAnswers { address, why: "asking it broke off".into() };
+    let mut asked = asked;
+    let waits = Waits { is_let_go: Arc::default(), turn: Arc::new(Mutex::new(asked.turn.take())) };
+    let (is_let_go, turn) = (waits.is_let_go.clone(), waits.turn.clone());
+    on_a_thread(move || {
+        let sent = sent(&mut asked, &is_let_go);
+        turn.lock().unwrap_or_else(PoisonError::into_inner).take();
+        sent
+    })
+    .await
+    .unwrap_or(Err(broke))
+}
+
+/// How long a server is given to be done with a request that nobody waits for any more, before another is sent to it.
+const TO_LET_GO: Duration = Duration::from_secs(10);
+
+/// Whoever waits for the answer, and the place at the server.
+struct Waits {
+    is_let_go: Arc<AtomicBool>,
+    turn: Arc<Mutex<Option<Turn>>>,
+}
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        self.is_let_go.store(true, Ordering::Relaxed);
+        let turn = self.turn.clone();
+        if turn.lock().unwrap_or_else(PoisonError::into_inner).is_some() {
+            std::thread::spawn(move || {
+                std::thread::sleep(TO_LET_GO);
+                turn.lock().unwrap_or_else(PoisonError::into_inner).take();
+            });
+        }
+    }
+}
+
+fn sent(asked: &mut Exchange, is_let_go: &AtomicBool) -> Result<Reply, Trouble> {
     let mut comes = asked.comes.take();
     let asked = &*asked;
     let failed = |problem: ureq::Error| Trouble::NothingAnswers { address: asked.address.clone(), why: asked.key.hidden_in(&problem.to_string()) };
@@ -51,7 +94,8 @@ fn sent(asked: &mut Exchange) -> Result<Reply, Trouble> {
         return Ok(Reply { status, body });
     };
     let (mut body, mut bytes, mut from) = (Vec::new(), [0; 8192], answer.body_mut().as_reader());
-    loop {
+    // (Let go of, the connection is closed, and with it the server's work ends.)
+    while !is_let_go.load(Ordering::Relaxed) {
         match from.read(&mut bytes).map_err(|problem| failed(problem.into()))? {
             0 => break,
             read => {
@@ -69,8 +113,7 @@ fn sent(asked: &mut Exchange) -> Result<Reply, Trouble> {
 fn agent(asked: &Exchange) -> ureq::Agent {
     let ring = Arc::new(rustls::crypto::ring::default_provider());
     let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(ring).build();
-    let most = if asked.body.is_some() { MOST_FOR_AN_ANSWER } else { MOST_FOR_A_LIST };
-    let config = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_global(Some(most)).tls_config(tls);
+    let config = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_global(Some(most_for(asked))).tls_config(tls);
     let config = if is_here(&asked.address) { config.proxy(None) } else { config };
     config.build().into()
 }

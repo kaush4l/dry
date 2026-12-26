@@ -142,7 +142,7 @@ fn what_went_wrong_is_told_in_plain_words() {
 fn it_holds_what_its_file_says_until_it_names_another_length() {
     let folder = Folder::new();
     let program = folder.program("names-it", "echo 'maximum context length is 4096 tokens' >&2; exit 1");
-    assert_eq!(program.window(), Some(8_192));
+    assert_eq!((program.window(), program.longest_answer()), (Some(8_192), Some(2_048)));
     assert!(asked(&program, "hello").unwrap_err().contains("it holds 4096 tokens"));
     assert_eq!(program.window(), Some(4_096));
 }
@@ -204,7 +204,7 @@ fn what_it_leaves_running_ends_with_it() {
 fn its_calls_are_read_as_any_other_models() {
     let folder = Folder::new();
     let engine = |program: ByProgram| {
-        let say = Tool { name: "say".into(), description: "Says it loudly.".into(), args: vec!["words".into()], call: at_once(|words| Ok(words.to_uppercase())) };
+        let say = Tool::new("say", "Says it loudly.", &["words"], at_once(|words| Ok(words.to_uppercase())));
         let files = Arc::new(Markdown::new(Arc::new(Memory::of([("responses/React.md", REACT), ("agents/helper/agent.md", "---\ntools: say\n---\nYou help.\n"), ("cycles/request.md", "---\n---\n")]))));
         ReactEngine::new(read(files.as_ref(), "helper").unwrap(), Arc::new(program), files.clone(), &Toolbox::of([say.into()])).unwrap()
     };

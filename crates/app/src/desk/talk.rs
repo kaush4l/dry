@@ -125,11 +125,11 @@ impl<'a> Talk<'a> {
     /// An agent that designs an app and shows it, as one does in its design phase.
     fn with_a_designer(self) -> Self {
         let files = self.store.agents().unwrap();
-        chat::new_chat(&files, "designer", "You design a small app with the person before any code is written, and write none yet. Write DESIGN.md: what it is for, its objects with their fields, the life of a request, its files. Then show the design on the canvas as the skill show-design says, and ask the person to walk through it. When they want it otherwise, change it in its place.").unwrap();
-        chat::agents::set(&files, "designer", "tools", "files, canvas").unwrap();
+        chat::new_chat(&files, "designer", "You design a small app with the person before any code is written, and write none yet. Write DESIGN.md: what it is for, its objects with their fields, the life of a request, its files. Then show the design on the canvas as the skill design says, and ask the person to walk through it. When they want it otherwise, change it in its place.").unwrap();
+        chat::agents::set(&files, "designer", "tools", engine::BY_SKILL).unwrap();
         // Named: here every folder is the same one, so none would be found free.
         chat::agents::set(&files, "designer", "folder", "dev/designer").unwrap();
-        chat::agents::set(&files, "designer", "skills", "show-design, reply-elements").unwrap();
+        chat::agents::set(&files, "designer", "skills", "design, elements").unwrap();
         self
     }
 
@@ -143,10 +143,20 @@ impl<'a> Talk<'a> {
     }
 }
 
-/// The examples of `show-design` are drawn as they are written.
 #[test]
-fn every_example_of_the_skill_show_design_goes_on_the_canvas() {
-    let skill = include_str!("../../../chat/shipped/skills/show-design.md");
+fn the_example_of_the_skill_story_goes_on_the_canvas() {
+    let skill = include_str!("../../../chat/shipped/skills/story.md");
+    let store = Database::in_memory();
+    let mut talk = Talk::new(&store).with_a_designer();
+    let call = skill.split("```\n").nth(1).unwrap();
+    let said = talk.call("designer", call).unwrap_or_else(|why| panic!("{why}"));
+    assert!(said.contains("kept in DESIGN.canvas.md"), "{said}");
+}
+
+/// The examples of `design` are drawn as they are written.
+#[test]
+fn every_example_of_the_skill_design_goes_on_the_canvas() {
+    let skill = include_str!("../../../chat/shipped/skills/design.md");
     let store = Database::in_memory();
     let mut talk = Talk::new(&store).with_a_designer();
     let calls = skill.split("```\n").skip(1).step_by(2).map(|example| example.replace("\ncanvas.", "\n\u{0}canvas.")).collect::<Vec<_>>().join("\u{0}");
@@ -167,6 +177,8 @@ fn every_example_of_the_skill_show_design_goes_on_the_canvas() {
 fn the_model_is_told_only_of_the_kinds_it_can_make() {
     let store = Database::in_memory();
     let mut talk = Talk::new(&store).with_a_designer();
+    // (With its tools in every prompt, so that all of them are told at once.)
+    talk.beside_the_app(|files, _| chat::agents::set(&files, "designer", "tools", "canvas")).unwrap();
     let told = talk.view("designer").tools_section;
     assert!(told.contains("- mockup: ") && told.contains("- drawing: ") && !told.contains("- picture: "), "{told}");
 }
@@ -206,7 +218,7 @@ fn what_the_person_set_in_a_live_piece_is_theirs_after_another_agent_was_open(cx
     crate::chat::tests::ready(cx);
     let cx = cx.add_empty_window();
     let (mut board, mut kept) = (genui::live::Board::new(talk.pieces.clone()), Typed::default());
-    let set_in = |talk: &mut Talk| talk.view("chat").rendered.split("### mix\n").nth(1).unwrap().split(">>>").next().unwrap().to_string();
+    let set_in = |talk: &mut Talk| talk.view("chat").rendered.split("### mix\n").nth(1).unwrap().split("\n## memory").next().unwrap().to_string();
     let draws = |board: &genui::live::Board, kept: &mut Typed, cx: &mut gpui::VisualTestContext| {
         cx.update(|window, cx| drop(board.draw("mix", kept, std::rc::Rc::new(|_, _, _| {}), window, cx).unwrap()));
     };

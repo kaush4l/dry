@@ -118,7 +118,7 @@ impl Computer {
         let kept = self.connected.keep_up(store, kept, &self.wake, &mut problems);
         problems.extend(self.pumps.keep_up(store, &kept, Some(&self.wake)).into_iter().map(|problem| format!("a session: {problem}")));
         // Last: what the streams then read is as this look left it.
-        self.serving.looked();
+        self.serving.looked(store);
         problems
     }
 
